@@ -1,0 +1,76 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as nodeModule from 'node:module';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SRC_DIR = path.join(ROOT, 'src');
+const OUT_DIR = path.join(ROOT, 'dist');
+const OUT_FILE = path.join(OUT_DIR, 'ttrpg_interpreter.naiscript');
+
+const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const SCRIPT_ID = '9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10';
+const NOW = Date.now();
+const MAX_BUNDLE_BYTES = 1024 * 1024 * 2; // 2 MB source sanity ceiling for 8 MB runtime
+
+/** Ordered module list (Layer 0 -> Layer 7). Expand as milestones land. */
+const MODULE_ORDER = [
+  'core/limits.ts',
+  'host/entry.ts',
+];
+
+function stripImportsExports(code) {
+  return code
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*export\s+(?=(?:async\s+)?(?:function|const|let|var|class|interface|type|enum)\b)/gm, '')
+    .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
+}
+
+function transpileTs(tsSource, fileLabel) {
+  if (typeof nodeModule.stripTypeScriptTypes === 'function') {
+    return nodeModule.stripTypeScriptTypes(tsSource, {
+      mode: 'strip',
+      sourceUrl: fileLabel,
+    });
+  }
+  throw new Error(
+    `Node ${process.version} lacks module.stripTypeScriptTypes (requires Node >=22.6.0).`
+  );
+}
+
+const chunks = [];
+for (const rel of MODULE_ORDER) {
+  const fullPath = path.join(SRC_DIR, rel);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Missing source module: ${fullPath}`);
+  }
+  const raw = fs.readFileSync(fullPath, 'utf8');
+  const stripped = transpileTs(raw, rel);
+  const cleaned = stripImportsExports(stripped).trim();
+  chunks.push(`// ---- ${rel} ----\n${cleaned}`);
+}
+
+const header = `/*---
+compatibilityVersion: naiscript-1.0
+id: ${SCRIPT_ID}
+name: LitRPG-Naiscript TTRPG Interpreter
+version: ${PKG.version}
+author: KyrasRisven
+memoryLimit: 8
+createdAt: 1798498800000
+updatedAt: ${NOW}
+---*/`;
+
+const bundle = `${header}\n\n(function () {\n'use strict';\n\n${chunks.join('\n\n')}\n\n})();\n`;
+
+// Parse-check the generated JS (build-time only; zero eval inside output bundle).
+new Function(bundle);
+
+const bytes = Buffer.byteLength(bundle, 'utf8');
+if (bytes > MAX_BUNDLE_BYTES) {
+  throw new Error(`Bundle size ${bytes} bytes exceeds sanity ceiling ${MAX_BUNDLE_BYTES} bytes.`);
+}
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.writeFileSync(OUT_FILE, bundle, 'utf8');
+console.log(`Built ${path.relative(ROOT, OUT_FILE)} (${bytes} bytes, ${MODULE_ORDER.length} modules)`);

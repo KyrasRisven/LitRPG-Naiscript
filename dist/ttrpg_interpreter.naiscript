@@ -1,0 +1,69 @@
+/*---
+compatibilityVersion: naiscript-1.0
+id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
+name: LitRPG-Naiscript TTRPG Interpreter
+version: 0.1.0
+author: KyrasRisven
+memoryLimit: 8
+createdAt: 1798498800000
+updatedAt: 1798515832294
+---*/
+
+(function () {
+'use strict';
+
+// ---- core/limits.ts ----
+/**
+ * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
+ * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
+ */
+const INTERPRETER_VERSION = '0.1.0';
+const MEMORY_LIMIT_MB = 8;
+const LIMITS = {
+  maxAstNodes: 256,
+  maxEvalStepsPerTurn: 5000,
+  maxExplosions: 20,
+  maxDiceCount: 50,
+  maxDiceSides: 100000,
+  maxBonusPenaltyDice: 5,
+  maxHookDepth: 4,
+  maxChargenLoopIterations: 1000,
+  maxTableChainDepth: 8,
+  maxSimDepth: 2,
+  maxShardReadsPerTurn: 10,
+  maxShardCache: 2,
+  maxMemoRolls: 200,
+  maxSnapshots: 30,
+  maxAnCharsDefault: 1200,
+  maxMemoryCharsDefault: 1800,
+  maxVisibleListRowsDefault: 12,
+  maxLogEntriesDefault: 3,
+}         ;
+
+
+//# sourceURL=core/limits.ts
+
+// ---- host/entry.ts ----
+function getInterpreterMeta()   
+                  
+                        
+                      
+                       
+  {
+  return {
+    version: INTERPRETER_VERSION,
+    memoryLimitMb: MEMORY_LIMIT_MB,
+    maxAstNodes: LIMITS.maxAstNodes,
+    maxSnapshots: LIMITS.maxSnapshots,
+  };
+}
+
+if (typeof api !== 'undefined' && api?.v1?.log) {
+  const meta = getInterpreterMeta();
+  api.v1.log(`[LitRPG-Naiscript] Bootstrapped v${meta.version} (memoryLimit=${meta.memoryLimitMb}MB)`);
+}
+
+
+//# sourceURL=host/entry.ts
+
+})();

@@ -1,0 +1,16 @@
+# Dependencies & caches
+node_modules/
+coverage/
+.tmp/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Environment secrets
+.env*
+
+# NOTE: Built NovelAI scripts in dist/ are intentionally committed to this repo.
+!dist/
+!dist/*.naiscript
