@@ -13,7 +13,7 @@ const SCRIPT_ID = '9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10';
 const NOW = Date.now();
 const MAX_BUNDLE_BYTES = 1024 * 1024 * 2; // 2 MB source sanity ceiling for 8 MB runtime
 
-/** Ordered module list (Layer 0 -> Layer 7). Expand as milestones land. */
+/** Ordered module list (Layer 0 -> Layer 7). */
 const MODULE_ORDER = [
   'core/limits.ts',
   'core/types.ts',
@@ -45,16 +45,45 @@ const MODULE_ORDER = [
   'ui/tabs/systemTab.ts',
   'ui/headerAndBar.ts',
   'ui/dispatcher.ts',
+  'presets/dnd55.ts',
   'host/lorebook.ts',
   'host/companions.ts',
   'host/entry.ts',
 ];
+
+function walkTsFiles(dir, base = '') {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = base ? `${base}/${entry.name}` : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkTsFiles(full, rel));
+    else if (entry.name.endsWith('.ts')) out.push(rel);
+  }
+  return out;
+}
+
+// Completeness guard: ensure every src/**/*.ts file is accounted for in MODULE_ORDER.
+const allSrcFiles = walkTsFiles(SRC_DIR).sort();
+const missingFromOrder = allSrcFiles.filter((f) => !MODULE_ORDER.includes(f));
+if (missingFromOrder.length > 0) {
+  throw new Error(`src/ files missing from MODULE_ORDER in scripts/build.mjs: ${missingFromOrder.join(', ')}`);
+}
 
 function stripImportsExports(code) {
   return code
     .replace(/^\s*import\s+(?:type\s+)?[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+(?=(?:async\s+)?(?:function|const|let|var|class|interface|type|enum)\b)/gm, '')
     .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
+}
+
+function cleanWhitespace(code) {
+  return code
+    .replace(/^\/\/#\s*sourceURL=.*$/gm, '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+$/, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function transpileTs(tsSource, fileLabel) {
@@ -70,6 +99,7 @@ function transpileTs(tsSource, fileLabel) {
 }
 
 const chunks = [];
+let runtimeModules = 0;
 for (const rel of MODULE_ORDER) {
   const fullPath = path.join(SRC_DIR, rel);
   if (!fs.existsSync(fullPath)) {
@@ -77,7 +107,12 @@ for (const rel of MODULE_ORDER) {
   }
   const raw = fs.readFileSync(fullPath, 'utf8');
   const stripped = transpileTs(raw, rel);
-  const cleaned = stripImportsExports(stripped).trim();
+  const cleaned = cleanWhitespace(stripImportsExports(stripped));
+  if (!cleaned) {
+    chunks.push(`// ---- ${rel} (types-only, stripped) ----`);
+    continue;
+  }
+  runtimeModules++;
   chunks.push(`// ---- ${rel} ----\n${cleaned}`);
 }
 
@@ -102,6 +137,7 @@ if (bytes > MAX_BUNDLE_BYTES) {
   throw new Error(`Bundle size ${bytes} bytes exceeds sanity ceiling ${MAX_BUNDLE_BYTES} bytes.`);
 }
 
+const lineCount = bundle.split('\n').length;
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(OUT_FILE, bundle, 'utf8');
-console.log(`Built ${path.relative(ROOT, OUT_FILE)} (${bytes} bytes, ${MODULE_ORDER.length} modules)`);
+console.log(`Built ${path.relative(ROOT, OUT_FILE)} (${bytes} bytes, ${lineCount} lines, ${runtimeModules}/${MODULE_ORDER.length} runtime modules)`);

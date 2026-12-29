@@ -6,6 +6,7 @@
   "description": "Dynamic Lorebook-loadable tabletop RPG interpreter for NovelAI (naiscript-1.0).",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:dnd-lorebook": "node scripts/build_dnd_srd_lorebook.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "node scripts/build.mjs && node --test tests/*.test.mjs"
   },

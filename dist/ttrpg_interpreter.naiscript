@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798519637099
+updatedAt: 1798520066363
 ---*/
 
 (function () {
@@ -40,826 +40,10 @@ const LIMITS = {
   maxLogEntriesDefault: 3,
 }         ;
 
-
-//# sourceURL=core/limits.ts
-
 // ---- core/types.ts ----
 // ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
 
-                                
-                                                             
-                    
-                                
-                    
- 
-
-                                  
-                   
-                   
-             
-               
-                  
-                      
-                                             
-                             
-                                             
-                             
-                          
-                                            
-                                 
-                           
-                      
-                               
-                            
-                                 
-                                 
-                              
-                            
-                          
-                            
-                                  
-                                       
-                                                    
-                                  
-                                    
-                                  
-                   
-                                     
-                                                                  
-                    
-                                  
-                   
-                              
-                              
- 
-
-                               
-              
-                
-                      
-                                    
-                   
-              
-              
-                       
-                  
-                         
-                             
-                                                     
-                      
- 
-
-                                 
-              
-                
-                      
-                             
-               
-               
-                      
- 
-
-                              
-              
-                
-                                                     
-                                                    
-                     
-                          
-                    
-                        
-                             
-                
-                                         
-                
-                              
-    
-                         
-                
-                  
-                        
-                           
-     
-                
-                           
-                          
-                        
-                             
-                                  
-                          
-    
-                            
-                            
-                              
-                            
-                            
-                                  
-                      
-                      
-               
-                     
-                 
-                          
-     
-                      
-                    
-                 
-                 
-                  
-                      
-     
- 
-
-                           
-              
-                
-                                                 
-                                     
-                    
-                 
-                       
-                           
-                       
-                            
-                
-                  
-                   
-                               
-                      
-     
-                      
-                    
-                 
-                 
-                  
-                      
-     
-                        
- 
-
-                                 
-                                                                   
-                      
-                       
-                       
-                          
-                         
-                          
-                           
-                                    
-                               
-                               
-                         
-                 
-                   
-     
-                           
- 
-
-                                
-                         
-                                                                                                      
-                             
-                      
-                                    
-                     
-                    
-                                
-                             
-    
-                                   
-                                             
-                                                              
-                            
-               
-                  
-                     
-                 
-                          
-     
- 
-
-                              
-              
-                
-                  
-                     
-                   
-                        
-                          
-                    
-                  
-                  
-                                    
-                     
-                            
-                           
-                                          
-                            
-                                              
-                                               
-                                
-                               
-                       
-                            
- 
-
-                           
-             
-                
-                                                                                                                  
-                  
-                
-                  
-                                                                                                   
-                       
-                         
-     
-                                            
-                                                   
-                  
-                                                                                                
-                          
-                  
-                      
-                            
-                       
-    
-                     
-                               
-                    
-                            
-                             
-                                 
-    
-                                
-                    
-               
-                  
-                 
-                           
-                                     
-                                                          
-                           
-     
-                             
-               
-                  
-                 
-                           
-                          
-     
-              
-                         
-                      
-                              
-                        
-                          
-                              
-    
-                           
-                                                     
-                                  
-                             
-                             
-                                                               
-                       
-                        
-                           
- 
-
-                                 
-                   
-                                                 
-                
-               
-                
- 
-
-                                 
-             
-                
-                   
-                
-                                              
-                                              
-                         
- 
-
-                                 
-             
-                
-                                               
-                   
-                   
-                        
-                                                                                                                                 
-                            
-                        
- 
-
-                          
-              
-                
-                          
-                                                 
-                                                                               
-                             
-                            
-                    
- 
-
-                                 
-               
-                  
-                  
-                             
-                                 
-                                    
-    
-           
-                  
-                         
-                      
-                                               
-                             
-                                
-    
-                                                                             
- 
-
-                           
-              
-               
-                   
-                  
-                     
-                                
-                  
-                    
-                       
-                         
-    
-                            
-                     
- 
-
-                                 
-             
-                
-                                                                                                                                                                                                     
-                      
-                              
- 
-
-                               
-                                                  
-                   
-                        
-               
-                                               
-                            
-                   
-                  
-                                      
-                                       
-                            
-                              
-     
- 
-
-                               
-                     
-               
-                  
-                                                                                               
-                                                       
-                                 
-     
-                  
-               
-                  
-                            
-                                  
-                            
-     
-                          
-                          
-               
-                       
-                       
-     
-                                  
- 
-
-                          
-                                                                                                
-                     
-                            
-                     
-                       
-                      
-                                  
-                           
-                        
-                          
-                           
-                            
-                              
- 
-
-                           
-                       
-                                
-                                
-                                
-                               
-                              
-                       
-                                                                                         
-                      
-     
-                            
-                            
-                        
-                         
-                          
- 
-
-                               
-                  
-                  
-                    
-                        
-                              
-                         
-                               
-                 
-                   
-                            
-                        
-                                                                                      
-                     
-                    
-                          
-                      
-                                    
-                             
-                          
-                          
-     
-                            
- 
-
-                                     
-                                      
-                                  
-                              
-                             
-                                    
-                                   
-                                           
- 
-
-                           
-              
-                
-                                                                        
-                                                                 
-                   
-                           
-                                   
-                         
-                                
-                           
-    
-                          
-                                
-                         
-                                                      
-                 
-                 
-     
- 
-
-                                 
-                          
-                                   
- 
-
-                                  
-                     
-                
-                  
-                              
-                  
-                 
-                 
-                           
-                                                       
-     
-                                     
-                                      
-                            
- 
-
-                               
-              
-                
-                                                                 
-                     
-                            
-                                
-                                    
-                                     
-                                    
-                            
-                            
-                        
-                          
- 
-
-                                   
-              
-                
-                          
-                             
-                                                          
-                      
-                            
- 
-
-                                     
-                                                                    
-                        
-                                  
-                
-                     
-                               
-                               
-                             
-                            
-    
-                 
-                
-                  
-                        
-                                      
-                                       
-                                      
-                              
-     
- 
-
-                                  
-                    
-                
-                  
-                      
-                         
-                                  
-                       
-                      
-                      
-                          
-                        
-                           
-                             
-                                                 
-                      
-     
- 
-
-                           
-             
-                
-                                                  
-                
-                        
-                       
-                     
-                                                                      
-                                       
-                                            
-                          
-                     
-                   
-                  
-                  
-                      
-                                             
-                         
-                           
-     
-                                
-                                
-                                        
- 
-
-                          
-             
-                
-                                
-                                 
-                        
-                
-               
-                  
-                           
-                  
-                               
-                   
-                    
-                      
-                         
-                           
-     
- 
-
-                           
-                
-                 
-                
-                  
-                                                              
-                       
-                              
-     
-                                         
-                              
- 
-
-                                    
-                   
-                   
-                   
-                                 
-                         
- 
-
-                           
-             
-                  
-                    
-                
-                      
-                      
-                        
- 
-
-                                                              
-
-                                   
-                          
-                                
-                                   
- 
-
-                              
-                      
-                          
-                                     
-                                                                 
-                       
-               
-                  
-                                                                                                                                                
-                                                                           
-                    
-                                 
-     
-                        
-               
-                  
-                     
-                                                       
-                     
-                  
-     
-               
-                      
-                            
-                             
-    
-                
-                                
-                           
-    
- 
-
-                                     
-                    
-                    
-                      
-                          
-                                     
-                                                                                    
-                                                                                        
- 
-
-                                    
-                             
-                              
-                                                                                                                                          
-                        
-                                                                                           
- 
-
 // ---- Runtime Types ----
-
-                      
-                      
-                                 
- 
-
-                          
-               
-                   
- 
-
-                             
-             
-                     
-                
- 
-
-                                   
-              
-                   
-                     
- 
-
-                                  
-             
-                            
-                      
-                                 
-                         
-                           
-                                                                                                                                    
-                                    
-                                          
-                                    
-                                        
- 
-
-                                    
-             
-               
-               
-                   
-                   
-                
-                       
-                                          
-                                      
-                   
-                               
-                              
-                                 
-                                     
-                          
-                                                                                        
-                                                                                                    
-                                                                                                                                      
-                           
-                               
-                                        
-                             
-                                     
-                                     
-                               
- 
-
-                                     
-              
-                               
-                              
-                                     
-                                  
-                            
- 
-
-                             
-                   
-                    
-                   
-                        
-                                            
-                                 
-                                                                                      
-                                                                       
-                                                                                                                                           
-                                                                                                  
-                                                                                                                   
-                
-                   
-                                     
-                          
- 
-
-
-//# sourceURL=core/types.ts
 
 // ---- core/rng.ts ----
 /**
@@ -888,9 +72,6 @@ function createRng(seed         )      {
 
   return { nextFloat, rollDie };
 }
-
-
-//# sourceURL=core/rng.ts
 
 // ---- expr/parser.ts ----
 function tokenize(src        )        {
@@ -1262,9 +443,6 @@ function parseExpr(source        )          {
   return ast;
 }
 
-
-//# sourceURL=expr/parser.ts
-
 // ---- expr/evaluator.ts ----
 function toNum(v     , warnings          , label        )         {
   const n = typeof v === 'number' ? v : Number(v);
@@ -1295,7 +473,7 @@ function rollStandardDice(
   explode         ,
   explodeThreshold               ,
   rng     ,
-  warnings          
+  warnings
 )                                                       {
   const n = Math.floor(count);
   const s = Math.floor(sides);
@@ -1575,7 +753,7 @@ function evalExpr(
 function rollDiceChannel(
   diceExpr        ,
   ctx                     ,
-  rng     
+  rng
 )                                                       {
   const ast = parseExpr(diceExpr);
   if (ast.type === 'dice') {
@@ -1595,9 +773,6 @@ function rollDiceChannel(
   const v = Number(evalExpr(ast, ctx, { rng }).value ?? 0);
   return { sum: v, rolls: [v], rawRolls: [v] };
 }
-
-
-//# sourceURL=expr/evaluator.ts
 
 // ---- expr/deps.ts ----
 function walk(node                     , out             )       {
@@ -1725,9 +900,6 @@ function topoSortFormulas(
   }
   return order;
 }
-
-
-//# sourceURL=expr/deps.ts
 
 // ---- manifest/merge.ts ----
 function cloneValue   (v   )    {
@@ -1911,9 +1083,6 @@ function isFeatureEnabled(manifest                 , featureKey        )        
   }
 }
 
-
-//# sourceURL=manifest/merge.ts
-
 // ---- manifest/validator.ts ----
 /**
  * Pre-Flight Validator executed before swapping the active manifest.
@@ -2022,9 +1191,6 @@ function validateManifest(
   return { ok: errors.length === 0, errors, warnings };
 }
 
-
-//# sourceURL=manifest/validator.ts
-
 // ---- manifest/compiler.ts ----
 function fnv1aHash(str        )         {
   let h = 0x811c9dc5;
@@ -2130,9 +1296,6 @@ function compileRuleset(
     featureFlags,
   };
 }
-
-
-//# sourceURL=manifest/compiler.ts
 
 // ---- state/store.ts ----
 function createInitialActor(
@@ -2279,9 +1442,6 @@ function serializeStoreForStorage(store            )         {
   });
 }
 
-
-//# sourceURL=state/store.ts
-
 // ---- state/cache.ts ----
 const memo = new WeakMap                                             ();
 
@@ -2292,7 +1452,7 @@ const memo = new WeakMap                                             ();
 function getActorComputed(
   compiled                 ,
   store            ,
-  actorId        
+  actorId
 )                     {
   const actor = store.actors[actorId];
   if (!actor) throw new Error(`Actor '${actorId}' not found in store.`);
@@ -2358,9 +1518,6 @@ function getActorComputed(
   return computed;
 }
 
-
-//# sourceURL=state/cache.ts
-
 // ---- state/snapshots.ts ----
 function clonePayload(store            )                      {
   return JSON.parse(
@@ -2410,9 +1567,6 @@ function undoSnapshot(store            )          {
   bumpStateRev(store);
   return true;
 }
-
-
-//# sourceURL=state/snapshots.ts
 
 // ---- engine/tablesDecks.ts ----
 const shardLru = new Map                      ();
@@ -2649,9 +1803,6 @@ function drawCard(
   return card;
 }
 
-
-//# sourceURL=engine/tablesDecks.ts
-
 // ---- engine/hooks.ts ----
 function resolveTargetActorId(store            , ref                    , ctx                     )         {
   if (!ref || ref === 'self') return ctx.self?.id || ctx.actor?.id || store.activeActorId;
@@ -2863,13 +2014,10 @@ function dispatchHooks(
   return agg;
 }
 
-
-//# sourceURL=engine/hooks.ts
-
 // ---- engine/transactions.ts ----
 function convertCurrency(
   resourceDef             ,
-  amounts                        
+  amounts
 )                                        {
   let baseTotal = 0;
   let weight = 0;
@@ -3050,9 +2198,6 @@ function applyResourceDelta(
   return out;
 }
 
-
-//# sourceURL=engine/transactions.ts
-
 // ---- engine/resolution.ts ----
 function makeChannelObj(rolls          , rawRolls          , sym                        , baseCtx                     , rng     )      {
   return {
@@ -3072,17 +2217,8 @@ function runCheck(
   compiled                 ,
   store            ,
   checkId        ,
-  opts   
-                     
-                        
-                  
-                
-                
-                    
-                       
-                       
-                           
-                                 
+  opts
+
     = {},
   deps                = {}
 )              {
@@ -3331,9 +2467,6 @@ function rollInitiativeOrder(
   return entries;
 }
 
-
-//# sourceURL=engine/resolution.ts
-
 // ---- engine/bodyGear.ts ----
 function getLayerOrder(compiled                 , layerId         )         {
   if (!layerId) return 0;
@@ -3344,7 +2477,7 @@ function equipItem(
   compiled                 ,
   store            ,
   actorId        ,
-  item                     
+  item
 )                                           {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false };
@@ -3371,7 +2504,7 @@ function isSlotOccluded(
   compiled                 ,
   store            ,
   actorId        ,
-  slot        
+  slot
 )          {
   const actor = store.actors[actorId];
   if (!actor) return false;
@@ -3396,7 +2529,7 @@ function unequipItem(
   compiled                 ,
   store            ,
   actorId        ,
-  slotOrKey        
+  slotOrKey
 )                                   {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, reason: 'actor_not_found' };
@@ -3415,7 +2548,7 @@ function unequipItem(
 function getActiveCapabilities(
   compiled                 ,
   store            ,
-  actorId        
+  actorId
 )              {
   const actor = store.actors[actorId];
   const caps = new Set(getActorComputed(compiled, store, actorId).capabilities);
@@ -3434,7 +2567,7 @@ function damageItem(
   actorId        ,
   slotOrKey        ,
   amount        ,
-  damageType         
+  damageType
 )                                                                                                   {
   const actor = store.actors[actorId];
   const item = actor?.inventory.find((i) => i.slot === slotOrKey || i.key === slotOrKey);
@@ -3475,7 +2608,7 @@ function applyRestraint(
   compiled                 ,
   store            ,
   actorId        ,
-  restraintKey        
+  restraintKey
 )                  {
   const actor = store.actors[actorId];
   const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
@@ -3594,7 +2727,7 @@ function liftCurse(
   store            ,
   actorId        ,
   slotOrKey        ,
-  attempt                                
+  attempt
 )                  {
   const actor = store.actors[actorId];
   const item = actor?.inventory.find((i) => i.slot === slotOrKey || i.key === slotOrKey);
@@ -3612,7 +2745,7 @@ function applyZoneDamage(
   store            ,
   actorId        ,
   zoneKey        ,
-  damage        
+  damage
 )                                                                                          {
   const actor = store.actors[actorId];
   const zDef = compiled.zoneMap.get(zoneKey);
@@ -3651,7 +2784,7 @@ function computeFitSimilarity(
   compiled                 ,
   store            ,
   actorId        ,
-  garmentMeasurements                        
+  garmentMeasurements
 )         {
   const actor = store.actors[actorId];
   if (!actor) return 0;
@@ -3671,7 +2804,7 @@ function getEncumbranceState(
   compiled                 ,
   store            ,
   actorId        ,
-  carriedWeight        
+  carriedWeight
 )                                                                                                                                            {
   const tiers = compiled.manifest.inventoryBudget?.tiers || [];
   const actor = store.actors[actorId];
@@ -3695,15 +2828,12 @@ function getEncumbranceState(
     : { tierKey: 'none', label: 'Unencumbered', statMods: {}, statMults: {}, rollMods: {} };
 }
 
-
-//# sourceURL=engine/bodyGear.ts
-
 // ---- engine/tracksSocial.ts ----
 function tickTrack(
   compiled                 ,
   store            ,
   trackKey        ,
-  delta        
+  delta
 )         {
   const tDef = (compiled.manifest.tracks || []).find((t) => t.key === trackKey);
   const next = Math.max(0, (store.tracks[trackKey] ?? 0) + delta);
@@ -3721,7 +2851,7 @@ function computeSkillMod(
   compiled                 ,
   store            ,
   actorId        ,
-  skillKey        
+  skillKey
 )         {
   const sDef = compiled.manifest.skills?.skills?.[skillKey];
   const actor = store.actors[actorId];
@@ -3753,7 +2883,7 @@ function recordSkillUse(
   compiled                 ,
   store            ,
   actorId        ,
-  skillKey        
+  skillKey
 )         {
   const sDef = compiled.manifest.skills?.skills?.[skillKey];
   const actor = store.actors[actorId];
@@ -3783,7 +2913,7 @@ function deltaRelationshipEdge(
   edgeType        ,
   fromId        ,
   toId        ,
-  delta        
+  delta
 )         {
   const eDef = compiled.manifest.relationships?.edgeTypes.find((e) => e.key === edgeType);
   let ex = store.relationships.find((e) => e.edgeType === edgeType && e.from === fromId && e.to === toId);
@@ -3804,7 +2934,7 @@ function spendRelationshipEdge(
   edgeType        ,
   fromId        ,
   toId        ,
-  cost        
+  cost
 )                                     {
   const ex = store.relationships.find((e) => e.edgeType === edgeType && e.from === fromId && e.to === toId);
   if (!ex || ex.value < cost) return { ok: false, remaining: ex?.value ?? 0 };
@@ -3816,7 +2946,7 @@ function awardArchetypeXp(
   compiled                 ,
   store            ,
   actorId        ,
-  choice                     
+  choice
 )                         {
   const actor = store.actors[actorId];
   if (!actor) return {};
@@ -3835,7 +2965,7 @@ function awardArchetypeXp(
 function buildCompositeUnit(
   compiled                 ,
   unitKey        ,
-  memberStats                               
+  memberStats
 )                         {
   const uDef = compiled.manifest.compositeUnits?.[unitKey];
   if (!uDef || memberStats.length === 0) return {};
@@ -3876,9 +3006,6 @@ function runChargen(
   store.stateRev++;
   return { stepsRun };
 }
-
-
-//# sourceURL=engine/tracksSocial.ts
 
 // ---- engine/timeAndSafety.ts ----
 function toMinutes(duration                    , unit                    )                     {
@@ -3923,7 +3050,7 @@ function applyCondition(
 function getEffectiveConditions(
   compiled                 ,
   store            ,
-  actorId        
+  actorId
 )                                                                                        {
   const actor = store.actors[actorId];
   if (!actor) return [];
@@ -3936,7 +3063,7 @@ function getEffectiveConditions(
 function advanceTimeMinutes(
   compiled                 ,
   store            ,
-  minutes        
+  minutes
 )       {
   const dt = Math.max(0, minutes);
   store.world.timeMinutes += dt;
@@ -3959,7 +3086,7 @@ function advanceTimeMinutes(
 function invokeSafetyOverride(
   compiled                 ,
   store            ,
-  actorId        
+  actorId
 )                                  {
   const safety = compiled.manifest.safetyOverride;
   const actor = store.actors[actorId];
@@ -3974,9 +3101,6 @@ function invokeSafetyOverride(
   store.stateRev++;
   return { ok: true, cues };
 }
-
-
-//# sourceURL=engine/timeAndSafety.ts
 
 // ---- narrative/spoilerFirewall.ts ----
 function interp(template        , vars                     )         {
@@ -4113,9 +3237,6 @@ function projectStorytellerView(
   return view;
 }
 
-
-//# sourceURL=narrative/spoilerFirewall.ts
-
 // ---- narrative/contextBuilder.ts ----
 function packLines(lines                                           , maxChars        )         {
   const sorted = [...lines].filter((l) => l.text && l.text.trim()).sort((a, b) => b.priority - a.priority);
@@ -4207,15 +3328,12 @@ function buildAuthorNoteBlock(
   return packLines(lines, maxChars);
 }
 
-
-//# sourceURL=narrative/contextBuilder.ts
-
 // ---- narrative/observer.ts ----
 function buildObserverPrompt(
   compiled                 ,
   store            ,
   prevContext        ,
-  newPassage        
+  newPassage
 )                                               {
   const obs = compiled.manifest.observer;
   const maxExtras = obs?.maxExtraJsonFields ?? 8;
@@ -4250,7 +3368,7 @@ function buildObserverPrompt(
 function parseAndClampObserverJson(
   compiled                 ,
   _store            ,
-  rawJson        
+  rawJson
 )                                                                                                {
   const obs = compiled.manifest.observer;
   const tracked = new Set(obs?.trackedResources || []);
@@ -4310,9 +3428,6 @@ function createAutoStopGuard(compiled                 )                         
   };
 }
 
-
-//# sourceURL=narrative/observer.ts
-
 // ---- ui/primitives.ts ----
 const UI_THEME = {
   primaryBtn: { backgroundColor: 'textHeadings', color: 'bg0', fontWeight: '600', borderRadius: '4px' },
@@ -4369,9 +3484,6 @@ function uiClockPips(label        , cur        , max        , onDelta           
   );
 }
 
-
-//# sourceURL=ui/primitives.ts
-
 // ---- ui/tabs/playTab.ts ----
 function renderPlayTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
@@ -4420,9 +3532,6 @@ function renderPlayTab(compiled                 , store            , actions    
   return out;
 }
 
-
-//# sourceURL=ui/tabs/playTab.ts
-
 // ---- ui/tabs/rollTab.ts ----
 function renderRollTab(compiled                 , _store            , actions                      = {})        {
   const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
@@ -4453,9 +3562,6 @@ function renderRollTab(compiled                 , _store            , actions   
   }
   return out;
 }
-
-
-//# sourceURL=ui/tabs/rollTab.ts
 
 // ---- ui/tabs/sheetTab.ts ----
 function renderSheetTab(compiled                 , store            , _actions                      = {})        {
@@ -4503,9 +3609,6 @@ function renderSheetTab(compiled                 , store            , _actions  
   return out;
 }
 
-
-//# sourceURL=ui/tabs/sheetTab.ts
-
 // ---- ui/tabs/bodyTab.ts ----
 function renderBodyTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
@@ -4545,9 +3648,6 @@ function renderBodyTab(compiled                 , store            , actions    
   return out;
 }
 
-
-//# sourceURL=ui/tabs/bodyTab.ts
-
 // ---- ui/tabs/systemTab.ts ----
 function renderSystemTab(compiled                 , store            , actions                      = {})        {
   const anMax = compiled.manifest.context?.maxAnChars ?? LIMITS.maxAnCharsDefault;
@@ -4580,9 +3680,6 @@ function renderSystemTab(compiled                 , store            , actions  
   }
   return out;
 }
-
-
-//# sourceURL=ui/tabs/systemTab.ts
 
 // ---- ui/headerAndBar.ts ----
 function renderSidebarHeader(
@@ -4677,9 +3774,6 @@ function renderBottomBar(
   };
 }
 
-
-//# sourceURL=ui/headerAndBar.ts
-
 // ---- ui/dispatcher.ts ----
 function renderSidebarPanel(
   compiled                 ,
@@ -4706,7 +3800,7 @@ function renderSidebarPanel(
 }
 function createUiDispatcher(
   api     ,
-  getState                                                                                       
+  getState
 )                                         {
   let updating = false;
   let queued = false;
@@ -4769,8 +3863,87 @@ async function runSlashCommand(
   return { ok: false, message: `Unknown command: ${cmd}` };
 }
 
-
-//# sourceURL=ui/dispatcher.ts
+// ---- presets/dnd55.ts ----
+/** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
+const DEFAULT_DND55_MANIFEST                  = {
+  schemaVersion: 1,
+  id: 'dnd55_srd',
+  name: 'D&D 5.5 (SRD 5.2.1)',
+  version: '1.5.0',
+  description: 'Built-in default d20 ruleset manifest.',
+  lorebookModeDefault: 'merge',
+  attributes: [
+    { key: 'STR', label: 'Strength', shortLabel: 'STR', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'frail' }, { max: 13, prose: 'average' }, { max: 17, prose: 'powerfully built' }, { max: 30, prose: 'superhuman' }] },
+    { key: 'DEX', label: 'Dexterity', shortLabel: 'DEX', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'clumsy' }, { max: 13, prose: 'average' }, { max: 17, prose: 'lithe and quick' }, { max: 30, prose: 'uncanny reflexes' }] },
+    { key: 'CON', label: 'Constitution', shortLabel: 'CON', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'sickly' }, { max: 13, prose: 'healthy' }, { max: 17, prose: 'tireless' }, { max: 30, prose: 'unyielding' }] },
+    { key: 'INT', label: 'Intelligence', shortLabel: 'INT', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
+    { key: 'WIS', label: 'Wisdom', shortLabel: 'WIS', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
+    { key: 'CHA', label: 'Charisma', shortLabel: 'CHA', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
+  ],
+  derivedStats: [
+    { key: 'pb', label: 'PB', formulaExpr: '2 + floor((actor.level - 1) / 4)' },
+    { key: 'ac', label: 'AC', formulaExpr: '10 + mod.DEX', min: 5, overrideHookable: true },
+    { key: 'critThreshold', label: 'Crit', formulaExpr: '20', min: 15, max: 20 },
+  ],
+  resources: [
+    { key: 'tempHp', label: 'Temp HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '999', startExpr: '0', nonStacking: true },
+    { key: 'hp', label: 'HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '20 + mod.CON * actor.level', startExpr: 'max', absorptionChain: ['tempHp', 'hp'] },
+  ],
+  resolution: {
+    defaultCheckId: 'check',
+    checks: {
+      check: {
+        id: 'check',
+        label: 'd20 Test',
+        mode: 'target_number',
+        channels: { main: { diceExpr: '1d20' } },
+        rollModeSupport: ['normal', 'advantage', 'disadvantage'],
+        totalExpr: 'ch.main.sum + mod(effectiveAttr) + resultMod',
+        outcomes: [
+          { id: 'crit', label: 'Critical Success', when: 'ch.main.firstRoll >= derived.critThreshold', narrativeHint: 'Deliver a decisive triumph.' },
+          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', narrativeHint: 'Introduce a stinging setback.' },
+          { id: 'pass', label: 'Success', when: 'total >= dc' },
+          { id: 'fail', label: 'Failure', when: 'true' },
+        ],
+      },
+    },
+  },
+  spendActions: [],
+  roles: {},
+  collections: {
+    archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true },
+    traits: { label: 'Trait', defaultCount: 2 },
+  },
+  chargen: [],
+  equipment: { slotGroups: [] },
+  hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
+  hooks: [],
+  companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
+  ui: {
+    panelTitle: 'LitRPG-Naiscript',
+    quickActions: [
+      { id: 'roll', label: 'Roll', command: '/roll', targetKind: 'check', targetId: 'check' },
+      { id: 'undo', label: 'Undo', command: '/undo', targetKind: 'spend', targetId: 'undo' },
+    ],
+    nodeBudget: { maxVisibleListRows: 12, maxLogEntries: 3 },
+  },
+  context: {
+    boxPrefix: '[System:',
+    genreCue: 'Classic high-fantasy dungeon delving.',
+    maxAnChars: 1200,
+    maxMemoryChars: 1800,
+    compactBodyAndRestraints: true,
+    anLines: [{ label: 'HP', expr: "res.hp + '/' + res.hp.max", priority: 100 }],
+    memoryLines: [{ label: 'AC', expr: 'derived.ac', priority: 80 }],
+  },
+  observer: {
+    trackedResources: ['hp'],
+    maxExtraJsonFields: 6,
+    extraJsonFields: {},
+    promptRules: ['Only emit numeric deltas.'],
+    doIntentCategories: [{ key: 'attack', description: 'Physical attack', routeToCheckId: 'check' }],
+  },
+};
 
 // ---- host/lorebook.ts ----
 const MANIFEST_ENTRY_NAME = 'LitRPG: Ruleset Manifest';
@@ -4841,9 +4014,6 @@ async function loadManifestFromLorebook(
   };
 }
 
-
-//# sourceURL=host/lorebook.ts
-
 // ---- host/companions.ts ----
 function handleCompanionMessage(
   compiled                 ,
@@ -4878,15 +4048,9 @@ function handleCompanionMessage(
   return { handled: false };
 }
 
-
-//# sourceURL=host/companions.ts
-
 // ---- host/entry.ts ----
-function getInterpreterMeta()   
-                  
-                        
-                      
-                       
+function getInterpreterMeta()
+
   {
   return {
     version: INTERPRETER_VERSION,
@@ -4895,31 +4059,127 @@ function getInterpreterMeta()
     maxSnapshots: LIMITS.maxSnapshots,
   };
 }
+
+function appendLog(store            , line        )       {
+  if (!Array.isArray(store.log)) store.log = [];
+  store.log.push(line);
+  if (store.log.length > 25) store.log.splice(0, store.log.length - 25);
+}
 async function registerInterpreterHost(
   hostApi     ,
   opts                                                                                    = {}
 )                                                                                {
-  const registry                                  = { ...(opts.registry || {}) };
-  if (opts.defaultManifest) registry[opts.defaultManifest.id] = opts.defaultManifest;
+  const registry                                  = {
+    [DEFAULT_DND55_MANIFEST.id]: DEFAULT_DND55_MANIFEST,
+    ...(opts.registry || {}),
+  };
+  const fallback = opts.defaultManifest || DEFAULT_DND55_MANIFEST;
+  registry[fallback.id] = fallback;
 
-  let compiled                  = compileRuleset(opts.defaultManifest || Object.values(registry)[0], { registry });
+  let compiled                  = compileRuleset(fallback, { registry });
   let store             = createInitialStore(compiled);
   let guard = createAutoStopGuard(compiled);
+  let cmdDraft = '';
 
-  const dispatcher = createUiDispatcher(hostApi, () => ({ compiled, store }));
+  const readShard = createLorebookShardReader(hostApi);
+  const toast = (msg        , type = 'info') => {
+    hostApi.v1.ui?.toast?.(msg, { type });
+  };
+
+  const actions                      = {
+    onSwitchTab: async (tab                                               ) => {
+      store.ui.activeTab = tab;
+      await dispatcher.requestUpdate();
+    },
+    onRunCheck: async (checkId        ) => {
+      const res = runCheck(compiled, store, checkId, {});
+      appendLog(store, `${res.checkId}: ${res.outcomeLabel} (${res.total})`);
+      toast(`${res.outcomeLabel}: ${res.total}`, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onRollTable: async (tableId        ) => {
+      const res = await rollTable(compiled, store, tableId, {}, { readShard });
+      appendLog(store, `Table ${tableId}: ${res.label}`);
+      toast(`${res.label}`, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onDrawCard: async (deckId        ) => {
+      const card = drawCard(compiled, store, deckId, { toHand: store.activeActorId });
+      if (card) {
+        appendLog(store, `Drew: ${card.label}`);
+        toast(`Drew: ${card.label}`, 'info');
+      }
+      await dispatcher.requestUpdate();
+    },
+    onTickTrack: async (trackKey        , delta        ) => {
+      pushSnapshot(store);
+      tickTrack(compiled, store, trackKey, delta);
+      await dispatcher.requestUpdate();
+    },
+    onEscape: async (restraintKey        , method        ) => {
+      pushSnapshot(store);
+      const res = attemptEscape(compiled, store, store.activeActorId, restraintKey, method);
+      appendLog(store, res.escaped ? `Escaped ${restraintKey}` : `Escape failed (${res.roll}/${res.dc})`);
+      await dispatcher.requestUpdate();
+    },
+    onUnlock: async (restraintKey        , method        ) => {
+      pushSnapshot(store);
+      const res = unlockItem(compiled, store, store.activeActorId, restraintKey, { method });
+      appendLog(store, res.ok ? `Unlocked ${restraintKey}` : `Unlock failed (${res.reason})`);
+      await dispatcher.requestUpdate();
+    },
+    onUndo: async () => {
+      const ok = undoSnapshot(store);
+      toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onReload: async () => {
+      const loaded = await loadManifestFromLorebook(hostApi, registry);
+      compiled = loaded.compiled;
+      store = createInitialStore(compiled);
+      guard = createAutoStopGuard(compiled);
+      toast(loaded.ok ? `Loaded ${compiled.manifest.name}` : `Fallback: ${loaded.errors[0] || 'default'}`, loaded.ok ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onSafetyOverride: async () => {
+      pushSnapshot(store);
+      invokeSafetyOverride(compiled, store, store.activeActorId);
+      appendLog(store, 'Safety override invoked.');
+      toast('Safety override invoked.', 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onQuickAction: async (qa     ) => {
+      if (qa?.command) {
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard });
+        appendLog(store, res.message);
+        toast(res.message, res.ok ? 'info' : 'warning');
+        await dispatcher.requestUpdate();
+      }
+    },
+    onCmdInput: (v        ) => {
+      cmdDraft = String(v ?? '');
+    },
+    onRunCmd: async () => {
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard });
+      cmdDraft = '';
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+  };
+
+  const dispatcher = createUiDispatcher(hostApi, () => ({ compiled, store, actions }));
 
   hostApi.v1.messaging?.onMessage?.((channel        , payload     ) => {
     handleCompanionMessage(compiled, store, { channel, payload });
   });
 
   hostApi.v1.hooks.register('onScriptsLoaded', async () => {
-    if (Object.keys(registry).length > 0) {
-      const loaded = await loadManifestFromLorebook(hostApi, registry);
-      if (loaded.ok) {
-        compiled = loaded.compiled;
-        store = createInitialStore(compiled);
-        guard = createAutoStopGuard(compiled);
-      }
+    const loaded = await loadManifestFromLorebook(hostApi, registry);
+    if (loaded.ok) {
+      compiled = loaded.compiled;
+      store = createInitialStore(compiled);
+      guard = createAutoStopGuard(compiled);
     }
     await dispatcher.requestUpdate();
   });
@@ -4951,12 +4211,13 @@ async function registerInterpreterHost(
   };
 }
 
-if (typeof api !== 'undefined' && api?.v1?.log) {
+// Auto-boot inside NovelAI runtime (skipped when imported by Node tests)
+if (typeof api !== 'undefined' && api?.v1?.hooks?.register) {
   const meta = getInterpreterMeta();
-  api.v1.log(`[LitRPG-Naiscript] Bootstrapped v${meta.version} (memoryLimit=${meta.memoryLimitMb}MB)`);
+  api.v1.log?.(`[LitRPG-Naiscript] Booting v${meta.version} (memoryLimit=${meta.memoryLimitMb}MB)`);
+  registerInterpreterHost(api, { defaultManifest: DEFAULT_DND55_MANIFEST }).catch((e     ) => {
+    api.v1.error?.('[LitRPG-Naiscript] Boot error:', e?.message || e);
+  });
 }
-
-
-//# sourceURL=host/entry.ts
 
 })();

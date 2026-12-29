@@ -2,15 +2,56 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { createMockApi, collectUiNodes, VALID_NAISCRIPT_WIDGETS } from './helpers/mockApi.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLE_PATH = path.join(ROOT, 'dist', 'ttrpg_interpreter.naiscript');
 
-test('built naiscript bundle exists with valid header and zero eval', () => {
+test('built naiscript bundle exists with valid header, clean spacing, all layers, and zero eval', () => {
   assert.ok(fs.existsSync(BUNDLE_PATH), 'dist/ttrpg_interpreter.naiscript should exist');
   const src = fs.readFileSync(BUNDLE_PATH, 'utf8');
   assert.match(src, /^\/\*---[\s\S]*compatibilityVersion:\s*naiscript-1\.0[\s\S]*memoryLimit:\s*8[\s\S]*---\*\//);
   assert.doesNotMatch(src, /\beval\s*\(/, 'bundle must not use eval()');
   assert.doesNotMatch(src, /\bnew\s+Function\s*\(/, 'bundle must not use new Function()');
+
+  // Ensure stripTypeScriptTypes didn't leave huge blank-line gaps
+  const maxBlankRun = Math.max(
+    ...(src.match(/(\r?\n[ \t]*){2,}/g) || ['']).map((m) => m.split(/\r?\n/).length - 1)
+  );
+  assert.ok(maxBlankRun <= 2, `Expected max consecutive blank lines <= 2, got ${maxBlankRun}`);
+
+  // Confirm key symbols from every architectural layer are bundled
+  for (const sym of [
+    'createRng',
+    'parseExpr',
+    'evalExpr',
+    'compileRuleset',
+    'applyResourceDelta',
+    'runCheck',
+    'rollTable',
+    'applyRestraint',
+    'projectStorytellerView',
+    'buildAuthorNoteBlock',
+    'renderSidebarPanel',
+    'DEFAULT_DND55_MANIFEST',
+    'registerInterpreterHost',
+  ]) {
+    assert.ok(src.includes(sym), `Bundle missing expected symbol: ${sym}`);
+  }
+});
+
+test('built naiscript bundle executes cleanly in sandbox and auto-boots UI', async () => {
+  const src = fs.readFileSync(BUNDLE_PATH, 'utf8');
+  const mock = createMockApi();
+  vm.runInNewContext(src, { api: mock.api, console, Math, Date, JSON, Map, Set, WeakMap, Number, String, Boolean, Array, Object, Error, RegExp, Promise });
+  await new Promise((r) => setTimeout(r, 15));
+  await mock.triggerHook('onScriptsLoaded');
+  assert.ok(mock.state.uiUpdates.length >= 1, 'onScriptsLoaded should render UI');
+  const lastExt = mock.state.uiUpdates[mock.state.uiUpdates.length - 1];
+  assert.ok(Array.isArray(lastExt) && lastExt.length >= 2);
+  for (const node of collectUiNodes(lastExt)) {
+    assert.ok(VALID_NAISCRIPT_WIDGETS.has(node.type), `Invalid widget in bundle UI: ${node.type}`);
+  }
 });
