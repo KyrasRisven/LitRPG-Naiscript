@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798519361514
+updatedAt: 1798519637099
 ---*/
 
 (function () {
@@ -4313,6 +4313,574 @@ function createAutoStopGuard(compiled                 )                         
 
 //# sourceURL=narrative/observer.ts
 
+// ---- ui/primitives.ts ----
+const UI_THEME = {
+  primaryBtn: { backgroundColor: 'textHeadings', color: 'bg0', fontWeight: '600', borderRadius: '4px' },
+  accentBtn: { border: '1px solid textHeadings', backgroundColor: 'bg2', color: 'textHeadings', fontWeight: '600', borderRadius: '4px' },
+  secondaryBtn: { backgroundColor: 'bg1', opacity: '0.9', borderRadius: '4px' },
+  dangerBtn: { border: '1px solid rgba(255,95,95,0.45)', color: 'rgba(255,140,140,0.95)', borderRadius: '4px' },
+  card: { backgroundColor: 'bg1', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '6px', padding: '6px 8px', marginBottom: '5px' },
+  warnBox: { backgroundColor: 'rgba(255,190,85,0.12)', borderLeft: '3px solid warning', borderRadius: '4px', padding: '4px 7px', marginBottom: '5px' },
+};
+function uiText(text        , style                      = {})      {
+  return { type: 'text', text, style };
+}
+function uiBtn(text        , callback                         , style                      = UI_THEME.secondaryBtn)      {
+  return { type: 'button', text, style, ...(callback ? { callback } : {}) };
+}
+function uiRow(content       , style                      = {})      {
+  return { type: 'row', style, content };
+}
+function uiCol(content       , style                      = {})      {
+  return { type: 'column', style, content };
+}
+function uiBox(content       , style                      = UI_THEME.card)      {
+  return { type: 'container', style, content };
+}
+function uiSection(title        , content       , storageKey        , initiallyCollapsed = false)      {
+  return { type: 'collapsibleSection', title, storageKey, initiallyCollapsed, content };
+}
+function uiBar(label        , cur        , max        , color = 'textHeadings')      {
+  const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+  return uiRow(
+    [
+      uiText(label, { fontSize: '0.72em', width: '72px' }),
+      {
+        type: 'container',
+        style: { flex: '1', height: '8px', backgroundColor: 'bg2', borderRadius: '4px', overflow: 'hidden' },
+        content: [{ type: 'container', style: { width: `${pct}%`, height: '100%', backgroundColor: color }, content: [] }],
+      },
+      uiText(`${cur}/${max}`, { fontSize: '0.7em', marginLeft: '6px' }),
+    ],
+    { alignItems: 'center', marginBottom: '3px' }
+  );
+}
+function uiClockPips(label        , cur        , max        , onDelta                     )      {
+  const safeMax = Math.max(1, Math.min(12, Math.floor(max)));
+  const filled = Math.max(0, Math.min(safeMax, Math.floor(cur)));
+  const pips = `${'●'.repeat(filled)}${'○'.repeat(safeMax - filled)} ${filled}/${safeMax}`;
+  return uiRow(
+    [
+      uiText(`${label} ${pips}`, { fontSize: '0.72em', flex: '1' }),
+      uiBtn('+', () => onDelta?.(1), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '1px 6px' }),
+      uiBtn('-', () => onDelta?.(-1), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '1px 6px' }),
+    ],
+    { alignItems: 'center', marginBottom: '3px' }
+  );
+}
+
+
+//# sourceURL=ui/primitives.ts
+
+// ---- ui/tabs/playTab.ts ----
+function renderPlayTab(compiled                 , store            , actions                      = {})        {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return [uiText('No active actor.')];
+  const view = projectStorytellerView(compiled, store);
+  const out        = [];
+
+  const resNodes        = [];
+  for (const rDef of (compiled.manifest.resources || []).slice(0, 6)) {
+    const val = actor.res[rDef.key] ?? 0;
+    const max = actor.resMax[rDef.key] ?? 0;
+    const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
+    resNodes.push(max > 0 ? uiBar(rDef.label, val, max, color) : uiText(`${rDef.label}: ${val}`, { fontSize: '0.72em' }));
+  }
+  for (const sc of view.stateCues.slice(0, 2)) {
+    resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: '0.68em' }));
+  }
+  out.push(uiBox(resNodes));
+
+  if (view.activeConstraints.length > 0) {
+    out.push(
+      uiBox(
+        view.activeConstraints.slice(0, 4).map((c) => uiText(`• ${c.text}`, { fontSize: '0.7em' })),
+        UI_THEME.warnBox
+      )
+    );
+  }
+
+  const tracks = compiled.manifest.tracks || [];
+  if (tracks.length > 0) {
+    out.push(
+      uiBox(
+        tracks.slice(0, 4).map((t) =>
+          uiClockPips(t.label, store.tracks[t.key] ?? 0, t.segments ?? t.boxes ?? 6, (d) => actions.onTickTrack?.(t.key, d))
+        )
+      )
+    );
+  }
+
+  const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
+  const recent = (store.log || []).slice(-maxLog);
+  if (recent.length > 0) {
+    out.push(uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: '0.68em', opacity: '0.85' }))));
+  }
+
+  return out;
+}
+
+
+//# sourceURL=ui/tabs/playTab.ts
+
+// ---- ui/tabs/rollTab.ts ----
+function renderRollTab(compiled                 , _store            , actions                      = {})        {
+  const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
+  const checkBtns = checks.map((c) =>
+    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '2px 5px' })
+  );
+
+  const tables = Object.values(compiled.manifest.tables || {});
+  const decks = Object.values(compiled.manifest.decks || {});
+  const drawerItems        = [];
+  if (tables.length > 0) {
+    drawerItems.push(uiBtn(`Roll ${tables[0].label}`, () => actions.onRollTable?.(tables[0].id), UI_THEME.accentBtn));
+  }
+  if (decks.length > 0) {
+    drawerItems.push(uiBtn(`Draw ${decks[0].label}`, () => actions.onDrawCard?.(decks[0].id), UI_THEME.secondaryBtn));
+  }
+
+  const out        = [
+    uiBox([
+      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
+      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
+      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
+    ]),
+  ];
+
+  if (drawerItems.length > 0) {
+    out.push(uiSection('Tables & Decks', drawerItems, 'ui.roll.tables', true));
+  }
+  return out;
+}
+
+
+//# sourceURL=ui/tabs/rollTab.ts
+
+// ---- ui/tabs/sheetTab.ts ----
+function renderSheetTab(compiled                 , store            , _actions                      = {})        {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return [uiText('No active actor.')];
+  const computed = getActorComputed(compiled, store, actor.id);
+  const view = projectStorytellerView(compiled, store);
+
+  const attrLines = (compiled.manifest.attributes || []).slice(0, 8).map((a) => {
+    const val = computed.attr[a.key] ?? a.defaultValue;
+    const m = computed.mod[a.key] ?? 0;
+    return uiText(`${a.shortLabel || a.label}: ${val} (${m >= 0 ? `+${m}` : m})`, { fontSize: '0.72em' });
+  });
+
+  const out        = [
+    uiBox([
+      uiText(`${actor.name} · Lv.${actor.level}`, { fontSize: '0.78em', fontWeight: '600' }),
+      ...attrLines,
+    ]),
+  ];
+
+  const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);
+  if (skills.length > 0) {
+    out.push(
+      uiSection(
+        'Skills',
+        skills.map((s) => uiText(`${s.label}: ${computeSkillMod(compiled, store, actor.id, s.key)}`, { fontSize: '0.7em' })),
+        'ui.sheet.skills',
+        true
+      )
+    );
+  }
+
+  if (view.inSceneRelations.length > 0) {
+    out.push(
+      uiSection(
+        'Relationships (inScene)',
+        view.inSceneRelations.slice(0, 6).map((r) => uiText(`• ${r.text}`, { fontSize: '0.7em' })),
+        'ui.sheet.rels',
+        true
+      )
+    );
+  }
+
+  return out;
+}
+
+
+//# sourceURL=ui/tabs/sheetTab.ts
+
+// ---- ui/tabs/bodyTab.ts ----
+function renderBodyTab(compiled                 , store            , actions                      = {})        {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return [uiText('No active actor.')];
+  const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
+  const out        = [];
+
+  const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
+    const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
+    return uiBox([
+      uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: '0.72em', fontWeight: '600' }),
+      uiRow([
+        uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '1px 5px' }),
+        ...(ar.lockState?.locked
+          ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '1px 5px' })]
+          : []),
+      ]),
+    ]);
+  });
+  out.push(
+    restraintRows.length > 0
+      ? uiBox([uiText('RESTRAINTS', { fontSize: '0.68em', fontWeight: '600' }), ...restraintRows])
+      : uiBox([uiText('No active restraints.', { fontSize: '0.7em' })])
+  );
+
+  const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
+  if (damaged.length > 0) {
+    out.push(
+      uiSection(
+        'Body Zones (damaged)',
+        damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: '0.7em' })),
+        'ui.body.zones',
+        false
+      )
+    );
+  }
+  return out;
+}
+
+
+//# sourceURL=ui/tabs/bodyTab.ts
+
+// ---- ui/tabs/systemTab.ts ----
+function renderSystemTab(compiled                 , store            , actions                      = {})        {
+  const anMax = compiled.manifest.context?.maxAnChars ?? LIMITS.maxAnCharsDefault;
+  const memMax = compiled.manifest.context?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
+  const anLen = buildAuthorNoteBlock(compiled, store).length;
+  const memLen = buildMemoryBlock(compiled, store).length;
+
+  const out        = [
+    uiBox([
+      uiText(`${compiled.manifest.name} (${compiled.contentHash})`, { fontSize: '0.74em', fontWeight: '600' }),
+      uiRow([
+        uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
+        uiBtn('Reload LB', () => actions.onReload?.(), UI_THEME.accentBtn),
+      ]),
+    ]),
+    uiBox([
+      uiText('CONTEXT BUDGETS', { fontSize: '0.68em', fontWeight: '600' }),
+      uiBar('AN', anLen, anMax),
+      uiBar('Memory', memLen, memMax),
+    ]),
+  ];
+
+  if (compiled.manifest.safetyOverride) {
+    out.push(
+      uiBox([
+        uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: '0.7em' }),
+        uiBtn(`Invoke ${compiled.manifest.safetyOverride.command || '/safeword'}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
+      ])
+    );
+  }
+  return out;
+}
+
+
+//# sourceURL=ui/tabs/systemTab.ts
+
+// ---- ui/headerAndBar.ts ----
+function renderSidebarHeader(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)        {
+  const title = compiled.manifest.ui?.panelTitle || compiled.manifest.name;
+  const hasAnatomyOrRestraints = Boolean(compiled.featureFlags.anatomy || compiled.featureFlags.restraints);
+  const tabs                                                                              = [
+    { id: 'play', label: 'Play' },
+    { id: 'roll', label: 'Roll' },
+    { id: 'sheet', label: 'Sheet' },
+    { id: 'body', label: hasAnatomyOrRestraints ? 'Body' : 'Gear' },
+    { id: 'system', label: 'System' },
+  ];
+
+  const tabRow = uiRow(
+    tabs.map((t) =>
+      uiBtn(
+        t.label,
+        () => actions.onSwitchTab?.(t.id),
+        { ...(store.ui.activeTab === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: '0.66em', padding: '2px 2px' }
+      )
+    ),
+    { marginBottom: '5px' }
+  );
+
+  const out        = [
+    uiRow([uiText(title, { fontSize: '0.8em', fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
+    tabRow,
+  ];
+
+  if (store.ui.pendingDecision) {
+    out.push(
+      uiBox(
+        [
+          uiText(`★ ${store.ui.pendingDecision.prompt || 'Decision required'}`, { fontSize: '0.72em', fontWeight: '600' }),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+  return out;
+}
+function renderBottomBar(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)      {
+  const actor = store.actors[store.activeActorId];
+  const computed = actor ? getActorComputed(compiled, store, actor.id) : null;
+  const statusBits           = [];
+  if (actor) {
+    statusBits.push(actor.name);
+    for (const rDef of (compiled.manifest.resources || []).slice(0, 3)) {
+      statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
+    }
+  }
+  if (store.ui.primedCue) statusBits.push(`★ Primed`);
+
+  const maxQa = compiled.manifest.ui?.bottomBar?.maxQuickActions ?? 5;
+  const qaBtns        = [];
+  if (actor && computed) {
+    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, capabilities: computed.capabilities };
+    for (const qa of (compiled.manifest.ui?.quickActions || []).slice(0, maxQa)) {
+      if (qa.when && !evalExpr(qa.when, evalCtx).value) continue;
+      qaBtns.push(
+        uiBtn(qa.label, () => actions.onQuickAction?.(qa), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 6px' })
+      );
+    }
+  }
+
+  return {
+    type: 'scriptPanel',
+    id: 'ttrpg-bottom-bar',
+    content: [
+      uiCol([
+        uiRow([uiText(statusBits.join('  ·  '), { fontSize: '0.72em', flex: '1', fontWeight: '600' })]),
+        uiRow([
+          ...qaBtns,
+          {
+            type: 'textInput',
+            placeholder: '/command',
+            style: { flex: '1', fontSize: '0.7em' },
+            onChange: (v        ) => actions.onCmdInput?.(v),
+          },
+          uiBtn('Go', () => actions.onRunCmd?.(), { ...UI_THEME.accentBtn, fontSize: '0.68em', padding: '2px 6px' }),
+        ]),
+      ]),
+    ],
+  };
+}
+
+
+//# sourceURL=ui/headerAndBar.ts
+
+// ---- ui/dispatcher.ts ----
+function renderSidebarPanel(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)      {
+  const header = renderSidebarHeader(compiled, store, actions);
+  let body       ;
+  switch (store.ui.activeTab) {
+    case 'roll': body = renderRollTab(compiled, store, actions); break;
+    case 'sheet': body = renderSheetTab(compiled, store, actions); break;
+    case 'body': body = renderBodyTab(compiled, store, actions); break;
+    case 'system': body = renderSystemTab(compiled, store, actions); break;
+    case 'play':
+    default: body = renderPlayTab(compiled, store, actions); break;
+  }
+
+  return {
+    type: 'sidebarPanel',
+    id: 'ttrpg-interpreter-panel',
+    name: compiled.manifest.ui?.panelTitle || compiled.manifest.name,
+    content: [uiCol([...header, ...body])],
+  };
+}
+function createUiDispatcher(
+  api     ,
+  getState                                                                                       
+)                                         {
+  let updating = false;
+  let queued = false;
+
+  async function requestUpdate()                {
+    if (updating) {
+      queued = true;
+      return;
+    }
+    updating = true;
+    try {
+      do {
+        queued = false;
+        const { compiled, store, actions } = getState();
+        const extensions        = [renderSidebarPanel(compiled, store, actions || {})];
+        if (compiled.manifest.ui?.bottomBar?.enabled !== false) {
+          extensions.push(renderBottomBar(compiled, store, actions || {}));
+        }
+        await api.v1.ui.update(extensions);
+      } while (queued);
+    } finally {
+      updating = false;
+    }
+  }
+
+  return { requestUpdate };
+}
+async function runSlashCommand(
+  compiled                 ,
+  store            ,
+  rawCmd        ,
+  _deps                      = {}
+)                                            {
+  const cmd = String(rawCmd || '').trim();
+  if (!cmd) return { ok: false, message: 'Empty command.' };
+  const low = cmd.toLowerCase();
+
+  const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
+  if (low === safetyCmd) {
+    invokeSafetyOverride(compiled, store, store.activeActorId);
+    return { ok: true, message: 'Safety override invoked.' };
+  }
+  if (low === '/undo') {
+    const ok = undoSnapshot(store);
+    return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
+  }
+  if (low === '/struggle') {
+    const actor = store.actors[store.activeActorId];
+    const first = actor?.activeRestraints?.[0];
+    if (!first) return { ok: false, message: 'No active restraint.' };
+    const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
+    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
+  }
+  if (low.startsWith('/roll')) {
+    const checkId = compiled.manifest.resolution?.defaultCheckId;
+    if (!checkId) return { ok: false, message: 'No default check defined.' };
+    const res = runCheck(compiled, store, checkId, {});
+    return { ok: true, message: `${res.outcomeLabel}: ${res.total}` };
+  }
+  return { ok: false, message: `Unknown command: ${cmd}` };
+}
+
+
+//# sourceURL=ui/dispatcher.ts
+
+// ---- host/lorebook.ts ----
+const MANIFEST_ENTRY_NAME = 'LitRPG: Ruleset Manifest';
+const MANIFEST_MARKER = '##<!-- LITRPG_LB_RULESET_MANIFEST -->';
+const DATA_START = '<!-- LITRPG_DATA_START -->';
+const DATA_END = '<!-- LITRPG_DATA_END -->';
+function createLorebookShardReader(api     )                                      {
+  return async (entryName        ) => {
+    if (typeof api?.v1?.lorebook?.readEntry === 'function') {
+      return api.v1.lorebook.readEntry(entryName);
+    }
+    if (typeof api?.v1?.lorebook?.entries === 'function') {
+      const list = (await api.v1.lorebook.entries()) || [];
+      return list.find((e     ) => e?.displayName === entryName) || null;
+    }
+    return null;
+  };
+}
+async function loadManifestFromLorebook(
+  api     ,
+  registry                                  = {}
+)                                                                                           {
+  const defaultManifest = registry.dnd55_srd || Object.values(registry)[0];
+  const fallbackResult = (errors          ) => ({
+    ok: false,
+    fallback: true,
+    errors,
+    compiled: compileRuleset(defaultManifest, { registry }),
+  });
+
+  if (!api?.v1?.lorebook?.entries) {
+    return fallbackResult(['Lorebook API unavailable.']);
+  }
+
+  const entries = (await api.v1.lorebook.entries()) || [];
+  const entry =
+    entries.find((e     ) => typeof e?.text === 'string' && e.text.includes(MANIFEST_MARKER)) ||
+    entries.find((e     ) => typeof e?.displayName === 'string' && e.displayName.trim() === MANIFEST_ENTRY_NAME);
+
+  if (!entry || typeof entry.text !== 'string') {
+    return fallbackResult(['No Ruleset Manifest entry found in Lorebook; using default.']);
+  }
+
+  const sIdx = entry.text.indexOf(DATA_START);
+  const eIdx = entry.text.indexOf(DATA_END);
+  const jsonText =
+    sIdx !== -1 && eIdx !== -1 && eIdx > sIdx
+      ? entry.text.slice(sIdx + DATA_START.length, eIdx).trim()
+      : entry.text.trim();
+
+  let raw     ;
+  try {
+    raw = JSON.parse(jsonText);
+  } catch (e     ) {
+    return fallbackResult([`Malformed manifest JSON: ${e?.message || String(e)}`]);
+  }
+
+  const report = validateManifest(raw, registry);
+  if (!report.ok) {
+    return fallbackResult(report.errors);
+  }
+
+  return {
+    ok: true,
+    fallback: false,
+    errors: [],
+    compiled: compileRuleset(raw, { registry }),
+  };
+}
+
+
+//# sourceURL=host/lorebook.ts
+
+// ---- host/companions.ts ----
+function handleCompanionMessage(
+  compiled                 ,
+  store            ,
+  msg                                                    ,
+  _deps                      = {}
+)                       {
+  const payload = msg?.payload || {};
+  if (msg?.channel === 'WTH_STATE_SYNC') {
+    if (typeof payload.timeMinutes === 'number') {
+      const delta = payload.timeMinutes - store.world.timeMinutes;
+      if (delta > 0) advanceTimeMinutes(compiled, store, delta);
+      else store.world.timeMinutes = payload.timeMinutes;
+    }
+    if (typeof payload.isNight === 'boolean') store.world.isNight = payload.isNight;
+    if (typeof payload.period === 'string') store.world.period = payload.period;
+    if (typeof payload.day === 'number') store.world.day = payload.day;
+    if (typeof payload.month === 'number') store.world.month = payload.month;
+    if (typeof payload.weather === 'string') store.world.weather = payload.weather;
+    store.stateRev++;
+    return { handled: true };
+  }
+  if (msg?.channel === 'CM_CAST_SYNC' && Array.isArray(payload.members)) {
+    for (const mem of payload.members) {
+      if (mem?.id && store.actors[mem.id]) {
+        store.actors[mem.id].inScene = Boolean(mem.inScene);
+      }
+    }
+    store.stateRev++;
+    return { handled: true };
+  }
+  return { handled: false };
+}
+
+
+//# sourceURL=host/companions.ts
+
 // ---- host/entry.ts ----
 function getInterpreterMeta()   
                   
@@ -4325,6 +4893,61 @@ function getInterpreterMeta()
     memoryLimitMb: MEMORY_LIMIT_MB,
     maxAstNodes: LIMITS.maxAstNodes,
     maxSnapshots: LIMITS.maxSnapshots,
+  };
+}
+async function registerInterpreterHost(
+  hostApi     ,
+  opts                                                                                    = {}
+)                                                                                {
+  const registry                                  = { ...(opts.registry || {}) };
+  if (opts.defaultManifest) registry[opts.defaultManifest.id] = opts.defaultManifest;
+
+  let compiled                  = compileRuleset(opts.defaultManifest || Object.values(registry)[0], { registry });
+  let store             = createInitialStore(compiled);
+  let guard = createAutoStopGuard(compiled);
+
+  const dispatcher = createUiDispatcher(hostApi, () => ({ compiled, store }));
+
+  hostApi.v1.messaging?.onMessage?.((channel        , payload     ) => {
+    handleCompanionMessage(compiled, store, { channel, payload });
+  });
+
+  hostApi.v1.hooks.register('onScriptsLoaded', async () => {
+    if (Object.keys(registry).length > 0) {
+      const loaded = await loadManifestFromLorebook(hostApi, registry);
+      if (loaded.ok) {
+        compiled = loaded.compiled;
+        store = createInitialStore(compiled);
+        guard = createAutoStopGuard(compiled);
+      }
+    }
+    await dispatcher.requestUpdate();
+  });
+
+  hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
+    const an = buildAuthorNoteBlock(compiled, store);
+    const mem = buildMemoryBlock(compiled, store);
+    if (an && hostApi.v1.an?.set) await hostApi.v1.an.set(an);
+    if (mem && hostApi.v1.memory?.set) await hostApi.v1.memory.set(mem);
+  });
+
+  hostApi.v1.hooks.register('onResponse', (params     ) => {
+    if (guard.inspect(params?.text || '')) {
+      return { stop: true };
+    }
+    return undefined;
+  });
+
+  hostApi.v1.hooks.register('onGenerationEnd', async () => {
+    if (store.ui.primedCue) {
+      store.ui.primedCue = '';
+      store.stateRev++;
+    }
+    await dispatcher.requestUpdate();
+  });
+
+  return {
+    getState: () => ({ compiled, store }),
   };
 }
 

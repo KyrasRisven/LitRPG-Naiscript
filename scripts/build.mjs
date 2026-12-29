@@ -37,6 +37,16 @@ const MODULE_ORDER = [
   'narrative/spoilerFirewall.ts',
   'narrative/contextBuilder.ts',
   'narrative/observer.ts',
+  'ui/primitives.ts',
+  'ui/tabs/playTab.ts',
+  'ui/tabs/rollTab.ts',
+  'ui/tabs/sheetTab.ts',
+  'ui/tabs/bodyTab.ts',
+  'ui/tabs/systemTab.ts',
+  'ui/headerAndBar.ts',
+  'ui/dispatcher.ts',
+  'host/lorebook.ts',
+  'host/companions.ts',
   'host/entry.ts',
 ];
 
