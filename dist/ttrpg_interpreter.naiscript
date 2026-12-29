@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798515832294
+updatedAt: 1798517260640
 ---*/
 
 (function () {
@@ -42,6 +42,2355 @@ const LIMITS = {
 
 
 //# sourceURL=core/limits.ts
+
+// ---- core/types.ts ----
+// ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
+
+                                
+                                                             
+                    
+                                
+                    
+ 
+
+                                  
+                   
+                   
+             
+               
+                  
+                      
+                                             
+                             
+                                             
+                             
+                          
+                                            
+                                 
+                           
+                      
+                               
+                            
+                                 
+                                 
+                              
+                            
+                          
+                            
+                                  
+                                       
+                                                    
+                                  
+                                    
+                                  
+                   
+                                     
+                                                                  
+                    
+                                  
+                   
+                              
+                              
+ 
+
+                               
+              
+                
+                      
+                                    
+                   
+              
+              
+                       
+                  
+                         
+                             
+                                                     
+                      
+ 
+
+                                 
+              
+                
+                      
+                             
+               
+               
+                      
+ 
+
+                              
+              
+                
+                                                     
+                                                    
+                     
+                          
+                    
+                        
+                             
+                
+                                         
+                
+                              
+    
+                         
+                
+                  
+                        
+                           
+     
+                
+                           
+                          
+                        
+                             
+                                  
+                          
+    
+                            
+                            
+                              
+                            
+                            
+                                  
+                      
+                      
+               
+                     
+                 
+                          
+     
+                      
+                    
+                 
+                 
+                  
+                      
+     
+ 
+
+                           
+              
+                
+                                                 
+                                     
+                    
+                 
+                       
+                           
+                       
+                            
+                
+                  
+                   
+                               
+                      
+     
+                      
+                    
+                 
+                 
+                  
+                      
+     
+                        
+ 
+
+                                 
+                                                                   
+                      
+                       
+                       
+                          
+                         
+                          
+                           
+                                    
+                               
+                               
+                         
+                 
+                   
+     
+                           
+ 
+
+                                
+                         
+                                                                                                      
+                             
+                      
+                                    
+                     
+                    
+                                
+                             
+    
+                                   
+                                             
+                                                              
+                            
+               
+                  
+                     
+                 
+                          
+     
+ 
+
+                              
+              
+                
+                  
+                     
+                   
+                        
+                          
+                    
+                  
+                  
+                                    
+                     
+                            
+                           
+                                          
+                            
+                                              
+                                               
+                                
+                               
+                       
+                            
+ 
+
+                           
+             
+                
+                                                                                                                  
+                  
+                
+                  
+                                                                                                   
+                       
+                         
+     
+                                            
+                                                   
+                  
+                                                                                                
+                          
+                  
+                      
+                            
+                       
+    
+                     
+                               
+                    
+                            
+                             
+                                 
+    
+                                
+                    
+               
+                  
+                 
+                           
+                                     
+                                                          
+                           
+     
+                             
+               
+                  
+                 
+                           
+                          
+     
+              
+                         
+                      
+                              
+                        
+                          
+                              
+    
+                           
+                                                     
+                                  
+                             
+                             
+                                                               
+                       
+                        
+                           
+ 
+
+                                 
+                   
+                                                 
+                
+               
+                
+ 
+
+                                 
+             
+                
+                   
+                
+                                              
+                                              
+                         
+ 
+
+                                 
+             
+                
+                                               
+                   
+                   
+                        
+                                                                                                                                 
+                            
+                        
+ 
+
+                          
+              
+                
+                          
+                                                 
+                                                                               
+                             
+                            
+                    
+ 
+
+                                 
+               
+                  
+                  
+                             
+                                 
+                                    
+    
+           
+                  
+                         
+                      
+                                               
+                             
+                                
+    
+                                                                             
+ 
+
+                           
+              
+               
+                   
+                  
+                     
+                                
+                  
+                    
+                       
+                         
+    
+                            
+                     
+ 
+
+                                 
+             
+                
+                                                                                                                                                                                                     
+                      
+                              
+ 
+
+                               
+                                                  
+                   
+                        
+               
+                                               
+                            
+                   
+                  
+                                      
+                                       
+                            
+                              
+     
+ 
+
+                               
+                     
+               
+                  
+                                                                                               
+                                                       
+                                 
+     
+                  
+               
+                  
+                            
+                                  
+                            
+     
+                          
+                          
+               
+                       
+                       
+     
+                                  
+ 
+
+                          
+                                                                                                
+                     
+                            
+                     
+                       
+                      
+                                  
+                           
+                        
+                          
+                           
+                            
+                              
+ 
+
+                           
+                       
+                                
+                                
+                                
+                               
+                              
+                       
+                                                                                         
+                      
+     
+                            
+                            
+                        
+                         
+                          
+ 
+
+                               
+                  
+                  
+                    
+                        
+                              
+                         
+                               
+                 
+                   
+                            
+                        
+                                                                                      
+                     
+                    
+                          
+                      
+                                    
+                             
+                          
+                          
+     
+                            
+ 
+
+                                     
+                                      
+                                  
+                              
+                             
+                                    
+                                   
+                                           
+ 
+
+                           
+              
+                
+                                                                        
+                                                                 
+                   
+                           
+                                   
+                         
+                                
+                           
+    
+                          
+                                
+                         
+                                                      
+                 
+                 
+     
+ 
+
+                                 
+                          
+                                   
+ 
+
+                                  
+                     
+                
+                  
+                              
+                  
+                 
+                 
+                           
+                                                       
+     
+                                     
+                                      
+                            
+ 
+
+                               
+              
+                
+                                                                 
+                     
+                            
+                                
+                                    
+                                     
+                                    
+                            
+                            
+                        
+                          
+ 
+
+                                   
+              
+                
+                          
+                             
+                                                          
+                      
+                            
+ 
+
+                                     
+                                                                    
+                        
+                                  
+                
+                     
+                               
+                               
+                             
+                            
+    
+                 
+                
+                  
+                        
+                                      
+                                       
+                                      
+                              
+     
+ 
+
+                                  
+                    
+                
+                  
+                      
+                         
+                                  
+                       
+                      
+                      
+                          
+                        
+                           
+                             
+                                                 
+                      
+     
+ 
+
+                           
+             
+                
+                                                  
+                
+                        
+                       
+                     
+                                                                      
+                                       
+                                            
+                          
+                     
+                   
+                  
+                  
+                      
+                                             
+                         
+                           
+     
+                                
+                                
+                                        
+ 
+
+                          
+             
+                
+                                
+                                 
+                        
+                
+               
+                  
+                           
+                  
+                               
+                   
+                    
+                      
+                         
+                           
+     
+ 
+
+                           
+                
+                 
+                
+                  
+                                                              
+                       
+                              
+     
+                                         
+                              
+ 
+
+                                    
+                   
+                   
+                   
+                                 
+                         
+ 
+
+                           
+             
+                  
+                    
+                
+                      
+                      
+                        
+ 
+
+                                                              
+
+                                   
+                          
+                                
+                                   
+ 
+
+                              
+                      
+                          
+                                     
+                                                                 
+                       
+               
+                  
+                                                                                                                                                
+                                                                           
+                    
+                                 
+     
+                        
+               
+                  
+                     
+                                                       
+                     
+                  
+     
+               
+                      
+                            
+                             
+    
+                
+                                
+                           
+    
+ 
+
+                                     
+                    
+                    
+                      
+                          
+                                     
+                                                                                    
+                                                                                        
+ 
+
+                                    
+                             
+                              
+                                                                                                                                          
+                        
+                                                                                           
+ 
+
+// ---- Runtime Types ----
+
+                      
+                      
+                                 
+ 
+
+                          
+               
+                   
+ 
+
+                             
+             
+                     
+                
+ 
+
+                                   
+              
+                   
+                     
+ 
+
+                                  
+             
+                            
+                      
+                                 
+                         
+                           
+                                                                                                                                    
+                                    
+                                          
+                                    
+                                        
+ 
+
+                                    
+             
+               
+               
+                   
+                   
+                
+                       
+                                          
+                                      
+                   
+                               
+                              
+                                 
+                                     
+                          
+                                                                                        
+                                                                                                    
+                                                                                                                                      
+                           
+                               
+                                        
+                             
+                                     
+                                     
+                               
+ 
+
+                                     
+              
+                               
+                              
+                                     
+                                  
+                            
+ 
+
+                             
+                   
+                    
+                   
+                        
+                                            
+                                 
+                                                                                      
+                                                                       
+                                                                                                                                           
+                                                                                                  
+                                                                                                                   
+                
+                   
+                                     
+                          
+ 
+
+
+//# sourceURL=core/types.ts
+
+// ---- core/rng.ts ----
+/**
+ * Deterministic Mulberry32 PRNG when a numeric seed is provided;
+ * otherwise wraps Math.random(). rollDie(sides) is strictly O(1).
+ */
+function createRng(seed         )      {
+  let state = typeof seed === 'number' ? seed >>> 0 : 0;
+  const seeded = typeof seed === 'number';
+
+  function nextFloat()         {
+    if (!seeded) return Math.random();
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function rollDie(sides        )         {
+    const s = Math.floor(sides);
+    if (!Number.isFinite(s) || s < 2 || s > LIMITS.maxDiceSides) {
+      throw new Error(`Invalid die sides: ${sides} (allowed: 2..${LIMITS.maxDiceSides})`);
+    }
+    return Math.floor(nextFloat() * s) + 1;
+  }
+
+  return { nextFloat, rollDie };
+}
+
+
+//# sourceURL=core/rng.ts
+
+// ---- expr/parser.ts ----
+function tokenize(src        )        {
+  const toks        = [];
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++;
+      continue;
+    }
+    // String literals
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let s = '';
+      i++;
+      let closed = false;
+      while (i < n) {
+        const c = src[i++];
+        if (c === '\\') {
+          if (i >= n) throw new Error(`Unterminated escape at ${i}`);
+          const esc = src[i++];
+          if (esc === 'n') s += '\n';
+          else if (esc === 't') s += '\t';
+          else if (esc === 'r') s += '\r';
+          else s += esc;
+        } else if (c === quote) {
+          closed = true;
+          break;
+        } else {
+          s += c;
+        }
+      }
+      if (!closed) throw new Error(`Unterminated string literal at ${i}`);
+      toks.push({ kind: 'str', val: s, pos: i });
+      continue;
+    }
+    // Numbers
+    if ((ch >= '0' && ch <= '9') || (ch === '.' && i + 1 < n && src[i + 1] >= '0' && src[i + 1] <= '9')) {
+      const start = i;
+      while (i < n && src[i] >= '0' && src[i] <= '9') i++;
+      if (i < n && src[i] === '.') {
+        i++;
+        while (i < n && src[i] >= '0' && src[i] <= '9') i++;
+      }
+      toks.push({ kind: 'num', val: src.slice(start, i), pos: start });
+      continue;
+    }
+    // Identifiers
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$') {
+      const start = i;
+      i++;
+      while (
+        i < n &&
+        ((src[i] >= 'a' && src[i] <= 'z') ||
+          (src[i] >= 'A' && src[i] <= 'Z') ||
+          (src[i] >= '0' && src[i] <= '9') ||
+          src[i] === '_' ||
+          src[i] === '$')
+      ) {
+        i++;
+      }
+      toks.push({ kind: 'id', val: src.slice(start, i), pos: start });
+      continue;
+    }
+    // Two-char operators
+    const two = src.slice(i, i + 2);
+    if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||') {
+      toks.push({ kind: 'op', val: two, pos: i });
+      i += 2;
+      continue;
+    }
+    if ('+-*/%^<>!='.includes(ch)) {
+      toks.push({ kind: 'op', val: ch, pos: i });
+      i++;
+      continue;
+    }
+    if ('()[].,?:'.includes(ch)) {
+      toks.push({ kind: 'punc', val: ch, pos: i });
+      i++;
+      continue;
+    }
+    throw new Error(`Unexpected character '${ch}' at position ${i}`);
+  }
+  toks.push({ kind: 'eof', val: '', pos: n });
+  return toks;
+}
+
+function tryParseDiceWord(word        )                 {
+  // Matches d66, d666, d100, 2d6, 2d20kh1, 4d6kl1, 1d6!, 2d6!>=10
+  if (word === 'd66') return { type: 'dice_special', kind: 'd66' };
+  if (word === 'd666') return { type: 'dice_special', kind: 'd666' };
+  const m = /^(\d*)d(\d+)(?:(kh|kl)(\d+))?$/.exec(word);
+  if (!m) return null;
+  const count = m[1] ? parseInt(m[1], 10) : 1;
+  const sides = parseInt(m[2], 10);
+  const keepMode = m[3] || null;
+  const keepCount = m[4] ? parseInt(m[4], 10) : null;
+  return {
+    type: 'dice',
+    count: { type: 'num', value: count },
+    sides: { type: 'num', value: sides },
+    keepMode,
+    keepCount,
+    explode: false,
+    explodeThreshold: null,
+  };
+}
+
+/**
+ * Zero-eval recursive-descent expression & extended dice parser.
+ * Enforces LIMITS.maxAstNodes (256).
+ */
+function parseExpr(source        )          {
+  if (typeof source !== 'string' || !source.trim()) {
+    throw new Error('Expression must be a non-empty string.');
+  }
+  const toks = tokenize(source);
+  let idx = 0;
+  let nodes = 0;
+
+  function make(node         )          {
+    nodes++;
+    if (nodes > LIMITS.maxAstNodes) {
+      throw new Error(`Expression exceeds maxAstNodes (${LIMITS.maxAstNodes}).`);
+    }
+    return node;
+  }
+
+  function peek(offset = 0)      {
+    return toks[Math.min(idx + offset, toks.length - 1)];
+  }
+  function next()      {
+    return toks[idx++];
+  }
+  function match(kind         , val         )          {
+    const t = peek();
+    if (t.kind === kind && (val === undefined || t.val === val)) {
+      idx++;
+      return true;
+    }
+    return false;
+  }
+  function expect(kind         , val         )      {
+    const t = peek();
+    if (t.kind === kind && (val === undefined || t.val === val)) return next();
+    throw new Error(`Expected ${val ?? kind} at ${t.pos}, got '${t.val}'`);
+  }
+
+  function maybeAttachDiceSuffix(node         )          {
+    // Handles postfix ! and !>=T on dice or attrDie(...)
+    if (peek().kind === 'op' && peek().val === '!' && (node.type === 'dice' || (node.type === 'call' && node.callee.type === 'id' && node.callee.name === 'attrDie'))) {
+      next();
+      let threshold                = null;
+      if (peek().kind === 'op' && peek().val === '>=') {
+        next();
+        const numTok = expect('num');
+        threshold = Number(numTok.val);
+      }
+      if (node.type === 'dice') {
+        node.explode = true;
+        node.explodeThreshold = threshold;
+        return node;
+      }
+      return make({ type: 'explode_wrap', expr: node, threshold });
+    }
+    return node;
+  }
+
+  function parseTernary()          {
+    const cond = parseOr();
+    if (match('punc', '?')) {
+      const cons = parseTernary();
+      expect('punc', ':');
+      const alt = parseTernary();
+      return make({ type: 'ternary', cond, cons, alt });
+    }
+    return cond;
+  }
+
+  function parseOr()          {
+    let left = parseAnd();
+    while (match('op', '||')) {
+      left = make({ type: 'bin', op: '||', left, right: parseAnd() });
+    }
+    return left;
+  }
+
+  function parseAnd()          {
+    let left = parseEq();
+    while (match('op', '&&')) {
+      left = make({ type: 'bin', op: '&&', left, right: parseEq() });
+    }
+    return left;
+  }
+
+  function parseEq()          {
+    let left = parseCmp();
+    while (peek().kind === 'op' && (peek().val === '==' || peek().val === '!=')) {
+      const op = next().val;
+      left = make({ type: 'bin', op, left, right: parseCmp() });
+    }
+    return left;
+  }
+
+  function parseCmp()          {
+    let left = parseAdd();
+    while (peek().kind === 'op' && ['<', '<=', '>', '>='].includes(peek().val)) {
+      const op = next().val;
+      left = make({ type: 'bin', op, left, right: parseAdd() });
+    }
+    return left;
+  }
+
+  function parseAdd()          {
+    let left = parseMul();
+    while (peek().kind === 'op' && (peek().val === '+' || peek().val === '-')) {
+      const op = next().val;
+      left = make({ type: 'bin', op, left, right: parseMul() });
+    }
+    return left;
+  }
+
+  function parseMul()          {
+    let left = parseUnary();
+    while (peek().kind === 'op' && (peek().val === '*' || peek().val === '/' || peek().val === '%')) {
+      const op = next().val;
+      left = make({ type: 'bin', op, left, right: parseUnary() });
+    }
+    return left;
+  }
+
+  function parseUnary()          {
+    if (peek().kind === 'op' && (peek().val === '!' || peek().val === '-' || peek().val === '+')) {
+      const op = next().val;
+      return make({ type: 'unary', op, arg: parseUnary() });
+    }
+    return parsePow();
+  }
+
+  function parsePow()          {
+    const base = parsePostfix();
+    if (match('op', '^')) {
+      return make({ type: 'bin', op: '^', left: base, right: parseUnary() });
+    }
+    return base;
+  }
+
+  function parsePostfix()          {
+    let node = parsePrimary();
+    while (true) {
+      if (match('punc', '.')) {
+        const idTok = expect('id');
+        node = make({ type: 'member', object: node, property: idTok.val });
+      } else if (match('punc', '[')) {
+        const index = parseTernary();
+        expect('punc', ']');
+        node = make({ type: 'index', object: node, index });
+      } else if (match('punc', '(')) {
+        const args            = [];
+        if (!match('punc', ')')) {
+          do {
+            args.push(parseTernary());
+          } while (match('punc', ','));
+          expect('punc', ')');
+        }
+        node = make({ type: 'call', callee: node, args });
+      } else {
+        break;
+      }
+    }
+    return maybeAttachDiceSuffix(node);
+  }
+
+  function parsePrimary()          {
+    const t = peek();
+    if (t.kind === 'num') {
+      // Check for NdS / NdSkhK / NdSklK glued right after number token
+      const n2 = peek(1);
+      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/.test(n2.val) && t.pos + t.val.length === n2.pos) {
+        next();
+        next();
+        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/.exec(n2.val) ;
+        return maybeAttachDiceSuffix(
+          make({
+            type: 'dice',
+            count: { type: 'num', value: Number(t.val) },
+            sides: { type: 'num', value: Number(dm[1]) },
+            keepMode: dm[2] || null,
+            keepCount: dm[3] ? Number(dm[3]) : null,
+            explode: false,
+            explodeThreshold: null,
+          })
+        );
+      }
+      next();
+      return make({ type: 'num', value: Number(t.val) });
+    }
+    if (t.kind === 'str') {
+      next();
+      return make({ type: 'str', value: t.val });
+    }
+    if (t.kind === 'id') {
+      if (t.val === 'true') { next(); return make({ type: 'bool', value: true }); }
+      if (t.val === 'false') { next(); return make({ type: 'bool', value: false }); }
+      if (t.val === 'null') { next(); return make({ type: 'null', value: null }); }
+      if ((t.val === 'd100b' || t.val === 'd100p') && peek(1).kind === 'punc' && peek(1).val === '(') {
+        const mode = t.val === 'd100b' ? 'bonus' : 'penalty';
+        next();
+        next();
+        const nExpr = parseTernary();
+        expect('punc', ')');
+        return make({ type: 'd100bp', mode, arg: nExpr });
+      }
+      const dNode = tryParseDiceWord(t.val);
+      if (dNode) {
+        next();
+        return maybeAttachDiceSuffix(make(dNode));
+      }
+      next();
+      return make({ type: 'id', name: t.val });
+    }
+    if (match('punc', '(')) {
+      const inner = parseTernary();
+      expect('punc', ')');
+      // Dynamic dice: (expr)dS or (expr)d(expr)
+      const n2 = peek();
+      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/.test(n2.val)) {
+        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/.exec(next().val) ;
+        return maybeAttachDiceSuffix(
+          make({
+            type: 'dice',
+            count: inner,
+            sides: { type: 'num', value: Number(dm[1]) },
+            keepMode: dm[2] || null,
+            keepCount: dm[3] ? Number(dm[3]) : null,
+            explode: false,
+            explodeThreshold: null,
+          })
+        );
+      }
+      if (n2.kind === 'id' && n2.val === 'd' && peek(1).kind === 'punc' && peek(1).val === '(') {
+        next();
+        next();
+        const sidesExpr = parseTernary();
+        expect('punc', ')');
+        return maybeAttachDiceSuffix(
+          make({
+            type: 'dice',
+            count: inner,
+            sides: sidesExpr,
+            keepMode: null,
+            keepCount: null,
+            explode: false,
+            explodeThreshold: null,
+          })
+        );
+      }
+      return inner;
+    }
+    throw new Error(`Unexpected token '${t.val}' at position ${t.pos}`);
+  }
+
+  const ast = parseTernary();
+  if (peek().kind !== 'eof') {
+    throw new Error(`Unexpected trailing token '${peek().val}' at position ${peek().pos}`);
+  }
+  return ast;
+}
+
+
+//# sourceURL=expr/parser.ts
+
+// ---- expr/evaluator.ts ----
+function toNum(v     , warnings          , label        )         {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) {
+    warnings.push(`Non-finite numeric value in ${label}; coerced to 0.`);
+    return 0;
+  }
+  return n;
+}
+
+function flattenArgs(args       )           {
+  const out           = [];
+  for (const a of args) {
+    if (Array.isArray(a)) {
+      for (const x of a) out.push(Number(x));
+    } else {
+      out.push(Number(a));
+    }
+  }
+  return out;
+}
+
+function rollStandardDice(
+  count        ,
+  sides        ,
+  keepMode               ,
+  keepCount               ,
+  explode         ,
+  explodeThreshold               ,
+  rng     ,
+  warnings          
+)                                                       {
+  const n = Math.floor(count);
+  const s = Math.floor(sides);
+  if (n < 1 || n > LIMITS.maxDiceCount) {
+    warnings.push(`Dice count ${n} out of range (1..${LIMITS.maxDiceCount}); clamped.`);
+  }
+  const clampedN = Math.max(1, Math.min(LIMITS.maxDiceCount, n));
+  const clampedS = Math.max(2, Math.min(LIMITS.maxDiceSides, s));
+  const rawRolls           = [];
+  let explosions = 0;
+
+  if (explode && explodeThreshold !== null) {
+    // Threshold-exploding chain (e.g. Sword World 2.5 2d6!>=10)
+    let groupTotal = 0;
+    do {
+      groupTotal = 0;
+      for (let i = 0; i < clampedN; i++) {
+        const r = rng.rollDie(clampedS);
+        rawRolls.push(r);
+        groupTotal += r;
+      }
+      if (groupTotal >= explodeThreshold && explosions < LIMITS.maxExplosions) {
+        explosions++;
+      } else {
+        break;
+      }
+    } while (true);
+  } else {
+    for (let i = 0; i < clampedN; i++) {
+      let r = rng.rollDie(clampedS);
+      rawRolls.push(r);
+      if (explode) {
+        while (r === clampedS && explosions < LIMITS.maxExplosions) {
+          explosions++;
+          r = rng.rollDie(clampedS);
+          rawRolls.push(r);
+        }
+      }
+    }
+  }
+
+  let kept = [...rawRolls];
+  if (keepMode && keepCount !== null && keepCount >= 1 && keepCount < kept.length) {
+    kept.sort((a, b) => (keepMode === 'kh' ? b - a : a - b));
+    kept = kept.slice(0, keepCount);
+  }
+  const sum = kept.reduce((a, b) => a + b, 0);
+  return { sum, rolls: kept, rawRolls };
+}
+
+function rollD100BonusPenalty(mode                     , count        , rng     )         {
+  const n = Math.max(0, Math.min(LIMITS.maxBonusPenaltyDice, Math.floor(count)));
+  const tensRolls           = [];
+  for (let i = 0; i <= n; i++) {
+    tensRolls.push((rng.rollDie(10) - 1) * 10);
+  }
+  const units = rng.rollDie(10) - 1;
+  const tens = mode === 'bonus' ? Math.min(...tensRolls) : Math.max(...tensRolls);
+  const total = tens + units;
+  return total === 0 ? 100 : total;
+}
+
+/**
+ * Step-counted zero-eval AST evaluator with safe math coercion.
+ */
+function evalExpr(
+  sourceOrAst                  ,
+  ctx                      = {},
+  opts              = {}
+)             {
+  const ast = typeof sourceOrAst === 'string' ? parseExpr(sourceOrAst) : sourceOrAst;
+  const rng = opts.rng ?? createRng();
+  const maxSteps = opts.maxSteps ?? LIMITS.maxEvalStepsPerTurn;
+  const warnings           = [];
+  let steps = 0;
+
+  function step()       {
+    steps++;
+    if (steps > maxSteps) {
+      throw new Error(`Evaluation exceeded maxEvalStepsPerTurn (${maxSteps}).`);
+    }
+  }
+
+  function safeNum(v     , label        )         {
+    return toNum(v, warnings, label);
+  }
+
+  const builtins                                          = {
+    floor: (x) => Math.floor(safeNum(x, 'floor')),
+    ceil: (x) => Math.ceil(safeNum(x, 'ceil')),
+    round: (x) => Math.round(safeNum(x, 'round')),
+    trunc: (x) => Math.trunc(safeNum(x, 'trunc')),
+    abs: (x) => Math.abs(safeNum(x, 'abs')),
+    sqrt: (x) => {
+      const n = safeNum(x, 'sqrt');
+      if (n < 0) {
+        warnings.push(`sqrt domain error (${n}); coerced to 0.`);
+        return 0;
+      }
+      return Math.sqrt(n);
+    },
+    sin: (x) => Math.sin(safeNum(x, 'sin')),
+    cos: (x) => Math.cos(safeNum(x, 'cos')),
+    tan: (x) => Math.tan(safeNum(x, 'tan')),
+    log: (x) => {
+      const n = safeNum(x, 'log');
+      if (n <= 0) {
+        warnings.push(`log domain error (${n}); coerced to 0.`);
+        return 0;
+      }
+      return Math.log(n);
+    },
+    min: (...args) => {
+      const vals = flattenArgs(args).filter((n) => Number.isFinite(n));
+      return vals.length ? Math.min(...vals) : 0;
+    },
+    max: (...args) => {
+      const vals = flattenArgs(args).filter((n) => Number.isFinite(n));
+      return vals.length ? Math.max(...vals) : 0;
+    },
+    clamp: (x, lo, hi) => Math.min(safeNum(hi, 'clamp'), Math.max(safeNum(lo, 'clamp'), safeNum(x, 'clamp'))),
+    shiftToward: (val, target, delta) => {
+      const v = safeNum(val, 'shiftToward');
+      const t = safeNum(target, 'shiftToward');
+      const d = Math.abs(safeNum(delta, 'shiftToward'));
+      if (v < t) return Math.min(t, v + d);
+      if (v > t) return Math.max(t, v - d);
+      return v;
+    },
+    roll: (exprStr) => {
+      if (typeof exprStr !== 'string') return safeNum(exprStr, 'roll');
+      const sub = evalExpr(exprStr, ctx, { rng, maxSteps: maxSteps - steps, helpers: opts.helpers });
+      steps += sub.steps;
+      warnings.push(...sub.warnings);
+      return sub.value;
+    },
+    mod: (key) => {
+      if (ctx.mod && typeof ctx.mod === 'object' && key in ctx.mod) return ctx.mod[key];
+      return 0;
+    },
+    attrDie: (key) => {
+      const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
+      const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));
+      return rng.rollDie(sides);
+    },
+    hasTrait: (key) => Array.isArray(ctx.actor?.traits) && ctx.actor.traits.includes(key),
+    hasCondition: (key) =>
+      Array.isArray(ctx.actor?.conditions) && ctx.actor.conditions.some((c     ) => (typeof c === 'string' ? c : c.key) === key),
+    hasCapability: (cap) => {
+      if (ctx.capabilities instanceof Set) return ctx.capabilities.has(cap);
+      if (Array.isArray(ctx.capabilities)) return ctx.capabilities.includes(cap);
+      return true;
+    },
+    biometric: (key) => ctx.biometrics?.[key] ?? ctx.actor?.biometrics?.[key] ?? 0,
+    ...(opts.helpers || {}),
+  };
+
+  function run(node         )      {
+    step();
+    switch (node.type) {
+      case 'num':
+      case 'str':
+      case 'bool':
+      case 'null':
+        return node.value;
+      case 'id':
+        return node.name in ctx ? ctx[node.name] : undefined;
+      case 'member': {
+        const obj = run(node.object);
+        if (obj == null) return undefined;
+        return obj[node.property];
+      }
+      case 'index': {
+        const obj = run(node.object);
+        const key = run(node.index);
+        if (obj == null) return undefined;
+        return obj[key];
+      }
+      case 'unary': {
+        const v = run(node.arg);
+        if (node.op === '!') return !v;
+        if (node.op === '-') return -safeNum(v, 'unary -');
+        if (node.op === '+') return +safeNum(v, 'unary +');
+        return 0;
+      }
+      case 'bin': {
+        if (node.op === '&&') return run(node.left) ? run(node.right) : false;
+        if (node.op === '||') return run(node.left) ? true : Boolean(run(node.right));
+        const l = run(node.left);
+        const r = run(node.right);
+        switch (node.op) {
+          case '+':
+            if (typeof l === 'string' || typeof r === 'string') return String(l ?? '') + String(r ?? '');
+            return safeNum(l + r, '+');
+          case '-': return safeNum(safeNum(l, '-') - safeNum(r, '-'), '-');
+          case '*': return safeNum(safeNum(l, '*') * safeNum(r, '*'), '*');
+          case '/': {
+            const denom = safeNum(r, '/');
+            if (denom === 0) {
+              warnings.push('Division by zero; coerced to 0.');
+              return 0;
+            }
+            return safeNum(safeNum(l, '/') / denom, '/');
+          }
+          case '%': {
+            const denom = safeNum(r, '%');
+            if (denom === 0) {
+              warnings.push('Modulo by zero; coerced to 0.');
+              return 0;
+            }
+            return safeNum(safeNum(l, '%') % denom, '%');
+          }
+          case '^': return safeNum(Math.pow(safeNum(l, '^'), safeNum(r, '^')), '^');
+          case '==': return l === r || l == r; // eslint-disable-line eqeqeq
+          case '!=': return !(l === r || l == r); // eslint-disable-line eqeqeq
+          case '<': return l < r;
+          case '<=': return l <= r;
+          case '>': return l > r;
+          case '>=': return l >= r;
+          default: return 0;
+        }
+      }
+      case 'ternary':
+        return run(node.cond) ? run(node.cons) : run(node.alt);
+      case 'dice_special':
+        if (node.kind === 'd66') return rng.rollDie(6) * 10 + rng.rollDie(6);
+        if (node.kind === 'd666') return rng.rollDie(6) * 100 + rng.rollDie(6) * 10 + rng.rollDie(6);
+        return 0;
+      case 'd100bp':
+        return rollD100BonusPenalty(node.mode, safeNum(run(node.arg), 'd100bp'), rng);
+      case 'dice': {
+        const count = safeNum(run(node.count), 'dice count');
+        const sides = safeNum(run(node.sides), 'dice sides');
+        return rollStandardDice(count, sides, node.keepMode, node.keepCount, node.explode, node.explodeThreshold, rng, warnings).sum;
+      }
+      case 'explode_wrap': {
+        const base = safeNum(run(node.expr), 'explode');
+        return base;
+      }
+      case 'call': {
+        const args = node.args.map((a         ) => run(a));
+        if (node.callee.type === 'member') {
+          const obj = run(node.callee.object);
+          const fn = obj?.[node.callee.property];
+          if (typeof fn === 'function') return fn.apply(obj, args);
+          return undefined;
+        }
+        if (node.callee.type === 'id') {
+          const fn = opts.helpers?.[node.callee.name] ?? builtins[node.callee.name];
+          if (typeof fn === 'function') return fn(...args);
+        }
+        warnings.push(`Unknown function call ignored.`);
+        return undefined;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  const value = run(ast);
+  return { value, warnings, steps };
+}
+
+/**
+ * Helper used by resolution/dice engines that need individual die rolls alongside the sum.
+ */
+function rollDiceChannel(
+  diceExpr        ,
+  ctx                     ,
+  rng     
+)                                                       {
+  const ast = parseExpr(diceExpr);
+  if (ast.type === 'dice') {
+    const cRes = evalExpr(ast.count, ctx, { rng });
+    const sRes = evalExpr(ast.sides, ctx, { rng });
+    return rollStandardDice(
+      Number(cRes.value),
+      Number(sRes.value),
+      ast.keepMode,
+      ast.keepCount,
+      ast.explode,
+      ast.explodeThreshold,
+      rng,
+      []
+    );
+  }
+  const v = Number(evalExpr(ast, ctx, { rng }).value ?? 0);
+  return { sum: v, rolls: [v], rawRolls: [v] };
+}
+
+
+//# sourceURL=expr/evaluator.ts
+
+// ---- expr/deps.ts ----
+function walk(node                     , out             )       {
+  if (!node || typeof node !== 'object') return;
+  switch (node.type) {
+    case 'id':
+      out.add(node.name);
+      return;
+    case 'member': {
+      const parts           = [node.property];
+      let cur = node.object;
+      while (cur && cur.type === 'member') {
+        parts.unshift(cur.property);
+        cur = cur.object;
+      }
+      if (cur && cur.type === 'id') {
+        parts.unshift(cur.name);
+        out.add(parts.join('.'));
+        out.add(cur.name);
+      } else {
+        walk(node.object, out);
+      }
+      return;
+    }
+    case 'call':
+      if (
+        node.callee?.type === 'id' &&
+        node.callee.name === 'biometric' &&
+        node.args?.[0]?.type === 'str'
+      ) {
+        out.add(`biometrics.${node.args[0].value}`);
+      }
+      walk(node.callee, out);
+      for (const a of node.args || []) walk(a, out);
+      return;
+    case 'bin':
+      walk(node.left, out);
+      walk(node.right, out);
+      return;
+    case 'unary':
+      walk(node.arg, out);
+      return;
+    case 'ternary':
+      walk(node.cond, out);
+      walk(node.cons, out);
+      walk(node.alt, out);
+      return;
+    case 'index':
+      walk(node.object, out);
+      walk(node.index, out);
+      return;
+    case 'dice':
+      walk(node.count, out);
+      walk(node.sides, out);
+      return;
+    case 'd100bp':
+      walk(node.arg, out);
+      return;
+    case 'explode_wrap':
+      walk(node.expr, out);
+      return;
+    default:
+      return;
+  }
+}
+function extractIdentifiers(ast         )           {
+  const out = new Set        ();
+  walk(ast, out);
+  return Array.from(out);
+}
+
+/**
+ * Topologically sorts formula definitions (derivedStats or biometrics).
+ * Throws an Error when a circular dependency is detected.
+ */
+function topoSortFormulas(
+  entries                                      ,
+  prefix = 'derived'
+)           {
+  const keys = new Set(entries.map((e) => e.key));
+  const indeg = new Map                ();
+  const adj = new Map                  ();
+  for (const e of entries) {
+    indeg.set(e.key, 0);
+    adj.set(e.key, []);
+  }
+
+  for (const e of entries) {
+    if (!e.expr || !e.expr.trim()) continue;
+    const refs = extractIdentifiers(parseExpr(e.expr));
+    const seenDeps = new Set        ();
+    for (const ref of refs) {
+      let depKey                = null;
+      if (ref.startsWith(`${prefix}.`)) {
+        depKey = ref.slice(prefix.length + 1).split('.')[0];
+      } else if (ref.startsWith('biometrics.')) {
+        depKey = ref.slice('biometrics.'.length).split('.')[0];
+      }
+      if (depKey && keys.has(depKey) && depKey !== e.key && !seenDeps.has(depKey)) {
+        seenDeps.add(depKey);
+        adj.get(depKey) .push(e.key);
+        indeg.set(e.key, (indeg.get(e.key) || 0) + 1);
+      }
+    }
+  }
+
+  const queue           = [];
+  for (const e of entries) {
+    if ((indeg.get(e.key) || 0) === 0) queue.push(e.key);
+  }
+  const order           = [];
+  while (queue.length > 0) {
+    const k = queue.shift() ;
+    order.push(k);
+    for (const nxt of adj.get(k) || []) {
+      const nextDeg = (indeg.get(nxt) || 0) - 1;
+      indeg.set(nxt, nextDeg);
+      if (nextDeg === 0) queue.push(nxt);
+    }
+  }
+
+  if (order.length !== entries.length) {
+    const cycleKeys = entries.map((e) => e.key).filter((k) => !order.includes(k));
+    throw new Error(`Circular dependency detected among formulas: ${cycleKeys.join(', ')}`);
+  }
+  return order;
+}
+
+
+//# sourceURL=expr/deps.ts
+
+// ---- manifest/merge.ts ----
+function cloneValue   (v   )    {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => cloneValue(x))                ;
+  const out                      = {};
+  for (const [k, val] of Object.entries(v                       )) {
+    out[k] = cloneValue(val);
+  }
+  return out     ;
+}
+
+function mergeKeyedArray(baseArr        = [], overArr        = [], keyProp = 'key')        {
+  const out = baseArr.map((x) => cloneValue(x));
+  const idxMap = new Map                ();
+  for (let i = 0; i < out.length; i++) {
+    const k = out[i]?.[keyProp] ?? out[i]?.id;
+    if (typeof k === 'string') idxMap.set(k, i);
+  }
+  for (const item of overArr) {
+    const k = item?.[keyProp] ?? item?.id;
+    if (typeof k === 'string' && idxMap.has(k)) {
+      const idx = idxMap.get(k) ;
+      out[idx] = { ...out[idx], ...cloneValue(item) };
+    } else {
+      if (typeof k === 'string') idxMap.set(k, out.length);
+      out.push(cloneValue(item));
+    }
+  }
+  return out;
+}
+
+function mergeManifestPair(base                 , overlay                          )                  {
+  const out      = cloneValue(base);
+  for (const [k, v] of Object.entries(overlay)) {
+    if (v === undefined) continue;
+    if (k === 'extends') continue;
+    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks') {
+      out[k] = mergeKeyedArray(out[k] || [], v         , k === 'hooks' || k === 'spendActions' || k === 'chargen' ? 'id' : 'key');
+      continue;
+    }
+    if (k === 'disabledModules') {
+      out[k] = Array.from(new Set([...(out[k] || []), ...(v            )]));
+      continue;
+    }
+    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits') {
+      out[k] = { ...(out[k] || {}), ...cloneValue(v) };
+      continue;
+    }
+    if (k === 'resolution') {
+      const br = out.resolution || { defaultCheckId: 'check', checks: {} };
+      const or = v       ;
+      out.resolution = {
+        ...br,
+        ...cloneValue(or),
+        checks: { ...(br.checks || {}), ...cloneValue(or.checks || {}) },
+        defeatConditions: or.defeatConditions
+          ? mergeKeyedArray(br.defeatConditions || [], or.defeatConditions, 'id')
+          : br.defeatConditions,
+      };
+      continue;
+    }
+    if (k === 'equipment') {
+      const be = out.equipment || { slotGroups: [] };
+      const oe = v       ;
+      out.equipment = {
+        ...be,
+        ...cloneValue(oe),
+        slotGroups: oe.slotGroups ? mergeKeyedArray(be.slotGroups || [], oe.slotGroups, 'id') : be.slotGroups,
+        layers: oe.layers ? mergeKeyedArray(be.layers || [], oe.layers, 'id') : be.layers,
+      };
+      continue;
+    }
+    if (k === 'restraints') {
+      const br = out.restraints || { enforceOuterLayerOcclusion: true, restraints: {} };
+      const or = v       ;
+      out.restraints = {
+        ...br,
+        ...cloneValue(or),
+        restraints: { ...(br.restraints || {}), ...cloneValue(or.restraints || {}) },
+      };
+      continue;
+    }
+    if (k === 'relationships') {
+      const br = out.relationships || { edgeTypes: [] };
+      const or = v       ;
+      out.relationships = {
+        edgeTypes: mergeKeyedArray(br.edgeTypes || [], or.edgeTypes || [], 'key'),
+      };
+      continue;
+    }
+    if (k === 'anatomy') {
+      const ba = out.anatomy || { biometrics: [], zones: {} };
+      const oa = v       ;
+      out.anatomy = {
+        ...ba,
+        ...cloneValue(oa),
+        biometrics: mergeKeyedArray(ba.biometrics || [], oa.biometrics || [], 'key'),
+        zones: { ...(ba.zones || {}), ...cloneValue(oa.zones || {}) },
+      };
+      continue;
+    }
+    if (k === 'context') {
+      const bc = out.context || { boxPrefix: '[System:', anLines: [], memoryLines: [] };
+      const oc = v       ;
+      out.context = {
+        ...bc,
+        ...cloneValue(oc),
+        anLines: oc.anLines ? cloneValue(oc.anLines) : bc.anLines,
+        memoryLines: oc.memoryLines ? cloneValue(oc.memoryLines) : bc.memoryLines,
+      };
+      continue;
+    }
+    out[k] = cloneValue(v);
+  }
+  return out                   ;
+}
+
+/**
+ * Resolves `extends` chains (max depth 5, cycle-safe) by deep-merging by key/id.
+ */
+function resolveManifestExtends(
+  manifest                 ,
+  registry                                  = {},
+  seen              = new Set(),
+  depth = 0
+)                  {
+  if (!manifest.extends) return cloneValue(manifest);
+  if (depth >= 5) throw new Error(`Manifest extends depth exceeded (5) at '${manifest.id}'.`);
+  if (seen.has(manifest.id)) throw new Error(`Circular manifest extends detected at '${manifest.id}'.`);
+  const base = registry[manifest.extends];
+  if (!base) {
+    throw new Error(`Base manifest '${manifest.extends}' not found for '${manifest.id}'.`);
+  }
+  seen.add(manifest.id);
+  const resolvedBase = resolveManifestExtends(base, registry, seen, depth + 1);
+  return mergeManifestPair(resolvedBase, manifest);
+}
+
+/**
+ * Infers active features from populated manifest sections, respecting `disabledModules`.
+ */
+function isFeatureEnabled(manifest                 , featureKey        )          {
+  if (Array.isArray(manifest.disabledModules) && manifest.disabledModules.includes(featureKey)) {
+    return false;
+  }
+  if (manifest.modules && typeof manifest.modules[featureKey] === 'boolean') {
+    return Boolean(manifest.modules[featureKey]);
+  }
+  switch (featureKey) {
+    case 'restraints':
+    case 'restraintsAndEscape':
+      return Boolean(manifest.restraints && Object.keys(manifest.restraints.restraints || {}).length > 0);
+    case 'anatomy':
+    case 'anatomicalModels':
+      return Boolean(manifest.anatomy);
+    case 'skills':
+    case 'skillSubsystems':
+      return Boolean(manifest.skills && Object.keys(manifest.skills.skills || {}).length > 0);
+    case 'conditions':
+      return Boolean(manifest.conditions && Object.keys(manifest.conditions).length > 0);
+    case 'tables':
+    case 'randomTables':
+      return Boolean(manifest.tables && Object.keys(manifest.tables).length > 0);
+    case 'decks':
+    case 'cardDecks':
+      return Boolean(manifest.decks && Object.keys(manifest.decks).length > 0);
+    case 'tracks':
+    case 'tracksAndClocks':
+      return Boolean(manifest.tracks && manifest.tracks.length > 0);
+    case 'relationships':
+      return Boolean(manifest.relationships && manifest.relationships.edgeTypes.length > 0);
+    case 'compositeUnits':
+      return Boolean(manifest.compositeUnits && Object.keys(manifest.compositeUnits).length > 0);
+    case 'safetyOverride':
+      return Boolean(manifest.safetyOverride);
+    case 'hitLocations':
+      return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
+    default:
+      return true;
+  }
+}
+
+
+//# sourceURL=manifest/merge.ts
+
+// ---- manifest/validator.ts ----
+/**
+ * Pre-Flight Validator executed before swapping the active manifest.
+ * Checks inheritance, AST syntax/limits, cross-references, and formula cycles.
+ */
+function validateManifest(
+  rawManifest                 ,
+  registry                                  = {}
+)                   {
+  const errors           = [];
+  const warnings           = [];
+
+  if (!rawManifest || typeof rawManifest !== 'object') {
+    return { ok: false, errors: ['Manifest must be an object.'], warnings };
+  }
+
+  let m                 ;
+  try {
+    m = resolveManifestExtends(rawManifest, registry);
+  } catch (e     ) {
+    return { ok: false, errors: [e?.message || String(e)], warnings };
+  }
+
+  if (m.schemaVersion !== 1) errors.push(`Unsupported schemaVersion: ${String(m.schemaVersion)}`);
+  if (!m.id || typeof m.id !== 'string') errors.push('Manifest id is required.');
+
+  const checkAst = (label        , expr                ) => {
+    if (!expr || expr === 'max') return;
+    try {
+      parseExpr(expr);
+    } catch (e     ) {
+      errors.push(`AST error in ${label}: ${e?.message || String(e)}`);
+    }
+  };
+
+  for (const attr of m.attributes || []) {
+    checkAst(`attribute.${attr.key}.modExpr`, attr.modExpr);
+  }
+  for (const d of m.derivedStats || []) {
+    checkAst(`derived.${d.key}.formulaExpr`, d.formulaExpr);
+  }
+  for (const r of m.resources || []) {
+    checkAst(`resource.${r.key}.maxExpr`, r.maxExpr);
+    checkAst(`resource.${r.key}.startExpr`, r.startExpr);
+    for (const th of r.thresholds || []) {
+      checkAst(`resource.${r.key}.threshold.${th.id}.when`, th.when);
+    }
+  }
+  for (const h of m.hooks || []) {
+    checkAst(`hook.${h.id}.when`, h.when);
+  }
+
+  const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
+  if (m.resolution?.defaultCheckId && !checkIds.has(m.resolution.defaultCheckId)) {
+    errors.push(`Missing defaultCheckId '${m.resolution.defaultCheckId}' in resolution.checks.`);
+  }
+  for (const chk of Object.values(m.resolution?.checks || {})) {
+    if (chk.totalExpr) checkAst(`check.${chk.id}.totalExpr`, chk.totalExpr);
+    for (const v of chk.variables || []) checkAst(`check.${chk.id}.var.${v.key}`, v.expr);
+    for (const out of chk.outcomes || []) checkAst(`check.${chk.id}.outcome.${out.id}.when`, out.when);
+    for (const st of chk.steps || []) {
+      if (st.checkId && !checkIds.has(st.checkId)) {
+        errors.push(`Check '${chk.id}' step '${st.id}' references unknown checkId '${st.checkId}'.`);
+      }
+    }
+  }
+
+  // Layer cross-refs for restraints
+  const layerIds = new Set((m.equipment?.layers || []).map((l) => l.id));
+  for (const [rKey, rDef] of Object.entries(m.restraints?.restraints || {})) {
+    if (layerIds.size > 0 && !layerIds.has(rDef.layerId)) {
+      errors.push(`Restraint '${rKey}' references unknown layerId '${rDef.layerId}'.`);
+    }
+    if (rDef.lock?.pickCheckId && !checkIds.has(rDef.lock.pickCheckId)) {
+      errors.push(`Restraint '${rKey}' lock references unknown pickCheckId '${rDef.lock.pickCheckId}'.`);
+    }
+    for (const em of rDef.escapeMethods || []) {
+      if (em.checkId && !checkIds.has(em.checkId)) {
+        errors.push(`Restraint '${rKey}' escape '${em.method}' references unknown checkId '${em.checkId}'.`);
+      }
+    }
+  }
+
+  // Cycle checks on derivedStats & biometrics
+  try {
+    if (Array.isArray(m.derivedStats) && m.derivedStats.length > 0) {
+      topoSortFormulas(
+        m.derivedStats.map((d) => ({ key: d.key, expr: d.formulaExpr })),
+        'derived'
+      );
+    }
+  } catch (e     ) {
+    errors.push(e?.message || String(e));
+  }
+  try {
+    if (Array.isArray(m.anatomy?.biometrics) && m.anatomy .biometrics.length > 0) {
+      topoSortFormulas(
+        m.anatomy .biometrics.map((b) => ({ key: b.key, expr: b.rollOrFormulaExpr })),
+        'biometrics'
+      );
+    }
+  } catch (e     ) {
+    errors.push(e?.message || String(e));
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+
+//# sourceURL=manifest/validator.ts
+
+// ---- manifest/compiler.ts ----
+function fnv1aHash(str        )         {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+function precompile(cache                      , expr                )       {
+  if (!expr || expr === 'max' || cache.has(expr)) return;
+  try {
+    cache.set(expr, parseExpr(expr));
+  } catch {
+    // Validation handles reporting; skip safely here.
+  }
+}
+
+/**
+ * Compiles a RulesetManifest into an ephemeral CompiledRuleset.
+ * Never persisted in store or undo snapshots.
+ */
+function compileRuleset(
+  rawManifest                 ,
+  opts                                                 = {}
+)                  {
+  const registry = opts.registry || {};
+  const manifest = resolveManifestExtends(rawManifest, registry);
+  const report = validateManifest(manifest, registry);
+  if (!report.ok) {
+    throw new Error(`Invalid manifest '${manifest.id}': ${report.errors.join('; ')}`);
+  }
+
+  const astCache = new Map                 ();
+  for (const attr of manifest.attributes || []) precompile(astCache, attr.modExpr);
+  for (const d of manifest.derivedStats || []) precompile(astCache, d.formulaExpr);
+  for (const r of manifest.resources || []) {
+    precompile(astCache, r.maxExpr);
+    precompile(astCache, r.startExpr);
+    for (const th of r.thresholds || []) precompile(astCache, th.when);
+  }
+  for (const b of manifest.anatomy?.biometrics || []) precompile(astCache, b.rollOrFormulaExpr);
+  for (const chk of Object.values(manifest.resolution?.checks || {})) {
+    precompile(astCache, chk.totalExpr);
+    for (const v of chk.variables || []) precompile(astCache, v.expr);
+    for (const o of chk.outcomes || []) precompile(astCache, o.when);
+    for (const so of chk.secondaryOutcomes || []) precompile(astCache, so.when);
+    for (const ch of Object.values(chk.channels || {})) precompile(astCache, ch.diceExpr);
+  }
+  for (const h of manifest.hooks || []) precompile(astCache, h.when);
+  for (const line of manifest.context?.anLines || []) {
+    precompile(astCache, line.expr);
+    precompile(astCache, line.when);
+  }
+  for (const line of manifest.context?.memoryLines || []) {
+    precompile(astCache, line.expr);
+    precompile(astCache, line.when);
+  }
+
+  const derivedOrder =
+    manifest.derivedStats?.length > 0
+      ? topoSortFormulas(manifest.derivedStats.map((d) => ({ key: d.key, expr: d.formulaExpr })), 'derived')
+      : [];
+  const biometricOrder =
+    manifest.anatomy?.biometrics?.length
+      ? topoSortFormulas(manifest.anatomy.biometrics.map((b) => ({ key: b.key, expr: b.rollOrFormulaExpr })), 'biometrics')
+      : [];
+
+  const layerOrder = [...(manifest.equipment?.layers || [])].sort((a, b) => b.order - a.order);
+
+  const zoneMap = new Map                     ();
+  for (const [k, z] of Object.entries(manifest.anatomy?.zones || {})) zoneMap.set(k, z);
+  for (const hl of manifest.resolution?.hitLocations || []) {
+    if (typeof hl === 'object' && hl && hl.key) zoneMap.set(hl.key, hl);
+  }
+
+  const conditionMap = new Map                      ();
+  const opposesMap = new Map                  ();
+  for (const [k, c] of Object.entries(manifest.conditions || {})) {
+    conditionMap.set(k, c);
+    if (Array.isArray(c.opposes) && c.opposes.length > 0) {
+      opposesMap.set(k, [...c.opposes]);
+    }
+  }
+
+  const featureFlags                          = {};
+  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'hitLocations', 'deathSaves']) {
+    featureFlags[fk] = isFeatureEnabled(manifest, fk);
+  }
+
+  return {
+    id: manifest.id,
+    manifest,
+    contentHash: fnv1aHash(JSON.stringify(manifest)),
+    astCache,
+    derivedOrder,
+    biometricOrder,
+    layerOrder,
+    zoneMap,
+    conditionMap,
+    opposesMap,
+    featureFlags,
+  };
+}
+
+
+//# sourceURL=manifest/compiler.ts
+
+// ---- state/store.ts ----
+function createInitialActor(
+  compiled                 ,
+  id        ,
+  name        ,
+  opts                                   = {}
+)                    {
+  const m = compiled.manifest;
+  const rng = createRng(opts.seed);
+  const attr                         = {};
+  const mod                         = {};
+  for (const a of m.attributes || []) {
+    attr[a.key] = a.defaultValue;
+    mod[a.key] = Number(evalExpr(a.modExpr, { val: a.defaultValue, attr, mod }, { rng }).value ?? 0);
+  }
+
+  const biometrics                         = {};
+  if (m.anatomy?.biometrics) {
+    const bioMap = new Map(m.anatomy.biometrics.map((b) => [b.key, b]));
+    for (const k of compiled.biometricOrder) {
+      const def = bioMap.get(k);
+      if (def) {
+        const v = Number(evalExpr(def.rollOrFormulaExpr, { attr, mod, biometrics, actor: { level: 1, attr, biometrics } }, { rng }).value ?? 0);
+        biometrics[k] = v;
+      }
+    }
+  }
+
+  const derived                         = {};
+  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
+  for (const k of compiled.derivedOrder) {
+    const def = dMap.get(k);
+    if (def) {
+      let v = Number(evalExpr(def.formulaExpr, { attr, mod, derived, biometrics, actor: { level: 1, attr, mod, biometrics } }, { rng }).value ?? 0);
+      if (typeof def.min === 'number') v = Math.max(def.min, v);
+      if (typeof def.max === 'number') v = Math.min(def.max, v);
+      derived[k] = v;
+    }
+  }
+
+  const res                         = {};
+  const resMax                         = {};
+  for (const r of m.resources || []) {
+    const maxVal = r.maxExpr
+      ? Number(evalExpr(r.maxExpr, { attr, mod, derived, res, actor: { level: 1, attr, mod } }, { rng }).value ?? 0)
+      : 0;
+    resMax[r.key] = maxVal;
+    if (r.startExpr === 'max') {
+      res[r.key] = maxVal;
+    } else if (r.startExpr) {
+      res[r.key] = Number(evalExpr(r.startExpr, { attr, mod, derived, res, actor: { level: 1, attr, mod } }, { rng }).value ?? 0);
+    } else {
+      res[r.key] = 0;
+    }
+  }
+
+  const hands                        = {};
+  for (const dk of Object.keys(m.decks || {})) hands[dk] = [];
+
+  return {
+    id,
+    name,
+    role: opts.role || 'pc',
+    inScene: true,
+    level: 1,
+    archetypes: [],
+    archetypeLevels: {},
+    archetypeXp: {},
+    traits: [],
+    attr,
+    res,
+    resMax,
+    bodyPartHp: {},
+    disabledZones: [],
+    skillState: {},
+    conditions: [],
+    activeRestraints: [],
+    revealedCurses: [],
+    knownCurseRemovals: [],
+    inventory: [],
+    flags: {},
+    memoizedRolls: {},
+    biometrics,
+    hands,
+  };
+}
+function createInitialStore(
+  compiled                 ,
+  opts                                                          = {}
+)             {
+  const actorId = opts.actorId || 'pc_1';
+  const actorName = opts.actorName || 'Adventurer';
+  const tracks                         = {};
+  for (const t of compiled.manifest.tracks || []) tracks[t.key] = 0;
+
+  const decks                                                                = {};
+  for (const [dk, dDef] of Object.entries(compiled.manifest.decks || {})) {
+    decks[dk] = { drawPile: dDef.cards.map((c) => c.id), discardPile: [] };
+  }
+
+  return {
+    schemaVersion: 1,
+    rulesetId: compiled.id,
+    stateRev: 1,
+    activeActorId: actorId,
+    actors: { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
+    tracks,
+    relationships: [],
+    decks,
+    world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
+    stage: { name: '', roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat', fields: {} },
+    ui: { activeTab: 'play', pendingDecision: null, primedCue: '' },
+    log: [],
+    snapshots: [],
+    memoizedRolls: {},
+  };
+}
+function bumpStateRev(store            )         {
+  store.stateRev = (store.stateRev || 0) + 1;
+  return store.stateRev;
+}
+
+/**
+ * Serializes only compact delta state for NovelAI storyStorage.
+ * Never includes CompiledRuleset or AST caches.
+ */
+function serializeStoreForStorage(store            )         {
+  return JSON.stringify({
+    schemaVersion: store.schemaVersion,
+    rulesetId: store.rulesetId,
+    stateRev: store.stateRev,
+    activeActorId: store.activeActorId,
+    actors: store.actors,
+    tracks: store.tracks,
+    relationships: store.relationships,
+    decks: store.decks,
+    world: store.world,
+    stage: store.stage,
+    ui: store.ui,
+    log: store.log,
+    snapshots: store.snapshots,
+    memoizedRolls: store.memoizedRolls,
+  });
+}
+
+
+//# sourceURL=state/store.ts
+
+// ---- state/cache.ts ----
+const memo = new Map                            ();
+
+/**
+ * Returns derived actor state memoized per (contentHash, actorId, stateRev).
+ * Attribute precedence: base -> add -> mult -> floor -> override -> clamp.
+ */
+function getActorComputed(
+  compiled                 ,
+  store            ,
+  actorId        
+)                     {
+  const actor = store.actors[actorId];
+  if (!actor) throw new Error(`Actor '${actorId}' not found in store.`);
+  const cacheKey = `${compiled.contentHash}:${actorId}:${store.stateRev}`;
+  const hit = memo.get(cacheKey);
+  if (hit) return hit;
+
+  // Keep cache bounded to prevent memory drift across revisions
+  if (memo.size > 64) memo.clear();
+
+  const m = compiled.manifest;
+  const attr                         = {};
+  const mod                         = {};
+  for (const def of m.attributes || []) {
+    let val = actor.attr[def.key] ?? def.defaultValue;
+    if (val < def.min) val = def.min;
+    if (val > def.max) val = def.max;
+    attr[def.key] = val;
+    const modAst = compiled.astCache.get(def.modExpr) ?? def.modExpr;
+    mod[def.key] = Number(evalExpr(modAst, { val, attr, mod, actor }).value ?? 0);
+  }
+
+  const biometrics                         = { ...(actor.biometrics || {}) };
+  const derived                         = {};
+  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
+  for (const k of compiled.derivedOrder) {
+    const def = dMap.get(k);
+    if (!def) continue;
+    const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
+    let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
+    if (typeof def.min === 'number') v = Math.max(def.min, v);
+    if (typeof def.max === 'number') v = Math.min(def.max, v);
+    derived[k] = v;
+  }
+
+  const baseCaps = m.equipment?.capabilities || [
+    'hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'item_use', 'movement', 'rest_recovery', 'escape_self',
+  ];
+  const capabilities = new Set        (baseCaps);
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = m.restraints?.restraints?.[ar.key];
+    for (const c of rDef?.blocksCapabilities || []) capabilities.delete(c);
+  }
+  for (const ac of actor.conditions || []) {
+    const cDef = compiled.conditionMap.get(ac.key);
+    for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
+  }
+
+  const computed                     = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities };
+  memo.set(cacheKey, computed);
+  return computed;
+}
+
+
+//# sourceURL=state/cache.ts
+
+// ---- state/snapshots.ts ----
+function clonePayload(store            )                      {
+  return JSON.parse(
+    JSON.stringify({
+      activeActorId: store.activeActorId,
+      actors: store.actors,
+      tracks: store.tracks,
+      relationships: store.relationships,
+      decks: store.decks,
+      world: store.world,
+      stage: store.stage,
+      ui: store.ui,
+      log: store.log,
+      memoizedRolls: store.memoizedRolls,
+    })
+  );
+}
+
+/**
+ * Pushes a compact StoreState snapshot into the ring buffer (max 30).
+ * Never stores CompiledRuleset or AST caches.
+ */
+function pushSnapshot(store            )       {
+  if (!Array.isArray(store.snapshots)) store.snapshots = [];
+  store.snapshots.push(clonePayload(store));
+  while (store.snapshots.length > LIMITS.maxSnapshots) {
+    store.snapshots.shift();
+  }
+}
+
+/**
+ * Pops and restores the most recent snapshot, bumping stateRev.
+ */
+function undoSnapshot(store            )          {
+  if (!Array.isArray(store.snapshots) || store.snapshots.length === 0) return false;
+  const snap = store.snapshots.pop();
+  store.activeActorId = snap.activeActorId;
+  store.actors = snap.actors;
+  store.tracks = snap.tracks;
+  store.relationships = snap.relationships;
+  store.decks = snap.decks;
+  store.world = snap.world;
+  store.stage = snap.stage;
+  store.ui = snap.ui;
+  store.log = snap.log;
+  store.memoizedRolls = snap.memoizedRolls;
+  bumpStateRev(store);
+  return true;
+}
+
+
+//# sourceURL=state/snapshots.ts
 
 // ---- host/entry.ts ----
 function getInterpreterMeta()   

@@ -1,0 +1,139 @@
+export const VALID_NAISCRIPT_WIDGETS = new Set([
+  'sidebarPanel',
+  'scriptPanel',
+  'column',
+  'row',
+  'container',
+  'collapsibleSection',
+  'text',
+  'button',
+  'textInput',
+  'multilineTextInput',
+  'checkboxInput',
+  'sliderInput',
+]);
+
+export function collectUiNodes(root, out = []) {
+  if (!root || typeof root !== 'object') return out;
+  if (Array.isArray(root)) {
+    for (const item of root) collectUiNodes(item, out);
+    return out;
+  }
+  if (typeof root.type === 'string') out.push(root);
+  if (Array.isArray(root.content)) collectUiNodes(root.content, out);
+  return out;
+}
+
+export function createMockApi(opts = {}) {
+  const storage = new Map(Object.entries(opts.initialStorage || {}));
+  const categories = [...(opts.categories || [{ id: 'cat-db', name: 'LitRPG Database', enabled: true }])];
+  const entries = [...(opts.entries || [])];
+  const hooks = new Map();
+  const uiUpdates = [];
+  const toasts = [];
+  const messages = [];
+  const logs = [];
+  const errors = [];
+  let anText = opts.an || '';
+  let memoryText = opts.memory || '';
+  let docText = opts.document || '';
+  let shardReadCount = 0;
+  let uuidSeq = 1;
+
+  const api = {
+    v1: {
+      uuid: () => `uuid-${uuidSeq++}`,
+      log: (...args) => logs.push(args.join(' ')),
+      error: (...args) => errors.push(args.join(' ')),
+      storyStorage: {
+        get: async (k) => storage.get(k),
+        set: async (k, v) => { storage.set(k, v); },
+        remove: async (k) => { storage.delete(k); },
+      },
+      an: {
+        get: async () => anText,
+        set: async (v) => { anText = String(v ?? ''); },
+      },
+      memory: {
+        get: async () => memoryText,
+        set: async (v) => { memoryText = String(v ?? ''); },
+      },
+      document: {
+        get: async () => docText,
+        set: async (v) => { docText = String(v ?? ''); },
+      },
+      lorebook: {
+        categories: async () => categories.map((c) => ({ ...c })),
+        createCategory: async (cat) => {
+          categories.push({ ...cat });
+          return cat.id;
+        },
+        entries: async () => entries.map((e) => ({ ...e })),
+        readEntry: async (name) => {
+          if (typeof name === 'string' && name.includes('[')) shardReadCount++;
+          return entries.find((e) => e.displayName === name) || null;
+        },
+        createEntry: async (e) => {
+          entries.push({ ...e });
+          return e.id || api.v1.uuid();
+        },
+        updateEntry: async (id, patch) => {
+          const idx = entries.findIndex((e) => e.id === id);
+          if (idx >= 0) entries[idx] = { ...entries[idx], ...patch };
+        },
+      },
+      ui: {
+        update: async (extensions) => {
+          if (opts.uiUpdateDelayMs) {
+            await new Promise((r) => setTimeout(r, opts.uiUpdateDelayMs));
+          }
+          uiUpdates.push(extensions);
+        },
+        toast: (msg, cfg = {}) => {
+          toasts.push({ msg, type: cfg.type || 'info' });
+        },
+      },
+      messaging: {
+        send: async (channel, payload) => {
+          messages.push({ channel, payload });
+        },
+        onMessage: (cb) => {
+          hooks.set('__message__', cb);
+        },
+      },
+      hooks: {
+        register: (name, cb) => {
+          if (!hooks.has(name)) hooks.set(name, []);
+          const list = hooks.get(name);
+          if (Array.isArray(list)) list.push(cb);
+        },
+      },
+    },
+  };
+
+  return {
+    api,
+    state: {
+      storage,
+      categories,
+      entries,
+      uiUpdates,
+      toasts,
+      messages,
+      logs,
+      errors,
+      get an() { return anText; },
+      get memory() { return memoryText; },
+      get document() { return docText; },
+      set document(v) { docText = v; },
+      get shardReadCount() { return shardReadCount; },
+      resetShardReadCount() { shardReadCount = 0; },
+    },
+    async triggerHook(name, params = {}) {
+      const list = hooks.get(name) || [];
+      let last;
+      for (const cb of list) last = await cb(params);
+      return last;
+    },
+  };
+}

@@ -16,12 +16,23 @@ const MAX_BUNDLE_BYTES = 1024 * 1024 * 2; // 2 MB source sanity ceiling for 8 MB
 /** Ordered module list (Layer 0 -> Layer 7). Expand as milestones land. */
 const MODULE_ORDER = [
   'core/limits.ts',
+  'core/types.ts',
+  'core/rng.ts',
+  'expr/parser.ts',
+  'expr/evaluator.ts',
+  'expr/deps.ts',
+  'manifest/merge.ts',
+  'manifest/validator.ts',
+  'manifest/compiler.ts',
+  'state/store.ts',
+  'state/cache.ts',
+  'state/snapshots.ts',
   'host/entry.ts',
 ];
 
 function stripImportsExports(code) {
   return code
-    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*import\s+(?:type\s+)?[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+(?=(?:async\s+)?(?:function|const|let|var|class|interface|type|enum)\b)/gm, '')
     .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
 }

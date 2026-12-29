@@ -1,0 +1,813 @@
+// ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
+
+export interface NarrativeHook {
+  exposeTo?: 'none' | 'memory' | 'an' | 'event' | 'observer';
+  proseCue?: string;
+  secretUntilRevealed?: boolean;
+  priority?: number;
+}
+
+export interface RulesetManifest {
+  schemaVersion: 1;
+  extends?: string;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  lorebookModeDefault: 'merge' | 'overwrite';
+  disabledModules?: string[];
+  modules?: Partial<Record<string, boolean>>;
+  attributes: AttributeDef[];
+  skills?: SkillSystemDef;
+  conditions?: Record<string, ConditionDef>;
+  derivedStats: DerivedStatDef[];
+  resources: ResourceDef[];
+  tracks?: TrackDef[];
+  progression?: ProgressionDef;
+  resolution: ResolutionDef;
+  spendActions: SpendActionDef[];
+  roles: Record<string, RoleDef>;
+  collections: CollectionsDef;
+  chargen: ChargenStepDef[];
+  equipment: EquipmentDef;
+  anatomy?: AnatomyModelDef;
+  restraints?: RestraintSystemDef;
+  inventoryBudget?: InventoryBudgetDef;
+  compositeUnits?: Record<string, CompositeUnitDef>;
+  relationships?: RelationshipDef;
+  tables?: Record<string, TableDef>;
+  decks?: Record<string, DeckDef>;
+  stage?: StageDef;
+  safetyOverride?: SafetyOverrideDef;
+  hookGuardrails: { maxDepth: number; defaultOncePerTx: boolean };
+  hooks: RuleHook[];
+  companionSync: CompanionSyncDef;
+  ui?: UiConfigDef;
+  context: ContextTemplateDef;
+  observer: ObserverConfigDef;
+}
+
+export interface AttributeDef {
+  key: string;
+  label: string;
+  shortLabel?: string;
+  valueType?: 'number' | 'die_step';
+  steps?: number[];
+  min: number;
+  max: number;
+  defaultValue: number;
+  modExpr: string;
+  zeroAutoFail?: boolean;
+  linkedResourceKey?: string;
+  benchmarks?: Array<{ max: number; prose: string }>;
+  showInHud?: boolean;
+}
+
+export interface DerivedStatDef {
+  key: string;
+  label: string;
+  formulaExpr: string;
+  overrideHookable?: boolean;
+  min?: number;
+  max?: number;
+  showInHud?: boolean;
+}
+
+export interface ResourceDef {
+  key: string;
+  label: string;
+  kind: 'pool' | 'currency' | 'counter' | 'tag_list';
+  direction: 'deplete' | 'accumulate' | 'unbounded';
+  min: number | null;
+  maxExpr?: string | null;
+  startExpr: string;
+  nonStacking?: boolean;
+  absorptionChain?: string[];
+  overflowTo?: {
+    targetType: 'resource' | 'attribute';
+    key: string;
+    onOverflow?: HookAction[];
+  };
+  denominations?: Array<{
+    key: string;
+    label: string;
+    ratioToBase: number;
+    weightPerUnit?: number;
+  }>;
+  onMaxCycle?: {
+    resistCheckId?: string;
+    resistDcExpr?: string;
+    resetToExpr: string;
+    cycleCounterKey?: string;
+    incomingMultPerCycle?: number;
+    actions: HookAction[];
+  };
+  regenPerHourExpr?: string;
+  tickIntervalExpr?: string;
+  decayPerMinuteExpr?: string;
+  decayPerTurnExpr?: string;
+  decayBlockedWhen?: string;
+  spendLockedDuringLoss?: boolean;
+  showInHud?: boolean;
+  thresholds?: Array<{
+    id: string;
+    priority: number;
+    when: string;
+    actions: HookAction[];
+  }>;
+  stateBands?: Array<{
+    maxPct?: number;
+    min?: number;
+    max?: number;
+    anCue: string;
+    priority?: number;
+  }>;
+}
+
+export interface TrackDef {
+  key: string;
+  label: string;
+  style: 'clock' | 'progress' | 'discrete_boxes';
+  scope: 'actor' | 'stage' | 'world';
+  segments?: number;
+  boxes?: number;
+  ticksPerBox?: number;
+  progressCheckId?: string;
+  boxValues?: number[];
+  consequenceSlots?: Array<{
+    key: string;
+    label: string;
+    absorb: number;
+    attachesCondition?: string;
+    proseCue?: string;
+  }>;
+  stateBands?: Array<{
+    maxPct?: number;
+    min?: number;
+    max?: number;
+    anCue: string;
+    priority?: number;
+  }>;
+  onFull?: HookAction[];
+}
+
+export interface ProgressionDef {
+  mode: 'xp_levels' | 'metacurrency' | 'usage_ticks' | 'point_buy';
+  levelLabel?: string;
+  xpCurveExpr?: string;
+  enemyXpExpr?: string;
+  usageCheckExpr?: string;
+  usageGainExpr?: string;
+  startingPoints?: number;
+  disadvantageCap?: number;
+  perArchetypeProgression?: boolean;
+  maxLevelsPerSession?: number;
+  archetypeXpTriggers?: Array<{
+    archetypeKey: string;
+    when: string;
+    xpExpr: string;
+  }>;
+  onLevelUp?: HookAction[];
+}
+
+export interface ResolutionDef {
+  defaultCheckId: string;
+  roundScales?: Record<string, { label: string; secondsPerRound: number; narrative?: NarrativeHook }>;
+  defaultRoundScale?: string;
+  initiativeSource?: {
+    mode: 'roll' | 'deck' | 'fixed';
+    checkId?: string;
+    deckId?: string;
+    passesPerRoundExpr?: string;
+    passSpacingExpr?: string;
+  };
+  checks: Record<string, CheckDef>;
+  hitLocations?: Array<string | BodyZoneDef>;
+  hitSeverityBands?: Array<{ maxPct: number; label: string }>;
+  defeatConditions?: Array<{
+    id: string;
+    label: string;
+    priority: number;
+    when: string;
+    actions: HookAction[];
+  }>;
+}
+
+export interface BodyZoneDef {
+  key: string;
+  label: string;
+  hitMod?: number;
+  armorSlot?: string;
+  dmgMult?: number;
+  bypassArmor?: boolean;
+  proportionExpr?: string;
+  sizeExpr?: string;
+  hpExpr?: string;
+  vital?: boolean;
+  capMainHpLossToLocation?: boolean;
+  parentKey?: string;
+  distalChildren?: string[];
+  adjacentParts?: string[];
+  carrySide?: 'left' | 'right' | 'center';
+  wearerFitAttrs?: string[];
+  damageTypeArmorKey?: Record<string, string>;
+  locationResistances?: Record<string, number>;
+  crippleThresholdExpr?: string;
+  majorWoundCondition?: string;
+  crippledCue?: string;
+  narrative?: NarrativeHook;
+}
+
+export interface CheckDef {
+  id: string;
+  label: string;
+  mode: 'target_number' | 'opposed' | 'attack_vs_derived' | 'multi_axis' | 'deck_draw' | 'chained' | 'simulation';
+  inputs?: Array<{
+    key: string;
+    label: string;
+    kind: 'attribute' | 'skill' | 'enum' | 'actor' | 'item' | 'hit_location' | 'number' | 'string';
+    options?: string[];
+    defaultExpr?: string;
+  }>;
+  channels?: Record<string, DiceChannelDef>;
+  variables?: Array<{ key: string; expr: string }>;
+  dieMin?: number;
+  rollModeSupport?: Array<'normal' | 'advantage' | 'disadvantage' | '2d6kh1' | 'bonus_penalty'>;
+  allowedAttrs?: string[];
+  postRollPick?: {
+    sumCount?: number;
+    effectDieCount?: number;
+    hitchFace?: number;
+  };
+  totalExpr?: string;
+  durationSecondsExpr?: string;
+  attackHitBands?: {
+    baseDefenseExpr: string;
+    totalDefenseExpr: string;
+    onArmorOnlyHit: HookAction[];
+  };
+  axes?: Record<string, string>;
+  outcomes?: Array<{
+    id: string;
+    label: string;
+    when: string;
+    narrativeHint?: string;
+    outputs?: Record<string, string>;
+    itemMutations?: Array<{ prop: string; expr: string }>;
+    actions?: HookAction[];
+  }>;
+  secondaryOutcomes?: Array<{
+    id: string;
+    label: string;
+    when: string;
+    narrativeHint?: string;
+    actions: HookAction[];
+  }>;
+  pushRoll?: {
+    allowedWhen?: string;
+    costExpr?: string;
+    rerollFilterExpr?: string;
+    addChannel?: string;
+    onPush?: HookAction[];
+    onPushFail?: HookAction[];
+  };
+  steps?: ChainedStepDef[];
+  sideAggregation?: 'sum' | 'highest' | 'individual';
+  allowVoluntaryConcede?: boolean;
+  attackerCanSpend?: boolean;
+  defenderCanSpend?: boolean;
+  tieOutcome?: 'stalemate' | 'defender_wins' | 'attacker_wins';
+  onWin?: HookAction[];
+  onLose?: HookAction[];
+  onConcede?: HookAction[];
+}
+
+export interface DiceChannelDef {
+  diceExpr: string;
+  faces?: Array<number | Record<string, number>>;
+  keep?: string;
+  tag?: string;
+  when?: string;
+}
+
+export interface ChainedStepDef {
+  id: string;
+  label: string;
+  checkId?: string;
+  when?: string;
+  onPass?: 'continue' | 'stop' | HookAction[];
+  onFail?: 'continue' | 'stop' | HookAction[];
+  actions?: HookAction[];
+}
+
+export interface SpendActionDef {
+  id: string;
+  label: string;
+  timing: 'anytime' | 'pre_roll' | 'post_roll';
+  resource: string;
+  costExpr: string;
+  requiresExpr?: string;
+  choices?: Array<{ key: string; label: string; kind: 'attribute' | 'enum' | 'actor' | 'table' | 'number'; options?: string[] }>;
+  narrative?: NarrativeHook;
+  actions: HookAction[];
+}
+
+export interface RoleDef {
+  key: string;
+  label: string;
+  uniqueInStage?: boolean;
+  statRollExpr?: string | Record<string, string>;
+  resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string }>;
+  canSpendActions?: string[];
+  narrative?: NarrativeHook;
+  hooks: RuleHook[];
+}
+
+export interface CollectionsDef {
+  archetypes: {
+    label: string;
+    count: number;
+    allowDuplicates: boolean;
+    recalcStatsOnChange: boolean;
+    trackIndependentLevel?: boolean;
+  };
+  traits: {
+    label: string;
+    defaultCount: number;
+    maxCount?: number;
+    overflowPolicy?: 'reject' | 'evict_random';
+    allowPointCost?: boolean;
+    allowTriggerCheck?: boolean;
+  };
+  secondaryTraits?: Array<{ key: string; label: string; maxCount?: number }>;
+}
+
+export interface TraitDef {
+  key: string;
+  name: string;
+  category: string;
+  summary: string;
+  pointCost?: number;
+  bypassCapabilities?: string[];
+  triggerCheck?: {
+    checkId: string;
+    targetExpr: string;
+    onFail: HookAction[];
+  };
+  narrative?: NarrativeHook;
+  hooks?: RuleHook[];
+}
+
+export interface ChargenStepDef {
+  id: string;
+  label: string;
+  kind: 'pick_role' | 'roll_attributes' | 'point_buy' | 'pick_or_roll_archetypes' | 'roll_table' | 'pick_skills' | 'pick_spells' | 'grant_items' | 'loop_age_years' | 'roll_biometrics' | 'finalize';
+  chanceExpr?: string;
+  config: Record<string, any>;
+}
+
+export interface WearModelDef {
+  kind: 'usage_die' | 'scalar' | 'by_damage_type';
+  steps?: number[];
+  stepDownOn?: number[];
+  max?: number;
+  byDamageType?: Record<string, number | null>;
+  degradationBands?: Array<{
+    maxPct: number;
+    label: string;
+    statMods?: Record<string, number>;
+    statMults?: Record<string, number>;
+    applyCondition?: string;
+    narrative?: NarrativeHook;
+  }>;
+}
+
+export interface EquipmentDef {
+  slotGroups: Array<{
+    id: string;
+    label: string;
+    slots: Array<{ key: string; label: string; missingPenalty?: number; pairedWith?: string }>;
+    penaltiesApplyTo?: 'dieMod' | 'resultMod' | 'none';
+    penaltiesActiveWhen?: string;
+  }>;
+  layers?: Array<{
+    id: string;
+    order: number;
+    occludesLower?: boolean;
+    requiresUnderLayer?: string[];
+    blocksLayers?: string[];
+  }>;
+  capabilities?: string[];
+  modeCategories?: Array<{
+    id: string;
+    exclusive: boolean;
+    precedence: number;
+  }>;
+  defaultWearModel?: WearModelDef;
+}
+
+export interface LockDef {
+  lockType: 'simple' | 'gold' | 'runic' | 'crystal' | 'cyber' | 'ancient' | 'cursed' | 'custom';
+  keyTags?: string[];
+  keyholderActorId?: string;
+  pickable?: boolean;
+  pickCheckId?: string;
+  pickDcExpr?: string;
+  requiresCapabilities?: string[];
+  requiresToolTag?: string;
+  requiresExpr?: string;
+  escapeRateMult?: number;
+  unlockAtMinutes?: number;
+  narrative?: NarrativeHook;
+  onUnlockFail?: HookAction[];
+}
+
+export interface CurseDef {
+  bindOnEquip: boolean;
+  hiddenUntilEquipped?: boolean;
+  forceEquipOnTrigger?: boolean;
+  preventsSlotReplace?: boolean;
+  blocksRestRecovery?: boolean;
+  removalMode?: 'any' | 'all';
+  removalRules: Array<{
+    kind: 'spell' | 'item' | 'shrine' | 'quota' | 'check' | 'actor_command' | 'duration';
+    tagOrExpr: string;
+  }>;
+  tickIntervalExpr?: string;
+  narrative?: NarrativeHook;
+  onTick?: HookAction[];
+  onEquip?: HookAction[];
+  onRemove?: HookAction[];
+}
+
+export interface RestraintDef {
+  zones: string[];
+  layerId: string;
+  tightness: number;
+  maxTightness?: number;
+  wear: WearModelDef | number;
+  cutResistant?: boolean;
+  blocksCapabilities: string[];
+  lock?: LockDef;
+  curse?: CurseDef;
+  narrative?: NarrativeHook;
+  escapeMethods: Array<{
+    method: 'struggle' | 'slip' | 'pick' | 'cut' | 'unlock' | 'magic' | 'ally_rescue';
+    checkId?: string;
+    dcExpr?: string;
+    costResource?: string;
+    costExpr?: string;
+    requiresCapabilities?: string[];
+    requiresToolTag?: string;
+    progressExpr?: string;
+    onFail?: HookAction[];
+  }>;
+  onTurnTick?: HookAction[];
+}
+
+export interface RestraintSystemDef {
+  enforceOuterLayerOcclusion: boolean;
+  defaultStruggleCheckId?: string;
+  defaultPickCheckId?: string;
+  defaultCutCheckId?: string;
+  defaultAllyRescueCheckId?: string;
+  tightnessPenaltyPerStep?: number;
+  restraints: Record<string, RestraintDef>;
+}
+
+export interface SkillDef {
+  key: string;
+  label: string;
+  relatedAttrs: Array<{ attr: string; when?: string; weight?: number }>;
+  attrCombine: 'sum' | 'avg_trunc' | 'avg_floor' | 'max' | 'min';
+  learningCurve?: {
+    initialPenalty: number;
+    bypassAtChargenPoints?: number;
+    decayPerUse?: number;
+    maxUseDecaysPerDay?: number;
+    decayPerMonth?: number;
+  };
+  pointCurveExpr?: string;
+  passiveEffects?: HookAction[];
+  prerequisites?: Array<{
+    kind: 'attr' | 'skill' | 'trait' | 'chargen_only';
+    key?: string;
+    min?: number;
+  }>;
+}
+
+export interface SkillSystemDef {
+  defaultCheckId?: string;
+  skills: Record<string, SkillDef>;
+}
+
+export interface AnatomyModelDef {
+  biometrics: Array<{
+    key: string;
+    label: string;
+    rollOrFormulaExpr: string;
+    unit?: string;
+    min?: number;
+    max?: number;
+    optimalTarget?: number;
+    benchmarks?: Array<{ max: number; prose: string }>;
+  }>;
+  zones: Record<string, BodyZoneDef>;
+  garmentFitToleranceDefault?: number;
+  degradeToItemKey?: string;
+}
+
+export interface ConditionDef {
+  key: string;
+  label: string;
+  stacking?: 'additive' | 'highest' | 'non_stacking' | 'refresh';
+  opposes?: string[];
+  precedenceKeys?: string[];
+  blocksCapabilities?: string[];
+  statMods?: Record<string, number>;
+  statMults?: Record<string, number>;
+  rollMods?: Record<string, number>;
+  tickIntervalExpr?: string;
+  narrative?: NarrativeHook;
+  onTick?: HookAction[];
+  onExpire?: HookAction[];
+}
+
+export interface CompositeUnitDef {
+  key: string;
+  label: string;
+  memberCountExpr: string;
+  memberArchetypeKey: string;
+  reducers: Record<string, 'sum' | 'avg' | 'min' | 'max'>;
+  roundScale?: string;
+  narrative?: NarrativeHook;
+}
+
+export interface InventoryBudgetDef {
+  mode: 'unlimited' | 'slots' | 'weight_tiers' | 'retroactive_load';
+  capacityExpr?: string;
+  conditionsOccupySlots?: boolean;
+  containers?: {
+    enabled: boolean;
+    enforceWeightCap?: boolean;
+    enforceVolumeCap?: boolean;
+    enforceCoinCap?: boolean;
+    balanceZones?: string[];
+  };
+  tiers?: Array<{
+    key: string;
+    label: string;
+    maxLoadExpr: string;
+    statMods?: Record<string, number>;
+    statMults?: Record<string, number>;
+    rollMods?: Record<string, number>;
+    narrative?: NarrativeHook;
+  }>;
+}
+
+export interface RelationshipDef {
+  edgeTypes: Array<{
+    key: string;
+    label: string;
+    directed: boolean;
+    allowMutual: boolean;
+    allowMultipleSources: boolean;
+    weighted?: boolean;
+    minValue?: number;
+    maxValue?: number;
+    defaultValue?: number;
+    spendable?: boolean;
+    proseTemplate?: string;
+    conflictCheckId?: string;
+    conflictStressRecipient?: 'target' | 'loser';
+    hooks: RuleHook[];
+  }>;
+}
+
+export interface TableDef {
+  id: string;
+  label: string;
+  kind: 'list_1d' | 'matrix_2d' | 'sharded_table';
+  dice?: string;
+  totalEntries?: number;
+  shardPrefix?: string;
+  shardSize?: number;
+  shardIndex?: Array<{ min: number; max: number; entryName: string }>;
+  shardFormat?: 'json' | 'compact_tsv';
+  memoizeScope?: 'none' | 'actor' | 'world';
+  memoizeKeyExpr?: string;
+  columns?: string[];
+  entries?: Array<{
+    range: string;
+    label: string;
+    proseCue?: string;
+    values?: Record<string, number | string>;
+    subtableRef?: string;
+    effects?: HookAction[];
+  }>;
+  rows?: Array<number | string>;
+  cols?: Array<number | string>;
+  cells?: Array<Array<number | string>>;
+}
+
+export interface DeckDef {
+  id: string;
+  label: string;
+  autoReshuffleOnEmpty: boolean;
+  reshuffleOnCardTags?: string[];
+  supportsHand: boolean;
+  cards: Array<{
+    id: string;
+    label: string;
+    rank?: string | number;
+    suit?: string;
+    arcana?: 'major' | 'minor';
+    value?: number;
+    tags?: string[];
+    proseCue?: string;
+    reversedCue?: string;
+    effects?: HookAction[];
+  }>;
+}
+
+export interface StageDef {
+  label: string;
+  fields: Array<{
+    key: string;
+    label: string;
+    kind: 'string' | 'number' | 'enum' | 'table_ref' | 'list';
+    options?: string[];
+    narrative?: NarrativeHook;
+  }>;
+  dynamicTables?: Record<string, string>;
+  encounterTableSize?: number;
+}
+
+export interface SafetyOverrideDef {
+  command?: string;
+  lines?: string[];
+  veils?: string[];
+  fadeToBlackOnTrigger?: boolean;
+  actions?: HookAction[];
+}
+
+export interface RuleHook {
+  id: string;
+  trigger: string;
+  priority?: number;
+  when?: string;
+  oncePerTx?: boolean;
+  noCascade?: boolean;
+  actions: HookAction[];
+}
+
+export type HookAction = Record<string, any> & { op: string };
+
+export interface CompanionSyncDef {
+  castDefaultRole: string;
+  timeTickOnWthMinutes: boolean;
+  exposeWthWeatherAndDate: boolean;
+}
+
+export interface UiConfigDef {
+  panelTitle?: string;
+  actorSwitcher?: boolean;
+  barColors?: Record<string, string>;
+  tabs?: Array<{ id: string; label: string; enabled?: boolean }>;
+  hudSections?: Array<{
+    id: string;
+    label: string;
+    kind: 'attributes' | 'resources' | 'tracks' | 'derived' | 'restraints' | 'body_zones' | 'skills' | 'decks' | 'relationships' | 'conditions';
+    widget?: 'bar' | 'pips' | 'boxes' | 'chips' | 'cards' | 'compact_list';
+    keys?: string[];
+    onlyWhenNonDefault?: boolean;
+  }>;
+  quickActions?: Array<{
+    id: string;
+    label: string;
+    command?: string;
+    targetKind: 'check' | 'spend' | 'table' | 'safety';
+    targetId: string;
+    when?: string;
+  }>;
+  bottomBar?: {
+    enabled?: boolean;
+    summaryExprs?: string[];
+    maxQuickActions?: number;
+  };
+  nodeBudget?: {
+    maxVisibleListRows?: number;
+    maxLogEntries?: number;
+  };
+}
+
+export interface ContextTemplateDef {
+  boxPrefix: string;
+  genreCue?: string;
+  maxAnChars?: number;
+  maxMemoryChars?: number;
+  compactBodyAndRestraints?: boolean;
+  anLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
+  memoryLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
+}
+
+export interface ObserverConfigDef {
+  trackedResources: string[];
+  maxExtraJsonFields?: number;
+  extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
+  promptRules: string[];
+  doIntentCategories: Array<{ key: string; description: string; routeToCheckId?: string }>;
+}
+
+// ---- Runtime Types ----
+
+export interface Rng {
+  nextFloat(): number;
+  rollDie(sides: number): number;
+}
+
+export interface AstNode {
+  type: string;
+  [k: string]: any;
+}
+
+export interface EvalResult {
+  value: any;
+  warnings: string[];
+  steps: number;
+}
+
+export interface ValidationReport {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface CompiledRuleset {
+  id: string;
+  manifest: RulesetManifest;
+  contentHash: string;
+  astCache: Map<string, AstNode>;
+  derivedOrder: string[];
+  biometricOrder: string[];
+  layerOrder: Array<{ id: string; order: number; occludesLower?: boolean; requiresUnderLayer?: string[]; blocksLayers?: string[] }>;
+  zoneMap: Map<string, BodyZoneDef>;
+  conditionMap: Map<string, ConditionDef>;
+  opposesMap: Map<string, string[]>;
+  featureFlags: Record<string, boolean>;
+}
+
+export interface ActorRuntimeState {
+  id: string;
+  name: string;
+  role: string;
+  faction?: string;
+  inScene: boolean;
+  level: number;
+  archetypes: string[];
+  archetypeLevels: Record<string, number>;
+  archetypeXp: Record<string, number>;
+  traits: string[];
+  attr: Record<string, number>;
+  res: Record<string, number>;
+  resMax: Record<string, number>;
+  bodyPartHp: Record<string, number>;
+  disabledZones: string[];
+  skillState: Record<string, { pts: number; lcRemaining?: number; usesToday?: number }>;
+  conditions: Array<{ key: string; remaining?: number; unit?: string; data?: Record<string, any> }>;
+  activeRestraints: Array<{ key: string; durability: number; tightness: number; lockState?: Record<string, any>; progress?: number }>;
+  revealedCurses: string[];
+  knownCurseRemovals: string[];
+  inventory: Array<Record<string, any>>;
+  flags: Record<string, any>;
+  memoizedRolls: Record<string, any>;
+  biometrics: Record<string, number>;
+  hands: Record<string, any[]>;
+}
+
+export interface ActorComputedState {
+  rev: number;
+  attr: Record<string, number>;
+  mod: Record<string, number>;
+  biometrics: Record<string, number>;
+  derived: Record<string, number>;
+  capabilities: Set<string>;
+}
+
+export interface StoreState {
+  schemaVersion: 1;
+  rulesetId: string;
+  stateRev: number;
+  activeActorId: string;
+  actors: Record<string, ActorRuntimeState>;
+  tracks: Record<string, number>;
+  relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;
+  decks: Record<string, { drawPile: string[]; discardPile: string[] }>;
+  world: { timeMinutes: number; period: string; day: number; month: number; isNight: boolean; weather: string; vars: Record<string, any> };
+  stage: { name: string; ownerFaction?: string; roundScale: string; fields: Record<string, any> };
+  ui: { activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system'; pendingDecision: any | null; primedCue: string };
+  log: string[];
+  snapshots: any[];
+  memoizedRolls: Record<string, any>;
+  shardCacheSize?: number;
+}

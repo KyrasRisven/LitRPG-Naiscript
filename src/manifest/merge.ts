@@ -1,0 +1,182 @@
+import type { RulesetManifest } from '../core/types.ts';
+
+function cloneValue<T>(v: T): T {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => cloneValue(x)) as unknown as T;
+  const out: Record<string, any> = {};
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    out[k] = cloneValue(val);
+  }
+  return out as T;
+}
+
+function mergeKeyedArray(baseArr: any[] = [], overArr: any[] = [], keyProp = 'key'): any[] {
+  const out = baseArr.map((x) => cloneValue(x));
+  const idxMap = new Map<string, number>();
+  for (let i = 0; i < out.length; i++) {
+    const k = out[i]?.[keyProp] ?? out[i]?.id;
+    if (typeof k === 'string') idxMap.set(k, i);
+  }
+  for (const item of overArr) {
+    const k = item?.[keyProp] ?? item?.id;
+    if (typeof k === 'string' && idxMap.has(k)) {
+      const idx = idxMap.get(k)!;
+      out[idx] = { ...out[idx], ...cloneValue(item) };
+    } else {
+      if (typeof k === 'string') idxMap.set(k, out.length);
+      out.push(cloneValue(item));
+    }
+  }
+  return out;
+}
+
+function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManifest>): RulesetManifest {
+  const out: any = cloneValue(base);
+  for (const [k, v] of Object.entries(overlay)) {
+    if (v === undefined) continue;
+    if (k === 'extends') continue;
+    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks') {
+      out[k] = mergeKeyedArray(out[k] || [], v as any[], k === 'hooks' || k === 'spendActions' || k === 'chargen' ? 'id' : 'key');
+      continue;
+    }
+    if (k === 'disabledModules') {
+      out[k] = Array.from(new Set([...(out[k] || []), ...(v as string[])]));
+      continue;
+    }
+    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits') {
+      out[k] = { ...(out[k] || {}), ...cloneValue(v) };
+      continue;
+    }
+    if (k === 'resolution') {
+      const br = out.resolution || { defaultCheckId: 'check', checks: {} };
+      const or = v as any;
+      out.resolution = {
+        ...br,
+        ...cloneValue(or),
+        checks: { ...(br.checks || {}), ...cloneValue(or.checks || {}) },
+        defeatConditions: or.defeatConditions
+          ? mergeKeyedArray(br.defeatConditions || [], or.defeatConditions, 'id')
+          : br.defeatConditions,
+      };
+      continue;
+    }
+    if (k === 'equipment') {
+      const be = out.equipment || { slotGroups: [] };
+      const oe = v as any;
+      out.equipment = {
+        ...be,
+        ...cloneValue(oe),
+        slotGroups: oe.slotGroups ? mergeKeyedArray(be.slotGroups || [], oe.slotGroups, 'id') : be.slotGroups,
+        layers: oe.layers ? mergeKeyedArray(be.layers || [], oe.layers, 'id') : be.layers,
+      };
+      continue;
+    }
+    if (k === 'restraints') {
+      const br = out.restraints || { enforceOuterLayerOcclusion: true, restraints: {} };
+      const or = v as any;
+      out.restraints = {
+        ...br,
+        ...cloneValue(or),
+        restraints: { ...(br.restraints || {}), ...cloneValue(or.restraints || {}) },
+      };
+      continue;
+    }
+    if (k === 'relationships') {
+      const br = out.relationships || { edgeTypes: [] };
+      const or = v as any;
+      out.relationships = {
+        edgeTypes: mergeKeyedArray(br.edgeTypes || [], or.edgeTypes || [], 'key'),
+      };
+      continue;
+    }
+    if (k === 'anatomy') {
+      const ba = out.anatomy || { biometrics: [], zones: {} };
+      const oa = v as any;
+      out.anatomy = {
+        ...ba,
+        ...cloneValue(oa),
+        biometrics: mergeKeyedArray(ba.biometrics || [], oa.biometrics || [], 'key'),
+        zones: { ...(ba.zones || {}), ...cloneValue(oa.zones || {}) },
+      };
+      continue;
+    }
+    if (k === 'context') {
+      const bc = out.context || { boxPrefix: '[System:', anLines: [], memoryLines: [] };
+      const oc = v as any;
+      out.context = {
+        ...bc,
+        ...cloneValue(oc),
+        anLines: oc.anLines ? cloneValue(oc.anLines) : bc.anLines,
+        memoryLines: oc.memoryLines ? cloneValue(oc.memoryLines) : bc.memoryLines,
+      };
+      continue;
+    }
+    out[k] = cloneValue(v);
+  }
+  return out as RulesetManifest;
+}
+
+/**
+ * Resolves `extends` chains (max depth 5, cycle-safe) by deep-merging by key/id.
+ */
+export function resolveManifestExtends(
+  manifest: RulesetManifest,
+  registry: Record<string, RulesetManifest> = {},
+  seen: Set<string> = new Set(),
+  depth = 0
+): RulesetManifest {
+  if (!manifest.extends) return cloneValue(manifest);
+  if (depth >= 5) throw new Error(`Manifest extends depth exceeded (5) at '${manifest.id}'.`);
+  if (seen.has(manifest.id)) throw new Error(`Circular manifest extends detected at '${manifest.id}'.`);
+  const base = registry[manifest.extends];
+  if (!base) {
+    throw new Error(`Base manifest '${manifest.extends}' not found for '${manifest.id}'.`);
+  }
+  seen.add(manifest.id);
+  const resolvedBase = resolveManifestExtends(base, registry, seen, depth + 1);
+  return mergeManifestPair(resolvedBase, manifest);
+}
+
+/**
+ * Infers active features from populated manifest sections, respecting `disabledModules`.
+ */
+export function isFeatureEnabled(manifest: RulesetManifest, featureKey: string): boolean {
+  if (Array.isArray(manifest.disabledModules) && manifest.disabledModules.includes(featureKey)) {
+    return false;
+  }
+  if (manifest.modules && typeof manifest.modules[featureKey] === 'boolean') {
+    return Boolean(manifest.modules[featureKey]);
+  }
+  switch (featureKey) {
+    case 'restraints':
+    case 'restraintsAndEscape':
+      return Boolean(manifest.restraints && Object.keys(manifest.restraints.restraints || {}).length > 0);
+    case 'anatomy':
+    case 'anatomicalModels':
+      return Boolean(manifest.anatomy);
+    case 'skills':
+    case 'skillSubsystems':
+      return Boolean(manifest.skills && Object.keys(manifest.skills.skills || {}).length > 0);
+    case 'conditions':
+      return Boolean(manifest.conditions && Object.keys(manifest.conditions).length > 0);
+    case 'tables':
+    case 'randomTables':
+      return Boolean(manifest.tables && Object.keys(manifest.tables).length > 0);
+    case 'decks':
+    case 'cardDecks':
+      return Boolean(manifest.decks && Object.keys(manifest.decks).length > 0);
+    case 'tracks':
+    case 'tracksAndClocks':
+      return Boolean(manifest.tracks && manifest.tracks.length > 0);
+    case 'relationships':
+      return Boolean(manifest.relationships && manifest.relationships.edgeTypes.length > 0);
+    case 'compositeUnits':
+      return Boolean(manifest.compositeUnits && Object.keys(manifest.compositeUnits).length > 0);
+    case 'safetyOverride':
+      return Boolean(manifest.safetyOverride);
+    case 'hitLocations':
+      return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
+    default:
+      return true;
+  }
+}
