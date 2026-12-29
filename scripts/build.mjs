@@ -27,6 +27,10 @@ const MODULE_ORDER = [
   'state/store.ts',
   'state/cache.ts',
   'state/snapshots.ts',
+  'engine/tablesDecks.ts',
+  'engine/hooks.ts',
+  'engine/transactions.ts',
+  'engine/resolution.ts',
   'host/entry.ts',
 ];
 

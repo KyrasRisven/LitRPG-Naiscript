@@ -1,10 +1,10 @@
 import type { ActorComputedState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 
-const memo = new Map<string, ActorComputedState>();
+const memo = new WeakMap<StoreState, Map<string, ActorComputedState>>();
 
 /**
- * Returns derived actor state memoized per (contentHash, actorId, stateRev).
+ * Returns derived actor state memoized per (store instance, contentHash, actorId, stateRev).
  * Attribute precedence: base -> add -> mult -> floor -> override -> clamp.
  */
 export function getActorComputed(
@@ -14,12 +14,17 @@ export function getActorComputed(
 ): ActorComputedState {
   const actor = store.actors[actorId];
   if (!actor) throw new Error(`Actor '${actorId}' not found in store.`);
+  let storeMap = memo.get(store);
+  if (!storeMap) {
+    storeMap = new Map<string, ActorComputedState>();
+    memo.set(store, storeMap);
+  }
   const cacheKey = `${compiled.contentHash}:${actorId}:${store.stateRev}`;
-  const hit = memo.get(cacheKey);
+  const hit = storeMap.get(cacheKey);
   if (hit) return hit;
 
-  // Keep cache bounded to prevent memory drift across revisions
-  if (memo.size > 64) memo.clear();
+  // Keep per-store cache bounded to prevent memory drift across revisions
+  if (storeMap.size > 64) storeMap.clear();
 
   const m = compiled.manifest;
   const attr: Record<string, number> = {};
@@ -60,6 +65,6 @@ export function getActorComputed(
   }
 
   const computed: ActorComputedState = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities };
-  memo.set(cacheKey, computed);
+  storeMap.set(cacheKey, computed);
   return computed;
 }
