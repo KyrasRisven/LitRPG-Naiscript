@@ -304,7 +304,7 @@ export async function applyChargenStep(
         actor.archetypeXp = {};
         actor.traits = [];
         actor.skillState = {};
-        actor.inventory = [];
+        actor.inventory = (m.roles?.[chosen]?.defaultInventory || []).map((item) => ({ ...item }));
         actor.conditions = [];
         actor.activeRestraints = [];
         actor.flags = {};

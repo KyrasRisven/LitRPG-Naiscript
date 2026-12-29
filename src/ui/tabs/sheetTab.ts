@@ -1,6 +1,7 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
+import { evalExpr } from '../../expr/evaluator.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../../state/cache.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
@@ -44,23 +45,79 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
 
   const flagSummary: string[] = [];
   const f = actor.flags || {};
-  if (f.species) flagSummary.push(`Species: ${f.species}`);
-  if (f.background) flagSummary.push(`Background: ${f.background}`);
-  if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
-  if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
-  if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
-  if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
-  if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
-  if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
+  const profileFields = compiled.manifest.ui?.profileFields;
+  if (Array.isArray(profileFields) && profileFields.length > 0) {
+    for (const pf of profileFields) {
+      const val = f[pf.key];
+      if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+      flagSummary.push(`${pf.label}: ${Array.isArray(val) ? val.join(', ') : String(val)}`);
+    }
+  } else {
+    if (f.species) flagSummary.push(`Species: ${f.species}`);
+    if (f.background) flagSummary.push(`Background: ${f.background}`);
+    if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
+    if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
+    if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
+    if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
+    if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
+    if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
+  }
 
-  const out: any[] = [
+  const nameCfg = compiled.manifest.ui?.sheet?.nameInput;
+  let showNameInput = Boolean(nameCfg?.enabled);
+  if (showNameInput && nameCfg?.when) {
+    showNameInput = Boolean(
+      evalExpr(nameCfg.when, {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        cond: actor.conditions,
+        stage: store.stage,
+        world: store.world,
+      }).value
+    );
+  }
+  const namePlacement = nameCfg?.placement || 'header';
+  const nameRow = showNameInput
+    ? uiRow(
+        [
+          ...(nameCfg?.label
+            ? [uiText(nameCfg.label, { fontSize: '0.68em', fontWeight: '600', marginRight: '4px' })]
+            : []),
+          {
+            type: 'textInput',
+            placeholder: nameCfg?.placeholder || actor.name || 'Character name',
+            style: { flex: '1', fontSize: '0.68em' },
+            onChange: (v: string) => actions.onNameInput?.(v),
+          },
+          uiBtn(nameCfg?.buttonLabel || 'Set', () => actions.onRenameActor?.(), {
+            ...UI_THEME.accentBtn,
+            fontSize: '0.66em',
+            padding: '2px 5px',
+          }),
+        ],
+        { alignItems: 'center', marginTop: '3px', marginBottom: '3px' }
+      )
+    : null;
+
+  const out: any[] = [];
+  if (nameRow && namePlacement === 'top') {
+    out.push(uiBox([nameRow]));
+  }
+  out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: '0.78em', fontWeight: '600' }),
       ...(archLine ? [uiText(archLine, { fontSize: '0.7em', opacity: '0.9' })] : []),
+      ...(nameRow && namePlacement === 'header' ? [nameRow] : []),
       ...attrLines,
+      ...(nameRow && namePlacement === 'after_stats' ? [nameRow] : []),
       ...chargenBtns,
-    ]),
-  ];
+    ])
+  );
 
   // Active Chargen Wizard Card
   const pd = store.ui.pendingDecision;
@@ -93,8 +150,11 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     );
   }
 
-  if (actor.traits.length > 0 || flagSummary.length > 0) {
+  if (actor.traits.length > 0 || flagSummary.length > 0 || (nameRow && namePlacement === 'profile')) {
     const detailLines: any[] = [];
+    if (nameRow && namePlacement === 'profile') {
+      detailLines.push(nameRow);
+    }
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: '0.68em' }));
     }

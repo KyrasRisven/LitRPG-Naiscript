@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798526738967
+updatedAt: 1798568527671
 ---*/
 
 (function () {
@@ -1141,6 +1141,27 @@ function validateManifest(
       checkAst(`aiPrompts.${pKey}.when`, pDef.when);
     }
   }
+  for (const sb of m.ui?.statusBadges || []) {
+    checkAst(`ui.statusBadges.${sb.id}.when`, sb.when);
+    checkAst(`ui.statusBadges.${sb.id}.labelExpr`, sb.labelExpr);
+  }
+  for (const ag of m.ui?.actionGroups || []) {
+    checkAst(`ui.actionGroups.${ag.id}.when`, ag.when);
+    for (const btn of ag.buttons || []) checkAst(`ui.actionGroups.${ag.id}.${btn.label}.when`, btn.when);
+  }
+  for (let i = 0; i < (m.ui?.bottomBar?.summaryExprs || []).length; i++) {
+    checkAst(`ui.bottomBar.summaryExprs[${i}]`, m.ui .bottomBar .summaryExprs [i]);
+  }
+  const sheetNameInput = m.ui?.sheet?.nameInput;
+  if (sheetNameInput?.when) {
+    checkAst('ui.sheet.nameInput.when', sheetNameInput.when);
+  }
+  if (
+    sheetNameInput?.placement !== undefined &&
+    !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
+  ) {
+    errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
   if (m.resolution?.defaultCheckId && !checkIds.has(m.resolution.defaultCheckId)) {
@@ -1305,6 +1326,7 @@ function compileRuleset(
 }
 
 // ---- state/store.ts ----
+const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
 function createInitialActor(
   compiled                 ,
   id        ,
@@ -1363,10 +1385,17 @@ function createInitialActor(
   const hands                        = {};
   for (const dk of Object.keys(m.decks || {})) hands[dk] = [];
 
+  const defaultRole =
+    m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
+      ? m.companionSync.castDefaultRole
+      : 'pc';
+  const role = opts.role || defaultRole;
+  const defaultInv = (m.roles?.[role]?.defaultInventory || []).map((item) => ({ ...item }));
+
   return {
     id,
     name,
-    role: opts.role || 'pc',
+    role,
     inScene: true,
     level: 1,
     archetypes: [],
@@ -1383,7 +1412,7 @@ function createInitialActor(
     activeRestraints: [],
     revealedCurses: [],
     knownCurseRemovals: [],
-    inventory: [],
+    inventory: defaultInv,
     flags: {},
     memoizedRolls: {},
     biometrics,
@@ -1415,7 +1444,17 @@ function createInitialStore(
     decks,
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
     stage: { name: '', roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat', fields: {} },
-    ui: { activeTab: 'play', pendingDecision: null, primedCue: '' },
+    ui: {
+      activeTab: 'play',
+      pendingDecision: null,
+      primedCue: '',
+      rollDraft: {
+        attr: compiled.manifest.attributes?.[0]?.key || '',
+        dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
+        boostDie: 0,
+        boostAttr: 0,
+      },
+    },
     log: [],
     snapshots: [],
     memoizedRolls: {},
@@ -1446,7 +1485,117 @@ function serializeStoreForStorage(store            )         {
     log: store.log,
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
+    activeCategoryId: store.activeCategoryId ?? null,
+    activeCategoryName: store.activeCategoryName || '',
   });
+}
+
+function parseRawStorage(raw         )                             {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' ? (raw                       ) : null;
+}
+function peekStoredRuleset(
+  raw
+)                                                                  {
+  const parsed = parseRawStorage(raw);
+  if (!parsed || parsed.schemaVersion !== 1) return null;
+  return {
+    rulesetId: typeof parsed.rulesetId === 'string' ? parsed.rulesetId : undefined,
+    activeCategoryId:
+      typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
+  };
+}
+function deserializeStoreFromStorage(
+  compiled                 ,
+  raw
+)                    {
+  const parsed = parseRawStorage(raw);
+  if (!parsed || parsed.schemaVersion !== 1 || parsed.rulesetId !== compiled.id) {
+    return null;
+  }
+
+  const base = createInitialStore(compiled);
+  const rawActors = parsed.actors && typeof parsed.actors === 'object' ? parsed.actors : {};
+  const actors                                    = {};
+
+  for (const [id, a] of Object.entries(rawActors)) {
+    if (!a || typeof a !== 'object') continue;
+    const ra = a                       ;
+    actors[id] = {
+      id: typeof ra.id === 'string' ? ra.id : id,
+      name: typeof ra.name === 'string' ? ra.name : id,
+      role: typeof ra.role === 'string' ? ra.role : 'pc',
+      ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
+      inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+      level: typeof ra.level === 'number' ? ra.level : 1,
+      archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
+      archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
+      archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
+      traits: Array.isArray(ra.traits) ? ra.traits : [],
+      attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
+      res: ra.res && typeof ra.res === 'object' ? ra.res : {},
+      resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
+      bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
+      disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
+      skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
+      conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
+      activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
+      revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
+      knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
+      inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
+      flags: ra.flags && typeof ra.flags === 'object' ? ra.flags : {},
+      memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
+      biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
+      hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+    };
+  }
+
+  const actorIds = Object.keys(actors);
+  if (actorIds.length === 0) return null;
+
+  const activeActorId =
+    typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
+      ? parsed.activeActorId
+      : actorIds[0];
+
+  const snapshots = Array.isArray(parsed.snapshots)
+    ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
+    : [];
+
+  return {
+    schemaVersion: 1,
+    rulesetId: compiled.id,
+    stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
+    activeActorId,
+    actors,
+    tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
+    relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
+    decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
+    world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
+    stage: parsed.stage && typeof parsed.stage === 'object' ? { ...base.stage, ...parsed.stage, fields: { ...(parsed.stage.fields || {}) } } : base.stage,
+    ui: parsed.ui && typeof parsed.ui === 'object'
+      ? {
+          ...base.ui,
+          ...parsed.ui,
+          rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
+            ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
+            : base.ui.rollDraft,
+        }
+      : base.ui,
+    log: Array.isArray(parsed.log) ? parsed.log.slice(-25) : [],
+    snapshots,
+    memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
+    activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
+    activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
+  };
 }
 
 // ---- state/cache.ts ----
@@ -2376,6 +2525,7 @@ function runCheck(
     hasCapability: (cap        ) => computed.capabilities.has(cap),
   };
 
+  const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
   const baseCtx                      = {
     actor,
     self: actor,
@@ -2388,8 +2538,8 @@ function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
-    dieMod: opts.dieMod ?? 0,
-    resultMod: opts.resultMod ?? 0,
+    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod,
+    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod,
     dc: opts.dc ?? 10,
     bp: opts.bp ?? 0,
     sim: {},
@@ -2950,6 +3100,116 @@ function getEncumbranceState(
     : { tierKey: 'none', label: 'Unencumbered', statMods: {}, statMults: {}, rollMods: {} };
 }
 
+/**
+ * Evaluates all equipment slotGroups for missing or damaged slots (e.g., Maid RPG Uniform penalties).
+ */
+function computeSlotGroupPenalties(
+  compiled                 ,
+  store            ,
+  actorId
+)                         {
+  const out                         = { dieMod: 0, resultMod: 0, missingSlots: [], activeGroups: [] };
+  const actor = store.actors[actorId];
+  if (!actor) return out;
+  const computed = getActorComputed(compiled, store, actorId);
+  const ctx = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+
+  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+    const applyTo = group.penaltiesApplyTo || 'none';
+    const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
+    if (!hasPenaltySlots && applyTo === 'none') continue;
+
+    const active = group.penaltiesActiveWhen
+      ? Boolean(evalExpr(group.penaltiesActiveWhen, ctx).value)
+      : true;
+    let groupPenalty = 0;
+
+    if (active && (applyTo === 'dieMod' || applyTo === 'resultMod')) {
+      for (const slot of group.slots || []) {
+        const pen = slot.missingPenalty;
+        if (typeof pen !== 'number' || pen === 0) continue;
+        if (slot.key === 'underwear' && actor.flags?.noUnderwearDefault === true) continue;
+        const equipped = (actor.inventory || []).find((i) => i.slot === slot.key && i.equipped);
+        if (!equipped) {
+          out.missingSlots.push({ groupId: group.id, slotKey: slot.key, label: slot.label, penalty: pen, reason: 'missing' });
+          groupPenalty += pen;
+        } else if (equipped.damaged === true || (typeof equipped.wear === 'number' && equipped.wear <= 0)) {
+          out.missingSlots.push({ groupId: group.id, slotKey: slot.key, label: slot.label, penalty: pen, reason: 'damaged' });
+          groupPenalty += pen;
+        }
+      }
+      if (applyTo === 'dieMod') out.dieMod += groupPenalty;
+      else out.resultMod += groupPenalty;
+    }
+
+    out.activeGroups.push({ id: group.id, label: group.label, active, penalty: groupPenalty, applyTo });
+  }
+  return out;
+}
+function toggleEquipSlot(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  slotKey
+)                                                      {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, equipped: false, message: 'No active actor.' };
+  const equippedItem = (actor.inventory || []).find((i) => i.slot === slotKey && i.equipped);
+  if (equippedItem) {
+    const res = unequipItem(compiled, store, actorId, slotKey);
+    return res.ok
+      ? { ok: true, equipped: false, message: `Removed ${equippedItem.name || slotKey}.` }
+      : { ok: false, equipped: true, message: `Cannot remove ${slotKey}: ${res.reason}.` };
+  }
+  const existing = (actor.inventory || []).find((i) => i.slot === slotKey);
+  if (existing) {
+    existing.equipped = true;
+    store.stateRev++;
+    return { ok: true, equipped: true, message: `Equipped ${existing.name || slotKey}.` };
+  }
+  const defItem = (compiled.manifest.roles?.[actor.role]?.defaultInventory || []).find((i) => i.slot === slotKey);
+  if (defItem) {
+    actor.inventory.push({ ...defItem, equipped: true });
+    store.stateRev++;
+    return { ok: true, equipped: true, message: `Equipped ${defItem.name || slotKey}.` };
+  }
+  return { ok: false, equipped: false, message: `No item found for slot '${slotKey}'.` };
+}
+function setSlotDamaged(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  slotKey        ,
+  damaged
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (slotKey === 'all') {
+    for (const item of actor.inventory || []) {
+      item.damaged = damaged;
+      item.wear = damaged ? 0 : (item.maxWear ?? 100);
+    }
+    store.stateRev++;
+    return { ok: true, message: damaged ? 'Damaged all gear.' : 'Repaired all gear.' };
+  }
+  const item = (actor.inventory || []).find((i) => i.slot === slotKey);
+  if (!item) return { ok: false, message: `No item in slot '${slotKey}'.` };
+  item.damaged = damaged;
+  item.wear = damaged ? 0 : (item.maxWear ?? 100);
+  store.stateRev++;
+  return { ok: true, message: `${item.name || slotKey} ${damaged ? 'damaged' : 'repaired'}.` };
+}
+
 // ---- engine/tracksSocial.ts ----
 function tickTrack(
   compiled                 ,
@@ -3364,7 +3624,7 @@ async function applyChargenStep(
         actor.archetypeXp = {};
         actor.traits = [];
         actor.skillState = {};
-        actor.inventory = [];
+        actor.inventory = (m.roles?.[chosen]?.defaultInventory || []).map((item) => ({ ...item }));
         actor.conditions = [];
         actor.activeRestraints = [];
         actor.flags = {};
@@ -4538,6 +4798,36 @@ function packLines(lines                                           , maxChars   
   }
   return kept.join('\n');
 }
+const MEMORY_BLOCK_START = '<!-- LITRPG_MEMORY_START -->';
+const MEMORY_BLOCK_END = '<!-- LITRPG_MEMORY_END -->';
+const AN_BLOCK_START = '<!-- LITRPG_AN_START -->';
+const AN_BLOCK_END = '<!-- LITRPG_AN_END -->';
+
+/**
+ * Splices a managed LitRPG block into existing NovelAI Memory/AN text without
+ * overwriting any user-written notes outside the delimiter markers.
+ */
+function mergeManagedContextBlock(
+  existingText        ,
+  newBlock        ,
+  startMarker        ,
+  endMarker
+)         {
+  const existing = String(existingText ?? '');
+  const trimmedNew = String(newBlock ?? '').trim();
+  const wrapped = trimmedNew ? `${startMarker}\n${trimmedNew}\n${endMarker}` : '';
+
+  const sIdx = existing.indexOf(startMarker);
+  const eIdx = existing.indexOf(endMarker);
+  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+    const before = existing.slice(0, sIdx).trimEnd();
+    const after = existing.slice(eIdx + endMarker.length).trimStart();
+    return [before, wrapped, after].filter(Boolean).join('\n\n');
+  }
+  if (!wrapped) return existing;
+  if (!existing.trim()) return wrapped;
+  return `${existing.trimEnd()}\n\n${wrapped}`;
+}
 function formatSystemBox(compiled                 , text        )         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
   return `${prefix} ${text}]`;
@@ -4568,7 +4858,52 @@ function buildMemoryBlock(
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
   if (actor) {
-    lines.push({ text: `Character: ${actor.name} (Lv.${actor.level})`, priority: 950 });
+    const rolePart = actor.role ? `${actor.role} · ` : '';
+    const archPart = actor.archetypes?.length ? `${actor.archetypes.join(' / ')} · ` : '';
+    lines.push({ text: `Character: ${actor.name} (${rolePart}${archPart}Lv.${actor.level})`, priority: 950 });
+
+    const f = actor.flags || {};
+    const profileParts           = [];
+    if (f.species) profileParts.push(`Species: ${f.species}`);
+    if (f.background) profileParts.push(`Background: ${f.background}`);
+    if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+    if (f.roots) profileParts.push(`Roots: ${f.roots}`);
+    if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
+    if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    if (profileParts.length > 0) {
+      lines.push({ text: profileParts.join(' · '), priority: 900 });
+    }
+
+    if (computed && (compiled.manifest.attributes || []).length > 0) {
+      const statParts = compiled.manifest.attributes.map((a) => {
+        const val = computed.attr[a.key] ?? a.defaultValue;
+        const m = computed.mod[a.key] ?? val;
+        const lbl = a.shortLabel || a.label;
+        return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
+      });
+      lines.push({ text: `Stats: ${statParts.join(', ')}`, priority: 890 });
+    }
+
+    const loadoutParts           = [];
+    if (Array.isArray(f.powers) && f.powers.length) loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
+    if (Array.isArray(f.spells) && f.spells.length) loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
+    if (Array.isArray(f.weapons) && f.weapons.length) loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+    const skillDefs = compiled.manifest.skills?.skills || {};
+    const skillKeys = Object.keys(actor.skillState || {});
+    if (skillKeys.length > 0) {
+      const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+      loadoutParts.push(`Skills: ${labels.join(', ')}`);
+    }
+    const equipped = (actor.inventory || [])
+      .filter((i) => i?.equipped)
+      .map((i) => String(i.name || i.key || '').trim())
+      .filter(Boolean);
+    if (equipped.length > 0) {
+      loadoutParts.push(`Gear: ${equipped.join(', ')}`);
+    }
+    if (loadoutParts.length > 0) {
+      lines.push({ text: loadoutParts.join(' · '), priority: 870 });
+    }
   }
 
   // Stage -> Memory (macro theater metadata; excludes 'none' and 'an')
@@ -4665,6 +5000,17 @@ function buildAuthorNoteBlock(
   for (const c of view.activeConstraints) lines.push(c);
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
+
+  if (actor) {
+    const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
+    if (slotPen.missingSlots.length > 0) {
+      const penTag = slotPen.dieMod !== 0 ? `${slotPen.dieMod} die` : `${slotPen.resultMod} result`;
+      lines.push({
+        text: `Uniform/Gear Penalty (${penTag}): ${slotPen.missingSlots.map((s) => `${s.label} (${s.reason})`).join(', ')}`,
+        priority: 82,
+      });
+    }
+  }
 
   if (actor && computed) {
     const evalCtx = {
@@ -4857,72 +5203,158 @@ function uiClockPips(label        , cur        , max        , onDelta           
 }
 
 // ---- ui/tabs/playTab.ts ----
+function chunkRows(items       , size        )        {
+  const rows        = [];
+  for (let i = 0; i < items.length; i += size) {
+    rows.push(uiRow(items.slice(i, i + size), { marginBottom: '2px' }));
+  }
+  return rows;
+}
+
+function btnStyle(style         )                      {
+  if (style === 'primary') return UI_THEME.primaryBtn;
+  if (style === 'accent') return UI_THEME.accentBtn;
+  if (style === 'danger') return UI_THEME.dangerBtn;
+  return UI_THEME.secondaryBtn;
+}
 function renderPlayTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
   if (!actor) return [uiText('No active actor.')];
   const view = projectStorytellerView(compiled, store);
-  const out        = [];
+  const computed = getActorComputed(compiled, store, actor.id);
+  const slotPen = computeSlotGroupPenalties(compiled, store, actor.id);
 
-  const resNodes        = [];
-  for (const rDef of (compiled.manifest.resources || []).slice(0, 6)) {
-    const val = actor.res[rDef.key] ?? 0;
-    const max = actor.resMax[rDef.key] ?? 0;
-    const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
-    resNodes.push(max > 0 ? uiBar(rDef.label, val, max, color) : uiText(`${rDef.label}: ${val}`, { fontSize: '0.72em' }));
-  }
-  for (const sc of view.stateCues.slice(0, 2)) {
-    resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: '0.68em' }));
-  }
-  out.push(uiBox(resNodes));
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
 
-  if (view.activeConstraints.length > 0) {
-    out.push(
-      uiBox(
-        view.activeConstraints.slice(0, 4).map((c) => uiText(`• ${c.text}`, { fontSize: '0.7em' })),
-        UI_THEME.warnBox
-      )
+  const evalCtx = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    flags: actor.flags || {},
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+    uniformPenalty: slotPen.dieMod,
+  };
+
+  const renderBadges = ()        => {
+    const badges = compiled.manifest.ui?.statusBadges || [];
+    const active        = [];
+    for (const b of badges.slice(0, 6)) {
+      if (!evalExpr(b.when, evalCtx).value) continue;
+      const label = String(evalExpr(b.labelExpr, evalCtx).value ?? b.id);
+      const prefix = b.tone === 'danger' ? '🚨 ' : b.tone === 'warn' ? '⚠ ' : 'ℹ ';
+      active.push(uiText(`${prefix}${label}`, { fontSize: '0.66em', fontWeight: b.tone === 'danger' ? '600' : '400' }));
+    }
+    return active.length > 0 ? [uiBox(active, UI_THEME.warnBox)] : [];
+  };
+
+  const renderResources = ()        => {
+    const resNodes        = [];
+    for (const rDef of (compiled.manifest.resources || []).slice(0, 6)) {
+      const val = actor.res[rDef.key] ?? 0;
+      const max = actor.resMax[rDef.key] ?? 0;
+      const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
+      resNodes.push(max > 0 ? uiBar(rDef.label, val, max, color) : uiText(`${rDef.label}: ${val}`, { fontSize: '0.72em' }));
+    }
+    for (const sc of view.stateCues.slice(0, 2)) {
+      resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: '0.68em' }));
+    }
+    return [uiBox(resNodes)];
+  };
+
+  const renderConstraints = ()        =>
+    view.activeConstraints.length > 0
+      ? [uiBox(view.activeConstraints.slice(0, 4).map((c) => uiText(`• ${c.text}`, { fontSize: '0.7em' })), UI_THEME.warnBox)]
+      : [];
+
+  const renderActionGroups = ()        => {
+    const out        = [];
+    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, 3)) {
+      if (ag.when && !evalExpr(ag.when, evalCtx).value) continue;
+      const btns = (ag.buttons || [])
+        .filter((b) => !b.when || Boolean(evalExpr(b.when, evalCtx).value))
+        .slice(0, 6)
+        .map((b) =>
+          uiBtn(
+            b.label,
+            () => actions.onRunCommandString?.(b.command),
+            { ...btnStyle(b.style), flex: '1', fontSize: '0.62em', padding: '2px 3px' }
+          )
+        );
+      if (btns.length > 0) {
+        out.push(uiSection(ag.label, chunkRows(btns, 3), `ui.play.ag.${ag.id}`, Boolean(ag.collapsed)));
+      }
+    }
+    return out;
+  };
+
+  const renderStageWorld = ()        => {
+    const stageDef = compiled.manifest.stage;
+    const stageLines        = [];
+    if (stageDef) stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: '0.68em' }));
+    stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: '0.66em', opacity: '0.88' }));
+    const ctrlBtns        = [];
+    if (stageDef) {
+      ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 4px' }));
+    }
+    if (stageDef?.encounterTableSize) {
+      ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }));
+    }
+    ctrlBtns.push(
+      uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+      uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+      uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' })
     );
-  }
+    stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
+    return [uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false)];
+  };
 
-  // Compact Stage & World collapsible section
-  const stageDef = compiled.manifest.stage;
-  const stageLines        = [];
-  if (stageDef) {
-    stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: '0.68em' }));
-  }
-  stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: '0.66em', opacity: '0.88' }));
-  const ctrlBtns        = [];
-  if (stageDef) {
-    ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 4px' }));
-  }
-  if (stageDef?.encounterTableSize) {
-    ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }));
-  }
-  ctrlBtns.push(
-    uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
-    uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
-    uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' })
-  );
-  stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
-  out.push(uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false));
-
-  const tracks = compiled.manifest.tracks || [];
-  if (tracks.length > 0) {
-    out.push(
+  const renderTracks = ()        => {
+    const tracks = compiled.manifest.tracks || [];
+    if (tracks.length === 0) return [];
+    return [
       uiBox(
         tracks.slice(0, 4).map((t) =>
           uiClockPips(t.label, store.tracks[t.key] ?? 0, t.segments ?? t.boxes ?? 6, (d) => actions.onTickTrack?.(t.key, d))
         )
-      )
-    );
+      ),
+    ];
+  };
+
+  const renderLog = ()        => {
+    const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
+    const recent = (store.log || []).slice(-maxLog);
+    return recent.length > 0 ? [uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: '0.68em', opacity: '0.85' })))] : [];
+  };
+
+  const sectionOrder = compiled.manifest.ui?.hudSections;
+  const out        = [];
+  if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
+    for (const sec of sectionOrder) {
+      if (sec.kind === 'status_badges') out.push(...renderBadges());
+      else if (sec.kind === 'resources') out.push(...renderResources());
+      else if (sec.kind === 'constraints') out.push(...renderConstraints());
+      else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
+      else if (sec.kind === 'stage_world') out.push(...renderStageWorld());
+      else if (sec.kind === 'tracks') out.push(...renderTracks());
+      else if (sec.kind === 'log') out.push(...renderLog());
+    }
+    return out;
   }
 
-  const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
-  const recent = (store.log || []).slice(-maxLog);
-  if (recent.length > 0) {
-    out.push(uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: '0.68em', opacity: '0.85' }))));
-  }
-
+  out.push(...renderBadges());
+  out.push(...renderResources());
+  out.push(...renderConstraints());
+  out.push(...renderActionGroups());
+  out.push(...renderStageWorld());
+  out.push(...renderTracks());
+  out.push(...renderLog());
   return out;
 }
 
@@ -4935,46 +5367,109 @@ function tablePriority(id        )         {
   if (low.includes('stress') || low.includes('tragedy')) return 3;
   return 4;
 }
-function renderRollTab(compiled                 , _store            , actions                      = {})        {
+function renderRollTab(compiled                 , store            , actions                      = {})        {
+  const actor = store.actors[store.activeActorId];
+  const rb = compiled.manifest.ui?.rollBuilder;
+  const attrs = compiled.manifest.attributes || [];
+  const draft = store.ui.rollDraft || {};
+  const activeAttr = draft.attr || attrs[0]?.key || '';
+  const activeDc = draft.dc ?? 6;
+  const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
+
+  const out        = [];
+
+  if (rb && (rb.showAttrPicker !== false || rb.showDcPicker !== false)) {
+    const builderNodes        = [];
+    if (rb.showAttrPicker !== false && attrs.length > 0) {
+      builderNodes.push(
+        uiRow(
+          attrs.slice(0, 6).map((a) =>
+            uiBtn(
+              `${a.shortLabel || a.key}:${actor?.attr[a.key] ?? a.defaultValue}`,
+              () => actions.onSetRollDraft?.({ attr: a.key }),
+              {
+                ...(activeAttr === a.key ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: '0.62em',
+                padding: '2px 2px',
+              }
+            )
+          ),
+          { marginBottom: '2px' }
+        )
+      );
+    }
+    if (rb.showDcPicker !== false) {
+      const presets = rb.dcPresets || [4, 6, 8, 10, 12, 15];
+      builderNodes.push(
+        uiRow(
+          presets.slice(0, 6).map((d) =>
+            uiBtn(
+              `DC${d}`,
+              () => actions.onSetRollDraft?.({ dc: d }),
+              {
+                ...(activeDc === d ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: '0.6em',
+                padding: '2px 2px',
+              }
+            )
+          ),
+          { marginBottom: '2px' }
+        )
+      );
+    }
+    const penBit = slotPen.dieMod !== 0 ? ` · Pen ${slotPen.dieMod}d` : '';
+    const boostBit = draft.boostDie ? ` · Boost +${draft.boostDie}d` : draft.boostAttr ? ` · Boost +${draft.boostAttr}a` : '';
+    builderNodes.push(
+      uiRow([
+        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: '0.66em', flex: '1' }),
+        ...(rb.showBoostToggle
+          ? [uiBtn('+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+          : []),
+      ])
+    );
+    out.push(uiBox(builderNodes));
+  }
+
   const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
   const checkBtns = checks.map((c) =>
-    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '2px 5px' })
+    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 4px' })
+  );
+
+  out.push(
+    uiBox([
+      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
+      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
+      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
+    ])
   );
 
   const spendActions = (compiled.manifest.spendActions || []).slice(0, 6);
+  if (spendActions.length > 0) {
+    out.push(
+      uiSection(
+        'Spend Actions',
+        spendActions.map((sa) =>
+          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 5px' })
+        ),
+        'ui.roll.spends',
+        true
+      )
+    );
+  }
+
   const tables = Object.values(compiled.manifest.tables || {})
     .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
     .slice(0, 6);
   const decks = Object.values(compiled.manifest.decks || {});
   const drawerItems        = [];
   for (const t of tables) {
-    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '2px 5px' }));
+    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 5px' }));
   }
   if (decks.length > 0) {
     drawerItems.push(uiBtn(`Draw ${decks[0].label}`, () => actions.onDrawCard?.(decks[0].id), UI_THEME.secondaryBtn));
   }
-
-  const out        = [
-    uiBox([
-      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
-      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
-      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
-    ]),
-  ];
-
-  if (spendActions.length > 0) {
-    out.push(
-      uiSection(
-        'Spend Actions',
-        spendActions.map((sa) =>
-          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 5px' })
-        ),
-        'ui.roll.spends',
-        false
-      )
-    );
-  }
-
   if (drawerItems.length > 0) {
     out.push(uiSection('Tables & Decks', drawerItems, 'ui.roll.tables', true));
   }
@@ -5020,23 +5515,79 @@ function renderSheetTab(compiled                 , store            , actions   
 
   const flagSummary           = [];
   const f = actor.flags || {};
-  if (f.species) flagSummary.push(`Species: ${f.species}`);
-  if (f.background) flagSummary.push(`Background: ${f.background}`);
-  if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
-  if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
-  if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
-  if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
-  if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
-  if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
+  const profileFields = compiled.manifest.ui?.profileFields;
+  if (Array.isArray(profileFields) && profileFields.length > 0) {
+    for (const pf of profileFields) {
+      const val = f[pf.key];
+      if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+      flagSummary.push(`${pf.label}: ${Array.isArray(val) ? val.join(', ') : String(val)}`);
+    }
+  } else {
+    if (f.species) flagSummary.push(`Species: ${f.species}`);
+    if (f.background) flagSummary.push(`Background: ${f.background}`);
+    if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
+    if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
+    if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
+    if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
+    if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
+    if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
+  }
 
-  const out        = [
+  const nameCfg = compiled.manifest.ui?.sheet?.nameInput;
+  let showNameInput = Boolean(nameCfg?.enabled);
+  if (showNameInput && nameCfg?.when) {
+    showNameInput = Boolean(
+      evalExpr(nameCfg.when, {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        cond: actor.conditions,
+        stage: store.stage,
+        world: store.world,
+      }).value
+    );
+  }
+  const namePlacement = nameCfg?.placement || 'header';
+  const nameRow = showNameInput
+    ? uiRow(
+        [
+          ...(nameCfg?.label
+            ? [uiText(nameCfg.label, { fontSize: '0.68em', fontWeight: '600', marginRight: '4px' })]
+            : []),
+          {
+            type: 'textInput',
+            placeholder: nameCfg?.placeholder || actor.name || 'Character name',
+            style: { flex: '1', fontSize: '0.68em' },
+            onChange: (v        ) => actions.onNameInput?.(v),
+          },
+          uiBtn(nameCfg?.buttonLabel || 'Set', () => actions.onRenameActor?.(), {
+            ...UI_THEME.accentBtn,
+            fontSize: '0.66em',
+            padding: '2px 5px',
+          }),
+        ],
+        { alignItems: 'center', marginTop: '3px', marginBottom: '3px' }
+      )
+    : null;
+
+  const out        = [];
+  if (nameRow && namePlacement === 'top') {
+    out.push(uiBox([nameRow]));
+  }
+  out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: '0.78em', fontWeight: '600' }),
       ...(archLine ? [uiText(archLine, { fontSize: '0.7em', opacity: '0.9' })] : []),
+      ...(nameRow && namePlacement === 'header' ? [nameRow] : []),
       ...attrLines,
+      ...(nameRow && namePlacement === 'after_stats' ? [nameRow] : []),
       ...chargenBtns,
-    ]),
-  ];
+    ])
+  );
 
   // Active Chargen Wizard Card
   const pd = store.ui.pendingDecision;
@@ -5069,8 +5620,11 @@ function renderSheetTab(compiled                 , store            , actions   
     );
   }
 
-  if (actor.traits.length > 0 || flagSummary.length > 0) {
+  if (actor.traits.length > 0 || flagSummary.length > 0 || (nameRow && namePlacement === 'profile')) {
     const detailLines        = [];
+    if (nameRow && namePlacement === 'profile') {
+      detailLines.push(nameRow);
+    }
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: '0.68em' }));
     }
@@ -5112,6 +5666,41 @@ function renderBodyTab(compiled                 , store            , actions    
   if (!actor) return [uiText('No active actor.')];
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
   const out        = [];
+
+  // Slot groups with missing/damaged penalty tracking (e.g., Maid Uniform)
+  const penInfo = computeSlotGroupPenalties(compiled, store, actor.id);
+  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+    const penSlots = (group.slots || []).filter((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
+    if (penSlots.length === 0) continue;
+    const gState = penInfo.activeGroups.find((g) => g.id === group.id);
+    const totalLabel = gState?.active
+      ? gState.penalty !== 0
+        ? `Penalty: ${gState.penalty} ${gState.applyTo}`
+        : 'Penalty: 0'
+      : 'Suspended';
+    const rows = penSlots.slice(0, maxRows).map((slot) => {
+      const item = (actor.inventory || []).find((i) => i.slot === slot.key);
+      const isEquipped = Boolean(item?.equipped);
+      const isDamaged = Boolean(item && (item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0)));
+      const icon = !isEquipped ? '✗' : isDamaged ? '⚠' : '✓';
+      const detail = !isEquipped
+        ? ` (missing ${slot.missingPenalty})`
+        : isDamaged
+          ? ` (damaged ${slot.missingPenalty})`
+          : '';
+      return uiRow(
+        [
+          uiText(`${icon} ${slot.label}${detail}`, { fontSize: '0.68em', flex: '1' }),
+          uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleEquipSlot?.(slot.key), { ...UI_THEME.secondaryBtn, fontSize: '0.62em', padding: '1px 4px' }),
+          ...(isEquipped
+            ? [uiBtn(isDamaged ? 'Fix' : 'Dmg', () => actions.onToggleDamageSlot?.(slot.key), { ...(isDamaged ? UI_THEME.accentBtn : UI_THEME.dangerBtn), fontSize: '0.62em', padding: '1px 4px' })]
+            : []),
+        ],
+        { alignItems: 'center', marginBottom: '2px' }
+      );
+    });
+    out.push(uiSection(`${group.label} · ${totalLabel}`, rows, `ui.body.group.${group.id}`, false));
+  }
 
   const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
     const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
@@ -5210,7 +5799,7 @@ function renderSidebarHeader(
 )        {
   const title = compiled.manifest.ui?.panelTitle || compiled.manifest.name;
   const hasAnatomyOrRestraints = Boolean(compiled.featureFlags.anatomy || compiled.featureFlags.restraints);
-  const tabs                                                                              = [
+  const defaultTabs                                                                              = [
     { id: 'play', label: 'Play' },
     { id: 'roll', label: 'Roll' },
     { id: 'sheet', label: 'Sheet' },
@@ -5218,21 +5807,48 @@ function renderSidebarHeader(
     { id: 'system', label: 'System' },
   ];
 
+  const manifestTabs = compiled.manifest.ui?.tabs;
+  const tabs =
+    Array.isArray(manifestTabs) && manifestTabs.length > 0
+      ? manifestTabs
+          .filter((t) => t.enabled !== false)
+          .map((t) => ({ id: t.id                                                 , label: t.label }))
+      : defaultTabs;
+
   const tabRow = uiRow(
-    tabs.map((t) =>
+    tabs.slice(0, 5).map((t) =>
       uiBtn(
         t.label,
         () => actions.onSwitchTab?.(t.id),
         { ...(store.ui.activeTab === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: '0.66em', padding: '2px 2px' }
       )
     ),
-    { marginBottom: '5px' }
+    { marginBottom: '4px' }
   );
 
   const out        = [
     uiRow([uiText(title, { fontSize: '0.8em', fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
     tabRow,
   ];
+
+  if (compiled.manifest.ui?.actorSwitcher) {
+    const actors = Object.values(store.actors).slice(0, 4);
+    const switcherBtns = actors.map((a) =>
+      uiBtn(
+        a.name.slice(0, 10),
+        () => actions.onSwitchActor?.(a.id),
+        {
+          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: '0.6em',
+          padding: '1px 4px',
+        }
+      )
+    );
+    switcherBtns.push(
+      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 5px' })
+    );
+    out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+  }
 
   if (store.ui.pendingDecision) {
     out.push(
@@ -5253,19 +5869,43 @@ function renderBottomBar(
 )      {
   const actor = store.actors[store.activeActorId];
   const computed = actor ? getActorComputed(compiled, store, actor.id) : null;
+  const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
+  const evalCtx = actor && computed
+    ? {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        capabilities: computed.capabilities,
+        stage: store.stage,
+        world: store.world,
+        uniformPenalty: slotPen.dieMod,
+      }
+    : {};
+
   const statusBits           = [];
-  if (actor) {
+  const summaryExprs = compiled.manifest.ui?.bottomBar?.summaryExprs;
+  if (actor && computed && Array.isArray(summaryExprs) && summaryExprs.length > 0) {
+    for (const expr of summaryExprs.slice(0, 4)) {
+      const val = evalExpr(expr, evalCtx).value;
+      if (val !== undefined && val !== null && String(val).trim()) {
+        statusBits.push(String(val));
+      }
+    }
+  } else if (actor) {
     statusBits.push(actor.name);
     for (const rDef of (compiled.manifest.resources || []).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
   }
-  if (store.ui.primedCue) statusBits.push(`★ Primed`);
+  if (store.ui.primedCue) statusBits.push('★ Primed');
 
   const maxQa = compiled.manifest.ui?.bottomBar?.maxQuickActions ?? 5;
   const qaBtns        = [];
   if (actor && computed) {
-    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, capabilities: computed.capabilities };
     for (const qa of (compiled.manifest.ui?.quickActions || []).slice(0, maxQa)) {
       if (qa.when && !evalExpr(qa.when, evalCtx).value) continue;
       qaBtns.push(
@@ -5396,6 +6036,30 @@ async function runSlashCommand(
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
   }
+  if (low.startsWith('/equip ')) {
+    const slotKey = cmd.slice(7).trim().toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    const already = actor?.inventory?.find((i) => i.slot === slotKey && i.equipped);
+    if (already) return { ok: true, message: `${already.name || slotKey} is already equipped.` };
+    const res = toggleEquipSlot(compiled, store, store.activeActorId, slotKey);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low.startsWith('/unequip ') || low.startsWith('/remove ')) {
+    const slotKey = cmd.slice(low.startsWith('/unequip ') ? 9 : 8).trim().toLowerCase();
+    const res = unequipItem(compiled, store, store.activeActorId, slotKey);
+    return { ok: res.ok, message: res.ok ? `Removed ${slotKey}.` : `Cannot remove ${slotKey}: ${res.reason}.` };
+  }
+  if (low.startsWith('/damage ')) {
+    const slotKey = cmd.slice(8).trim().toLowerCase();
+    const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, true);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low.startsWith('/repair ')) {
+    const slotKey = cmd.slice(8).trim().toLowerCase();
+    const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, false);
+    return { ok: res.ok, message: res.message };
+  }
+
   if (low === '/struggle') {
     const actor = store.actors[store.activeActorId];
     const first = actor?.activeRestraints?.[0];
@@ -5528,15 +6192,204 @@ async function runSlashCommand(
     return { ok: true, message: `${tableId} [${rolled.roll}]: ${rolled.label}` };
   }
 
+  if (low.startsWith('/res ')) {
+    const parts = cmd.slice(5).trim().split(/\s+/);
+    const resKey = parts[0];
+    const expr = parts[1];
+    const sourceTag = parts[2] || '';
+    if (!resKey || !expr) return { ok: false, message: 'Usage: /res <resource> <+expr|-expr> [sourceTag]' };
+    const rDef = compiled.manifest.resources.find((r) => r.key.toLowerCase() === resKey.toLowerCase());
+    if (!rDef) return { ok: false, message: `Unknown resource: ${resKey}` };
+    const rawExpr = expr.startsWith('+') ? expr.slice(1) : expr;
+    const val = Math.round(Number(evalExpr(rawExpr, { res: store.actors[store.activeActorId]?.res || {} }, { rng: deps.rng }).value ?? 0));
+    const tx = applyResourceDelta(
+      compiled,
+      store,
+      { targetId: store.activeActorId, resource: rDef.key, delta: val, sourceTag },
+      { rng: deps.rng }
+    );
+    const sign = tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : String(tx.appliedDelta);
+    const cur = store.actors[store.activeActorId]?.res[rDef.key] ?? 0;
+    const cuePart = tx.cues.length > 0 ? ` — ${tx.cues[0]}` : '';
+    return { ok: true, message: `${rDef.label} ${sign} (now ${cur})${cuePart}` };
+  }
+
+  if (low === '/boost' || low.startsWith('/boost ')) {
+    const mode = (cmd.slice(6).trim().toLowerCase() === 'attr') ? 'attr' : 'die';
+    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId || 'boost_roll';
+    const hasSpend = (compiled.manifest.spendActions || []).some((s) => s.id === spendId);
+    if (hasSpend) {
+      const sp = await executeSpendAction(compiled, store, spendId, { readShard: deps.readShard, rng: deps.rng });
+      if (!sp.ok) return { ok: false, message: sp.message };
+    }
+    if (!store.ui.rollDraft) store.ui.rollDraft = {};
+    if (mode === 'attr') store.ui.rollDraft.boostAttr = (store.ui.rollDraft.boostAttr ?? 0) + 1;
+    else store.ui.rollDraft.boostDie = (store.ui.rollDraft.boostDie ?? 0) + 1;
+    store.stateRev++;
+    return { ok: true, message: `Armed +1 ${mode} boost for next roll.` };
+  }
+
+  if (low.startsWith('/raise ')) {
+    const targetName = cmd.slice(7).trim().toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    const aDef = (compiled.manifest.attributes || []).find(
+      (a) => a.key.toLowerCase() === targetName || a.label.toLowerCase() === targetName
+    );
+    if (!actor || !aDef) return { ok: false, message: `Unknown attribute: ${targetName}` };
+    const cur = actor.attr[aDef.key] ?? aDef.defaultValue;
+    if (cur >= aDef.max) return { ok: false, message: `${aDef.label} is already at max (${aDef.max}).` };
+    const cost = (cur + 1) * 10;
+    const favKey = compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '';
+    if (favKey) {
+      if ((actor.res[favKey] ?? 0) < cost) {
+        return { ok: false, message: `Need ${cost} Favor to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
+      }
+      applyResourceDelta(compiled, store, { targetId: actor.id, resource: favKey, delta: -cost, sourceTag: 'raise_attribute' }, { rng: deps.rng });
+    }
+    actor.attr[aDef.key] = cur + 1;
+    store.stateRev++;
+    return { ok: true, message: `Raised ${aDef.label} to ${cur + 1}${favKey ? ` (-${cost} Favor)` : ''}.` };
+  }
+
+  if (low === '/sacrifice' || low.startsWith('/sacrifice ')) {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (['master', 'apprentice_maid', 'apprentice_butler'].includes(actor.role)) {
+      return { ok: false, message: `Role '${actor.role}' cannot lower attributes for Favor.` };
+    }
+    const reqAttr = cmd.slice(10).trim().toLowerCase();
+    const attrs = compiled.manifest.attributes || [];
+    let chosen = reqAttr
+      ? attrs.find((a) => a.key.toLowerCase() === reqAttr || a.label.toLowerCase() === reqAttr)
+      : [...attrs].sort((a, b) => (actor.attr[b.key] ?? 0) - (actor.attr[a.key] ?? 0))[0];
+    if (!chosen) return { ok: false, message: `Unknown attribute: ${reqAttr}` };
+    const cur = actor.attr[chosen.key] ?? 0;
+    if (cur <= chosen.min) return { ok: false, message: `${chosen.label} cannot go below ${chosen.min}.` };
+    const next = cur - 1;
+    const mult = actor.role === 'butler' ? 5 : 10;
+    const gain = next * mult;
+    actor.attr[chosen.key] = next;
+    applyResourceDelta(compiled, store, { targetId: actor.id, resource: 'favor', delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
+    store.stateRev++;
+    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} Favor).` };
+  }
+
+  if (low === '/rename' || low.startsWith('/rename ')) {
+    const rawName = cmd.slice(7);
+    if (!rawName.trim()) return { ok: false, message: 'Usage: /rename <newName>' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const maxLen = Math.max(1, Math.floor(compiled.manifest.ui?.sheet?.nameInput?.maxLength || 48));
+    const cleanName = rawName.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen).trim();
+    if (!cleanName) return { ok: false, message: 'Character name cannot be empty.' };
+    actor.name = cleanName;
+    if (compiled.manifest.stage?.encounterTableSize) {
+      buildEncounterTable(compiled, store);
+    }
+    store.stateRev++;
+    return { ok: true, message: `Renamed character to ${cleanName}.` };
+  }
+
+  if (low.startsWith('/actor ')) {
+    const rest = cmd.slice(7).trim();
+    const restLow = rest.toLowerCase();
+    if (restLow === 'rename' || restLow.startsWith('rename ')) {
+      const rawName = rest.slice(6);
+      if (!rawName.trim()) return { ok: false, message: 'Usage: /actor rename <newName>' };
+      const actor = store.actors[store.activeActorId];
+      if (!actor) return { ok: false, message: 'No active actor.' };
+      const maxLen = Math.max(1, Math.floor(compiled.manifest.ui?.sheet?.nameInput?.maxLength || 48));
+      const cleanName = rawName.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen).trim();
+      if (!cleanName) return { ok: false, message: 'Character name cannot be empty.' };
+      actor.name = cleanName;
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Renamed character to ${cleanName}.` };
+    }
+    if (restLow.startsWith('add ')) {
+      const args = rest.slice(4).trim().split(/\s+/);
+      const name = args[0];
+      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+      if (!name) return { ok: false, message: 'Usage: /actor add <name> [role]' };
+      const id = `actor_${Object.keys(store.actors).length + 1}_${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      store.actors[id] = createInitialActor(compiled, id, name, { role });
+      store.activeActorId = id;
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Added actor ${name} (${role}).` };
+    }
+    if (restLow.startsWith('switch ')) {
+      const target = rest.slice(7).trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === target || a.name.toLowerCase() === target
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${target}` };
+      store.activeActorId = found.id;
+      store.stateRev++;
+      return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
+    }
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>]' };
+  }
+
   if (low.startsWith('/roll')) {
-    const arg = cmd.slice(5).trim();
-    const checkId =
-      arg && compiled.manifest.resolution?.checks?.[arg]
-        ? arg
-        : compiled.manifest.resolution?.defaultCheckId;
+    const parts = cmd.slice(5).trim().split(/\s+/).filter(Boolean);
+    const checks = compiled.manifest.resolution?.checks || {};
+    const attrs = compiled.manifest.attributes || [];
+    let checkId = compiled.manifest.resolution?.defaultCheckId;
+    let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
+    let dc = store.ui.rollDraft?.dc ?? 6;
+
+    for (const tok of parts) {
+      if (tok in checks) {
+        checkId = tok;
+      } else if (/^\d+$/.test(tok)) {
+        dc = Number(tok);
+      } else {
+        const aHit = attrs.find((a) => a.key.toLowerCase() === tok.toLowerCase() || (a.shortLabel || '').toLowerCase() === tok.toLowerCase());
+        if (aHit) attrKey = aHit.key;
+      }
+    }
     if (!checkId) return { ok: false, message: 'No default check defined.' };
-    const res = runCheck(compiled, store, checkId, {}, { rng: deps.rng });
-    return { ok: true, message: `${res.outcomeLabel}: ${res.total}` };
+
+    const cDef = checks[checkId];
+    const canSpend = cDef?.attackerCanSpend !== false;
+    const boostDie = canSpend ? (store.ui.rollDraft?.boostDie ?? 0) : 0;
+    const boostAttr = canSpend ? (store.ui.rollDraft?.boostAttr ?? 0) : 0;
+    const actor = store.actors[store.activeActorId];
+    const prevAttrVal = actor && attrKey ? (actor.attr[attrKey] ?? 0) : 0;
+    if (actor && boostAttr > 0 && attrKey) {
+      actor.attr[attrKey] = prevAttrVal + boostAttr;
+    }
+
+    const res = runCheck(
+      compiled,
+      store,
+      checkId,
+      { attr: attrKey, dc, dieMod: boostDie, fixedRoll: deps.fixedRoll },
+      { rng: deps.rng }
+    );
+
+    if (actor && boostAttr > 0 && attrKey) {
+      actor.attr[attrKey] = prevAttrVal;
+    }
+    if (store.ui.rollDraft && canSpend) {
+      store.ui.rollDraft.boostDie = 0;
+      store.ui.rollDraft.boostAttr = 0;
+    }
+
+    let extra = '';
+    if (cDef?.mode === 'opposed' && res.outcomeId === 'lose' && compiled.id === 'maid_rpg') {
+      const dmg = prevAttrVal <= 0 ? dc : Math.floor(dc / prevAttrVal);
+      extra = ` · Take ${dmg} Stress`;
+    }
+    return {
+      ok: true,
+      message: `${checkId}${attrKey ? ` (${attrKey})` : ''}: ${res.outcomeLabel} (${res.total} vs ${dc})${extra}`,
+    };
   }
   return { ok: false, message: `Unknown command: ${cmd}` };
 }
@@ -5736,6 +6589,15 @@ const DEFAULT_DND55_MANIFEST                  = {
   companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
   ui: {
     panelTitle: 'LitRPG-Naiscript',
+    sheet: {
+      nameInput: {
+        enabled: true,
+        label: 'Name',
+        placeholder: 'Enter character name...',
+        buttonLabel: 'Rename',
+        placement: 'header',
+      },
+    },
     quickActions: [
       { id: 'roll', label: 'Roll', command: '/roll', targetKind: 'check', targetId: 'check' },
       { id: 'undo', label: 'Undo', command: '/undo', targetKind: 'spend', targetId: 'undo' },
@@ -6079,6 +6941,7 @@ async function registerInterpreterHost(
   let guard = createAutoStopGuard(compiled);
   let activeCategoryId                = null;
   let cmdDraft = '';
+  let nameDraft = '';
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg        , type = 'info') => {
@@ -6090,6 +6953,7 @@ async function registerInterpreterHost(
     if (loaded.ok) {
       compiled = loaded.compiled;
       activeCategoryId = loaded.activeCategoryId;
+      nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
       store = createInitialStore(compiled);
       guard = createAutoStopGuard(compiled);
@@ -6112,30 +6976,117 @@ async function registerInterpreterHost(
     return { ok: false, msg: `Fallback: ${loaded.errors[0] || 'default'}` };
   }
 
+  async function persistStore()                {
+    if (!hostApi?.v1?.storyStorage?.set) return;
+    try {
+      await hostApi.v1.storyStorage.set(STORE_STORAGE_KEY, serializeStoreForStorage(store));
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to persist storyStorage:', e?.message || e);
+    }
+  }
+
+  async function syncMemoryAndAn()                {
+    try {
+      const anBlock = buildAuthorNoteBlock(compiled, store);
+      if (hostApi?.v1?.an?.set) {
+        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const nextAn = mergeManagedContextBlock(curAn, anBlock, AN_BLOCK_START, AN_BLOCK_END);
+        if (nextAn !== curAn) await hostApi.v1.an.set(nextAn);
+      }
+      const memBlock = buildMemoryBlock(compiled, store);
+      if (hostApi?.v1?.memory?.set) {
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
+        if (nextMem !== curMem) await hostApi.v1.memory.set(nextMem);
+      }
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory/AN:', e?.message || e);
+    }
+  }
+
+  async function commitMutation(syncCtx = true)                {
+    await persistStore();
+    if (syncCtx) await syncMemoryAndAn();
+    await dispatcher.requestUpdate();
+  }
+
   const actions                      = {
     onSwitchTab: async (tab                                               ) => {
       store.ui.activeTab = tab;
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onRunCheck: async (checkId        ) => {
-      const res = runCheck(compiled, store, checkId, {});
-      appendLog(store, `${res.checkId}: ${res.outcomeLabel} (${res.total})`);
-      toast(`${res.outcomeLabel}: ${res.total}`, 'info');
-      await dispatcher.requestUpdate();
+      const draft = store.ui.rollDraft || {};
+      const res = await runSlashCommand(
+        compiled,
+        store,
+        `/roll ${checkId} ${draft.attr || ''} ${draft.dc ?? ''}`.trim(),
+        { readShard, onSelectManifest: actions.onSelectManifest }
+      );
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onSetRollDraft: async (patch                     ) => {
+      store.ui.rollDraft = { ...(store.ui.rollDraft || {}), ...patch };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onSwitchActor: async (actorId        ) => {
+      if (store.actors[actorId]) {
+        store.activeActorId = actorId;
+        nameDraft = '';
+        store.stateRev++;
+        await commitMutation(true);
+      }
+    },
+    onNameInput: (v        ) => {
+      nameDraft = String(v ?? '');
+    },
+    onRenameActor: async () => {
+      const trimmed = nameDraft.trim();
+      if (!trimmed) {
+        toast('Enter a character name first.', 'warning');
+        return;
+      }
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/rename ${trimmed}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      nameDraft = '';
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onAddActor: async () => {
+      const count = Object.keys(store.actors).length + 1;
+      const roles = compiled.manifest.ui?.actorCreateRoles || [];
+      const hasMaster = Object.values(store.actors).some((a) => a.role === 'master');
+      const role = roles.includes('master') && !hasMaster ? 'master' : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
+      const name = role === 'master' ? 'Master' : `Actor${count}`;
+      const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onRunCommandString: async (command        ) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, command, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
     },
     onRollTable: async (tableId        ) => {
       const res = await rollTable(compiled, store, tableId, {}, { readShard });
       store.ui.primedCue = `[${res.roll}] ${res.label}`;
       appendLog(store, `Table ${tableId} [${res.roll}]: ${res.label}`);
       toast(`[${res.roll}] ${res.label}`, 'info');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onSpendAction: async (actionId        ) => {
       pushSnapshot(store);
       const res = await executeSpendAction(compiled, store, actionId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onGenerateStage: async () => {
       pushSnapshot(store);
@@ -6143,7 +7094,7 @@ async function registerInterpreterHost(
       const msg = res.ok ? formatStageSummary(compiled, store) : res.summary[0];
       appendLog(store, msg);
       toast(msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onRollEncounter: async () => {
       pushSnapshot(store);
@@ -6151,7 +7102,7 @@ async function registerInterpreterHost(
       const msg = res.ok && res.entry ? `Encounter [${res.roll}]: ${res.entry.label}` : 'No encounter table.';
       appendLog(store, msg);
       toast(msg, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onAdvanceTime: async (minutes        ) => {
       pushSnapshot(store);
@@ -6159,7 +7110,7 @@ async function registerInterpreterHost(
       const msg = `Time +${minutes}m (Day ${store.world.day}, ${store.world.period})`;
       appendLog(store, msg);
       toast(msg, 'info');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onRollWeather: async () => {
       pushSnapshot(store);
@@ -6167,7 +7118,7 @@ async function registerInterpreterHost(
       const msg = res.ok ? `Weather: ${res.weather}` : 'No weather table.';
       appendLog(store, msg);
       toast(msg, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onDrawCard: async (deckId        ) => {
       const card = drawCard(compiled, store, deckId, { toHand: store.activeActorId });
@@ -6175,39 +7126,55 @@ async function registerInterpreterHost(
         appendLog(store, `Drew: ${card.label}`);
         toast(`Drew: ${card.label}`, 'info');
       }
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onTickTrack: async (trackKey        , delta        ) => {
       pushSnapshot(store);
       tickTrack(compiled, store, trackKey, delta);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onEscape: async (restraintKey        , method        ) => {
       pushSnapshot(store);
       const res = attemptEscape(compiled, store, store.activeActorId, restraintKey, method);
       appendLog(store, res.escaped ? `Escaped ${restraintKey}` : `Escape failed (${res.roll}/${res.dc})`);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onUnlock: async (restraintKey        , method        ) => {
       pushSnapshot(store);
       const res = unlockItem(compiled, store, store.activeActorId, restraintKey, { method });
       appendLog(store, res.ok ? `Unlocked ${restraintKey}` : `Unlock failed (${res.reason})`);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
+    },
+    onToggleEquipSlot: async (slotKey        ) => {
+      pushSnapshot(store);
+      const res = toggleEquipSlot(compiled, store, store.activeActorId, slotKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleDamageSlot: async (slotKey        ) => {
+      pushSnapshot(store);
+      const item = store.actors[store.activeActorId]?.inventory?.find((i) => i.slot === slotKey);
+      const isDamaged = Boolean(item && (item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0)));
+      const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, !isDamaged);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
     },
     onUndo: async () => {
       const ok = undoSnapshot(store);
       toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onReload: async () => {
       const res = await applyLoadedManifest(compiled.id, activeCategoryId);
       toast(res.msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onSelectManifest: async (manifestId        , categoryId               ) => {
       const res = await applyLoadedManifest(manifestId, categoryId);
       toast(res.msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onAutoChargen: async () => {
       pushSnapshot(store);
@@ -6215,12 +7182,12 @@ async function registerInterpreterHost(
       const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
       appendLog(store, msg);
       toast(msg, res.stepsRun.length > 0 ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onStartChargen: async () => {
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onAdvanceChargen: async (choice     ) => {
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
@@ -6228,24 +7195,24 @@ async function registerInterpreterHost(
         appendLog(store, 'Character creation complete.');
         toast('Character creation complete!', 'success');
       }
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onFinishChargen: async () => {
       await finishChargenWizard(compiled, store, { readShard });
       appendLog(store, 'Character creation auto-finished.');
       toast('Character creation complete!', 'success');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onCancelChargen: async () => {
       cancelChargenWizard(store);
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
       appendLog(store, 'Safety override invoked.');
       toast('Safety override invoked.', 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onQuickAction: async (qa     ) => {
       if (qa?.command) {
@@ -6263,7 +7230,7 @@ async function registerInterpreterHost(
         const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
-        await dispatcher.requestUpdate();
+        await commitMutation(true);
       }
     },
     onCmdInput: (v        ) => {
@@ -6274,26 +7241,43 @@ async function registerInterpreterHost(
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
   };
 
   const dispatcher = createUiDispatcher(hostApi, () => ({ compiled, store, actions }));
 
   hostApi.v1.messaging?.onMessage?.((channel        , payload     ) => {
-    handleCompanionMessage(compiled, store, { channel, payload });
+    const res = handleCompanionMessage(compiled, store, { channel, payload });
+    if (res?.handled) {
+      persistStore().catch(() => {});
+    }
   });
 
   hostApi.v1.hooks.register('onScriptsLoaded', async () => {
-    await applyLoadedManifest();
+    const rawSaved = typeof hostApi.v1.storyStorage?.get === 'function'
+      ? await hostApi.v1.storyStorage.get(STORE_STORAGE_KEY)
+      : undefined;
+    const peek = peekStoredRuleset(rawSaved);
+    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId);
+    if (rawSaved) {
+      const restored = deserializeStoreFromStorage(compiled, rawSaved);
+      if (restored) {
+        const avail = store.availableManifests;
+        const catId = store.activeCategoryId;
+        const catName = store.activeCategoryName;
+        store = restored;
+        store.availableManifests = avail;
+        if (!store.activeCategoryId) store.activeCategoryId = catId;
+        if (!store.activeCategoryName) store.activeCategoryName = catName;
+      }
+    }
+    await syncMemoryAndAn();
     await dispatcher.requestUpdate();
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
-    const an = buildAuthorNoteBlock(compiled, store);
-    const mem = buildMemoryBlock(compiled, store);
-    if (an && hostApi.v1.an?.set) await hostApi.v1.an.set(an);
-    if (mem && hostApi.v1.memory?.set) await hostApi.v1.memory.set(mem);
+    await syncMemoryAndAn();
   });
 
   hostApi.v1.hooks.register('onResponse', (params     ) => {
@@ -6308,13 +7292,15 @@ async function registerInterpreterHost(
       store.ui.primedCue = '';
       store.stateRev++;
     }
-    await dispatcher.requestUpdate();
+    await commitMutation(true);
   });
 
   return {
     getState: () => ({ compiled, store }),
     resolvePrompt: (callType        , vars                      ) =>
       resolveAiPrompt(compiled, store, callType, { vars }),
+    persistStore,
+    syncMemoryAndAn,
   };
 }
 

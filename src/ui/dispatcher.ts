@@ -1,10 +1,11 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
-import { attemptEscape } from '../engine/bodyGear.ts';
+import { attemptEscape, setSlotDamaged, toggleEquipSlot, unequipItem } from '../engine/bodyGear.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
   formatStageSummary,
   generateStage,
+  buildEncounterTable,
   rollStageEncounter,
   setStageField,
   setStageName,
@@ -16,9 +17,11 @@ import {
   rollWorldWeather,
   setWorldVar,
 } from '../engine/timeAndSafety.ts';
-import { executeSpendAction } from '../engine/transactions.ts';
+import { applyResourceDelta, executeSpendAction } from '../engine/transactions.ts';
+import { evalExpr } from '../expr/evaluator.ts';
 import { listAiPromptTypes, resolveAiPrompt } from '../narrative/prompts.ts';
 import { undoSnapshot } from '../state/snapshots.ts';
+import { createInitialActor } from '../state/store.ts';
 import { renderBottomBar, renderSidebarHeader } from './headerAndBar.ts';
 import { uiCol } from './primitives.ts';
 import { renderBodyTab } from './tabs/bodyTab.ts';
@@ -131,6 +134,30 @@ export async function runSlashCommand(
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
   }
+  if (low.startsWith('/equip ')) {
+    const slotKey = cmd.slice(7).trim().toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    const already = actor?.inventory?.find((i) => i.slot === slotKey && i.equipped);
+    if (already) return { ok: true, message: `${already.name || slotKey} is already equipped.` };
+    const res = toggleEquipSlot(compiled, store, store.activeActorId, slotKey);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low.startsWith('/unequip ') || low.startsWith('/remove ')) {
+    const slotKey = cmd.slice(low.startsWith('/unequip ') ? 9 : 8).trim().toLowerCase();
+    const res = unequipItem(compiled, store, store.activeActorId, slotKey);
+    return { ok: res.ok, message: res.ok ? `Removed ${slotKey}.` : `Cannot remove ${slotKey}: ${res.reason}.` };
+  }
+  if (low.startsWith('/damage ')) {
+    const slotKey = cmd.slice(8).trim().toLowerCase();
+    const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, true);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low.startsWith('/repair ')) {
+    const slotKey = cmd.slice(8).trim().toLowerCase();
+    const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, false);
+    return { ok: res.ok, message: res.message };
+  }
+
   if (low === '/struggle') {
     const actor = store.actors[store.activeActorId];
     const first = actor?.activeRestraints?.[0];
@@ -263,15 +290,204 @@ export async function runSlashCommand(
     return { ok: true, message: `${tableId} [${rolled.roll}]: ${rolled.label}` };
   }
 
+  if (low.startsWith('/res ')) {
+    const parts = cmd.slice(5).trim().split(/\s+/);
+    const resKey = parts[0];
+    const expr = parts[1];
+    const sourceTag = parts[2] || '';
+    if (!resKey || !expr) return { ok: false, message: 'Usage: /res <resource> <+expr|-expr> [sourceTag]' };
+    const rDef = compiled.manifest.resources.find((r) => r.key.toLowerCase() === resKey.toLowerCase());
+    if (!rDef) return { ok: false, message: `Unknown resource: ${resKey}` };
+    const rawExpr = expr.startsWith('+') ? expr.slice(1) : expr;
+    const val = Math.round(Number(evalExpr(rawExpr, { res: store.actors[store.activeActorId]?.res || {} }, { rng: deps.rng }).value ?? 0));
+    const tx = applyResourceDelta(
+      compiled,
+      store,
+      { targetId: store.activeActorId, resource: rDef.key, delta: val, sourceTag },
+      { rng: deps.rng }
+    );
+    const sign = tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : String(tx.appliedDelta);
+    const cur = store.actors[store.activeActorId]?.res[rDef.key] ?? 0;
+    const cuePart = tx.cues.length > 0 ? ` — ${tx.cues[0]}` : '';
+    return { ok: true, message: `${rDef.label} ${sign} (now ${cur})${cuePart}` };
+  }
+
+  if (low === '/boost' || low.startsWith('/boost ')) {
+    const mode = (cmd.slice(6).trim().toLowerCase() === 'attr') ? 'attr' : 'die';
+    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId || 'boost_roll';
+    const hasSpend = (compiled.manifest.spendActions || []).some((s) => s.id === spendId);
+    if (hasSpend) {
+      const sp = await executeSpendAction(compiled, store, spendId, { readShard: deps.readShard, rng: deps.rng });
+      if (!sp.ok) return { ok: false, message: sp.message };
+    }
+    if (!store.ui.rollDraft) store.ui.rollDraft = {};
+    if (mode === 'attr') store.ui.rollDraft.boostAttr = (store.ui.rollDraft.boostAttr ?? 0) + 1;
+    else store.ui.rollDraft.boostDie = (store.ui.rollDraft.boostDie ?? 0) + 1;
+    store.stateRev++;
+    return { ok: true, message: `Armed +1 ${mode} boost for next roll.` };
+  }
+
+  if (low.startsWith('/raise ')) {
+    const targetName = cmd.slice(7).trim().toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    const aDef = (compiled.manifest.attributes || []).find(
+      (a) => a.key.toLowerCase() === targetName || a.label.toLowerCase() === targetName
+    );
+    if (!actor || !aDef) return { ok: false, message: `Unknown attribute: ${targetName}` };
+    const cur = actor.attr[aDef.key] ?? aDef.defaultValue;
+    if (cur >= aDef.max) return { ok: false, message: `${aDef.label} is already at max (${aDef.max}).` };
+    const cost = (cur + 1) * 10;
+    const favKey = compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '';
+    if (favKey) {
+      if ((actor.res[favKey] ?? 0) < cost) {
+        return { ok: false, message: `Need ${cost} Favor to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
+      }
+      applyResourceDelta(compiled, store, { targetId: actor.id, resource: favKey, delta: -cost, sourceTag: 'raise_attribute' }, { rng: deps.rng });
+    }
+    actor.attr[aDef.key] = cur + 1;
+    store.stateRev++;
+    return { ok: true, message: `Raised ${aDef.label} to ${cur + 1}${favKey ? ` (-${cost} Favor)` : ''}.` };
+  }
+
+  if (low === '/sacrifice' || low.startsWith('/sacrifice ')) {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (['master', 'apprentice_maid', 'apprentice_butler'].includes(actor.role)) {
+      return { ok: false, message: `Role '${actor.role}' cannot lower attributes for Favor.` };
+    }
+    const reqAttr = cmd.slice(10).trim().toLowerCase();
+    const attrs = compiled.manifest.attributes || [];
+    let chosen = reqAttr
+      ? attrs.find((a) => a.key.toLowerCase() === reqAttr || a.label.toLowerCase() === reqAttr)
+      : [...attrs].sort((a, b) => (actor.attr[b.key] ?? 0) - (actor.attr[a.key] ?? 0))[0];
+    if (!chosen) return { ok: false, message: `Unknown attribute: ${reqAttr}` };
+    const cur = actor.attr[chosen.key] ?? 0;
+    if (cur <= chosen.min) return { ok: false, message: `${chosen.label} cannot go below ${chosen.min}.` };
+    const next = cur - 1;
+    const mult = actor.role === 'butler' ? 5 : 10;
+    const gain = next * mult;
+    actor.attr[chosen.key] = next;
+    applyResourceDelta(compiled, store, { targetId: actor.id, resource: 'favor', delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
+    store.stateRev++;
+    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} Favor).` };
+  }
+
+  if (low === '/rename' || low.startsWith('/rename ')) {
+    const rawName = cmd.slice(7);
+    if (!rawName.trim()) return { ok: false, message: 'Usage: /rename <newName>' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const maxLen = Math.max(1, Math.floor(compiled.manifest.ui?.sheet?.nameInput?.maxLength || 48));
+    const cleanName = rawName.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen).trim();
+    if (!cleanName) return { ok: false, message: 'Character name cannot be empty.' };
+    actor.name = cleanName;
+    if (compiled.manifest.stage?.encounterTableSize) {
+      buildEncounterTable(compiled, store);
+    }
+    store.stateRev++;
+    return { ok: true, message: `Renamed character to ${cleanName}.` };
+  }
+
+  if (low.startsWith('/actor ')) {
+    const rest = cmd.slice(7).trim();
+    const restLow = rest.toLowerCase();
+    if (restLow === 'rename' || restLow.startsWith('rename ')) {
+      const rawName = rest.slice(6);
+      if (!rawName.trim()) return { ok: false, message: 'Usage: /actor rename <newName>' };
+      const actor = store.actors[store.activeActorId];
+      if (!actor) return { ok: false, message: 'No active actor.' };
+      const maxLen = Math.max(1, Math.floor(compiled.manifest.ui?.sheet?.nameInput?.maxLength || 48));
+      const cleanName = rawName.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen).trim();
+      if (!cleanName) return { ok: false, message: 'Character name cannot be empty.' };
+      actor.name = cleanName;
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Renamed character to ${cleanName}.` };
+    }
+    if (restLow.startsWith('add ')) {
+      const args = rest.slice(4).trim().split(/\s+/);
+      const name = args[0];
+      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+      if (!name) return { ok: false, message: 'Usage: /actor add <name> [role]' };
+      const id = `actor_${Object.keys(store.actors).length + 1}_${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      store.actors[id] = createInitialActor(compiled, id, name, { role });
+      store.activeActorId = id;
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Added actor ${name} (${role}).` };
+    }
+    if (restLow.startsWith('switch ')) {
+      const target = rest.slice(7).trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === target || a.name.toLowerCase() === target
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${target}` };
+      store.activeActorId = found.id;
+      store.stateRev++;
+      return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
+    }
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>]' };
+  }
+
   if (low.startsWith('/roll')) {
-    const arg = cmd.slice(5).trim();
-    const checkId =
-      arg && compiled.manifest.resolution?.checks?.[arg]
-        ? arg
-        : compiled.manifest.resolution?.defaultCheckId;
+    const parts = cmd.slice(5).trim().split(/\s+/).filter(Boolean);
+    const checks = compiled.manifest.resolution?.checks || {};
+    const attrs = compiled.manifest.attributes || [];
+    let checkId = compiled.manifest.resolution?.defaultCheckId;
+    let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
+    let dc = store.ui.rollDraft?.dc ?? 6;
+
+    for (const tok of parts) {
+      if (tok in checks) {
+        checkId = tok;
+      } else if (/^\d+$/.test(tok)) {
+        dc = Number(tok);
+      } else {
+        const aHit = attrs.find((a) => a.key.toLowerCase() === tok.toLowerCase() || (a.shortLabel || '').toLowerCase() === tok.toLowerCase());
+        if (aHit) attrKey = aHit.key;
+      }
+    }
     if (!checkId) return { ok: false, message: 'No default check defined.' };
-    const res = runCheck(compiled, store, checkId, {}, { rng: deps.rng });
-    return { ok: true, message: `${res.outcomeLabel}: ${res.total}` };
+
+    const cDef = checks[checkId];
+    const canSpend = cDef?.attackerCanSpend !== false;
+    const boostDie = canSpend ? (store.ui.rollDraft?.boostDie ?? 0) : 0;
+    const boostAttr = canSpend ? (store.ui.rollDraft?.boostAttr ?? 0) : 0;
+    const actor = store.actors[store.activeActorId];
+    const prevAttrVal = actor && attrKey ? (actor.attr[attrKey] ?? 0) : 0;
+    if (actor && boostAttr > 0 && attrKey) {
+      actor.attr[attrKey] = prevAttrVal + boostAttr;
+    }
+
+    const res = runCheck(
+      compiled,
+      store,
+      checkId,
+      { attr: attrKey, dc, dieMod: boostDie, fixedRoll: deps.fixedRoll },
+      { rng: deps.rng }
+    );
+
+    if (actor && boostAttr > 0 && attrKey) {
+      actor.attr[attrKey] = prevAttrVal;
+    }
+    if (store.ui.rollDraft && canSpend) {
+      store.ui.rollDraft.boostDie = 0;
+      store.ui.rollDraft.boostAttr = 0;
+    }
+
+    let extra = '';
+    if (cDef?.mode === 'opposed' && res.outcomeId === 'lose' && compiled.id === 'maid_rpg') {
+      const dmg = prevAttrVal <= 0 ? dc : Math.floor(dc / prevAttrVal);
+      extra = ` · Take ${dmg} Stress`;
+    }
+    return {
+      ok: true,
+      message: `${checkId}${attrKey ? ` (${attrKey})` : ''}: ${res.outcomeLabel} (${res.total} vs ${dc})${extra}`,
+    };
   }
   return { ok: false, message: `Unknown command: ${cmd}` };
 }

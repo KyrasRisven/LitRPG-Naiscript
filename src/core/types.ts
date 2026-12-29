@@ -330,6 +330,7 @@ export interface RoleDef {
   statRollExpr?: string | Record<string, string>;
   resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string }>;
   canSpendActions?: string[];
+  defaultInventory?: Array<Record<string, any>>;
   narrative?: NarrativeHook;
   hooks: RuleHook[];
 }
@@ -692,16 +693,69 @@ export interface CompanionSyncDef {
 export interface UiConfigDef {
   panelTitle?: string;
   actorSwitcher?: boolean;
+  actorCreateRoles?: string[];
   barColors?: Record<string, string>;
   tabs?: Array<{ id: string; label: string; enabled?: boolean }>;
   hudSections?: Array<{
     id: string;
     label: string;
-    kind: 'attributes' | 'resources' | 'tracks' | 'derived' | 'restraints' | 'body_zones' | 'skills' | 'decks' | 'relationships' | 'conditions';
+    kind:
+      | 'attributes'
+      | 'resources'
+      | 'tracks'
+      | 'derived'
+      | 'restraints'
+      | 'body_zones'
+      | 'skills'
+      | 'decks'
+      | 'relationships'
+      | 'conditions'
+      | 'status_badges'
+      | 'action_groups'
+      | 'stage_world'
+      | 'log'
+      | 'constraints';
     widget?: 'bar' | 'pips' | 'boxes' | 'chips' | 'cards' | 'compact_list';
     keys?: string[];
     onlyWhenNonDefault?: boolean;
   }>;
+  statusBadges?: Array<{
+    id: string;
+    labelExpr: string;
+    when: string;
+    tone?: 'info' | 'warn' | 'danger';
+  }>;
+  actionGroups?: Array<{
+    id: string;
+    label: string;
+    when?: string;
+    collapsed?: boolean;
+    buttons: Array<{
+      label: string;
+      command: string;
+      style?: 'primary' | 'accent' | 'secondary' | 'danger';
+      when?: string;
+    }>;
+  }>;
+  rollBuilder?: {
+    showAttrPicker?: boolean;
+    showDcPicker?: boolean;
+    dcPresets?: number[];
+    showBoostToggle?: boolean;
+    boostSpendId?: string;
+  };
+  profileFields?: Array<{ key: string; label: string }>;
+  sheet?: {
+    nameInput?: {
+      enabled: boolean;
+      label?: string;
+      placeholder?: string;
+      buttonLabel?: string;
+      placement?: 'top' | 'header' | 'after_stats' | 'profile';
+      maxLength?: number;
+      when?: string;
+    };
+  };
   quickActions?: Array<{
     id: string;
     label: string;
@@ -831,7 +885,12 @@ export interface StoreState {
     fields: Record<string, any>;
     encounterTable?: Array<{ slot: number; actorId?: string; label: string }>;
   };
-  ui: { activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system'; pendingDecision: any | null; primedCue: string };
+  ui: {
+    activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system';
+    pendingDecision: any | null;
+    primedCue: string;
+    rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
+  };
   log: string[];
   snapshots: any[];
   memoizedRolls: Record<string, any>;

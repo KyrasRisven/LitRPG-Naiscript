@@ -439,6 +439,15 @@ const DND55_FULL_MANIFEST = {
   companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
   ui: {
     panelTitle: 'D&D 5.5 SRD',
+    sheet: {
+      nameInput: {
+        enabled: true,
+        label: 'Name',
+        placeholder: 'Enter character name...',
+        buttonLabel: 'Rename',
+        placement: 'header',
+      },
+    },
     quickActions: [
       { id: 'roll', label: 'Check', command: '/roll', targetKind: 'check', targetId: 'check' },
       { id: 'attack', label: 'Attack', command: '/roll attack', targetKind: 'check', targetId: 'attack' },

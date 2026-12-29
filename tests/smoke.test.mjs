@@ -36,6 +36,8 @@ test('built naiscript bundle exists with valid header, clean spacing, all layers
     'startChargenWizard',
     'generateStage',
     'resolveAiPrompt',
+    'deserializeStoreFromStorage',
+    'mergeManagedContextBlock',
     'projectStorytellerView',
     'buildAuthorNoteBlock',
     'renderSidebarPanel',

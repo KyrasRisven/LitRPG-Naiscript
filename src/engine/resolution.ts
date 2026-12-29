@@ -3,6 +3,7 @@ import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { evalExpr, rollDiceChannel } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { computeSlotGroupPenalties } from './bodyGear.ts';
 import { lookup1d, lookup2d } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
 
@@ -87,6 +88,7 @@ export function runCheck(
     hasCapability: (cap: string) => computed.capabilities.has(cap),
   };
 
+  const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
   const baseCtx: Record<string, any> = {
     actor,
     self: actor,
@@ -99,8 +101,8 @@ export function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
-    dieMod: opts.dieMod ?? 0,
-    resultMod: opts.resultMod ?? 0,
+    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod,
+    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod,
     dc: opts.dc ?? 10,
     bp: opts.bp ?? 0,
     sim: {},

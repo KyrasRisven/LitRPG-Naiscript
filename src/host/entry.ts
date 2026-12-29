@@ -1,6 +1,6 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
-import { attemptEscape, unlockItem } from '../engine/bodyGear.ts';
+import { attemptEscape, setSlotDamaged, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
 import {
   advanceChargenStep,
   cancelChargenWizard,
@@ -15,12 +15,26 @@ import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../e
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
-import { buildAuthorNoteBlock, buildMemoryBlock } from '../narrative/contextBuilder.ts';
+import {
+  AN_BLOCK_END,
+  AN_BLOCK_START,
+  buildAuthorNoteBlock,
+  buildMemoryBlock,
+  MEMORY_BLOCK_END,
+  MEMORY_BLOCK_START,
+  mergeManagedContextBlock,
+} from '../narrative/contextBuilder.ts';
 import { createAutoStopGuard } from '../narrative/observer.ts';
 import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
-import { createInitialStore } from '../state/store.ts';
+import {
+  createInitialStore,
+  deserializeStoreFromStorage,
+  peekStoredRuleset,
+  serializeStoreForStorage,
+  STORE_STORAGE_KEY,
+} from '../state/store.ts';
 import { createUiDispatcher, runSlashCommand } from '../ui/dispatcher.ts';
 import { handleCompanionMessage } from './companions.ts';
 import { createLorebookShardReader, loadManifestFromLorebook } from './lorebook.ts';
@@ -66,6 +80,7 @@ export async function registerInterpreterHost(
   let guard = createAutoStopGuard(compiled);
   let activeCategoryId: string | null = null;
   let cmdDraft = '';
+  let nameDraft = '';
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
@@ -77,6 +92,7 @@ export async function registerInterpreterHost(
     if (loaded.ok) {
       compiled = loaded.compiled;
       activeCategoryId = loaded.activeCategoryId;
+      nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
       store = createInitialStore(compiled);
       guard = createAutoStopGuard(compiled);
@@ -99,30 +115,117 @@ export async function registerInterpreterHost(
     return { ok: false, msg: `Fallback: ${loaded.errors[0] || 'default'}` };
   }
 
+  async function persistStore(): Promise<void> {
+    if (!hostApi?.v1?.storyStorage?.set) return;
+    try {
+      await hostApi.v1.storyStorage.set(STORE_STORAGE_KEY, serializeStoreForStorage(store));
+    } catch (e: any) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to persist storyStorage:', e?.message || e);
+    }
+  }
+
+  async function syncMemoryAndAn(): Promise<void> {
+    try {
+      const anBlock = buildAuthorNoteBlock(compiled, store);
+      if (hostApi?.v1?.an?.set) {
+        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const nextAn = mergeManagedContextBlock(curAn, anBlock, AN_BLOCK_START, AN_BLOCK_END);
+        if (nextAn !== curAn) await hostApi.v1.an.set(nextAn);
+      }
+      const memBlock = buildMemoryBlock(compiled, store);
+      if (hostApi?.v1?.memory?.set) {
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
+        if (nextMem !== curMem) await hostApi.v1.memory.set(nextMem);
+      }
+    } catch (e: any) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory/AN:', e?.message || e);
+    }
+  }
+
+  async function commitMutation(syncCtx = true): Promise<void> {
+    await persistStore();
+    if (syncCtx) await syncMemoryAndAn();
+    await dispatcher.requestUpdate();
+  }
+
   const actions: Record<string, any> = {
     onSwitchTab: async (tab: 'play' | 'roll' | 'sheet' | 'body' | 'system') => {
       store.ui.activeTab = tab;
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onRunCheck: async (checkId: string) => {
-      const res = runCheck(compiled, store, checkId, {});
-      appendLog(store, `${res.checkId}: ${res.outcomeLabel} (${res.total})`);
-      toast(`${res.outcomeLabel}: ${res.total}`, 'info');
-      await dispatcher.requestUpdate();
+      const draft = store.ui.rollDraft || {};
+      const res = await runSlashCommand(
+        compiled,
+        store,
+        `/roll ${checkId} ${draft.attr || ''} ${draft.dc ?? ''}`.trim(),
+        { readShard, onSelectManifest: actions.onSelectManifest }
+      );
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onSetRollDraft: async (patch: Record<string, any>) => {
+      store.ui.rollDraft = { ...(store.ui.rollDraft || {}), ...patch };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onSwitchActor: async (actorId: string) => {
+      if (store.actors[actorId]) {
+        store.activeActorId = actorId;
+        nameDraft = '';
+        store.stateRev++;
+        await commitMutation(true);
+      }
+    },
+    onNameInput: (v: string) => {
+      nameDraft = String(v ?? '');
+    },
+    onRenameActor: async () => {
+      const trimmed = nameDraft.trim();
+      if (!trimmed) {
+        toast('Enter a character name first.', 'warning');
+        return;
+      }
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/rename ${trimmed}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      nameDraft = '';
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onAddActor: async () => {
+      const count = Object.keys(store.actors).length + 1;
+      const roles = compiled.manifest.ui?.actorCreateRoles || [];
+      const hasMaster = Object.values(store.actors).some((a) => a.role === 'master');
+      const role = roles.includes('master') && !hasMaster ? 'master' : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
+      const name = role === 'master' ? 'Master' : `Actor${count}`;
+      const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onRunCommandString: async (command: string) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, command, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
     },
     onRollTable: async (tableId: string) => {
       const res = await rollTable(compiled, store, tableId, {}, { readShard });
       store.ui.primedCue = `[${res.roll}] ${res.label}`;
       appendLog(store, `Table ${tableId} [${res.roll}]: ${res.label}`);
       toast(`[${res.roll}] ${res.label}`, 'info');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onSpendAction: async (actionId: string) => {
       pushSnapshot(store);
       const res = await executeSpendAction(compiled, store, actionId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onGenerateStage: async () => {
       pushSnapshot(store);
@@ -130,7 +233,7 @@ export async function registerInterpreterHost(
       const msg = res.ok ? formatStageSummary(compiled, store) : res.summary[0];
       appendLog(store, msg);
       toast(msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onRollEncounter: async () => {
       pushSnapshot(store);
@@ -138,7 +241,7 @@ export async function registerInterpreterHost(
       const msg = res.ok && res.entry ? `Encounter [${res.roll}]: ${res.entry.label}` : 'No encounter table.';
       appendLog(store, msg);
       toast(msg, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onAdvanceTime: async (minutes: number) => {
       pushSnapshot(store);
@@ -146,7 +249,7 @@ export async function registerInterpreterHost(
       const msg = `Time +${minutes}m (Day ${store.world.day}, ${store.world.period})`;
       appendLog(store, msg);
       toast(msg, 'info');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onRollWeather: async () => {
       pushSnapshot(store);
@@ -154,7 +257,7 @@ export async function registerInterpreterHost(
       const msg = res.ok ? `Weather: ${res.weather}` : 'No weather table.';
       appendLog(store, msg);
       toast(msg, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onDrawCard: async (deckId: string) => {
       const card = drawCard(compiled, store, deckId, { toHand: store.activeActorId });
@@ -162,39 +265,55 @@ export async function registerInterpreterHost(
         appendLog(store, `Drew: ${card.label}`);
         toast(`Drew: ${card.label}`, 'info');
       }
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onTickTrack: async (trackKey: string, delta: number) => {
       pushSnapshot(store);
       tickTrack(compiled, store, trackKey, delta);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onEscape: async (restraintKey: string, method: string) => {
       pushSnapshot(store);
       const res = attemptEscape(compiled, store, store.activeActorId, restraintKey, method);
       appendLog(store, res.escaped ? `Escaped ${restraintKey}` : `Escape failed (${res.roll}/${res.dc})`);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onUnlock: async (restraintKey: string, method: string) => {
       pushSnapshot(store);
       const res = unlockItem(compiled, store, store.activeActorId, restraintKey, { method });
       appendLog(store, res.ok ? `Unlocked ${restraintKey}` : `Unlock failed (${res.reason})`);
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
+    },
+    onToggleEquipSlot: async (slotKey: string) => {
+      pushSnapshot(store);
+      const res = toggleEquipSlot(compiled, store, store.activeActorId, slotKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleDamageSlot: async (slotKey: string) => {
+      pushSnapshot(store);
+      const item = store.actors[store.activeActorId]?.inventory?.find((i) => i.slot === slotKey);
+      const isDamaged = Boolean(item && (item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0)));
+      const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, !isDamaged);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
     },
     onUndo: async () => {
       const ok = undoSnapshot(store);
       toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onReload: async () => {
       const res = await applyLoadedManifest(compiled.id, activeCategoryId);
       toast(res.msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onSelectManifest: async (manifestId: string, categoryId: string | null) => {
       const res = await applyLoadedManifest(manifestId, categoryId);
       toast(res.msg, res.ok ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onAutoChargen: async () => {
       pushSnapshot(store);
@@ -202,12 +321,12 @@ export async function registerInterpreterHost(
       const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
       appendLog(store, msg);
       toast(msg, res.stepsRun.length > 0 ? 'success' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onStartChargen: async () => {
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onAdvanceChargen: async (choice: any) => {
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
@@ -215,24 +334,24 @@ export async function registerInterpreterHost(
         appendLog(store, 'Character creation complete.');
         toast('Character creation complete!', 'success');
       }
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onFinishChargen: async () => {
       await finishChargenWizard(compiled, store, { readShard });
       appendLog(store, 'Character creation auto-finished.');
       toast('Character creation complete!', 'success');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onCancelChargen: async () => {
       cancelChargenWizard(store);
-      await dispatcher.requestUpdate();
+      await commitMutation(false);
     },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
       appendLog(store, 'Safety override invoked.');
       toast('Safety override invoked.', 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
     onQuickAction: async (qa: any) => {
       if (qa?.command) {
@@ -250,7 +369,7 @@ export async function registerInterpreterHost(
         const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
-        await dispatcher.requestUpdate();
+        await commitMutation(true);
       }
     },
     onCmdInput: (v: string) => {
@@ -261,26 +380,43 @@ export async function registerInterpreterHost(
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
-      await dispatcher.requestUpdate();
+      await commitMutation(true);
     },
   };
 
   const dispatcher = createUiDispatcher(hostApi, () => ({ compiled, store, actions }));
 
   hostApi.v1.messaging?.onMessage?.((channel: string, payload: any) => {
-    handleCompanionMessage(compiled, store, { channel, payload });
+    const res = handleCompanionMessage(compiled, store, { channel, payload });
+    if (res?.handled) {
+      persistStore().catch(() => {});
+    }
   });
 
   hostApi.v1.hooks.register('onScriptsLoaded', async () => {
-    await applyLoadedManifest();
+    const rawSaved = typeof hostApi.v1.storyStorage?.get === 'function'
+      ? await hostApi.v1.storyStorage.get(STORE_STORAGE_KEY)
+      : undefined;
+    const peek = peekStoredRuleset(rawSaved);
+    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId);
+    if (rawSaved) {
+      const restored = deserializeStoreFromStorage(compiled, rawSaved);
+      if (restored) {
+        const avail = store.availableManifests;
+        const catId = store.activeCategoryId;
+        const catName = store.activeCategoryName;
+        store = restored;
+        store.availableManifests = avail;
+        if (!store.activeCategoryId) store.activeCategoryId = catId;
+        if (!store.activeCategoryName) store.activeCategoryName = catName;
+      }
+    }
+    await syncMemoryAndAn();
     await dispatcher.requestUpdate();
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
-    const an = buildAuthorNoteBlock(compiled, store);
-    const mem = buildMemoryBlock(compiled, store);
-    if (an && hostApi.v1.an?.set) await hostApi.v1.an.set(an);
-    if (mem && hostApi.v1.memory?.set) await hostApi.v1.memory.set(mem);
+    await syncMemoryAndAn();
   });
 
   hostApi.v1.hooks.register('onResponse', (params: any) => {
@@ -295,13 +431,15 @@ export async function registerInterpreterHost(
       store.ui.primedCue = '';
       store.stateRev++;
     }
-    await dispatcher.requestUpdate();
+    await commitMutation(true);
   });
 
   return {
     getState: () => ({ compiled, store }),
     resolvePrompt: (callType: string, vars?: Record<string, any>) =>
       resolveAiPrompt(compiled, store, callType, { vars }),
+    persistStore,
+    syncMemoryAndAn,
   };
 }
 

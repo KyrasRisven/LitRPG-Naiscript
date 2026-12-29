@@ -60,6 +60,27 @@ export function validateManifest(
       checkAst(`aiPrompts.${pKey}.when`, pDef.when);
     }
   }
+  for (const sb of m.ui?.statusBadges || []) {
+    checkAst(`ui.statusBadges.${sb.id}.when`, sb.when);
+    checkAst(`ui.statusBadges.${sb.id}.labelExpr`, sb.labelExpr);
+  }
+  for (const ag of m.ui?.actionGroups || []) {
+    checkAst(`ui.actionGroups.${ag.id}.when`, ag.when);
+    for (const btn of ag.buttons || []) checkAst(`ui.actionGroups.${ag.id}.${btn.label}.when`, btn.when);
+  }
+  for (let i = 0; i < (m.ui?.bottomBar?.summaryExprs || []).length; i++) {
+    checkAst(`ui.bottomBar.summaryExprs[${i}]`, m.ui!.bottomBar!.summaryExprs![i]);
+  }
+  const sheetNameInput = m.ui?.sheet?.nameInput;
+  if (sheetNameInput?.when) {
+    checkAst('ui.sheet.nameInput.when', sheetNameInput.when);
+  }
+  if (
+    sheetNameInput?.placement !== undefined &&
+    !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
+  ) {
+    errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
   if (m.resolution?.defaultCheckId && !checkIds.has(m.resolution.defaultCheckId)) {

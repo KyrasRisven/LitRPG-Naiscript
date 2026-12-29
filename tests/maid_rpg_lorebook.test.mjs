@@ -256,3 +256,74 @@ test('Maid RPG random/normal events, /spend, /table, /roll <checkId>, and Roll t
     assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
   }
 });
+
+test('Maid RPG starting uniform gear auto-equips on maid creation and tracks clothing penalties', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { computeSlotGroupPenalties } = await loadSrc('engine/bodyGear.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { buildAuthorNoteBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  const store = createInitialStore(loaded.compiled, { actorName: 'Maid-chan' });
+  const actor = store.actors[store.activeActorId];
+
+  // Defaults to maid role with all 6 basic uniform pieces equipped
+  assert.equal(actor.role, 'maid');
+  assert.equal(actor.inventory.length, 6);
+  for (const slot of ['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']) {
+    assert.ok(actor.inventory.some((i) => i.slot === slot && i.equipped), `Missing starting slot: ${slot}`);
+  }
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+
+  // Removing headdress applies -2 die penalty in checks & AN
+  const rem = await runSlashCommand(loaded.compiled, store, '/unequip headdress');
+  assert.equal(rem.ok, true, rem.message);
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, -2);
+  actor.attr.Skill = 3;
+  store.stateRev++;
+  const chk = runCheck(loaded.compiled, store, 'action', { attr: 'Skill', dc: 6, fixedRoll: 4 }, { rng: createRng(1) });
+  assert.equal(chk.total, 6, 'Expected (4 - 2) * 3 = 6');
+  assert.ok(buildAuthorNoteBlock(loaded.compiled, store).includes('Headdress (missing)'));
+
+  // Damaging skirt adds -1 (total -3); repairing & re-equipping restores 0
+  await runSlashCommand(loaded.compiled, store, '/damage skirt');
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, -3);
+  await runSlashCommand(loaded.compiled, store, '/repair skirt');
+  await runSlashCommand(loaded.compiled, store, '/equip headdress');
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+
+  // Suspended when costumeChanged, absoluteMaid, or butler role
+  await runSlashCommand(loaded.compiled, store, '/unequip headdress');
+  actor.flags.costumeChanged = true;
+  store.stateRev++;
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+  actor.flags.costumeChanged = false;
+  actor.flags.absoluteMaid = true;
+  store.stateRev++;
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+  actor.flags.absoluteMaid = false;
+  actor.role = 'butler';
+  store.stateRev++;
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+
+  // noUnderwearDefault skips underwear penalty
+  actor.role = 'maid';
+  await runSlashCommand(loaded.compiled, store, '/equip headdress');
+  await runSlashCommand(loaded.compiled, store, '/unequip underwear');
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, -1);
+  actor.flags.noUnderwearDefault = true;
+  store.stateRev++;
+  assert.equal(computeSlotGroupPenalties(loaded.compiled, store, actor.id).dieMod, 0);
+
+  // Body/Gear tab renders cleanly within 120 nodes
+  store.ui.activeTab = 'body';
+  const panel = renderSidebarPanel(loaded.compiled, store, {});
+  const nodes = collectUiNodes(panel);
+  assert.ok(nodes.length <= 120, `Maid Body tab exceeded 120 nodes: ${nodes.length}`);
+  for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+});

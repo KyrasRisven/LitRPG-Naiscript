@@ -376,3 +376,134 @@ export function getEncumbranceState(
     ? { tierKey: last.key, label: last.label, statMods: { ...(last.statMods || {}) }, statMults: { ...(last.statMults || {}) }, rollMods: { ...(last.rollMods || {}) } }
     : { tierKey: 'none', label: 'Unencumbered', statMods: {}, statMults: {}, rollMods: {} };
 }
+
+export interface SlotGroupPenaltyResult {
+  dieMod: number;
+  resultMod: number;
+  missingSlots: Array<{
+    groupId: string;
+    slotKey: string;
+    label: string;
+    penalty: number;
+    reason: 'missing' | 'damaged';
+  }>;
+  activeGroups: Array<{
+    id: string;
+    label: string;
+    active: boolean;
+    penalty: number;
+    applyTo: string;
+  }>;
+}
+
+/**
+ * Evaluates all equipment slotGroups for missing or damaged slots (e.g., Maid RPG Uniform penalties).
+ */
+export function computeSlotGroupPenalties(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string
+): SlotGroupPenaltyResult {
+  const out: SlotGroupPenaltyResult = { dieMod: 0, resultMod: 0, missingSlots: [], activeGroups: [] };
+  const actor = store.actors[actorId];
+  if (!actor) return out;
+  const computed = getActorComputed(compiled, store, actorId);
+  const ctx = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+
+  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+    const applyTo = group.penaltiesApplyTo || 'none';
+    const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
+    if (!hasPenaltySlots && applyTo === 'none') continue;
+
+    const active = group.penaltiesActiveWhen
+      ? Boolean(evalExpr(group.penaltiesActiveWhen, ctx).value)
+      : true;
+    let groupPenalty = 0;
+
+    if (active && (applyTo === 'dieMod' || applyTo === 'resultMod')) {
+      for (const slot of group.slots || []) {
+        const pen = slot.missingPenalty;
+        if (typeof pen !== 'number' || pen === 0) continue;
+        if (slot.key === 'underwear' && actor.flags?.noUnderwearDefault === true) continue;
+        const equipped = (actor.inventory || []).find((i) => i.slot === slot.key && i.equipped);
+        if (!equipped) {
+          out.missingSlots.push({ groupId: group.id, slotKey: slot.key, label: slot.label, penalty: pen, reason: 'missing' });
+          groupPenalty += pen;
+        } else if (equipped.damaged === true || (typeof equipped.wear === 'number' && equipped.wear <= 0)) {
+          out.missingSlots.push({ groupId: group.id, slotKey: slot.key, label: slot.label, penalty: pen, reason: 'damaged' });
+          groupPenalty += pen;
+        }
+      }
+      if (applyTo === 'dieMod') out.dieMod += groupPenalty;
+      else out.resultMod += groupPenalty;
+    }
+
+    out.activeGroups.push({ id: group.id, label: group.label, active, penalty: groupPenalty, applyTo });
+  }
+  return out;
+}
+
+export function toggleEquipSlot(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotKey: string
+): { ok: boolean; equipped: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, equipped: false, message: 'No active actor.' };
+  const equippedItem = (actor.inventory || []).find((i) => i.slot === slotKey && i.equipped);
+  if (equippedItem) {
+    const res = unequipItem(compiled, store, actorId, slotKey);
+    return res.ok
+      ? { ok: true, equipped: false, message: `Removed ${equippedItem.name || slotKey}.` }
+      : { ok: false, equipped: true, message: `Cannot remove ${slotKey}: ${res.reason}.` };
+  }
+  const existing = (actor.inventory || []).find((i) => i.slot === slotKey);
+  if (existing) {
+    existing.equipped = true;
+    store.stateRev++;
+    return { ok: true, equipped: true, message: `Equipped ${existing.name || slotKey}.` };
+  }
+  const defItem = (compiled.manifest.roles?.[actor.role]?.defaultInventory || []).find((i) => i.slot === slotKey);
+  if (defItem) {
+    actor.inventory.push({ ...defItem, equipped: true });
+    store.stateRev++;
+    return { ok: true, equipped: true, message: `Equipped ${defItem.name || slotKey}.` };
+  }
+  return { ok: false, equipped: false, message: `No item found for slot '${slotKey}'.` };
+}
+
+export function setSlotDamaged(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotKey: string,
+  damaged: boolean
+): { ok: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (slotKey === 'all') {
+    for (const item of actor.inventory || []) {
+      item.damaged = damaged;
+      item.wear = damaged ? 0 : (item.maxWear ?? 100);
+    }
+    store.stateRev++;
+    return { ok: true, message: damaged ? 'Damaged all gear.' : 'Repaired all gear.' };
+  }
+  const item = (actor.inventory || []).find((i) => i.slot === slotKey);
+  if (!item) return { ok: false, message: `No item in slot '${slotKey}'.` };
+  item.damaged = damaged;
+  item.wear = damaged ? 0 : (item.maxWear ?? 100);
+  store.stateRev++;
+  return { ok: true, message: `${item.name || slotKey} ${damaged ? 'damaged' : 'repaired'}.` };
+}

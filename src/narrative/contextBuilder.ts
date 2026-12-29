@@ -1,5 +1,6 @@
 import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { resolveAiPrompt } from './prompts.ts';
@@ -17,6 +18,37 @@ function packLines(lines: Array<{ text: string; priority: number }>, maxChars: n
     }
   }
   return kept.join('\n');
+}
+
+export const MEMORY_BLOCK_START = '<!-- LITRPG_MEMORY_START -->';
+export const MEMORY_BLOCK_END = '<!-- LITRPG_MEMORY_END -->';
+export const AN_BLOCK_START = '<!-- LITRPG_AN_START -->';
+export const AN_BLOCK_END = '<!-- LITRPG_AN_END -->';
+
+/**
+ * Splices a managed LitRPG block into existing NovelAI Memory/AN text without
+ * overwriting any user-written notes outside the delimiter markers.
+ */
+export function mergeManagedContextBlock(
+  existingText: string,
+  newBlock: string,
+  startMarker: string,
+  endMarker: string
+): string {
+  const existing = String(existingText ?? '');
+  const trimmedNew = String(newBlock ?? '').trim();
+  const wrapped = trimmedNew ? `${startMarker}\n${trimmedNew}\n${endMarker}` : '';
+
+  const sIdx = existing.indexOf(startMarker);
+  const eIdx = existing.indexOf(endMarker);
+  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+    const before = existing.slice(0, sIdx).trimEnd();
+    const after = existing.slice(eIdx + endMarker.length).trimStart();
+    return [before, wrapped, after].filter(Boolean).join('\n\n');
+  }
+  if (!wrapped) return existing;
+  if (!existing.trim()) return wrapped;
+  return `${existing.trimEnd()}\n\n${wrapped}`;
 }
 
 export function formatSystemBox(compiled: CompiledRuleset, text: string): string {
@@ -50,7 +82,52 @@ export function buildMemoryBlock(
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
   if (actor) {
-    lines.push({ text: `Character: ${actor.name} (Lv.${actor.level})`, priority: 950 });
+    const rolePart = actor.role ? `${actor.role} · ` : '';
+    const archPart = actor.archetypes?.length ? `${actor.archetypes.join(' / ')} · ` : '';
+    lines.push({ text: `Character: ${actor.name} (${rolePart}${archPart}Lv.${actor.level})`, priority: 950 });
+
+    const f = actor.flags || {};
+    const profileParts: string[] = [];
+    if (f.species) profileParts.push(`Species: ${f.species}`);
+    if (f.background) profileParts.push(`Background: ${f.background}`);
+    if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+    if (f.roots) profileParts.push(`Roots: ${f.roots}`);
+    if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
+    if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    if (profileParts.length > 0) {
+      lines.push({ text: profileParts.join(' · '), priority: 900 });
+    }
+
+    if (computed && (compiled.manifest.attributes || []).length > 0) {
+      const statParts = compiled.manifest.attributes.map((a) => {
+        const val = computed.attr[a.key] ?? a.defaultValue;
+        const m = computed.mod[a.key] ?? val;
+        const lbl = a.shortLabel || a.label;
+        return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
+      });
+      lines.push({ text: `Stats: ${statParts.join(', ')}`, priority: 890 });
+    }
+
+    const loadoutParts: string[] = [];
+    if (Array.isArray(f.powers) && f.powers.length) loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
+    if (Array.isArray(f.spells) && f.spells.length) loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
+    if (Array.isArray(f.weapons) && f.weapons.length) loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+    const skillDefs = compiled.manifest.skills?.skills || {};
+    const skillKeys = Object.keys(actor.skillState || {});
+    if (skillKeys.length > 0) {
+      const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+      loadoutParts.push(`Skills: ${labels.join(', ')}`);
+    }
+    const equipped = (actor.inventory || [])
+      .filter((i) => i?.equipped)
+      .map((i) => String(i.name || i.key || '').trim())
+      .filter(Boolean);
+    if (equipped.length > 0) {
+      loadoutParts.push(`Gear: ${equipped.join(', ')}`);
+    }
+    if (loadoutParts.length > 0) {
+      lines.push({ text: loadoutParts.join(' · '), priority: 870 });
+    }
   }
 
   // Stage -> Memory (macro theater metadata; excludes 'none' and 'an')
@@ -148,6 +225,17 @@ export function buildAuthorNoteBlock(
   for (const c of view.activeConstraints) lines.push(c);
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
+
+  if (actor) {
+    const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
+    if (slotPen.missingSlots.length > 0) {
+      const penTag = slotPen.dieMod !== 0 ? `${slotPen.dieMod} die` : `${slotPen.resultMod} result`;
+      lines.push({
+        text: `Uniform/Gear Penalty (${penTag}): ${slotPen.missingSlots.map((s) => `${s.label} (${s.reason})`).join(', ')}`,
+        priority: 82,
+      });
+    }
+  }
 
   if (actor && computed) {
     const evalCtx = {

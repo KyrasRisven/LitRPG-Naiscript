@@ -1,6 +1,9 @@
+import { LIMITS } from '../core/limits.ts';
 import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { createRng } from '../core/rng.ts';
+
+export const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
 
 export function createInitialActor(
   compiled: CompiledRuleset,
@@ -60,10 +63,17 @@ export function createInitialActor(
   const hands: Record<string, any[]> = {};
   for (const dk of Object.keys(m.decks || {})) hands[dk] = [];
 
+  const defaultRole =
+    m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
+      ? m.companionSync.castDefaultRole
+      : 'pc';
+  const role = opts.role || defaultRole;
+  const defaultInv = (m.roles?.[role]?.defaultInventory || []).map((item) => ({ ...item }));
+
   return {
     id,
     name,
-    role: opts.role || 'pc',
+    role,
     inScene: true,
     level: 1,
     archetypes: [],
@@ -80,7 +90,7 @@ export function createInitialActor(
     activeRestraints: [],
     revealedCurses: [],
     knownCurseRemovals: [],
-    inventory: [],
+    inventory: defaultInv,
     flags: {},
     memoizedRolls: {},
     biometrics,
@@ -113,7 +123,17 @@ export function createInitialStore(
     decks,
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
     stage: { name: '', roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat', fields: {} },
-    ui: { activeTab: 'play', pendingDecision: null, primedCue: '' },
+    ui: {
+      activeTab: 'play',
+      pendingDecision: null,
+      primedCue: '',
+      rollDraft: {
+        attr: compiled.manifest.attributes?.[0]?.key || '',
+        dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
+        boostDie: 0,
+        boostAttr: 0,
+      },
+    },
     log: [],
     snapshots: [],
     memoizedRolls: {},
@@ -145,5 +165,117 @@ export function serializeStoreForStorage(store: StoreState): string {
     log: store.log,
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
+    activeCategoryId: store.activeCategoryId ?? null,
+    activeCategoryName: store.activeCategoryName || '',
   });
+}
+
+function parseRawStorage(raw: unknown): Record<string, any> | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' ? (raw as Record<string, any>) : null;
+}
+
+export function peekStoredRuleset(
+  raw: unknown
+): { rulesetId?: string; activeCategoryId?: string | null } | null {
+  const parsed = parseRawStorage(raw);
+  if (!parsed || parsed.schemaVersion !== 1) return null;
+  return {
+    rulesetId: typeof parsed.rulesetId === 'string' ? parsed.rulesetId : undefined,
+    activeCategoryId:
+      typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
+  };
+}
+
+export function deserializeStoreFromStorage(
+  compiled: CompiledRuleset,
+  raw: unknown
+): StoreState | null {
+  const parsed = parseRawStorage(raw);
+  if (!parsed || parsed.schemaVersion !== 1 || parsed.rulesetId !== compiled.id) {
+    return null;
+  }
+
+  const base = createInitialStore(compiled);
+  const rawActors = parsed.actors && typeof parsed.actors === 'object' ? parsed.actors : {};
+  const actors: Record<string, ActorRuntimeState> = {};
+
+  for (const [id, a] of Object.entries(rawActors)) {
+    if (!a || typeof a !== 'object') continue;
+    const ra = a as Record<string, any>;
+    actors[id] = {
+      id: typeof ra.id === 'string' ? ra.id : id,
+      name: typeof ra.name === 'string' ? ra.name : id,
+      role: typeof ra.role === 'string' ? ra.role : 'pc',
+      ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
+      inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+      level: typeof ra.level === 'number' ? ra.level : 1,
+      archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
+      archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
+      archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
+      traits: Array.isArray(ra.traits) ? ra.traits : [],
+      attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
+      res: ra.res && typeof ra.res === 'object' ? ra.res : {},
+      resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
+      bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
+      disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
+      skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
+      conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
+      activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
+      revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
+      knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
+      inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
+      flags: ra.flags && typeof ra.flags === 'object' ? ra.flags : {},
+      memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
+      biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
+      hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+    };
+  }
+
+  const actorIds = Object.keys(actors);
+  if (actorIds.length === 0) return null;
+
+  const activeActorId =
+    typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
+      ? parsed.activeActorId
+      : actorIds[0];
+
+  const snapshots = Array.isArray(parsed.snapshots)
+    ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
+    : [];
+
+  return {
+    schemaVersion: 1,
+    rulesetId: compiled.id,
+    stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
+    activeActorId,
+    actors,
+    tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
+    relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
+    decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
+    world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
+    stage: parsed.stage && typeof parsed.stage === 'object' ? { ...base.stage, ...parsed.stage, fields: { ...(parsed.stage.fields || {}) } } : base.stage,
+    ui: parsed.ui && typeof parsed.ui === 'object'
+      ? {
+          ...base.ui,
+          ...parsed.ui,
+          rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
+            ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
+            : base.ui.rollDraft,
+        }
+      : base.ui,
+    log: Array.isArray(parsed.log) ? parsed.log.slice(-25) : [],
+    snapshots,
+    memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
+    activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
+    activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
+  };
 }

@@ -14,6 +14,19 @@ const MANIFEST_MARKER = '##<!-- LITRPG_LB_RULESET_MANIFEST -->';
 const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
+const BASIC_MAID_UNIFORM = [
+  { key: 'uniform_headdress', name: 'Headdress', slot: 'headdress', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  { key: 'uniform_apron', name: 'Apron', slot: 'apron', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  { key: 'uniform_blouse', name: 'Blouse', slot: 'blouse', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  { key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  { key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  { key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+];
+
+const BASIC_BUTLER_SUIT = [
+  { key: 'butler_suit', name: 'Tailored Suit', slot: 'primary_costume', layerId: 'costume', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+];
+
 const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
@@ -527,6 +540,7 @@ const MAID_RPG_MANIFEST = {
       key: 'maid',
       label: 'Maid',
       statRollExpr: 'floor(2d6 / 3)',
+      defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Serves the Master and mansion; subject to Maid Uniform penalties and Stress Explosions.', priority: 50 },
       hooks: [],
@@ -536,6 +550,7 @@ const MAID_RPG_MANIFEST = {
       label: 'Head Maid',
       uniqueInStage: true,
       statRollExpr: 'floor(2d6 / 3)',
+      defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Unique Head Maid: +1 die vs other maids in combat/seduction, gains half of ordered maids Favor gains (and loses half their penalties), cannot trigger Random Events, demoted at 0 Favor.', priority: 70 },
       hooks: [
@@ -553,6 +568,7 @@ const MAID_RPG_MANIFEST = {
       label: 'Butler',
       uniqueInStage: true,
       statRollExpr: { Athletics: 'floor(2d6 / 2)', Affection: 'floor(2d6 / 2)', Skill: 'floor(2d6 / 2)', Cunning: 'floor(2d6 / 2)', Luck: 'floor(2d6 / 3)', Will: '2d6' },
+      defaultInventory: BASIC_BUTLER_SUIT,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Unique Butler: wears a suit (no uniform penalties), no Stress Explosions or timed Stress decay, cannot trigger Random Events, automatically loses combat vs Master/maids unless ordered, lowers attributes for 5x new level Favor.', priority: 70 },
       hooks: [],
@@ -571,6 +587,7 @@ const MAID_RPG_MANIFEST = {
       key: 'apprentice_maid',
       label: 'Apprentice Maid',
       statRollExpr: 'max(0, floor(2d6 / 3) - 1)',
+      defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event'],
       narrative: { exposeTo: 'memory', proseCue: 'Apprentice Maid: 1 Maid Type (Lolita/Pure/Heroine), no Maid Powers, 1 Physical + 1 Mental Complex, immediately dismissed at Favor < 0, maids cannot spend Favor in combat against them.', priority: 55 },
       hooks: [],
@@ -579,6 +596,7 @@ const MAID_RPG_MANIFEST = {
       key: 'apprentice_butler',
       label: 'Apprentice Butler',
       statRollExpr: 'floor(2d6 / 3)',
+      defaultInventory: BASIC_BUTLER_SUIT,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event'],
       narrative: { exposeTo: 'memory', proseCue: 'Apprentice Butler: 1 Butler Type (Shadow/Elite/Partner), no Butler Powers, 1 weapon, immediately dismissed at Favor < 0.', priority: 55 },
       hooks: [],
@@ -1518,13 +1536,111 @@ const MAID_RPG_MANIFEST = {
   ui: {
     panelTitle: 'Maid RPG',
     actorSwitcher: true,
+    actorCreateRoles: ['maid', 'master', 'butler', 'head_maid'],
+    tabs: [
+      { id: 'play', label: 'Mansion' },
+      { id: 'roll', label: 'Roll' },
+      { id: 'sheet', label: 'Sheet' },
+      { id: 'body', label: 'Uniform' },
+      { id: 'system', label: 'System' },
+    ],
     barColors: { stress: '#e05a6d', favor: '#f0b840', powerSources: '#7c6ff0' },
+    rollBuilder: {
+      showAttrPicker: true,
+      showDcPicker: true,
+      dcPresets: [4, 6, 8, 10, 12, 15],
+      showBoostToggle: true,
+      boostSpendId: 'boost_roll',
+    },
+    statusBadges: [
+      {
+        id: 'explosion_active',
+        when: 'cond.stress_explosion == true',
+        labelExpr: "'EXPLOSION: ' + (actor.flags.stressExplosion ? actor.flags.stressExplosion : 'Active')",
+        tone: 'danger',
+      },
+      {
+        id: 'tragedy_active',
+        when: 'cond.tragedy == true',
+        labelExpr: "'TRAGEDY! Roll Affection/Will DC 8 (no Favor)'",
+        tone: 'danger',
+      },
+      {
+        id: 'uniform_pen',
+        when: 'uniformPenalty < 0',
+        labelExpr: "'Uniform Penalty: ' + uniformPenalty + ' die'",
+        tone: 'warn',
+      },
+      {
+        id: 'decay_blocked',
+        when: "actor.role == 'butler' || actor.flags.costumeChanged || world.vars.masterInExplosion",
+        labelExpr: "'Stress Time Decay Blocked'",
+        tone: 'warn',
+      },
+      {
+        id: 'dismissal_risk',
+        when: "res.favor < 0 && actor.role != 'master' && actor.role != 'npc'",
+        labelExpr: "'DISMISSAL RISK! Lower an Attribute or lose job'",
+        tone: 'danger',
+      },
+    ],
+    actionGroups: [
+      {
+        id: 'master_eval',
+        label: "Master's Evaluation",
+        buttons: [
+          { label: '+1d6 Fav', command: '/res favor +1d6', style: 'accent' },
+          { label: '+2d6 Fav', command: '/res favor +2d6', style: 'accent' },
+          { label: '-1d6 Fav', command: '/res favor -1d6', style: 'danger' },
+          { label: '+1d6 Str', command: '/res stress +1d6 combat', style: 'secondary' },
+          { label: '+2d6 Rom', command: '/res stress +2d6 romantic_activity', style: 'danger' },
+          { label: '-1d6 Comf', command: '/res stress -1d6 comfort', style: 'secondary' },
+        ],
+      },
+      {
+        id: 'crisis_actions',
+        label: 'Crisis & Recovery',
+        when: 'res.stress > derived.spirit || res.favor < 0 || cond.stress_explosion || cond.tragedy',
+        buttons: [
+          { label: 'Tragedy DC8', command: '/roll tragedy_resist Will 8', style: 'danger' },
+          { label: 'Tragedy Tbl', command: '/table tragedy_table', style: 'danger' },
+          { label: '-1 Str (1F)', command: '/spend remove_stress', style: 'accent' },
+          { label: 'Lower Attr', command: '/sacrifice', style: 'secondary' },
+          { label: 'Master Exp', command: '/world set masterInExplosion true', style: 'secondary' },
+        ],
+      },
+    ],
+    profileFields: [
+      { key: 'colors', label: 'Colors' },
+      { key: 'roots', label: 'Roots' },
+      { key: 'stressExplosion', label: 'Explosion' },
+      { key: 'powers', label: 'Powers' },
+      { key: 'weapons', label: 'Weapons' },
+    ],
+    sheet: {
+      nameInput: {
+        enabled: true,
+        label: 'Name',
+        placeholder: 'Enter custom character name...',
+        buttonLabel: 'Rename',
+        placement: 'header',
+      },
+    },
+    bottomBar: {
+      enabled: true,
+      maxQuickActions: 5,
+      summaryExprs: [
+        "actor.name + ' (' + actor.role + ')'",
+        "'Stress ' + res.stress + '/' + derived.spirit",
+        "'Favor ' + res.favor",
+        "uniformPenalty < 0 ? ('Uniform ' + uniformPenalty + 'd') : 'Uniform OK'",
+      ],
+    },
     quickActions: [
       { id: 'action', label: 'Action', command: '/roll action', targetKind: 'check', targetId: 'action' },
       { id: 'combat', label: 'Combat', command: '/roll combat', targetKind: 'check', targetId: 'combat' },
       { id: 'seduction', label: 'Seduce', command: '/roll seduction', targetKind: 'check', targetId: 'seduction' },
-      { id: 'remove_stress', label: '-1 Stress', command: '/spend remove_stress', targetKind: 'spend', targetId: 'remove_stress' },
-      { id: 'trigger_random_event', label: 'Event', command: '/spend trigger_random_event', targetKind: 'spend', targetId: 'trigger_random_event' },
+      { id: 'trigger_random_event', label: 'Event', command: '/event', targetKind: 'spend', targetId: 'trigger_random_event' },
       { id: 'undo', label: 'Undo', command: '/undo', targetKind: 'spend', targetId: 'undo' },
     ],
     nodeBudget: { maxVisibleListRows: 12, maxLogEntries: 3 },

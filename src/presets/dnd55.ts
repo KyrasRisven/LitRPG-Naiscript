@@ -194,6 +194,15 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
   companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
   ui: {
     panelTitle: 'LitRPG-Naiscript',
+    sheet: {
+      nameInput: {
+        enabled: true,
+        label: 'Name',
+        placeholder: 'Enter character name...',
+        buttonLabel: 'Rename',
+        placement: 'header',
+      },
+    },
     quickActions: [
       { id: 'roll', label: 'Roll', command: '/roll', targetKind: 'check', targetId: 'check' },
       { id: 'undo', label: 'Undo', command: '/undo', targetKind: 'spend', targetId: 'undo' },

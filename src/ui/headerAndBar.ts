@@ -1,4 +1,5 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { uiBox, uiBtn, uiCol, uiRow, uiText, UI_THEME } from './primitives.ts';
@@ -10,7 +11,7 @@ export function renderSidebarHeader(
 ): any[] {
   const title = compiled.manifest.ui?.panelTitle || compiled.manifest.name;
   const hasAnatomyOrRestraints = Boolean(compiled.featureFlags.anatomy || compiled.featureFlags.restraints);
-  const tabs: Array<{ id: 'play' | 'roll' | 'sheet' | 'body' | 'system'; label: string }> = [
+  const defaultTabs: Array<{ id: 'play' | 'roll' | 'sheet' | 'body' | 'system'; label: string }> = [
     { id: 'play', label: 'Play' },
     { id: 'roll', label: 'Roll' },
     { id: 'sheet', label: 'Sheet' },
@@ -18,21 +19,48 @@ export function renderSidebarHeader(
     { id: 'system', label: 'System' },
   ];
 
+  const manifestTabs = compiled.manifest.ui?.tabs;
+  const tabs =
+    Array.isArray(manifestTabs) && manifestTabs.length > 0
+      ? manifestTabs
+          .filter((t) => t.enabled !== false)
+          .map((t) => ({ id: t.id as 'play' | 'roll' | 'sheet' | 'body' | 'system', label: t.label }))
+      : defaultTabs;
+
   const tabRow = uiRow(
-    tabs.map((t) =>
+    tabs.slice(0, 5).map((t) =>
       uiBtn(
         t.label,
         () => actions.onSwitchTab?.(t.id),
         { ...(store.ui.activeTab === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: '0.66em', padding: '2px 2px' }
       )
     ),
-    { marginBottom: '5px' }
+    { marginBottom: '4px' }
   );
 
   const out: any[] = [
     uiRow([uiText(title, { fontSize: '0.8em', fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
     tabRow,
   ];
+
+  if (compiled.manifest.ui?.actorSwitcher) {
+    const actors = Object.values(store.actors).slice(0, 4);
+    const switcherBtns = actors.map((a) =>
+      uiBtn(
+        a.name.slice(0, 10),
+        () => actions.onSwitchActor?.(a.id),
+        {
+          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: '0.6em',
+          padding: '1px 4px',
+        }
+      )
+    );
+    switcherBtns.push(
+      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 5px' })
+    );
+    out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+  }
 
   if (store.ui.pendingDecision) {
     out.push(
@@ -54,19 +82,43 @@ export function renderBottomBar(
 ): any {
   const actor = store.actors[store.activeActorId];
   const computed = actor ? getActorComputed(compiled, store, actor.id) : null;
+  const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
+  const evalCtx = actor && computed
+    ? {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        capabilities: computed.capabilities,
+        stage: store.stage,
+        world: store.world,
+        uniformPenalty: slotPen.dieMod,
+      }
+    : {};
+
   const statusBits: string[] = [];
-  if (actor) {
+  const summaryExprs = compiled.manifest.ui?.bottomBar?.summaryExprs;
+  if (actor && computed && Array.isArray(summaryExprs) && summaryExprs.length > 0) {
+    for (const expr of summaryExprs.slice(0, 4)) {
+      const val = evalExpr(expr, evalCtx).value;
+      if (val !== undefined && val !== null && String(val).trim()) {
+        statusBits.push(String(val));
+      }
+    }
+  } else if (actor) {
     statusBits.push(actor.name);
     for (const rDef of (compiled.manifest.resources || []).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
   }
-  if (store.ui.primedCue) statusBits.push(`★ Primed`);
+  if (store.ui.primedCue) statusBits.push('★ Primed');
 
   const maxQa = compiled.manifest.ui?.bottomBar?.maxQuickActions ?? 5;
   const qaBtns: any[] = [];
   if (actor && computed) {
-    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, capabilities: computed.capabilities };
     for (const qa of (compiled.manifest.ui?.quickActions || []).slice(0, maxQa)) {
       if (qa.when && !evalExpr(qa.when, evalCtx).value) continue;
       qaBtns.push(

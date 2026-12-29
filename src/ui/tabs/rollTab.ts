@@ -1,4 +1,5 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
+import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
 
 function tablePriority(id: string): number {
@@ -10,46 +11,109 @@ function tablePriority(id: string): number {
   return 4;
 }
 
-export function renderRollTab(compiled: CompiledRuleset, _store: StoreState, actions: Record<string, any> = {}): any[] {
+export function renderRollTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
+  const actor = store.actors[store.activeActorId];
+  const rb = compiled.manifest.ui?.rollBuilder;
+  const attrs = compiled.manifest.attributes || [];
+  const draft = store.ui.rollDraft || {};
+  const activeAttr = draft.attr || attrs[0]?.key || '';
+  const activeDc = draft.dc ?? 6;
+  const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
+
+  const out: any[] = [];
+
+  if (rb && (rb.showAttrPicker !== false || rb.showDcPicker !== false)) {
+    const builderNodes: any[] = [];
+    if (rb.showAttrPicker !== false && attrs.length > 0) {
+      builderNodes.push(
+        uiRow(
+          attrs.slice(0, 6).map((a) =>
+            uiBtn(
+              `${a.shortLabel || a.key}:${actor?.attr[a.key] ?? a.defaultValue}`,
+              () => actions.onSetRollDraft?.({ attr: a.key }),
+              {
+                ...(activeAttr === a.key ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: '0.62em',
+                padding: '2px 2px',
+              }
+            )
+          ),
+          { marginBottom: '2px' }
+        )
+      );
+    }
+    if (rb.showDcPicker !== false) {
+      const presets = rb.dcPresets || [4, 6, 8, 10, 12, 15];
+      builderNodes.push(
+        uiRow(
+          presets.slice(0, 6).map((d) =>
+            uiBtn(
+              `DC${d}`,
+              () => actions.onSetRollDraft?.({ dc: d }),
+              {
+                ...(activeDc === d ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: '0.6em',
+                padding: '2px 2px',
+              }
+            )
+          ),
+          { marginBottom: '2px' }
+        )
+      );
+    }
+    const penBit = slotPen.dieMod !== 0 ? ` · Pen ${slotPen.dieMod}d` : '';
+    const boostBit = draft.boostDie ? ` · Boost +${draft.boostDie}d` : draft.boostAttr ? ` · Boost +${draft.boostAttr}a` : '';
+    builderNodes.push(
+      uiRow([
+        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: '0.66em', flex: '1' }),
+        ...(rb.showBoostToggle
+          ? [uiBtn('+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+          : []),
+      ])
+    );
+    out.push(uiBox(builderNodes));
+  }
+
   const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
   const checkBtns = checks.map((c) =>
-    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '2px 5px' })
+    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 4px' })
+  );
+
+  out.push(
+    uiBox([
+      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
+      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
+      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
+    ])
   );
 
   const spendActions = (compiled.manifest.spendActions || []).slice(0, 6);
+  if (spendActions.length > 0) {
+    out.push(
+      uiSection(
+        'Spend Actions',
+        spendActions.map((sa) =>
+          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 5px' })
+        ),
+        'ui.roll.spends',
+        true
+      )
+    );
+  }
+
   const tables = Object.values(compiled.manifest.tables || {})
     .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
     .slice(0, 6);
   const decks = Object.values(compiled.manifest.decks || {});
   const drawerItems: any[] = [];
   for (const t of tables) {
-    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '2px 5px' }));
+    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 5px' }));
   }
   if (decks.length > 0) {
     drawerItems.push(uiBtn(`Draw ${decks[0].label}`, () => actions.onDrawCard?.(decks[0].id), UI_THEME.secondaryBtn));
   }
-
-  const out: any[] = [
-    uiBox([
-      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
-      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
-      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
-    ]),
-  ];
-
-  if (spendActions.length > 0) {
-    out.push(
-      uiSection(
-        'Spend Actions',
-        spendActions.map((sa) =>
-          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 5px' })
-        ),
-        'ui.roll.spends',
-        false
-      )
-    );
-  }
-
   if (drawerItems.length > 0) {
     out.push(uiSection('Tables & Decks', drawerItems, 'ui.roll.tables', true));
   }
