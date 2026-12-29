@@ -1,4 +1,5 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { resolveAiPrompt } from './prompts.ts';
 
 export function buildObserverPrompt(
   compiled: CompiledRuleset,
@@ -14,7 +15,7 @@ export function buildObserverPrompt(
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
-  const systemPrompt = [
+  let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
     `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
     extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
@@ -26,13 +27,26 @@ export function buildObserverPrompt(
     .join('\n');
 
   const actor = store.actors[store.activeActorId];
-  const userPrompt = [
+  let userPrompt = [
     actor ? `Active character: ${actor.name}` : '',
     prevContext ? `Previous context:\n${prevContext}` : '',
     `New passage:\n${newPassage}`,
   ]
     .filter(Boolean)
     .join('\n\n');
+
+  const customObs = resolveAiPrompt(compiled, store, 'observer', {
+    vars: { prevContext, newPassage },
+  });
+  if (customObs.found) {
+    systemPrompt =
+      customObs.mode === 'replace'
+        ? customObs.systemPrompt
+        : `${systemPrompt}\n\n${customObs.systemPrompt}`;
+  }
+  if (customObs.userPrompt) {
+    userPrompt = `${customObs.userPrompt}\n\n${userPrompt}`;
+  }
 
   return { systemPrompt, userPrompt };
 }

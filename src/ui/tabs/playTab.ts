@@ -1,7 +1,8 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
+import { formatStageSummary } from '../../engine/stage.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
-import { uiBar, uiBox, uiClockPips, uiCol, uiText, UI_THEME } from '../primitives.ts';
+import { uiBar, uiBox, uiBtn, uiClockPips, uiCol, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
 
 export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
@@ -29,6 +30,28 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       )
     );
   }
+
+  // Compact Stage & World collapsible section
+  const stageDef = compiled.manifest.stage;
+  const stageLines: any[] = [];
+  if (stageDef) {
+    stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: '0.68em' }));
+  }
+  stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: '0.66em', opacity: '0.88' }));
+  const ctrlBtns: any[] = [];
+  if (stageDef) {
+    ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 4px' }));
+  }
+  if (stageDef?.encounterTableSize) {
+    ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }));
+  }
+  ctrlBtns.push(
+    uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+    uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+    uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' })
+  );
+  stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
+  out.push(uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false));
 
   const tracks = compiled.manifest.tracks || [];
   if (tracks.length > 0) {

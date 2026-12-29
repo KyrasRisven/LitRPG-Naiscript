@@ -1,0 +1,224 @@
+import { createRng } from '../core/rng.ts';
+import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import { rollTable } from './tablesDecks.ts';
+
+export function initStageDefaults(compiled: CompiledRuleset, store: StoreState): void {
+  const def = compiled.manifest.stage;
+  if (!def) return;
+  if (!store.stage.name) {
+    store.stage.name = def.defaultName || def.label;
+  }
+  for (const f of def.fields || []) {
+    if (!(f.key in store.stage.fields) && f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+    }
+  }
+}
+
+export function buildEncounterTable(
+  compiled: CompiledRuleset,
+  store: StoreState
+): Array<{ slot: number; actorId?: string; label: string }> {
+  const def = compiled.manifest.stage;
+  const size = def?.encounterTableSize || 0;
+  if (size <= 0) {
+    store.stage.encounterTable = [];
+    return [];
+  }
+
+  const actors = Object.values(store.actors);
+  const table: Array<{ slot: number; actorId?: string; label: string }> = [];
+  for (let i = 0; i < Math.min(actors.length, size); i++) {
+    table.push({ slot: i + 1, actorId: actors[i].id, label: actors[i].name });
+  }
+
+  const fillActor = def?.encounterFillRole
+    ? actors.find((a) => a.role === def.encounterFillRole)
+    : undefined;
+  const fillLabel = fillActor?.name || def?.encounterFillLabel || 'Master';
+
+  while (table.length < size) {
+    table.push({
+      slot: table.length + 1,
+      ...(fillActor ? { actorId: fillActor.id } : {}),
+      label: fillLabel,
+    });
+  }
+
+  store.stage.encounterTable = table;
+  store.stateRev++;
+  return table;
+}
+
+export function rollStageEncounter(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  deps: { rng?: Rng } = {}
+): { ok: boolean; roll: number; entry: { slot: number; actorId?: string; label: string } | null } {
+  const rng = deps.rng ?? createRng();
+  const table =
+    store.stage.encounterTable && store.stage.encounterTable.length > 0
+      ? store.stage.encounterTable
+      : buildEncounterTable(compiled, store);
+  if (table.length === 0) {
+    return { ok: false, roll: 0, entry: null };
+  }
+  const roll = rng.rollDie(table.length);
+  const entry = table[roll - 1] || table[0];
+  store.ui.primedCue = `Encounter [${roll}]: ${entry.label}`;
+  store.stateRev++;
+  return { ok: true, roll, entry };
+}
+
+function rollMatrixValue(compiled: CompiledRuleset, tableId: string, rng: Rng): string {
+  const tDef = compiled.manifest.tables?.[tableId];
+  if (!tDef || tDef.kind !== 'matrix_2d' || !tDef.rows?.length || !tDef.cols?.length || !tDef.cells?.length) {
+    return '';
+  }
+  const r = rng.rollDie(tDef.rows.length) - 1;
+  const c = rng.rollDie(tDef.cols.length) - 1;
+  return String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+}
+
+/**
+ * Generates or re-rolls the active Stage using declarative manifest.stage metadata.
+ * Fields execute in order so dependent fields (e.g., Mansion Appearance by World)
+ * read the already-rolled parent field.
+ */
+export async function generateStage(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  opts: {
+    name?: string;
+    overrides?: Record<string, any>;
+    resetTracks?: boolean;
+    useDefaults?: boolean;
+    rollWeather?: boolean;
+    rng?: Rng;
+    readShard?: (entryName: string) => Promise<any>;
+  } = {}
+): Promise<{ ok: boolean; name: string; fields: Record<string, any>; summary: string[] }> {
+  const def = compiled.manifest.stage;
+  if (!def) {
+    return { ok: false, name: store.stage.name, fields: { ...store.stage.fields }, summary: ['No stage defined in ruleset.'] };
+  }
+  const rng = opts.rng ?? createRng();
+  store.stage.name = opts.name || def.defaultName || def.label;
+  if (opts.resetTracks !== false) {
+    for (const t of compiled.manifest.tracks || []) {
+      if (t.scope === 'stage') store.tracks[t.key] = 0;
+    }
+  }
+
+  const summary: string[] = [];
+  for (const f of def.fields || []) {
+    if (opts.overrides && f.key in opts.overrides) {
+      store.stage.fields[f.key] = opts.overrides[f.key];
+      summary.push(`${f.label}: ${String(opts.overrides[f.key])}`);
+      continue;
+    }
+
+    let tableId: string | undefined;
+    if (f.dependsOnField && f.tableByFieldValue) {
+      const parentVal = store.stage.fields[f.dependsOnField];
+      tableId = f.tableByFieldValue[String(parentVal)];
+    } else {
+      tableId = f.rollTableId;
+    }
+
+    if (tableId && compiled.manifest.tables?.[tableId]) {
+      const tDef = compiled.manifest.tables[tableId];
+      const count = Math.max(1, f.rollCount ?? 1);
+      const rolledVals: string[] = [];
+      for (let i = 0; i < count; i++) {
+        let label = '';
+        if (tDef.kind === 'matrix_2d') {
+          label = rollMatrixValue(compiled, tableId, rng);
+        } else {
+          const r = await rollTable(compiled, store, tableId, {}, { rng, readShard: opts.readShard });
+          label = r.label;
+        }
+        if (label) rolledVals.push(label);
+      }
+      store.stage.fields[f.key] = count > 1 || f.kind === 'list' ? rolledVals : rolledVals[0] || '';
+      summary.push(`${f.label}: ${rolledVals.join(', ')}`);
+    } else if (opts.useDefaults && f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+      summary.push(`${f.label}: ${String(f.defaultValue)}`);
+    } else if (f.kind === 'enum' && Array.isArray(f.options) && f.options.length > 0 && f.defaultValue === undefined) {
+      const pick = f.options[rng.rollDie(f.options.length) - 1];
+      store.stage.fields[f.key] = pick;
+      summary.push(`${f.label}: ${pick}`);
+    } else if (f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+      summary.push(`${f.label}: ${String(f.defaultValue)}`);
+    }
+  }
+
+  if (def.encounterTableSize) {
+    buildEncounterTable(compiled, store);
+  }
+  store.stateRev++;
+  return { ok: true, name: store.stage.name, fields: { ...store.stage.fields }, summary };
+}
+
+export function setStageField(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  key: string,
+  rawValue: any
+): { ok: boolean; key: string; value: any; message: string } {
+  const def = compiled.manifest.stage;
+  const fDef = def?.fields?.find((f) => f.key === key || f.key.toLowerCase() === key.toLowerCase());
+  const targetKey = fDef?.key || key;
+  let value: any = rawValue;
+
+  if (fDef) {
+    if (fDef.kind === 'number') {
+      value = Number(rawValue);
+      if (!Number.isFinite(value)) {
+        return { ok: false, key: targetKey, value: rawValue, message: `Invalid number for ${fDef.label}.` };
+      }
+    } else if (fDef.kind === 'list' && typeof rawValue === 'string') {
+      value = rawValue.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (fDef.kind === 'enum' && Array.isArray(fDef.options) && typeof rawValue === 'string') {
+      const match = fDef.options.find((o) => o.toLowerCase() === rawValue.trim().toLowerCase());
+      if (match) value = match;
+    }
+  }
+
+  store.stage.fields[targetKey] = value;
+  store.stateRev++;
+  const display = Array.isArray(value) ? value.join(', ') : String(value);
+  return { ok: true, key: targetKey, value, message: `${fDef?.label || targetKey}: ${display}` };
+}
+
+export function setStageName(store: StoreState, name: string): void {
+  store.stage.name = String(name || '').trim();
+  store.stateRev++;
+}
+
+export function setStageRoundScale(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  scale: string
+): boolean {
+  const scales = compiled.manifest.resolution?.roundScales;
+  if (scales && !(scale in scales)) return false;
+  store.stage.roundScale = scale;
+  store.stateRev++;
+  return true;
+}
+
+export function formatStageSummary(compiled: CompiledRuleset, store: StoreState): string {
+  const def = compiled.manifest.stage;
+  if (!def) return 'No stage defined.';
+  const parts: string[] = [];
+  for (const f of def.fields || []) {
+    const val = store.stage.fields[f.key];
+    if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+    parts.push(`${f.label}=${Array.isArray(val) ? val.join(', ') : String(val)}`);
+  }
+  const head = store.stage.name ? `${def.label} (${store.stage.name})` : def.label;
+  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : `${head}: Unrolled`;
+}

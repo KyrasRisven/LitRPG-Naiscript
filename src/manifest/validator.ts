@@ -53,6 +53,13 @@ export function validateManifest(
   for (const h of m.hooks || []) {
     checkAst(`hook.${h.id}.when`, h.when);
   }
+  for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
+    if (!pDef || typeof pDef.systemPrompt !== 'string') {
+      errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
+    } else if (pDef.when) {
+      checkAst(`aiPrompts.${pKey}.when`, pDef.when);
+    }
+  }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
   if (m.resolution?.defaultCheckId && !checkIds.has(m.resolution.defaultCheckId)) {

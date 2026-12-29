@@ -43,7 +43,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       out[k] = Array.from(new Set([...(out[k] || []), ...(v as string[])]));
       continue;
     }
-    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits') {
+    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits' || k === 'aiPrompts') {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
       continue;
     }

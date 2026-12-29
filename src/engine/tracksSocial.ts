@@ -160,31 +160,3 @@ export function buildCompositeUnit(
   }
   return out;
 }
-
-export function runChargen(
-  compiled: CompiledRuleset,
-  store: StoreState,
-  actorId: string,
-  opts: { ageYears?: number; rng?: Rng } = {}
-): { stepsRun: string[] } {
-  const rng = opts.rng ?? createRng();
-  const actor = store.actors[actorId];
-  const stepsRun: string[] = [];
-  if (!actor) return { stepsRun };
-
-  for (const step of compiled.manifest.chargen || []) {
-    if (step.kind === 'loop_age_years') {
-      const years = Math.min(LIMITS.maxChargenLoopIterations, Math.max(0, Math.floor(opts.ageYears ?? Number(step.config?.years ?? 0))));
-      for (let y = 0; y < years; y++) {
-        // Placeholder age-loop hook point bounded by LIMITS.maxChargenLoopIterations
-      }
-    } else if (step.kind === 'roll_biometrics' && compiled.manifest.anatomy?.biometrics) {
-      for (const b of compiled.manifest.anatomy.biometrics) {
-        actor.biometrics[b.key] = Number(evalExpr(b.rollOrFormulaExpr, { actor, attr: actor.attr, biometrics: actor.biometrics }, { rng }).value ?? 0);
-      }
-    }
-    stepsRun.push(step.id);
-  }
-  store.stateRev++;
-  return { stepsRun };
-}

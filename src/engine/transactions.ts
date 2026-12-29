@@ -4,6 +4,7 @@ import type { CompiledRuleset, ResourceDef, Rng, StoreState } from '../core/type
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { rollTable } from './tablesDecks.ts';
 
 export interface ResourceTxInput {
   targetId: string;
@@ -205,4 +206,130 @@ export function applyResourceDelta(
   }
 
   return out;
+}
+
+export interface SpendActionResult {
+  ok: boolean;
+  cost: number;
+  resource: string;
+  message: string;
+  cues: string[];
+  rolled?: { tableId: string; roll: number; label: string };
+}
+
+/**
+ * Executes a manifest SpendActionDef: checks requiresExpr & affordability,
+ * deducts cost via applyResourceDelta, and runs actions including `roll_table`.
+ */
+export async function executeSpendAction(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actionId: string,
+  opts: {
+    actorId?: string;
+    rng?: Rng;
+    readShard?: (entryName: string) => Promise<any>;
+  } = {}
+): Promise<SpendActionResult> {
+  const rng = opts.rng ?? createRng();
+  const list = compiled.manifest.spendActions || [];
+  const norm = String(actionId || '').trim().toLowerCase();
+  const sa = list.find((s) => s.id === actionId || s.id.toLowerCase() === norm);
+  if (!sa) {
+    return { ok: false, cost: 0, resource: '', message: `Unknown spend action '${actionId}'.`, cues: [] };
+  }
+
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) {
+    return { ok: false, cost: 0, resource: sa.resource, message: 'No active actor.', cues: [] };
+  }
+
+  const computed = getActorComputed(compiled, store, actor.id);
+  const evalCtx: Record<string, any> = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+    capabilities: computed.capabilities,
+  };
+
+  if (sa.requiresExpr) {
+    const allowed = Boolean(evalExpr(sa.requiresExpr, evalCtx, { rng }).value);
+    if (!allowed) {
+      return {
+        ok: false,
+        cost: 0,
+        resource: sa.resource,
+        message: `Cannot use '${sa.label}' right now (requirement not met).`,
+        cues: [],
+      };
+    }
+  }
+
+  const cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  const rDef = compiled.manifest.resources.find((r) => r.key === sa.resource);
+  const resLabel = rDef?.label || sa.resource;
+  if (rDef && rDef.min !== null && (actor.res[sa.resource] ?? 0) - cost < rDef.min) {
+    return {
+      ok: false,
+      cost,
+      resource: sa.resource,
+      message: `Not enough ${resLabel} (need ${cost}, have ${actor.res[sa.resource] ?? 0}).`,
+      cues: [],
+    };
+  }
+
+  const cues: string[] = [];
+  if (cost > 0) {
+    const txRes = applyResourceDelta(
+      compiled,
+      store,
+      { targetId: actor.id, resource: sa.resource, delta: -cost, sourceTag: 'spend_action' },
+      { rng }
+    );
+    cues.push(...txRes.cues);
+  }
+
+  let lastRolled: { tableId: string; roll: number; label: string } | undefined;
+  let lastPrefix = '';
+  for (const act of sa.actions || []) {
+    if (act.op === 'roll_table') {
+      let tableId: string | undefined;
+      if (act.stageFieldTableMap) {
+        const val = store.stage?.fields?.[act.stageFieldTableMap.field];
+        tableId = act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
+      } else {
+        tableId = act.tableId;
+      }
+      if (!tableId || !compiled.manifest.tables?.[tableId]) {
+        cues.push(`Table '${tableId || 'unknown'}' not found.`);
+        continue;
+      }
+      const rolled = await rollTable(compiled, store, tableId, { actorId: actor.id }, { rng, readShard: opts.readShard });
+      lastRolled = { tableId: rolled.tableId, roll: rolled.roll, label: rolled.label };
+      lastPrefix = String(act.primePrefix || '');
+      const cue = `${lastPrefix}[${rolled.roll}] ${rolled.label}`;
+      store.ui.primedCue = cue;
+      cues.push(cue);
+    } else {
+      const hRes = executeHookActions(compiled, store, [act], evalCtx, { rng, applyResourceDelta });
+      cues.push(...hRes.cues);
+    }
+  }
+
+  store.stateRev++;
+  let message: string;
+  if (lastRolled) {
+    message = `Spent ${cost} ${resLabel} → ${lastPrefix}[${lastRolled.roll}] ${lastRolled.label}`;
+  } else if (cues.length > 0) {
+    message = `Spent ${cost} ${resLabel}: ${cues[0]}`;
+  } else {
+    message = `Used ${sa.label} (-${cost} ${resLabel}).`;
+  }
+  return { ok: true, cost, resource: sa.resource, message, cues, rolled: lastRolled };
 }

@@ -1,5 +1,9 @@
-import type { CompiledRuleset, StoreState } from '../core/types.ts';
-import { executeHookActions } from './hooks.ts';
+import { createRng } from '../core/rng.ts';
+import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import { evalExpr } from '../expr/evaluator.ts';
+import { getActorComputed } from '../state/cache.ts';
+import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { rollTable } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
 
 function toMinutes(duration: number | undefined, unit: string | undefined): number | undefined {
@@ -56,13 +60,40 @@ export function getEffectiveConditions(
   });
 }
 
+function deriveClockPeriod(minuteOfDay: number): { period: string; isNight: boolean } {
+  if (minuteOfDay < 360) return { period: 'late_night', isNight: true };
+  if (minuteOfDay < 720) return { period: 'morning', isNight: false };
+  if (minuteOfDay < 1020) return { period: 'noon', isNight: false };
+  if (minuteOfDay < 1260) return { period: 'evening', isNight: false };
+  return { period: 'night', isNight: true };
+}
+
+/**
+ * World Handler time progression: updates calendar/period, expires conditions,
+ * unlocks timed restraints, ticks resource decay/regen, and dispatches time hooks.
+ */
 export function advanceTimeMinutes(
   compiled: CompiledRuleset,
   store: StoreState,
-  minutes: number
+  minutes: number,
+  opts: { skipClockDerive?: boolean; rng?: Rng } = {}
 ): void {
   const dt = Math.max(0, minutes);
+  const prevDay = store.world.day;
+  const prevHours = Math.floor(store.world.timeMinutes / 60);
   store.world.timeMinutes += dt;
+
+  if (!opts.skipClockDerive && dt > 0) {
+    const dayOffset = Math.floor(store.world.timeMinutes / 1440);
+    store.world.day = Math.max(prevDay, 1 + dayOffset);
+    const derivedClock = deriveClockPeriod(store.world.timeMinutes % 1440);
+    store.world.period = derivedClock.period;
+    store.world.isNight = derivedClock.isNight;
+  }
+
+  const elapsedHours = Math.floor(store.world.timeMinutes / 60) - prevHours;
+  const rng = opts.rng ?? createRng();
+
   for (const actor of Object.values(store.actors)) {
     actor.conditions = actor.conditions.filter((c) => {
       if (c.unit === 'minutes' && typeof c.remaining === 'number') {
@@ -72,11 +103,88 @@ export function advanceTimeMinutes(
       return true;
     });
     for (const ar of actor.activeRestraints || []) {
-      if (ar.lockState?.locked && typeof ar.lockState.unlockAtMinutes === 'number' && store.world.timeMinutes >= ar.lockState.unlockAtMinutes) {
+      if (
+        ar.lockState?.locked &&
+        typeof ar.lockState.unlockAtMinutes === 'number' &&
+        store.world.timeMinutes >= ar.lockState.unlockAtMinutes
+      ) {
         ar.lockState.locked = false;
       }
     }
+
+    if (dt > 0) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const ctx = {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        world: store.world,
+        stage: store.stage,
+      };
+      for (const rDef of compiled.manifest.resources || []) {
+        if (rDef.decayPerMinuteExpr) {
+          const blocked = rDef.decayBlockedWhen
+            ? Boolean(evalExpr(rDef.decayBlockedWhen, ctx, { rng }).value)
+            : false;
+          if (!blocked) {
+            const rate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const cur = actor.res[rDef.key] ?? 0;
+            const minVal = rDef.min ?? 0;
+            if (rate > 0 && cur > minVal) {
+              const next = Math.max(minVal, cur - Math.floor(rate * dt));
+              actor.res[rDef.key] = next;
+              if (rDef.key === 'stress' && next === 0) {
+                actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
+              }
+            }
+          }
+        }
+        if (rDef.regenPerHourExpr && elapsedHours > 0) {
+          const rate = Number(evalExpr(rDef.regenPerHourExpr, ctx, { rng }).value ?? 0);
+          const cur = actor.res[rDef.key] ?? 0;
+          const maxVal = actor.resMax[rDef.key] ?? 0;
+          if (rate > 0) {
+            const next = maxVal > 0 ? Math.min(maxVal, cur + Math.floor(rate * elapsedHours)) : cur + Math.floor(rate * elapsedHours);
+            actor.res[rDef.key] = next;
+          }
+        }
+      }
+    }
   }
+
+  if (dt > 0) {
+    dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    if (store.world.day > prevDay) {
+      dispatchHooks(compiled, store, 'onDayChange', { world: store.world, stage: store.stage, day: store.world.day }, { rng, applyResourceDelta });
+    }
+  }
+  store.stateRev++;
+}
+
+export async function rollWorldWeather(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  deps: { rng?: Rng; readShard?: (entryName: string) => Promise<any> } = {}
+): Promise<{ ok: boolean; weather: string; roll?: number }> {
+  const tableId =
+    compiled.manifest.stage?.worldWeatherTableId ||
+    Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('weather'));
+  if (!tableId || !compiled.manifest.tables?.[tableId]) {
+    return { ok: false, weather: store.world.weather };
+  }
+  const rolled = await rollTable(compiled, store, tableId, {}, deps);
+  store.world.weather = rolled.label;
+  store.ui.primedCue = `Weather: ${rolled.label}`;
+  store.stateRev++;
+  return { ok: true, weather: rolled.label, roll: rolled.roll };
+}
+
+export function setWorldVar(store: StoreState, key: string, value: any): void {
+  store.world.vars[key] = value;
   store.stateRev++;
 }
 

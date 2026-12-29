@@ -45,6 +45,17 @@ export interface RulesetManifest {
   ui?: UiConfigDef;
   context: ContextTemplateDef;
   observer: ObserverConfigDef;
+  aiPrompts?: Record<string, AiPromptDef>;
+}
+
+export interface AiPromptDef {
+  systemPrompt: string;
+  userPromptTemplate?: string;
+  mode?: 'replace' | 'append';
+  when?: string;
+  priority?: number;
+  maxChars?: number;
+  fallback?: string;
 }
 
 export interface AttributeDef {
@@ -632,11 +643,20 @@ export interface DeckDef {
 
 export interface StageDef {
   label: string;
+  defaultName?: string;
+  encounterFillRole?: string;
+  encounterFillLabel?: string;
+  worldWeatherTableId?: string;
   fields: Array<{
     key: string;
     label: string;
     kind: 'string' | 'number' | 'enum' | 'table_ref' | 'list';
     options?: string[];
+    defaultValue?: any;
+    rollTableId?: string;
+    dependsOnField?: string;
+    tableByFieldValue?: Record<string, string>;
+    rollCount?: number;
     narrative?: NarrativeHook;
   }>;
   dynamicTables?: Record<string, string>;
@@ -804,7 +824,13 @@ export interface StoreState {
   relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;
   decks: Record<string, { drawPile: string[]; discardPile: string[] }>;
   world: { timeMinutes: number; period: string; day: number; month: number; isNight: boolean; weather: string; vars: Record<string, any> };
-  stage: { name: string; ownerFaction?: string; roundScale: string; fields: Record<string, any> };
+  stage: {
+    name: string;
+    ownerFaction?: string;
+    roundScale: string;
+    fields: Record<string, any>;
+    encounterTable?: Array<{ slot: number; actorId?: string; label: string }>;
+  };
   ui: { activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system'; pendingDecision: any | null; primedCue: string };
   log: string[];
   snapshots: any[];

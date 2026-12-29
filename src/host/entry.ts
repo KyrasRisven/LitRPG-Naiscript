@@ -1,13 +1,23 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
 import { attemptEscape, unlockItem } from '../engine/bodyGear.ts';
+import {
+  advanceChargenStep,
+  cancelChargenWizard,
+  finishChargenWizard,
+  runChargen,
+  startChargenWizard,
+} from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
+import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
 import { drawCard, rollTable } from '../engine/tablesDecks.ts';
-import { invokeSafetyOverride } from '../engine/timeAndSafety.ts';
+import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
+import { executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
 import { buildAuthorNoteBlock, buildMemoryBlock } from '../narrative/contextBuilder.ts';
 import { createAutoStopGuard } from '../narrative/observer.ts';
+import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
 import { createInitialStore } from '../state/store.ts';
@@ -40,7 +50,10 @@ function appendLog(store: StoreState, line: string): void {
 export async function registerInterpreterHost(
   hostApi: any,
   opts: { defaultManifest?: RulesetManifest; registry?: Record<string, RulesetManifest> } = {}
-): Promise<{ getState: () => { compiled: CompiledRuleset; store: StoreState } }> {
+): Promise<{
+  getState: () => { compiled: CompiledRuleset; store: StoreState };
+  resolvePrompt: (callType: string, vars?: Record<string, any>) => ReturnType<typeof resolveAiPrompt>;
+}> {
   const registry: Record<string, RulesetManifest> = {
     [DEFAULT_DND55_MANIFEST.id]: DEFAULT_DND55_MANIFEST,
     ...(opts.registry || {}),
@@ -99,8 +112,48 @@ export async function registerInterpreterHost(
     },
     onRollTable: async (tableId: string) => {
       const res = await rollTable(compiled, store, tableId, {}, { readShard });
-      appendLog(store, `Table ${tableId}: ${res.label}`);
-      toast(`${res.label}`, 'info');
+      store.ui.primedCue = `[${res.roll}] ${res.label}`;
+      appendLog(store, `Table ${tableId} [${res.roll}]: ${res.label}`);
+      toast(`[${res.roll}] ${res.label}`, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onSpendAction: async (actionId: string) => {
+      pushSnapshot(store);
+      const res = await executeSpendAction(compiled, store, actionId, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onGenerateStage: async () => {
+      pushSnapshot(store);
+      const res = await generateStage(compiled, store, { readShard });
+      const msg = res.ok ? formatStageSummary(compiled, store) : res.summary[0];
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onRollEncounter: async () => {
+      pushSnapshot(store);
+      const res = rollStageEncounter(compiled, store);
+      const msg = res.ok && res.entry ? `Encounter [${res.roll}]: ${res.entry.label}` : 'No encounter table.';
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onAdvanceTime: async (minutes: number) => {
+      pushSnapshot(store);
+      advanceTimeMinutes(compiled, store, minutes);
+      const msg = `Time +${minutes}m (Day ${store.world.day}, ${store.world.period})`;
+      appendLog(store, msg);
+      toast(msg, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onRollWeather: async () => {
+      pushSnapshot(store);
+      const res = await rollWorldWeather(compiled, store, { readShard });
+      const msg = res.ok ? `Weather: ${res.weather}` : 'No weather table.';
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'info' : 'warning');
       await dispatcher.requestUpdate();
     },
     onDrawCard: async (deckId: string) => {
@@ -143,6 +196,37 @@ export async function registerInterpreterHost(
       toast(res.msg, res.ok ? 'success' : 'warning');
       await dispatcher.requestUpdate();
     },
+    onAutoChargen: async () => {
+      pushSnapshot(store);
+      const res = await runChargen(compiled, store, store.activeActorId, { readShard });
+      const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
+      appendLog(store, msg);
+      toast(msg, res.stepsRun.length > 0 ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onStartChargen: async () => {
+      pushSnapshot(store);
+      startChargenWizard(compiled, store, store.activeActorId);
+      await dispatcher.requestUpdate();
+    },
+    onAdvanceChargen: async (choice: any) => {
+      const res = await advanceChargenStep(compiled, store, choice, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      }
+      await dispatcher.requestUpdate();
+    },
+    onFinishChargen: async () => {
+      await finishChargenWizard(compiled, store, { readShard });
+      appendLog(store, 'Character creation auto-finished.');
+      toast('Character creation complete!', 'success');
+      await dispatcher.requestUpdate();
+    },
+    onCancelChargen: async () => {
+      cancelChargenWizard(store);
+      await dispatcher.requestUpdate();
+    },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
@@ -152,6 +236,17 @@ export async function registerInterpreterHost(
     },
     onQuickAction: async (qa: any) => {
       if (qa?.command) {
+        const lowCmd = String(qa.command).trim().toLowerCase();
+        if (
+          lowCmd.startsWith('/spend') ||
+          lowCmd.startsWith('/event') ||
+          lowCmd.startsWith('/chargen') ||
+          lowCmd.startsWith('/stage') ||
+          lowCmd.startsWith('/time') ||
+          lowCmd.startsWith('/weather')
+        ) {
+          pushSnapshot(store);
+        }
         const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
@@ -205,6 +300,8 @@ export async function registerInterpreterHost(
 
   return {
     getState: () => ({ compiled, store }),
+    resolvePrompt: (callType: string, vars?: Record<string, any>) =>
+      resolveAiPrompt(compiled, store, callType, { vars }),
   };
 }
 

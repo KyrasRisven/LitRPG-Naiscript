@@ -169,6 +169,12 @@ const DND55_FULL_MANIFEST = {
   },
   resolution: {
     defaultCheckId: 'check',
+    defaultRoundScale: 'combat',
+    roundScales: {
+      combat: { label: 'Combat (6s)', secondsPerRound: 6 },
+      exploration: { label: 'Dungeon Turn (10m)', secondsPerRound: 600 },
+      travel: { label: 'Travel (1h)', secondsPerRound: 3600 },
+    },
     initiativeSource: { mode: 'roll', checkId: 'initiative' },
     checks: {
       check: {
@@ -239,7 +245,159 @@ const DND55_FULL_MANIFEST = {
     archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true, trackIndependentLevel: true },
     traits: { label: 'Trait', defaultCount: 2 },
   },
-  chargen: [],
+  chargen: [
+    { id: 'class', label: 'Choose Class', kind: 'pick_or_roll_archetypes', config: { tableId: 'dnd_classes', count: 1 } },
+    { id: 'species', label: 'Choose Species', kind: 'roll_table', config: { tableId: 'dnd_species', count: 1, flagKey: 'species' } },
+    {
+      id: 'abilities',
+      label: 'Ability Scores',
+      kind: 'roll_attributes',
+      config: {
+        expr: '4d6kh3',
+        standardArray: [15, 14, 13, 12, 10, 8],
+        points: 27,
+        costTable: { '8': 0, '9': 1, '10': 2, '11': 3, '12': 4, '13': 5, '14': 7, '15': 9 },
+        methods: ['standard_array', 'roll_4d6kh3', 'point_buy'],
+      },
+    },
+    { id: 'background', label: 'Choose Background', kind: 'roll_table', config: { tableId: 'dnd_backgrounds', count: 1, flagKey: 'background', applyAttrMods: true } },
+    { id: 'skills', label: 'Pick Starting Skills', kind: 'pick_skills', config: { count: 2, initialPts: 2 } },
+    {
+      id: 'spells',
+      label: 'Starter Spells',
+      kind: 'pick_spells',
+      config: {
+        count: 3,
+        archetypePools: {
+          Bard: ['Vicious Mockery', 'Healing Word', 'Charm Person'],
+          Cleric: ['Sacred Flame', 'Cure Wounds', 'Bless'],
+          Druid: ['Produce Flame', 'Entangle', 'Healing Word'],
+          Sorcerer: ['Fire Bolt', 'Magic Missile', 'Shield'],
+          Warlock: ['Eldritch Blast', 'Hex', 'Armor of Agathys'],
+          Wizard: ['Fire Bolt', 'Mage Armor', 'Magic Missile'],
+        },
+      },
+    },
+    {
+      id: 'starting_gear',
+      label: 'Grant Starting Gear',
+      kind: 'grant_items',
+      config: {
+        items: [
+          { key: 'dagger', name: 'Dagger', slot: 'main_hand', equipped: true },
+          { key: 'explorers_pack', name: "Explorer's Pack", equipped: false },
+        ],
+        archetypeItems: {
+          Barbarian: [{ key: 'greataxe', name: 'Greataxe', slot: 'main_hand', equipped: true }],
+          Fighter: [
+            { key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true },
+            { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
+          ],
+          Paladin: [
+            { key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true },
+            { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
+          ],
+          Rogue: [
+            { key: 'shortsword', name: 'Shortsword', slot: 'main_hand', equipped: true },
+            { key: 'leather_armor', name: 'Leather Armor', slot: 'chest', layerId: 'armor', equipped: true },
+          ],
+          Wizard: [
+            { key: 'quarterstaff', name: 'Quarterstaff', slot: 'main_hand', equipped: true },
+            { key: 'spellbook', name: 'Spellbook', equipped: false },
+          ],
+        },
+      },
+    },
+    { id: 'finalize', label: 'Finalize Sheet', kind: 'finalize', config: {} },
+  ],
+  tables: {
+    dnd_classes: {
+      id: 'dnd_classes',
+      label: 'SRD 5.2.1 Classes',
+      kind: 'list_1d',
+      dice: '1d12',
+      entries: [
+        { range: '1', label: 'Barbarian', values: { primaryAttr: 'STR', hitDie: 12 } },
+        { range: '2', label: 'Bard', values: { primaryAttr: 'CHA', hitDie: 8 } },
+        { range: '3', label: 'Cleric', values: { primaryAttr: 'WIS', hitDie: 8 } },
+        { range: '4', label: 'Druid', values: { primaryAttr: 'WIS', hitDie: 8 } },
+        { range: '5', label: 'Fighter', values: { primaryAttr: 'STR', hitDie: 10 } },
+        { range: '6', label: 'Monk', values: { primaryAttr: 'DEX', hitDie: 8 } },
+        { range: '7', label: 'Paladin', values: { primaryAttr: 'STR', hitDie: 10 } },
+        { range: '8', label: 'Ranger', values: { primaryAttr: 'DEX', hitDie: 10 } },
+        { range: '9', label: 'Rogue', values: { primaryAttr: 'DEX', hitDie: 8 } },
+        { range: '10', label: 'Sorcerer', values: { primaryAttr: 'CHA', hitDie: 6 } },
+        { range: '11', label: 'Warlock', values: { primaryAttr: 'CHA', hitDie: 8 } },
+        { range: '12', label: 'Wizard', values: { primaryAttr: 'INT', hitDie: 6 } },
+      ],
+    },
+    dnd_species: {
+      id: 'dnd_species',
+      label: 'SRD 5.2.1 Species',
+      kind: 'list_1d',
+      dice: '1d9',
+      entries: [
+        { range: '1', label: 'Dragonborn' }, { range: '2', label: 'Dwarf' }, { range: '3', label: 'Elf' },
+        { range: '4', label: 'Gnome' }, { range: '5', label: 'Goliath' }, { range: '6', label: 'Halfling' },
+        { range: '7', label: 'Human' }, { range: '8', label: 'Orc' }, { range: '9', label: 'Tiefling' },
+      ],
+    },
+    dnd_backgrounds: {
+      id: 'dnd_backgrounds',
+      label: 'SRD 5.2.1 Backgrounds',
+      kind: 'list_1d',
+      dice: '1d4',
+      entries: [
+        { range: '1', label: 'Acolyte', values: { WIS: 2, INT: 1, trait: 'Magic Initiate (Cleric)' } },
+        { range: '2', label: 'Criminal', values: { DEX: 2, CON: 1, trait: 'Alert' } },
+        { range: '3', label: 'Sage', values: { INT: 2, WIS: 1, trait: 'Magic Initiate (Wizard)' } },
+        { range: '4', label: 'Soldier', values: { STR: 2, CON: 1, trait: 'Savage Attacker' } },
+      ],
+    },
+    dnd_biomes: {
+      id: 'dnd_biomes', label: 'Location Biomes', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Dungeon' }, { range: '2', label: 'Wilderness' }, { range: '3', label: 'Urban' }, { range: '4', label: 'Cavern' },
+        { range: '5', label: 'Underdark' }, { range: '6', label: 'Coastal' }, { range: '7', label: 'Mountain' }, { range: '8', label: 'Planar' },
+      ],
+    },
+    dnd_lighting: {
+      id: 'dnd_lighting', label: 'Lighting Conditions', kind: 'list_1d', dice: '1d3',
+      entries: [{ range: '1', label: 'Bright Light' }, { range: '2', label: 'Dim Light' }, { range: '3', label: 'Darkness' }],
+    },
+    dnd_terrain: {
+      id: 'dnd_terrain', label: 'Terrain Type', kind: 'list_1d', dice: '1d6',
+      entries: [{ range: '1-3', label: 'Normal' }, { range: '4-5', label: 'Difficult Terrain' }, { range: '6', label: 'Hazardous Terrain' }],
+    },
+    dnd_location_features: {
+      id: 'dnd_location_features', label: 'Location Features', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Ancient Altar' }, { range: '2', label: 'Collapsed Archway' }, { range: '3', label: 'Flooded Floor' },
+        { range: '4', label: 'Iron Portcullis' }, { range: '5', label: 'Faded Mural' }, { range: '6', label: 'Hidden Alcove' },
+        { range: '7', label: 'Smoldering Brazier' }, { range: '8', label: 'Echoing Chasm' },
+      ],
+    },
+    dnd_weather: {
+      id: 'dnd_weather', label: 'Weather Conditions', kind: 'list_1d', dice: '1d6',
+      entries: [
+        { range: '1-2', label: 'Clear skies' }, { range: '3', label: 'Overcast and breezy' }, { range: '4', label: 'Steady rain' },
+        { range: '5', label: 'Dense fog' }, { range: '6', label: 'Severe storm' },
+      ],
+    },
+  },
+  stage: {
+    label: 'Location',
+    defaultName: 'Dungeon Chamber',
+    worldWeatherTableId: 'dnd_weather',
+    fields: [
+      { key: 'biome', label: 'Biome', kind: 'enum', options: ['Dungeon', 'Wilderness', 'Urban', 'Cavern', 'Underdark', 'Coastal', 'Mountain', 'Planar'], rollTableId: 'dnd_biomes', narrative: { exposeTo: 'memory', priority: 90 } },
+      { key: 'lighting', label: 'Lighting', kind: 'enum', options: ['Bright Light', 'Dim Light', 'Darkness'], rollTableId: 'dnd_lighting', narrative: { exposeTo: 'an', priority: 85 } },
+      { key: 'terrain', label: 'Terrain', kind: 'enum', options: ['Normal', 'Difficult Terrain', 'Hazardous Terrain'], rollTableId: 'dnd_terrain', narrative: { exposeTo: 'an', priority: 80 } },
+      { key: 'dangerTier', label: 'Danger Tier', kind: 'enum', options: ['Tier 1 (Local)', 'Tier 2 (Realm)', 'Tier 3 (Masters)', 'Tier 4 (Planar)'], defaultValue: 'Tier 1 (Local)', narrative: { exposeTo: 'memory', priority: 70 } },
+      { key: 'restSafety', label: 'Rest Safety', kind: 'enum', options: ['Safe Haven', 'Guarded Camp', 'Hostile Wilds', 'Deadly Dungeon'], defaultValue: 'Hostile Wilds', narrative: { exposeTo: 'memory', priority: 65 } },
+      { key: 'features', label: 'Features', kind: 'list', rollTableId: 'dnd_location_features', rollCount: 2, narrative: { exposeTo: 'memory', priority: 75 } },
+    ],
+  },
   equipment: {
     slotGroups: [
       {
@@ -312,6 +470,35 @@ const DND55_FULL_MANIFEST = {
       { key: 'save', description: 'Saving throw against hazard', routeToCheckId: 'save' },
       { key: 'check', description: 'Ability or skill check', routeToCheckId: 'check' },
     ],
+  },
+  aiPrompts: {
+    storyteller: {
+      systemPrompt:
+        'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
+      mode: 'replace',
+      priority: 980,
+    },
+    author_note: {
+      systemPrompt:
+        'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+      mode: 'replace',
+      priority: 930,
+    },
+    observer: {
+      systemPrompt:
+        'D&D 5.5 Rules: Report numeric deltas only for hp, tempHp, and hitDice. Classify explicit attacks, saving throws, or ability checks under intent.',
+      mode: 'append',
+    },
+    npc_dialogue: {
+      systemPrompt:
+        'Voice NPCs in {{stage.name | this location}} ({{stage.fields.dangerTier | Tier 1}}) with grounded fantasy diction fitting their motives and the party.',
+      mode: 'replace',
+    },
+    event_narrator: {
+      systemPrompt:
+        'Integrate the complication ({{event | a sudden encounter}}) naturally into {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}).',
+      mode: 'replace',
+    },
   },
 };
 

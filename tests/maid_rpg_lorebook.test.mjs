@@ -1,0 +1,258 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadSrc } from './helpers/loadModule.mjs';
+import { createMockApi, collectUiNodes, VALID_NAISCRIPT_WIDGETS } from './helpers/mockApi.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MAID_LB_PATH = path.join(ROOT, 'lorebooks', 'maid_rpg.lorebook');
+const DND_LB_PATH = path.join(ROOT, 'lorebooks', 'dnd55_srd.lorebook');
+
+test('Maid RPG lorebook uses a single isolated category, keeps all entries disabled, and excludes IRL/GM-swap rules', () => {
+  assert.ok(fs.existsSync(MAID_LB_PATH), 'lorebooks/maid_rpg.lorebook should exist');
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  assert.equal(lb.lorebookVersion, 5);
+  assert.equal(lb.categories.length, 1);
+  assert.equal(lb.categories[0].id, 'cat-maid-rpg-database');
+  assert.match(lb.categories[0].name, /Maid RPG/i);
+  assert.equal(lb.entries.length, 13);
+
+  for (const e of lb.entries) {
+    assert.equal(e.category, 'cat-maid-rpg-database', `Entry ${e.displayName} must stay in cat-maid-rpg-database`);
+    assert.equal(e.enabled, false, `Entry ${e.displayName} must remain disabled`);
+  }
+
+  const costumes = lb.entries.find((e) => e.id === 'entry-maid-costumes');
+  const items = lb.entries.find((e) => e.id === 'entry-maid-items-shard');
+  assert.ok(costumes && items);
+  assert.doesNotMatch(costumes.text, /^\s*-\s*\*\*24 Pajamas/m);
+  assert.doesNotMatch(costumes.text, /^\s*-\s*\*\*65 Master/m);
+  assert.doesNotMatch(costumes.text, /^\s*-\s*\*\*66 Hero Suit/m);
+  assert.doesNotMatch(costumes.text, /sleep at the game/i);
+  assert.doesNotMatch(costumes.text, /takes over as the GM/i);
+  assert.doesNotMatch(items.text, /^366\t/m);
+  assert.doesNotMatch(items.text, /real die collection/i);
+  assert.doesNotMatch(items.text, /name stamp/i);
+});
+
+test('Maid RPG manifest validates, compiles, resolves checks/Stress/shards, and renders UI cleanly', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook, createLorebookShardReader } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { applyResourceDelta } = await loadSrc('engine/transactions.ts');
+  const { rollTable } = await loadSrc('engine/tablesDecks.ts');
+  const { buildAuthorNoteBlock, buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  assert.equal(loaded.ok, true, `Validation errors: ${loaded.errors.join('; ')}`);
+  assert.equal(loaded.fallback, false);
+  assert.equal(loaded.errors.length, 0);
+  assert.equal(loaded.compiled.id, 'maid_rpg');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hizumi' });
+  const actor = store.actors[store.activeActorId];
+  actor.attr.Luck = 0;
+  actor.attr.Will = 2;
+  actor.res.favor = 20;
+  actor.res.stress = 0;
+  store.stateRev++;
+
+  // Attribute 0 auto-fails
+  const zeroCheck = runCheck(loaded.compiled, store, 'action', { attr: 'Luck', dc: 4, fixedRoll: 6 }, { rng: createRng(1) });
+  assert.equal(zeroCheck.total, 0);
+  assert.equal(zeroCheck.outcomeId, 'auto_fail');
+
+  // Action check: max(0, roll + dieMod) * effectiveAttr
+  actor.attr.Skill = 3;
+  store.stateRev++;
+  const actionOk = runCheck(loaded.compiled, store, 'action', { attr: 'Skill', dc: 8, dieMod: -1, fixedRoll: 4 }, { rng: createRng(2) });
+  assert.equal(actionOk.total, 9);
+  assert.equal(actionOk.outcomeId, 'pass');
+
+  // Die floor at 0 when uniform penalties exceed rolled die
+  const actionFloored = runCheck(loaded.compiled, store, 'action', { attr: 'Skill', dc: 4, dieMod: -5, fixedRoll: 2 }, { rng: createRng(3) });
+  assert.equal(actionFloored.total, 0);
+
+  // Stress Explosion on normal combat Stress exceeding Spirit (2 * 10 = 20)
+  const expTx = applyResourceDelta(
+    loaded.compiled,
+    store,
+    { targetId: actor.id, resource: 'stress', delta: 21, sourceTag: 'combat' },
+    { rng: createRng(4) }
+  );
+  assert.ok(expTx.triggeredThresholds.includes('explosion'));
+  assert.ok(!expTx.triggeredThresholds.includes('tragedy'));
+  assert.ok(actor.conditions.some((c) => c.key === 'stress_explosion'));
+
+  // Tragedy priority (100) beats explosion (40) on romantic_activity Stress exceeding Spirit
+  actor.conditions = [];
+  actor.res.stress = 0;
+  actor.res.favor = 30;
+  store.stateRev++;
+  const tragTx = applyResourceDelta(
+    loaded.compiled,
+    store,
+    { targetId: actor.id, resource: 'stress', delta: 25, sourceTag: 'romantic_activity' },
+    { rng: createRng(5) }
+  );
+  assert.equal(tragTx.triggeredThresholds[0], 'tragedy');
+  assert.ok(!tragTx.triggeredThresholds.includes('explosion'));
+  assert.ok(actor.conditions.some((c) => c.key === 'tragedy'));
+  assert.ok(actor.res.favor < 30, 'Tragedy should deduct 4d6 Favor');
+
+  // Sharded tables inside Maid RPG category
+  const readShard = createLorebookShardReader(mock.api, loaded.activeCategoryId);
+  const itemRoll = await rollTable(loaded.compiled, store, 'items_d666', { fixedRoll: 152 }, { readShard, rng: createRng(6) });
+  assert.match(itemRoll.label, /Reverse Bat/i);
+  const weatherRoll = await rollTable(loaded.compiled, store, 'weather_d66', { fixedRoll: 16 }, { readShard, rng: createRng(7) });
+  assert.match(weatherRoll.label, /rainbow/i);
+
+  // Context builder & UI budget
+  const an = buildAuthorNoteBlock(loaded.compiled, store);
+  const mem = buildMemoryBlock(loaded.compiled, store);
+  assert.ok(an.includes('Stress:'));
+  assert.ok(mem.includes('Maid'));
+
+  const panel = renderSidebarPanel(loaded.compiled, store, {});
+  const nodes = collectUiNodes(panel);
+  assert.ok(nodes.length <= 120);
+  for (const n of nodes) {
+    assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  }
+});
+
+test('Importing Maid RPG alongside D&D 5.5 SRD preserves clean isolation for both rulesets', async () => {
+  const dnd = JSON.parse(fs.readFileSync(DND_LB_PATH, 'utf8'));
+  const maid = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+
+  // No category or entry ID collisions
+  const dndCatIds = new Set(dnd.categories.map((c) => c.id));
+  for (const c of maid.categories) {
+    assert.ok(!dndCatIds.has(c.id), `Duplicate category id: ${c.id}`);
+  }
+  const dndEntryIds = new Set(dnd.entries.map((e) => e.id));
+  for (const e of maid.entries) {
+    assert.ok(!dndEntryIds.has(e.id), `Duplicate entry id: ${e.id}`);
+  }
+
+  const combined = createMockApi({
+    categories: [...dnd.categories, ...maid.categories],
+    entries: [...dnd.entries, ...maid.entries],
+  });
+  const { discoverLorebookManifests, loadManifestFromLorebook, createLorebookShardReader } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { rollTable } = await loadSrc('engine/tablesDecks.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const disc = await discoverLorebookManifests(combined.api);
+  assert.equal(disc.errors.length, 0);
+  assert.equal(disc.manifests.length, 2);
+  const ids = disc.manifests.map((m) => m.id).sort();
+  assert.deepEqual(ids, ['dnd55_srd', 'maid_rpg']);
+
+  // Loading D&D 5.5 SRD must ONLY load D&D's 38 non-manifest entries
+  const loadedDnd = await loadManifestFromLorebook(combined.api, {}, { selectedManifestId: 'dnd55_srd' });
+  assert.equal(loadedDnd.ok, true);
+  assert.equal(loadedDnd.activeCategoryId, 'cat-dnd-srd-database');
+  assert.equal(loadedDnd.catalogs.entries.length, 38);
+  assert.ok(loadedDnd.catalogs.entries.every((e) => e.category === 'cat-dnd-srd-database'));
+  const dndStore = createInitialStore(loadedDnd.compiled, { actorName: 'Eldrin' });
+  const dndChk = runCheck(loadedDnd.compiled, dndStore, 'attack', { attr: 'STR', dc: 12 }, { rng: createRng(10) });
+  assert.ok(['crit', 'fumble', 'hit', 'miss'].includes(dndChk.outcomeId));
+
+  // Loading Maid RPG must ONLY load Maid RPG's 12 non-manifest entries
+  const loadedMaid = await loadManifestFromLorebook(combined.api, {}, { selectedManifestId: 'maid_rpg' });
+  assert.equal(loadedMaid.ok, true);
+  assert.equal(loadedMaid.activeCategoryId, 'cat-maid-rpg-database');
+  assert.equal(loadedMaid.catalogs.entries.length, 12);
+  assert.ok(loadedMaid.catalogs.entries.every((e) => e.category === 'cat-maid-rpg-database'));
+  const maidStore = createInitialStore(loadedMaid.compiled, { actorName: 'Yugami' });
+  const readMaidShard = createLorebookShardReader(combined.api, loadedMaid.activeCategoryId);
+  const maidItem = await rollTable(loadedMaid.compiled, maidStore, 'items_d666', { fixedRoll: 456 }, { readShard: readMaidShard, rng: createRng(11) });
+  assert.match(maidItem.label, /Risky Dice/i);
+});
+
+test('Maid RPG random/normal events, /spend, /table, /roll <checkId>, and Roll tab work cleanly', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook, createLorebookShardReader } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  const store = createInitialStore(loaded.compiled, { actorName: 'Rin' });
+  const actor = store.actors[store.activeActorId];
+  actor.role = 'maid';
+  actor.res.favor = 20;
+  actor.res.stress = 5;
+  store.stateRev++;
+  const readShard = createLorebookShardReader(mock.api, loaded.activeCategoryId);
+
+  // Quick-action button command: /spend trigger_random_event (Modern default)
+  const evRes = await runSlashCommand(loaded.compiled, store, '/spend trigger_random_event', { readShard, rng: createRng(123) });
+  assert.equal(evRes.ok, true, evRes.message);
+  assert.ok(actor.res.favor < 20, 'Random event should deduct 1d6 Favor');
+  assert.match(store.ui.primedCue, /^RANDOM EVENT: \[\d+\] /);
+
+  // /event respects stage.fields.world = 'Fantasy'
+  store.stage.fields.world = 'Fantasy';
+  const beforeFav = actor.res.favor;
+  const fanRes = await runSlashCommand(loaded.compiled, store, '/event', { readShard, rng: createRng(124) });
+  assert.equal(fanRes.ok, true, fanRes.message);
+  assert.ok(actor.res.favor < beforeFav);
+  assert.match(store.ui.primedCue, /^RANDOM EVENT: \[\d+\] /);
+
+  // Head Maid and Butler cannot trigger random events
+  const favBeforeBlock = actor.res.favor;
+  actor.role = 'head_maid';
+  store.stateRev++;
+  const hmBlock = await runSlashCommand(loaded.compiled, store, '/spend trigger_random_event', { readShard, rng: createRng(125) });
+  assert.equal(hmBlock.ok, false);
+  assert.equal(actor.res.favor, favBeforeBlock);
+
+  actor.role = 'butler';
+  store.stateRev++;
+  const btBlock = await runSlashCommand(loaded.compiled, store, '/event', { readShard, rng: createRng(126) });
+  assert.equal(btBlock.ok, false);
+  assert.equal(actor.res.favor, favBeforeBlock);
+
+  // /spend trigger_normal_event & /event normal
+  actor.role = 'maid';
+  store.stage.fields.mood = 'Horror';
+  store.stateRev++;
+  const normRes = await runSlashCommand(loaded.compiled, store, '/event normal', { readShard, rng: createRng(127) });
+  assert.equal(normRes.ok, true, normRes.message);
+  assert.match(store.ui.primedCue, /^NORMAL EVENT: \[\d+\] /);
+
+  // /spend remove_stress deducts 1 Favor and removes 1 Stress
+  const f1 = actor.res.favor;
+  const s1 = actor.res.stress;
+  const remRes = await runSlashCommand(loaded.compiled, store, '/spend remove_stress', { readShard, rng: createRng(128) });
+  assert.equal(remRes.ok, true, remRes.message);
+  assert.equal(actor.res.favor, f1 - 1);
+  assert.equal(actor.res.stress, s1 - 1);
+
+  // /roll combat and /table weather_d66
+  const cbtRes = await runSlashCommand(loaded.compiled, store, '/roll combat', { rng: createRng(129) });
+  assert.equal(cbtRes.ok, true, cbtRes.message);
+  const tblRes = await runSlashCommand(loaded.compiled, store, '/table weather_d66', { readShard, rng: createRng(130) });
+  assert.equal(tblRes.ok, true, tblRes.message);
+  assert.match(tblRes.message, /^weather_d66 \[\d+\]: /);
+
+  // Roll tab stays within 120 nodes and valid widgets
+  store.ui.activeTab = 'roll';
+  const rollPanel = renderSidebarPanel(loaded.compiled, store, {});
+  const nodes = collectUiNodes(rollPanel);
+  assert.ok(nodes.length <= 120, `Roll tab exceeded 120 nodes: ${nodes.length}`);
+  for (const n of nodes) {
+    assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  }
+});

@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798520739811
+updatedAt: 1798526738967
 ---*/
 
 (function () {
@@ -945,7 +945,7 @@ function mergeManifestPair(base                 , overlay                       
       out[k] = Array.from(new Set([...(out[k] || []), ...(v            )]));
       continue;
     }
-    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits') {
+    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits' || k === 'aiPrompts') {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
       continue;
     }
@@ -1133,6 +1133,13 @@ function validateManifest(
   }
   for (const h of m.hooks || []) {
     checkAst(`hook.${h.id}.when`, h.when);
+  }
+  for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
+    if (!pDef || typeof pDef.systemPrompt !== 'string') {
+      errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
+    } else if (pDef.when) {
+      checkAst(`aiPrompts.${pKey}.when`, pDef.when);
+    }
   }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
@@ -2198,6 +2205,121 @@ function applyResourceDelta(
   return out;
 }
 
+/**
+ * Executes a manifest SpendActionDef: checks requiresExpr & affordability,
+ * deducts cost via applyResourceDelta, and runs actions including `roll_table`.
+ */
+async function executeSpendAction(
+  compiled                 ,
+  store            ,
+  actionId        ,
+  opts
+
+    = {}
+)                             {
+  const rng = opts.rng ?? createRng();
+  const list = compiled.manifest.spendActions || [];
+  const norm = String(actionId || '').trim().toLowerCase();
+  const sa = list.find((s) => s.id === actionId || s.id.toLowerCase() === norm);
+  if (!sa) {
+    return { ok: false, cost: 0, resource: '', message: `Unknown spend action '${actionId}'.`, cues: [] };
+  }
+
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) {
+    return { ok: false, cost: 0, resource: sa.resource, message: 'No active actor.', cues: [] };
+  }
+
+  const computed = getActorComputed(compiled, store, actor.id);
+  const evalCtx                      = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+    capabilities: computed.capabilities,
+  };
+
+  if (sa.requiresExpr) {
+    const allowed = Boolean(evalExpr(sa.requiresExpr, evalCtx, { rng }).value);
+    if (!allowed) {
+      return {
+        ok: false,
+        cost: 0,
+        resource: sa.resource,
+        message: `Cannot use '${sa.label}' right now (requirement not met).`,
+        cues: [],
+      };
+    }
+  }
+
+  const cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  const rDef = compiled.manifest.resources.find((r) => r.key === sa.resource);
+  const resLabel = rDef?.label || sa.resource;
+  if (rDef && rDef.min !== null && (actor.res[sa.resource] ?? 0) - cost < rDef.min) {
+    return {
+      ok: false,
+      cost,
+      resource: sa.resource,
+      message: `Not enough ${resLabel} (need ${cost}, have ${actor.res[sa.resource] ?? 0}).`,
+      cues: [],
+    };
+  }
+
+  const cues           = [];
+  if (cost > 0) {
+    const txRes = applyResourceDelta(
+      compiled,
+      store,
+      { targetId: actor.id, resource: sa.resource, delta: -cost, sourceTag: 'spend_action' },
+      { rng }
+    );
+    cues.push(...txRes.cues);
+  }
+
+  let lastRolled                                                              ;
+  let lastPrefix = '';
+  for (const act of sa.actions || []) {
+    if (act.op === 'roll_table') {
+      let tableId                    ;
+      if (act.stageFieldTableMap) {
+        const val = store.stage?.fields?.[act.stageFieldTableMap.field];
+        tableId = act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
+      } else {
+        tableId = act.tableId;
+      }
+      if (!tableId || !compiled.manifest.tables?.[tableId]) {
+        cues.push(`Table '${tableId || 'unknown'}' not found.`);
+        continue;
+      }
+      const rolled = await rollTable(compiled, store, tableId, { actorId: actor.id }, { rng, readShard: opts.readShard });
+      lastRolled = { tableId: rolled.tableId, roll: rolled.roll, label: rolled.label };
+      lastPrefix = String(act.primePrefix || '');
+      const cue = `${lastPrefix}[${rolled.roll}] ${rolled.label}`;
+      store.ui.primedCue = cue;
+      cues.push(cue);
+    } else {
+      const hRes = executeHookActions(compiled, store, [act], evalCtx, { rng, applyResourceDelta });
+      cues.push(...hRes.cues);
+    }
+  }
+
+  store.stateRev++;
+  let message        ;
+  if (lastRolled) {
+    message = `Spent ${cost} ${resLabel} → ${lastPrefix}[${lastRolled.roll}] ${lastRolled.label}`;
+  } else if (cues.length > 0) {
+    message = `Spent ${cost} ${resLabel}: ${cues[0]}`;
+  } else {
+    message = `Used ${sa.label} (-${cost} ${resLabel}).`;
+  }
+  return { ok: true, cost, resource: sa.resource, message, cues, rolled: lastRolled };
+}
+
 // ---- engine/resolution.ts ----
 function makeChannelObj(rolls          , rawRolls          , sym                        , baseCtx                     , rng     )      {
   return {
@@ -2979,32 +3101,712 @@ function buildCompositeUnit(
   }
   return out;
 }
-function runChargen(
+
+// ---- engine/chargen.ts ----
+function parseRangeBounds(rangeStr        )                               {
+  const s = String(rangeStr ?? '').trim();
+  const dash = s.indexOf('-');
+  if (dash > 0) {
+    const a = Number(s.slice(0, dash).trim());
+    const b = Number(s.slice(dash + 1).trim());
+    return { min: Math.min(a, b), max: Math.max(a, b) };
+  }
+  const n = Number(s);
+  return { min: n, max: n };
+}
+
+function pickInlineTableEntry(
+  tDef          ,
+  rng     ,
+  choiceLabel
+)                                                                                           {
+  const entries = tDef.entries || [];
+  if (entries.length === 0) return null;
+
+  if (typeof choiceLabel === 'string' && choiceLabel.trim()) {
+    const norm = choiceLabel.trim().toLowerCase();
+    const hit = entries.find(
+      (e) =>
+        e.label.toLowerCase() === norm ||
+        e.label.toLowerCase().startsWith(norm)
+    );
+    if (hit) return { label: hit.label, values: hit.values, subtableRef: hit.subtableRef };
+  }
+
+  let rollVal = 1;
+  if (tDef.dice) {
+    rollVal = Number(evalExpr(tDef.dice, {}, { rng }).value ?? 1);
+  } else {
+    rollVal = rng.rollDie(entries.length);
+  }
+
+  const parsed = entries.map((e) => ({ entry: e, ...parseRangeBounds(e.range) }));
+  parsed.sort((a, b) => a.min - b.min);
+  const hit =
+    parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
+    (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  return {
+    label: hit.entry.label,
+    values: hit.entry.values,
+    subtableRef: hit.entry.subtableRef,
+  };
+}
+
+function rollMatrixCell(tDef          , rng     )         {
+  const rows = tDef.rows || [];
+  const cols = tDef.cols || [];
+  const cells = tDef.cells || [];
+  if (!rows.length || !cols.length || !cells.length) return '';
+  const r = rng.rollDie(rows.length) - 1;
+  const c = rng.rollDie(cols.length) - 1;
+  return String(cells[Math.min(r, cells.length - 1)]?.[Math.min(c, (cells[r]?.length || 1) - 1)] ?? '');
+}
+
+function getHighestAttrKey(compiled                 , actor                   )         {
+  const attrs = compiled.manifest.attributes || [];
+  let bestKey = attrs[0]?.key || '';
+  let bestVal = -Infinity;
+  for (const a of attrs) {
+    const v = actor.attr[a.key] ?? a.defaultValue;
+    if (v > bestVal) {
+      bestVal = v;
+      bestKey = a.key;
+    }
+  }
+  return bestKey;
+}
+
+function applyPointBuy(
+  compiled                 ,
+  actor                   ,
+  cfg                     ,
+  choice
+)         {
+  const attrs = compiled.manifest.attributes || [];
+  const base = Number(cfg.base ?? 8);
+  const maxBuy = Number(cfg.maxBuy ?? 15);
+  let budget = Number(cfg.points ?? 27);
+  const costTable                                     = cfg.costTable;
+
+  const costOf = (val        )         => {
+    if (costTable && String(val) in costTable) return Number(costTable[String(val)]);
+    return Math.max(0, val - base);
+  };
+
+  for (const a of attrs) actor.attr[a.key] = Math.max(a.min, Math.min(a.max, base));
+
+  if (choice && typeof choice === 'object' && !Array.isArray(choice)) {
+    let spent = 0;
+    for (const a of attrs) {
+      const target = Number(choice[a.key] ?? base);
+      const clamped = Math.max(base, Math.min(maxBuy, Math.min(a.max, Math.floor(target))));
+      const c = costOf(clamped);
+      if (spent + c <= budget) {
+        actor.attr[a.key] = clamped;
+        spent += c;
+      }
+    }
+    return `point_buy (${spent}/${budget} pts)`;
+  }
+
+  // Auto-distribute prioritizing primaryAttr
+  const primary = String(actor.flags?.primaryAttr || '');
+  const order = [...attrs].sort((a, b) => (a.key === primary ? -1 : b.key === primary ? 1 : 0));
+  let spent = 0;
+  let progressed = true;
+  while (progressed && spent < budget) {
+    progressed = false;
+    for (const a of order) {
+      const cur = actor.attr[a.key];
+      if (cur >= maxBuy || cur >= a.max) continue;
+      const stepCost = costOf(cur + 1) - costOf(cur);
+      if (spent + stepCost <= budget) {
+        actor.attr[a.key] = cur + 1;
+        spent += stepCost;
+        progressed = true;
+      }
+    }
+  }
+  return `point_buy (${spent}/${budget} pts)`;
+}
+
+function applyStandardArray(
+  compiled                 ,
+  actor                   ,
+  arr
+)         {
+  const attrs = compiled.manifest.attributes || [];
+  const sorted = [...arr].map(Number).sort((a, b) => b - a);
+  const primary = String(actor.flags?.primaryAttr || '');
+  const order = [...attrs].sort((a, b) => (a.key === primary ? -1 : b.key === primary ? 1 : 0));
+  for (let i = 0; i < order.length; i++) {
+    const a = order[i];
+    const val = sorted[i] ?? a.defaultValue;
+    actor.attr[a.key] = Math.max(a.min, Math.min(a.max, val));
+  }
+  return `standard_array (${order.map((a) => `${a.shortLabel || a.key}=${actor.attr[a.key]}`).join(', ')})`;
+}
+
+function pushTraitWithPolicy(
+  compiled                 ,
+  actor                   ,
+  trait        ,
+  rng
+)       {
+  if (!trait) return;
+  const maxCount = compiled.manifest.collections?.traits?.maxCount;
+  const policy = compiled.manifest.collections?.traits?.overflowPolicy || 'reject';
+  if (typeof maxCount === 'number' && maxCount > 0 && actor.traits.length >= maxCount) {
+    if (policy === 'evict_random') {
+      const idx = rng.rollDie(actor.traits.length) - 1;
+      actor.traits.splice(idx, 1);
+    } else {
+      return;
+    }
+  }
+  if (!actor.traits.includes(trait)) {
+    actor.traits.push(trait);
+  }
+}
+
+function finalizeActor(compiled                 , actor                   , rng     )         {
+  const m = compiled.manifest;
+  const roleDef = m.roles?.[actor.role];
+  const mod                         = {};
+  for (const a of m.attributes || []) {
+    const val = actor.attr[a.key] ?? a.defaultValue;
+    mod[a.key] = Number(evalExpr(a.modExpr, { val, attr: actor.attr, mod }, { rng }).value ?? 0);
+  }
+
+  const derived                         = {};
+  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
+  for (const k of compiled.derivedOrder) {
+    const def = dMap.get(k);
+    if (!def) continue;
+    let v = Number(
+      evalExpr(
+        def.formulaExpr,
+        { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics },
+        { rng }
+      ).value ?? 0
+    );
+    if (typeof def.min === 'number') v = Math.max(def.min, v);
+    if (typeof def.max === 'number') v = Math.min(def.max, v);
+    derived[k] = v;
+  }
+
+  for (const r of m.resources || []) {
+    const override = roleDef?.resourceOverrides?.[r.key];
+    const maxExpr = override?.maxExpr ?? r.maxExpr;
+    const startExpr = override?.startExpr ?? r.startExpr;
+    const maxVal = maxExpr
+      ? Number(
+          evalExpr(
+            maxExpr,
+            { actor, attr: actor.attr, mod, derived, res: actor.res },
+            { rng }
+          ).value ?? 0
+        )
+      : 0;
+    actor.resMax[r.key] = maxVal;
+    if (startExpr === 'max') {
+      actor.res[r.key] = maxVal;
+    } else if (startExpr) {
+      actor.res[r.key] = Number(
+        evalExpr(
+          startExpr,
+          { actor, attr: actor.attr, mod, derived, res: actor.res },
+          { rng }
+        ).value ?? 0
+      );
+    } else {
+      actor.res[r.key] = 0;
+    }
+  }
+
+  actor.flags.chargenComplete = true;
+  return `finalized (${Object.entries(actor.res).map(([k, v]) => `${k}=${v}`).join(', ')})`;
+}
+
+function shouldSkipStep(step                , actor                   )          {
+  const cfg = step.config || {};
+  if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
+  if (Array.isArray(cfg.skipRoles) && cfg.skipRoles.includes(actor.role)) return true;
+  return false;
+}
+async function applyChargenStep(
   compiled                 ,
   store            ,
   actorId        ,
-  opts                                   = {}
-)                         {
+  step                ,
+  opts
+
+    = {}
+)                             {
   const rng = opts.rng ?? createRng();
   const actor = store.actors[actorId];
+  if (!actor) return { stepId: step.id, label: step.label, summary: 'No actor', skipped: true };
+  if (shouldSkipStep(step, actor)) {
+    return { stepId: step.id, label: step.label, summary: 'Skipped for role', skipped: true };
+  }
+
+  const cfg = step.config || {};
+  const m = compiled.manifest;
+
+  switch (step.kind) {
+    case 'pick_role': {
+      const roles = Array.isArray(cfg.roles) ? cfg.roles : Object.keys(m.roles || {});
+      const chosen = String(opts.choice || opts.role || cfg.default || roles[0] || 'pc');
+      actor.role = chosen;
+      if (cfg.resetActor !== false) {
+        actor.archetypes = [];
+        actor.archetypeLevels = {};
+        actor.archetypeXp = {};
+        actor.traits = [];
+        actor.skillState = {};
+        actor.inventory = [];
+        actor.conditions = [];
+        actor.activeRestraints = [];
+        actor.flags = {};
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: `Role: ${chosen}` };
+    }
+
+    case 'roll_attributes': {
+      const mode = typeof opts.choice === 'string' ? opts.choice : cfg.mode || 'roll';
+      if (mode === 'standard_array' && Array.isArray(cfg.standardArray)) {
+        const s = applyStandardArray(compiled, actor, cfg.standardArray);
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: s };
+      }
+      if (mode === 'point_buy') {
+        const s = applyPointBuy(compiled, actor, cfg);
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: s };
+      }
+
+      const roleDef = m.roles?.[actor.role];
+      const hasRoleObj = Boolean(roleDef?.statRollExpr && typeof roleDef.statRollExpr === 'object');
+      const allowOverflow = Boolean(cfg.allowRoleOverflow || hasRoleObj);
+      for (const a of m.attributes || []) {
+        let expr                    ;
+        if (roleDef?.statRollExpr) {
+          expr =
+            typeof roleDef.statRollExpr === 'string'
+              ? roleDef.statRollExpr
+              : roleDef.statRollExpr[a.key];
+        }
+        if (!expr) expr = cfg.attrExprs?.[a.key] || cfg.expr;
+        let val = expr
+          ? Number(evalExpr(expr, { actor, attr: actor.attr }, { rng }).value ?? a.defaultValue)
+          : a.defaultValue;
+        val = Math.max(a.min, Math.floor(val));
+        if (!allowOverflow) val = Math.min(a.max, val);
+        actor.attr[a.key] = val;
+      }
+      store.stateRev++;
+      return {
+        stepId: step.id,
+        label: step.label,
+        summary: (m.attributes || []).map((a) => `${a.shortLabel || a.key}=${actor.attr[a.key]}`).join(', '),
+      };
+    }
+
+    case 'point_buy': {
+      const s = applyPointBuy(compiled, actor, cfg, opts.choice);
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: s };
+    }
+
+    case 'pick_or_roll_archetypes': {
+      const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
+      const count = Number(
+        cfg.roleCountMap?.[actor.role] ?? cfg.count ?? m.collections?.archetypes?.count ?? 1
+      );
+      if (count <= 0 || !tableId || !m.tables?.[tableId]) {
+        return { stepId: step.id, label: step.label, summary: 'No archetype table', skipped: true };
+      }
+      const tDef = m.tables[tableId];
+      const allowDup = m.collections?.archetypes?.allowDuplicates !== false;
+      const choices           = Array.isArray(opts.choice)
+        ? opts.choice.map(String)
+        : typeof opts.choice === 'string'
+          ? [opts.choice]
+          : [];
+      const attrKeys = new Set((m.attributes || []).map((a) => a.key));
+      const attrMin = new Map((m.attributes || []).map((a) => [a.key, a.min]));
+      const picked           = [];
+
+      for (let i = 0; i < count; i++) {
+        let entry = pickInlineTableEntry(tDef, rng, choices[i]);
+        if (!entry) break;
+        if (!allowDup && picked.includes(entry.label) && (tDef.entries?.length || 0) > picked.length) {
+          const fallback = (tDef.entries || []).find((e) => !picked.includes(e.label));
+          if (fallback) entry = { label: fallback.label, values: fallback.values, subtableRef: fallback.subtableRef };
+        }
+        picked.push(entry.label);
+        actor.archetypes.push(entry.label);
+        actor.archetypeLevels[entry.label] = 1;
+        if (entry.values) {
+          for (const [k, v] of Object.entries(entry.values)) {
+            if (attrKeys.has(k) && typeof v === 'number') {
+              const min = attrMin.get(k) ?? 0;
+              actor.attr[k] = Math.max(min, (actor.attr[k] ?? 0) + v);
+            } else {
+              actor.flags[k] = v;
+            }
+          }
+        }
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: picked.join(' / ') };
+    }
+
+    case 'roll_table': {
+      let tableId                     = cfg.roleTableMap?.[actor.role];
+      if (!tableId && cfg.highestAttrTableMap) {
+        const bestAttr = getHighestAttrKey(compiled, actor);
+        tableId = cfg.highestAttrTableMap[bestAttr];
+      }
+      if (!tableId) tableId = cfg.tableId;
+      if (!tableId || !m.tables?.[tableId]) {
+        return { stepId: step.id, label: step.label, summary: 'No table', skipped: true };
+      }
+
+      let count = Number(cfg.roleCountMap?.[actor.role] ?? cfg.count ?? 1);
+      if (cfg.bonusCountWhenExpr) {
+        const bonusOk = Boolean(
+          evalExpr(cfg.bonusCountWhenExpr, { actor, attr: actor.attr, res: actor.res }, { rng }).value
+        );
+        if (bonusOk) count += Number(cfg.bonusCount ?? 1);
+      }
+
+      const tDef = m.tables[tableId];
+      const choices           = Array.isArray(opts.choice)
+        ? opts.choice.map(String)
+        : typeof opts.choice === 'string'
+          ? [opts.choice]
+          : [];
+      const attrKeys = new Set((m.attributes || []).map((a) => a.key));
+      const attrMin = new Map((m.attributes || []).map((a) => [a.key, a.min]));
+      const results           = [];
+
+      for (let i = 0; i < count; i++) {
+        let label = '';
+        if (tDef.kind === 'matrix_2d') {
+          label = choices[i] || rollMatrixCell(tDef, rng);
+        } else if (tDef.kind === 'sharded_table') {
+          const rolled = await rollTable(compiled, store, tableId, { actorId }, { rng, readShard: opts.readShard });
+          label = rolled.label;
+        } else {
+          const entry = pickInlineTableEntry(tDef, rng, choices[i]);
+          if (!entry) break;
+          label = entry.label;
+          if (entry.subtableRef && m.tables?.[entry.subtableRef]) {
+            const sub = pickInlineTableEntry(m.tables[entry.subtableRef], rng);
+            if (sub) label = `${label}: ${sub.label}`;
+          }
+          if (entry.values) {
+            for (const [k, v] of Object.entries(entry.values)) {
+              if (cfg.applyAttrMods && attrKeys.has(k) && typeof v === 'number') {
+                const min = attrMin.get(k) ?? 0;
+                actor.attr[k] = Math.max(min, (actor.attr[k] ?? 0) + v);
+              } else if (k === 'trait' && typeof v === 'string') {
+                pushTraitWithPolicy(compiled, actor, v, rng);
+              } else if (!attrKeys.has(k)) {
+                actor.flags[k] = v;
+              }
+            }
+          }
+        }
+        if (label) results.push(label);
+      }
+
+      if (cfg.target === 'traits') {
+        for (const r of results) pushTraitWithPolicy(compiled, actor, r, rng);
+      } else {
+        const key = String(cfg.flagKey || step.id);
+        actor.flags[key] = count > 1 || cfg.asArray ? results : results[0] || '';
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: results.join(', ') };
+    }
+
+    case 'pick_skills': {
+      const skillDefs = m.skills?.skills || {};
+      const pool           = Array.isArray(cfg.pool) ? cfg.pool : Object.keys(skillDefs);
+      const count = Number(cfg.count ?? 2);
+      if (pool.length === 0 || count <= 0) {
+        return { stepId: step.id, label: step.label, summary: 'No skills', skipped: true };
+      }
+
+      let picked           = [];
+      if (Array.isArray(opts.choice)) {
+        picked = opts.choice.map(String).slice(0, count);
+      } else if (typeof opts.choice === 'string' && opts.choice.trim()) {
+        picked = [opts.choice.trim()];
+      }
+      if (picked.length < count) {
+        const ranked = [...pool]
+          .filter((k) => !picked.includes(k))
+          .sort((a, b) => {
+            const attrA = skillDefs[a]?.relatedAttrs?.[0]?.attr || '';
+            const attrB = skillDefs[b]?.relatedAttrs?.[0]?.attr || '';
+            return (actor.attr[attrB] ?? 0) - (actor.attr[attrA] ?? 0);
+          });
+        while (picked.length < count && ranked.length > 0) {
+          picked.push(ranked.shift() );
+        }
+      }
+      const pts = Number(cfg.initialPts ?? 2);
+      for (const sk of picked) {
+        if (!actor.skillState[sk]) actor.skillState[sk] = { pts };
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: picked.join(', ') };
+    }
+
+    case 'pick_spells': {
+      const firstArch = actor.archetypes[0] || '';
+      const pool           =
+        cfg.archetypePools?.[firstArch] || (Array.isArray(cfg.pool) ? cfg.pool : []);
+      if (pool.length === 0) {
+        return { stepId: step.id, label: step.label, summary: 'Non-caster', skipped: true };
+      }
+      const count = Number(cfg.count ?? 3);
+      let picked           = Array.isArray(opts.choice)
+        ? opts.choice.map(String).slice(0, count)
+        : typeof opts.choice === 'string'
+          ? [opts.choice]
+          : pool.slice(0, count);
+      actor.flags.spells = picked;
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: picked.join(', ') };
+    }
+
+    case 'grant_items': {
+      const firstArch = actor.archetypes[0] || '';
+      const items                             =
+        cfg.roleItems?.[actor.role] ||
+        cfg.archetypeItems?.[firstArch] ||
+        (Array.isArray(cfg.items) ? cfg.items : []);
+      const added           = [];
+      for (const itm of items) {
+        const clone = { ...itm };
+        const key = String(clone.key || clone.name || 'item');
+        if (!actor.inventory.some((x) => x.key === key)) {
+          actor.inventory.push(clone);
+          added.push(String(clone.name || key));
+        }
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: added.join(', ') || 'None' };
+    }
+
+    case 'loop_age_years': {
+      const years = Math.min(
+        LIMITS.maxChargenLoopIterations,
+        Math.max(0, Math.floor(opts.ageYears ?? Number(cfg.years ?? 0)))
+      );
+      let events = 0;
+      for (let y = 0; y < years; y++) {
+        if (cfg.yearlyTableId && m.tables?.[cfg.yearlyTableId]) {
+          const hit = !step.chanceExpr || Boolean(evalExpr(step.chanceExpr, { actor, attr: actor.attr, year: y }, { rng }).value);
+          if (hit) {
+            pickInlineTableEntry(m.tables[cfg.yearlyTableId], rng);
+            events++;
+          }
+        }
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: `${years} years (${events} events)` };
+    }
+
+    case 'roll_biometrics': {
+      if (m.anatomy?.biometrics) {
+        const bioMap = new Map(m.anatomy.biometrics.map((b) => [b.key, b]));
+        for (const k of compiled.biometricOrder) {
+          const b = bioMap.get(k);
+          if (!b) continue;
+          actor.biometrics[b.key] = Number(
+            evalExpr(b.rollOrFormulaExpr, { actor, attr: actor.attr, biometrics: actor.biometrics }, { rng }).value ?? 0
+          );
+        }
+      }
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: 'Biometrics rolled' };
+    }
+
+    case 'finalize': {
+      const s = finalizeActor(compiled, actor, rng);
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: s };
+    }
+
+    default:
+      return { stepId: step.id, label: step.label, summary: 'Unknown step', skipped: true };
+  }
+}
+async function runChargen(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  opts              = {}
+)                                                     {
+  const rng = opts.rng ?? createRng();
   const stepsRun           = [];
-  if (!actor) return { stepsRun };
+  const summary           = [];
+  const actor = store.actors[actorId];
+  if (!actor) return { stepsRun, summary };
+
+  if (opts.role) {
+    actor.role = opts.role;
+  }
 
   for (const step of compiled.manifest.chargen || []) {
-    if (step.kind === 'loop_age_years') {
-      const years = Math.min(LIMITS.maxChargenLoopIterations, Math.max(0, Math.floor(opts.ageYears ?? Number(step.config?.years ?? 0))));
-      for (let y = 0; y < years; y++) {
-        // Placeholder age-loop hook point bounded by LIMITS.maxChargenLoopIterations
-      }
-    } else if (step.kind === 'roll_biometrics' && compiled.manifest.anatomy?.biometrics) {
-      for (const b of compiled.manifest.anatomy.biometrics) {
-        actor.biometrics[b.key] = Number(evalExpr(b.rollOrFormulaExpr, { actor, attr: actor.attr, biometrics: actor.biometrics }, { rng }).value ?? 0);
-      }
-    }
-    stepsRun.push(step.id);
+    const choice = opts.choices ? opts.choices[step.id] : undefined;
+    const res = await applyChargenStep(compiled, store, actorId, step, {
+      choice,
+      role: opts.role,
+      ageYears: opts.ageYears,
+      rng,
+      readShard: opts.readShard,
+    });
+    stepsRun.push(res.stepId);
+    if (!res.skipped) summary.push(`${res.label}: ${res.summary}`);
   }
   store.stateRev++;
-  return { stepsRun };
+  return { stepsRun, summary };
+}
+function getChargenStepOptions(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  step
+)                    {
+  const actor = store.actors[actorId];
+  const cfg = step.config || {};
+  const m = compiled.manifest;
+  const options                        = [];
+
+  if (step.kind === 'pick_role') {
+    const roles           = Array.isArray(cfg.roles) ? cfg.roles : Object.keys(m.roles || {});
+    for (const rk of roles) {
+      options.push({ label: m.roles?.[rk]?.label || rk, value: rk });
+    }
+  } else if (step.kind === 'roll_attributes') {
+    const methods           = Array.isArray(cfg.methods) ? cfg.methods : ['roll'];
+    const labels                         = {
+      standard_array: 'Standard Array',
+      roll_4d6kh3: 'Roll 4d6kh3',
+      point_buy: 'Point Buy (27)',
+      roll: 'Roll Dice',
+    };
+    for (const meth of methods) {
+      options.push({ label: labels[meth] || meth, value: meth });
+    }
+  } else if (step.kind === 'pick_or_roll_archetypes') {
+    const tableId = (actor && cfg.roleTableMap?.[actor.role]) || cfg.tableId;
+    const tDef = tableId ? m.tables?.[tableId] : undefined;
+    for (const e of (tDef?.entries || []).slice(0, 12)) {
+      options.push({ label: e.label, value: e.label });
+    }
+  } else if (step.kind === 'roll_table' && actor) {
+    const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
+    const tDef = tableId ? m.tables?.[tableId] : undefined;
+    if (tDef?.kind === 'list_1d') {
+      for (const e of (tDef.entries || []).slice(0, 6)) {
+        options.push({ label: e.label, value: e.label });
+      }
+    }
+  } else if (step.kind === 'pick_skills') {
+    const skills = Object.values(m.skills?.skills || {});
+    for (const s of skills.slice(0, 6)) {
+      options.push({ label: s.label, value: s.key });
+    }
+  }
+
+  return { stepId: step.id, label: step.label, kind: step.kind, options };
+}
+function startChargenWizard(
+  compiled                 ,
+  store            ,
+  actorId
+)                           {
+  const steps = compiled.manifest.chargen || [];
+  if (steps.length === 0 || !store.actors[actorId]) return null;
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, log: [] };
+  store.ui.activeTab = 'sheet';
+  store.stateRev++;
+  return getChargenStepOptions(compiled, store, actorId, steps[0]);
+}
+async function advanceChargenStep(
+  compiled                 ,
+  store            ,
+  choice      ,
+  deps                                                                 = {}
+)                                                                                                     {
+  const pd = store.ui.pendingDecision;
+  const steps = compiled.manifest.chargen || [];
+  if (!pd || pd.kind !== 'chargen') {
+    return { done: true, result: null, nextPrompt: null };
+  }
+  const actor = store.actors[pd.actorId];
+  if (!actor || pd.stepIndex >= steps.length) {
+    store.ui.pendingDecision = null;
+    store.stateRev++;
+    return { done: true, result: null, nextPrompt: null };
+  }
+
+  const res = await applyChargenStep(compiled, store, pd.actorId, steps[pd.stepIndex], {
+    choice,
+    rng: deps.rng,
+    readShard: deps.readShard,
+  });
+  pd.log.push(`${res.label}: ${res.summary}`);
+  pd.stepIndex++;
+
+  // Auto-skip subsequent role-guarded steps
+  while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {
+    pd.stepIndex++;
+  }
+
+  if (pd.stepIndex >= steps.length) {
+    store.ui.pendingDecision = null;
+    store.stateRev++;
+    return { done: true, result: res, nextPrompt: null };
+  }
+
+  store.stateRev++;
+  return {
+    done: false,
+    result: res,
+    nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, steps[pd.stepIndex]),
+  };
+}
+async function finishChargenWizard(
+  compiled                 ,
+  store            ,
+  deps                                                                 = {}
+)                                 {
+  const summary           = [];
+  let guard = 0;
+  while (store.ui.pendingDecision?.kind === 'chargen' && guard < 100) {
+    guard++;
+    const step = await advanceChargenStep(compiled, store, undefined, deps);
+    if (step.result && !step.result.skipped) {
+      summary.push(`${step.result.label}: ${step.result.summary}`);
+    }
+    if (step.done) break;
+  }
+  return { summary };
+}
+function cancelChargenWizard(store            )       {
+  if (store.ui.pendingDecision?.kind === 'chargen') {
+    store.ui.pendingDecision = null;
+    store.stateRev++;
+  }
 }
 
 // ---- engine/timeAndSafety.ts ----
@@ -3060,13 +3862,41 @@ function getEffectiveConditions(
     return !opposed.some((oppKey) => activeKeys.has(oppKey));
   });
 }
+
+function deriveClockPeriod(minuteOfDay        )                                       {
+  if (minuteOfDay < 360) return { period: 'late_night', isNight: true };
+  if (minuteOfDay < 720) return { period: 'morning', isNight: false };
+  if (minuteOfDay < 1020) return { period: 'noon', isNight: false };
+  if (minuteOfDay < 1260) return { period: 'evening', isNight: false };
+  return { period: 'night', isNight: true };
+}
+
+/**
+ * World Handler time progression: updates calendar/period, expires conditions,
+ * unlocks timed restraints, ticks resource decay/regen, and dispatches time hooks.
+ */
 function advanceTimeMinutes(
   compiled                 ,
   store            ,
-  minutes
+  minutes        ,
+  opts                                           = {}
 )       {
   const dt = Math.max(0, minutes);
+  const prevDay = store.world.day;
+  const prevHours = Math.floor(store.world.timeMinutes / 60);
   store.world.timeMinutes += dt;
+
+  if (!opts.skipClockDerive && dt > 0) {
+    const dayOffset = Math.floor(store.world.timeMinutes / 1440);
+    store.world.day = Math.max(prevDay, 1 + dayOffset);
+    const derivedClock = deriveClockPeriod(store.world.timeMinutes % 1440);
+    store.world.period = derivedClock.period;
+    store.world.isNight = derivedClock.isNight;
+  }
+
+  const elapsedHours = Math.floor(store.world.timeMinutes / 60) - prevHours;
+  const rng = opts.rng ?? createRng();
+
   for (const actor of Object.values(store.actors)) {
     actor.conditions = actor.conditions.filter((c) => {
       if (c.unit === 'minutes' && typeof c.remaining === 'number') {
@@ -3076,11 +3906,86 @@ function advanceTimeMinutes(
       return true;
     });
     for (const ar of actor.activeRestraints || []) {
-      if (ar.lockState?.locked && typeof ar.lockState.unlockAtMinutes === 'number' && store.world.timeMinutes >= ar.lockState.unlockAtMinutes) {
+      if (
+        ar.lockState?.locked &&
+        typeof ar.lockState.unlockAtMinutes === 'number' &&
+        store.world.timeMinutes >= ar.lockState.unlockAtMinutes
+      ) {
         ar.lockState.locked = false;
       }
     }
+
+    if (dt > 0) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const ctx = {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        world: store.world,
+        stage: store.stage,
+      };
+      for (const rDef of compiled.manifest.resources || []) {
+        if (rDef.decayPerMinuteExpr) {
+          const blocked = rDef.decayBlockedWhen
+            ? Boolean(evalExpr(rDef.decayBlockedWhen, ctx, { rng }).value)
+            : false;
+          if (!blocked) {
+            const rate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const cur = actor.res[rDef.key] ?? 0;
+            const minVal = rDef.min ?? 0;
+            if (rate > 0 && cur > minVal) {
+              const next = Math.max(minVal, cur - Math.floor(rate * dt));
+              actor.res[rDef.key] = next;
+              if (rDef.key === 'stress' && next === 0) {
+                actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
+              }
+            }
+          }
+        }
+        if (rDef.regenPerHourExpr && elapsedHours > 0) {
+          const rate = Number(evalExpr(rDef.regenPerHourExpr, ctx, { rng }).value ?? 0);
+          const cur = actor.res[rDef.key] ?? 0;
+          const maxVal = actor.resMax[rDef.key] ?? 0;
+          if (rate > 0) {
+            const next = maxVal > 0 ? Math.min(maxVal, cur + Math.floor(rate * elapsedHours)) : cur + Math.floor(rate * elapsedHours);
+            actor.res[rDef.key] = next;
+          }
+        }
+      }
+    }
   }
+
+  if (dt > 0) {
+    dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    if (store.world.day > prevDay) {
+      dispatchHooks(compiled, store, 'onDayChange', { world: store.world, stage: store.stage, day: store.world.day }, { rng, applyResourceDelta });
+    }
+  }
+  store.stateRev++;
+}
+async function rollWorldWeather(
+  compiled                 ,
+  store            ,
+  deps                                                                 = {}
+)                                                           {
+  const tableId =
+    compiled.manifest.stage?.worldWeatherTableId ||
+    Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('weather'));
+  if (!tableId || !compiled.manifest.tables?.[tableId]) {
+    return { ok: false, weather: store.world.weather };
+  }
+  const rolled = await rollTable(compiled, store, tableId, {}, deps);
+  store.world.weather = rolled.label;
+  store.ui.primedCue = `Weather: ${rolled.label}`;
+  store.stateRev++;
+  return { ok: true, weather: rolled.label, roll: rolled.roll };
+}
+function setWorldVar(store            , key        , value     )       {
+  store.world.vars[key] = value;
   store.stateRev++;
 }
 function invokeSafetyOverride(
@@ -3100,6 +4005,216 @@ function invokeSafetyOverride(
   }
   store.stateRev++;
   return { ok: true, cues };
+}
+
+// ---- engine/stage.ts ----
+function initStageDefaults(compiled                 , store            )       {
+  const def = compiled.manifest.stage;
+  if (!def) return;
+  if (!store.stage.name) {
+    store.stage.name = def.defaultName || def.label;
+  }
+  for (const f of def.fields || []) {
+    if (!(f.key in store.stage.fields) && f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+    }
+  }
+}
+function buildEncounterTable(
+  compiled                 ,
+  store
+)                                                           {
+  const def = compiled.manifest.stage;
+  const size = def?.encounterTableSize || 0;
+  if (size <= 0) {
+    store.stage.encounterTable = [];
+    return [];
+  }
+
+  const actors = Object.values(store.actors);
+  const table                                                           = [];
+  for (let i = 0; i < Math.min(actors.length, size); i++) {
+    table.push({ slot: i + 1, actorId: actors[i].id, label: actors[i].name });
+  }
+
+  const fillActor = def?.encounterFillRole
+    ? actors.find((a) => a.role === def.encounterFillRole)
+    : undefined;
+  const fillLabel = fillActor?.name || def?.encounterFillLabel || 'Master';
+
+  while (table.length < size) {
+    table.push({
+      slot: table.length + 1,
+      ...(fillActor ? { actorId: fillActor.id } : {}),
+      label: fillLabel,
+    });
+  }
+
+  store.stage.encounterTable = table;
+  store.stateRev++;
+  return table;
+}
+function rollStageEncounter(
+  compiled                 ,
+  store            ,
+  deps                = {}
+)                                                                                                 {
+  const rng = deps.rng ?? createRng();
+  const table =
+    store.stage.encounterTable && store.stage.encounterTable.length > 0
+      ? store.stage.encounterTable
+      : buildEncounterTable(compiled, store);
+  if (table.length === 0) {
+    return { ok: false, roll: 0, entry: null };
+  }
+  const roll = rng.rollDie(table.length);
+  const entry = table[roll - 1] || table[0];
+  store.ui.primedCue = `Encounter [${roll}]: ${entry.label}`;
+  store.stateRev++;
+  return { ok: true, roll, entry };
+}
+
+function rollMatrixValue(compiled                 , tableId        , rng     )         {
+  const tDef = compiled.manifest.tables?.[tableId];
+  if (!tDef || tDef.kind !== 'matrix_2d' || !tDef.rows?.length || !tDef.cols?.length || !tDef.cells?.length) {
+    return '';
+  }
+  const r = rng.rollDie(tDef.rows.length) - 1;
+  const c = rng.rollDie(tDef.cols.length) - 1;
+  return String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+}
+
+/**
+ * Generates or re-rolls the active Stage using declarative manifest.stage metadata.
+ * Fields execute in order so dependent fields (e.g., Mansion Appearance by World)
+ * read the already-rolled parent field.
+ */
+async function generateStage(
+  compiled                 ,
+  store            ,
+  opts
+
+    = {}
+)                                                                                         {
+  const def = compiled.manifest.stage;
+  if (!def) {
+    return { ok: false, name: store.stage.name, fields: { ...store.stage.fields }, summary: ['No stage defined in ruleset.'] };
+  }
+  const rng = opts.rng ?? createRng();
+  store.stage.name = opts.name || def.defaultName || def.label;
+  if (opts.resetTracks !== false) {
+    for (const t of compiled.manifest.tracks || []) {
+      if (t.scope === 'stage') store.tracks[t.key] = 0;
+    }
+  }
+
+  const summary           = [];
+  for (const f of def.fields || []) {
+    if (opts.overrides && f.key in opts.overrides) {
+      store.stage.fields[f.key] = opts.overrides[f.key];
+      summary.push(`${f.label}: ${String(opts.overrides[f.key])}`);
+      continue;
+    }
+
+    let tableId                    ;
+    if (f.dependsOnField && f.tableByFieldValue) {
+      const parentVal = store.stage.fields[f.dependsOnField];
+      tableId = f.tableByFieldValue[String(parentVal)];
+    } else {
+      tableId = f.rollTableId;
+    }
+
+    if (tableId && compiled.manifest.tables?.[tableId]) {
+      const tDef = compiled.manifest.tables[tableId];
+      const count = Math.max(1, f.rollCount ?? 1);
+      const rolledVals           = [];
+      for (let i = 0; i < count; i++) {
+        let label = '';
+        if (tDef.kind === 'matrix_2d') {
+          label = rollMatrixValue(compiled, tableId, rng);
+        } else {
+          const r = await rollTable(compiled, store, tableId, {}, { rng, readShard: opts.readShard });
+          label = r.label;
+        }
+        if (label) rolledVals.push(label);
+      }
+      store.stage.fields[f.key] = count > 1 || f.kind === 'list' ? rolledVals : rolledVals[0] || '';
+      summary.push(`${f.label}: ${rolledVals.join(', ')}`);
+    } else if (opts.useDefaults && f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+      summary.push(`${f.label}: ${String(f.defaultValue)}`);
+    } else if (f.kind === 'enum' && Array.isArray(f.options) && f.options.length > 0 && f.defaultValue === undefined) {
+      const pick = f.options[rng.rollDie(f.options.length) - 1];
+      store.stage.fields[f.key] = pick;
+      summary.push(`${f.label}: ${pick}`);
+    } else if (f.defaultValue !== undefined) {
+      store.stage.fields[f.key] = f.defaultValue;
+      summary.push(`${f.label}: ${String(f.defaultValue)}`);
+    }
+  }
+
+  if (def.encounterTableSize) {
+    buildEncounterTable(compiled, store);
+  }
+  store.stateRev++;
+  return { ok: true, name: store.stage.name, fields: { ...store.stage.fields }, summary };
+}
+function setStageField(
+  compiled                 ,
+  store            ,
+  key        ,
+  rawValue
+)                                                            {
+  const def = compiled.manifest.stage;
+  const fDef = def?.fields?.find((f) => f.key === key || f.key.toLowerCase() === key.toLowerCase());
+  const targetKey = fDef?.key || key;
+  let value      = rawValue;
+
+  if (fDef) {
+    if (fDef.kind === 'number') {
+      value = Number(rawValue);
+      if (!Number.isFinite(value)) {
+        return { ok: false, key: targetKey, value: rawValue, message: `Invalid number for ${fDef.label}.` };
+      }
+    } else if (fDef.kind === 'list' && typeof rawValue === 'string') {
+      value = rawValue.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (fDef.kind === 'enum' && Array.isArray(fDef.options) && typeof rawValue === 'string') {
+      const match = fDef.options.find((o) => o.toLowerCase() === rawValue.trim().toLowerCase());
+      if (match) value = match;
+    }
+  }
+
+  store.stage.fields[targetKey] = value;
+  store.stateRev++;
+  const display = Array.isArray(value) ? value.join(', ') : String(value);
+  return { ok: true, key: targetKey, value, message: `${fDef?.label || targetKey}: ${display}` };
+}
+function setStageName(store            , name        )       {
+  store.stage.name = String(name || '').trim();
+  store.stateRev++;
+}
+function setStageRoundScale(
+  compiled                 ,
+  store            ,
+  scale
+)          {
+  const scales = compiled.manifest.resolution?.roundScales;
+  if (scales && !(scale in scales)) return false;
+  store.stage.roundScale = scale;
+  store.stateRev++;
+  return true;
+}
+function formatStageSummary(compiled                 , store            )         {
+  const def = compiled.manifest.stage;
+  if (!def) return 'No stage defined.';
+  const parts           = [];
+  for (const f of def.fields || []) {
+    const val = store.stage.fields[f.key];
+    if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+    parts.push(`${f.label}=${Array.isArray(val) ? val.join(', ') : String(val)}`);
+  }
+  const head = store.stage.name ? `${def.label} (${store.stage.name})` : def.label;
+  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : `${head}: Unrolled`;
 }
 
 // ---- narrative/spoilerFirewall.ts ----
@@ -3237,6 +4352,178 @@ function projectStorytellerView(
   return view;
 }
 
+// ---- narrative/prompts.ts ----
+function summarizeActor(actor                   )         {
+  const details           = [];
+  if (actor.archetypes?.length) details.push(actor.archetypes.join('/'));
+  if (actor.traits?.length) details.push(`Traits: ${actor.traits.join(', ')}`);
+  if (Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
+    details.push(`Powers: ${actor.flags.powers.join(', ')}`);
+  }
+  if (actor.flags?.stressExplosion) {
+    details.push(`Explosion: ${actor.flags.stressExplosion}`);
+  }
+  if (actor.flags?.background) {
+    details.push(`Background: ${actor.flags.background}`);
+  }
+  if (actor.flags?.species) {
+    details.push(`Species: ${actor.flags.species}`);
+  }
+  return details.length > 0 ? `${actor.name} (${details.join('; ')})` : actor.name;
+}
+
+function actorView(
+  actor                   ,
+  computed
+)                      {
+  return {
+    name: actor.name,
+    role: actor.role,
+    level: actor.level,
+    archetypes: actor.archetypes || [],
+    traits: actor.traits || [],
+    conditions: (actor.conditions || []).map((c) => c.key),
+    flags: actor.flags || {},
+    attr: computed?.attr || actor.attr || {},
+    res: actor.res || {},
+    resMax: actor.resMax || {},
+    derived: computed?.derived || {},
+    summary: summarizeActor(actor),
+  };
+}
+
+function lookupPath(obj                     , rawPath        )      {
+  const parts = rawPath.split('.').map((p) => p.trim()).filter(Boolean);
+  let cur      = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+/**
+ * Pure regex template renderer (no eval / new Function).
+ * Supports `{{dot.path}}` and `{{dot.path | fallback text}}`.
+ */
+function renderPromptTemplate(template        , ctx                     )         {
+  return String(template || '').replace(/\{\{\s*([^|}]+?)(?:\s*\|\s*([^}]*?))?\s*\}\}/g, (_m, pathExpr, fallback) => {
+    const val = lookupPath(ctx, pathExpr);
+    if (Array.isArray(val)) {
+      return val.length > 0 ? val.join(', ') : (fallback ?? '');
+    }
+    if (val === undefined || val === null || val === '') {
+      return fallback ?? '';
+    }
+    return String(val);
+  });
+}
+function buildPromptTemplateContext(
+  compiled                 ,
+  store            ,
+  opts                                                   = {}
+)                      {
+  const actorId = opts.actorId || store.activeActorId;
+  const activeActor = store.actors[actorId];
+  const computed = activeActor ? getActorComputed(compiled, store, actorId) : undefined;
+
+  const roles                                      = {};
+  for (const rKey of Object.keys(compiled.manifest.roles || {})) {
+    roles[rKey] = { name: '', role: rKey, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, summary: '' };
+  }
+  for (const a of Object.values(store.actors)) {
+    if (a.role && (!roles[a.role] || !roles[a.role].name)) {
+      roles[a.role] = actorView(a);
+    }
+  }
+
+  const allActors = Object.values(store.actors);
+  return {
+    ruleset: {
+      id: compiled.id,
+      name: compiled.manifest.name,
+      version: compiled.manifest.version,
+    },
+    actor: activeActor
+      ? actorView(activeActor, computed)
+      : { name: '', role: '', level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
+    roles,
+    stage: {
+      label: compiled.manifest.stage?.label || 'Stage',
+      name: store.stage.name || '',
+      ownerFaction: store.stage.ownerFaction || '',
+      roundScale: store.stage.roundScale || '',
+      fields: store.stage.fields || {},
+      summary: formatStageSummary(compiled, store),
+    },
+    world: {
+      day: store.world.day,
+      month: store.world.month,
+      period: store.world.period,
+      isNight: store.world.isNight,
+      weather: store.world.weather,
+      timeMinutes: store.world.timeMinutes,
+      vars: store.world.vars || {},
+    },
+    party: allActors.map((a) => `${a.name} (${a.role})`).join(', '),
+    inScene: allActors.filter((a) => a.inScene).map((a) => a.name).join(', '),
+    ...(opts.vars || {}),
+  };
+}
+function listAiPromptTypes(compiled                 )           {
+  return Object.keys(compiled.manifest.aiPrompts || {});
+}
+function resolveAiPrompt(
+  compiled                 ,
+  store            ,
+  callType        ,
+  opts                                                   = {}
+)                   {
+  const pDef = compiled.manifest.aiPrompts?.[callType];
+  if (!pDef || typeof pDef.systemPrompt !== 'string') {
+    return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
+  }
+
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  const computed = actor ? getActorComputed(compiled, store, actorId) : undefined;
+  if (pDef.when) {
+    const evalCtx = {
+      actor,
+      self: actor,
+      attr: computed?.attr || {},
+      mod: computed?.mod || {},
+      derived: computed?.derived || {},
+      res: actor?.res || {},
+      resMax: actor?.resMax || {},
+      world: store.world,
+      stage: store.stage,
+    };
+    if (!evalExpr(pDef.when, evalCtx).value) {
+      return { found: false, callType, mode: pDef.mode || 'append', systemPrompt: '', priority: 0 };
+    }
+  }
+
+  const tplCtx = buildPromptTemplateContext(compiled, store, opts);
+  let systemPrompt = renderPromptTemplate(pDef.systemPrompt, tplCtx).trim();
+  if (!systemPrompt && pDef.fallback) systemPrompt = pDef.fallback.trim();
+  if (typeof pDef.maxChars === 'number' && pDef.maxChars > 0 && systemPrompt.length > pDef.maxChars) {
+    systemPrompt = systemPrompt.slice(0, pDef.maxChars);
+  }
+  const userPrompt = pDef.userPromptTemplate
+    ? renderPromptTemplate(pDef.userPromptTemplate, tplCtx).trim()
+    : undefined;
+
+  return {
+    found: Boolean(systemPrompt),
+    callType,
+    mode: pDef.mode || (callType === 'observer' ? 'append' : 'replace'),
+    systemPrompt,
+    ...(userPrompt ? { userPrompt } : {}),
+    priority: pDef.priority ?? (callType === 'storyteller' ? 980 : 940),
+  };
+}
+
 // ---- narrative/contextBuilder.ts ----
 function packLines(lines                                           , maxChars        )         {
   const sorted = [...lines].filter((l) => l.text && l.text.trim()).sort((a, b) => b.priority - a.priority);
@@ -3255,6 +4542,11 @@ function formatSystemBox(compiled                 , text        )         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
   return `${prefix} ${text}]`;
 }
+
+function formatStageVal(val     )         {
+  if (Array.isArray(val)) return val.join(', ');
+  return String(val ?? '');
+}
 function buildMemoryBlock(
   compiled                 ,
   store            ,
@@ -3271,9 +4563,40 @@ function buildMemoryBlock(
   if (ctxCfg?.genreCue) {
     lines.push({ text: `Tone: ${ctxCfg.genreCue}`, priority: 1000 });
   }
+  const storytellerPrompt = resolveAiPrompt(compiled, store, 'storyteller', opts);
+  if (storytellerPrompt.found) {
+    lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
+  }
   if (actor) {
     lines.push({ text: `Character: ${actor.name} (Lv.${actor.level})`, priority: 950 });
   }
+
+  // Stage -> Memory (macro theater metadata; excludes 'none' and 'an')
+  const stageDef = compiled.manifest.stage;
+  if (stageDef) {
+    const stageParts           = [];
+    for (const f of stageDef.fields || []) {
+      const expose = f.narrative?.exposeTo;
+      if (expose === 'none' || expose === 'an') continue;
+      const val = store.stage.fields[f.key];
+      if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+      stageParts.push(`${f.label}=${formatStageVal(val)}`);
+    }
+    if (stageParts.length > 0 || store.stage.name) {
+      const head = store.stage.name ? `${stageDef.label} (${store.stage.name})` : stageDef.label;
+      const body = stageParts.length > 0 ? `: ${stageParts.join(' · ')}` : '';
+      lines.push({ text: `${head}${body}`, priority: 850 });
+    }
+  }
+
+  // World -> Memory (macro time/weather when enabled)
+  if (compiled.manifest.companionSync?.exposeWthWeatherAndDate && (store.world.weather || store.world.timeMinutes > 0)) {
+    lines.push({
+      text: `World: Day ${store.world.day}, ${store.world.period}, Weather: ${store.world.weather}`,
+      priority: 820,
+    });
+  }
+
   for (const bm of view.benchmarks) {
     lines.push({ text: bm, priority: 70 });
   }
@@ -3281,7 +4604,17 @@ function buildMemoryBlock(
     lines.push({ text: rel.text, priority: rel.priority });
   }
   if (actor && computed) {
-    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, resMax: actor.resMax };
+    const evalCtx = {
+      actor,
+      self: actor,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      resMax: actor.resMax,
+      world: store.world,
+      stage: store.stage,
+    };
     for (const ml of ctxCfg?.memoryLines || []) {
       if (ml.when && !evalExpr(ml.when, evalCtx).value) continue;
       const val = evalExpr(ml.expr, evalCtx).value;
@@ -3313,12 +4646,38 @@ function buildAuthorNoteBlock(
   if (store.ui.primedCue?.trim()) {
     lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
   }
+  const anPrompt = resolveAiPrompt(compiled, store, 'author_note', opts);
+  if (anPrompt.found) {
+    lines.push({ text: anPrompt.systemPrompt, priority: anPrompt.priority });
+  }
+
+  // Stage fields explicitly marked exposeTo: 'an' (e.g. D&D lighting/terrain constraints)
+  const stageDef = compiled.manifest.stage;
+  if (stageDef) {
+    for (const f of stageDef.fields || []) {
+      if (f.narrative?.exposeTo !== 'an') continue;
+      const val = store.stage.fields[f.key];
+      if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+      lines.push({ text: `${f.label}: ${formatStageVal(val)}`, priority: f.narrative.priority ?? 75 });
+    }
+  }
+
   for (const c of view.activeConstraints) lines.push(c);
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
 
   if (actor && computed) {
-    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, resMax: actor.resMax };
+    const evalCtx = {
+      actor,
+      self: actor,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      resMax: actor.resMax,
+      world: store.world,
+      stage: store.stage,
+    };
     for (const al of ctxCfg?.anLines || []) {
       if (al.when && !evalExpr(al.when, evalCtx).value) continue;
       const val = evalExpr(al.expr, evalCtx).value;
@@ -3343,7 +4702,7 @@ function buildObserverPrompt(
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
-  const systemPrompt = [
+  let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
     `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
     extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
@@ -3355,13 +4714,26 @@ function buildObserverPrompt(
     .join('\n');
 
   const actor = store.actors[store.activeActorId];
-  const userPrompt = [
+  let userPrompt = [
     actor ? `Active character: ${actor.name}` : '',
     prevContext ? `Previous context:\n${prevContext}` : '',
     `New passage:\n${newPassage}`,
   ]
     .filter(Boolean)
     .join('\n\n');
+
+  const customObs = resolveAiPrompt(compiled, store, 'observer', {
+    vars: { prevContext, newPassage },
+  });
+  if (customObs.found) {
+    systemPrompt =
+      customObs.mode === 'replace'
+        ? customObs.systemPrompt
+        : `${systemPrompt}\n\n${customObs.systemPrompt}`;
+  }
+  if (customObs.userPrompt) {
+    userPrompt = `${customObs.userPrompt}\n\n${userPrompt}`;
+  }
 
   return { systemPrompt, userPrompt };
 }
@@ -3512,6 +4884,28 @@ function renderPlayTab(compiled                 , store            , actions    
     );
   }
 
+  // Compact Stage & World collapsible section
+  const stageDef = compiled.manifest.stage;
+  const stageLines        = [];
+  if (stageDef) {
+    stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: '0.68em' }));
+  }
+  stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: '0.66em', opacity: '0.88' }));
+  const ctrlBtns        = [];
+  if (stageDef) {
+    ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 4px' }));
+  }
+  if (stageDef?.encounterTableSize) {
+    ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }));
+  }
+  ctrlBtns.push(
+    uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+    uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
+    uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' })
+  );
+  stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
+  out.push(uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false));
+
   const tracks = compiled.manifest.tracks || [];
   if (tracks.length > 0) {
     out.push(
@@ -3533,17 +4927,28 @@ function renderPlayTab(compiled                 , store            , actions    
 }
 
 // ---- ui/tabs/rollTab.ts ----
+function tablePriority(id        )         {
+  const low = id.toLowerCase();
+  if (low.includes('event')) return 0;
+  if (low.includes('item')) return 1;
+  if (low.includes('weather')) return 2;
+  if (low.includes('stress') || low.includes('tragedy')) return 3;
+  return 4;
+}
 function renderRollTab(compiled                 , _store            , actions                      = {})        {
   const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
   const checkBtns = checks.map((c) =>
     uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '2px 5px' })
   );
 
-  const tables = Object.values(compiled.manifest.tables || {});
+  const spendActions = (compiled.manifest.spendActions || []).slice(0, 6);
+  const tables = Object.values(compiled.manifest.tables || {})
+    .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
+    .slice(0, 6);
   const decks = Object.values(compiled.manifest.decks || {});
   const drawerItems        = [];
-  if (tables.length > 0) {
-    drawerItems.push(uiBtn(`Roll ${tables[0].label}`, () => actions.onRollTable?.(tables[0].id), UI_THEME.accentBtn));
+  for (const t of tables) {
+    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '2px 5px' }));
   }
   if (decks.length > 0) {
     drawerItems.push(uiBtn(`Draw ${decks[0].label}`, () => actions.onDrawCard?.(decks[0].id), UI_THEME.secondaryBtn));
@@ -3557,6 +4962,19 @@ function renderRollTab(compiled                 , _store            , actions   
     ]),
   ];
 
+  if (spendActions.length > 0) {
+    out.push(
+      uiSection(
+        'Spend Actions',
+        spendActions.map((sa) =>
+          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 5px' })
+        ),
+        'ui.roll.spends',
+        false
+      )
+    );
+  }
+
   if (drawerItems.length > 0) {
     out.push(uiSection('Tables & Decks', drawerItems, 'ui.roll.tables', true));
   }
@@ -3564,7 +4982,14 @@ function renderRollTab(compiled                 , _store            , actions   
 }
 
 // ---- ui/tabs/sheetTab.ts ----
-function renderSheetTab(compiled                 , store            , _actions                      = {})        {
+function chunkRows(items       , size        )        {
+  const rows        = [];
+  for (let i = 0; i < items.length; i += size) {
+    rows.push(uiRow(items.slice(i, i + size), { marginBottom: '2px' }));
+  }
+  return rows;
+}
+function renderSheetTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
   if (!actor) return [uiText('No active actor.')];
   const computed = getActorComputed(compiled, store, actor.id);
@@ -3576,12 +5001,84 @@ function renderSheetTab(compiled                 , store            , _actions  
     return uiText(`${a.shortLabel || a.label}: ${val} (${m >= 0 ? `+${m}` : m})`, { fontSize: '0.72em' });
   });
 
+  const headerParts = [actor.name, actor.role, `Lv.${actor.level}`];
+  const archLine = actor.archetypes.length > 0 ? actor.archetypes.join(' / ') : '';
+
+  const chargenSteps = compiled.manifest.chargen || [];
+  const chargenBtns        =
+    chargenSteps.length > 0
+      ? [
+          uiRow(
+            [
+              uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.accentBtn, fontSize: '0.68em', padding: '2px 6px' }),
+              uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '2px 6px' }),
+            ],
+            { marginTop: '3px' }
+          ),
+        ]
+      : [];
+
+  const flagSummary           = [];
+  const f = actor.flags || {};
+  if (f.species) flagSummary.push(`Species: ${f.species}`);
+  if (f.background) flagSummary.push(`Background: ${f.background}`);
+  if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
+  if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
+  if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
+  if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
+  if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
+  if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
+
   const out        = [
     uiBox([
-      uiText(`${actor.name} · Lv.${actor.level}`, { fontSize: '0.78em', fontWeight: '600' }),
+      uiText(headerParts.join(' · '), { fontSize: '0.78em', fontWeight: '600' }),
+      ...(archLine ? [uiText(archLine, { fontSize: '0.7em', opacity: '0.9' })] : []),
       ...attrLines,
+      ...chargenBtns,
     ]),
   ];
+
+  // Active Chargen Wizard Card
+  const pd = store.ui.pendingDecision;
+  if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {
+    const step = chargenSteps[pd.stepIndex];
+    const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
+    const optBtns = prompt.options.slice(0, 6).map((opt) =>
+      uiBtn(
+        opt.label.slice(0, 18),
+        () => actions.onAdvanceChargen?.(opt.value),
+        { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px', marginRight: '2px' }
+      )
+    );
+    out.push(
+      uiBox(
+        [
+          uiText(`Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`, { fontSize: '0.72em', fontWeight: '600' }),
+          ...chunkRows(optBtns, 3),
+          uiRow(
+            [
+              uiBtn('Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: '0.66em', padding: '2px 6px' }),
+              uiBtn('Auto-Finish', () => actions.onFinishChargen?.(), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '2px 6px' }),
+              uiBtn('Cancel', () => actions.onCancelChargen?.(), { ...UI_THEME.dangerBtn, fontSize: '0.66em', padding: '2px 6px' }),
+            ],
+            { marginTop: '3px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
+  if (actor.traits.length > 0 || flagSummary.length > 0) {
+    const detailLines        = [];
+    if (actor.traits.length > 0) {
+      detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: '0.68em' }));
+    }
+    for (const line of flagSummary.slice(0, 6)) {
+      detailLines.push(uiText(line, { fontSize: '0.68em' }));
+    }
+    out.push(uiSection('Profile', detailLines, 'ui.sheet.profile', false));
+  }
 
   const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);
   if (skills.length > 0) {
@@ -3862,6 +5359,25 @@ async function runSlashCommand(
   if (!cmd) return { ok: false, message: 'Empty command.' };
   const low = cmd.toLowerCase();
 
+  if (low === '/chargen' || low.startsWith('/chargen ')) {
+    const arg = cmd.slice(8).trim();
+    if (arg.toLowerCase() === 'wizard') {
+      const prompt = startChargenWizard(compiled, store, store.activeActorId);
+      return prompt
+        ? { ok: true, message: 'Started character creation wizard.' }
+        : { ok: false, message: 'No chargen steps defined for this ruleset.' };
+    }
+    const roleArg = arg && arg.toLowerCase() !== 'auto' ? arg : undefined;
+    const res = await runChargen(compiled, store, store.activeActorId, {
+      role: roleArg,
+      readShard: deps.readShard,
+    });
+    store.ui.activeTab = 'sheet';
+    return res.stepsRun.length > 0
+      ? { ok: true, message: `Generated character (${store.actors[store.activeActorId]?.role || 'pc'}).` }
+      : { ok: false, message: 'No chargen steps defined for this ruleset.' };
+  }
+
   if (low.startsWith('/ruleset ')) {
     const targetId = cmd.slice(9).trim();
     if (typeof deps.onSelectManifest === 'function') {
@@ -3887,10 +5403,139 @@ async function runSlashCommand(
     const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
     return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
   }
+  if (low === '/prompt' || low.startsWith('/prompt ')) {
+    const callType = cmd.slice(7).trim();
+    if (!callType) {
+      const types = listAiPromptTypes(compiled);
+      return {
+        ok: true,
+        message: types.length > 0 ? `AI prompts: ${types.join(', ')}` : 'No custom aiPrompts defined.',
+      };
+    }
+    const res = resolveAiPrompt(compiled, store, callType);
+    return res.found
+      ? { ok: true, message: res.systemPrompt }
+      : { ok: false, message: `No active prompt for '${callType}'.` };
+  }
+
+  if (low === '/stage' || low.startsWith('/stage ')) {
+    const rest = cmd.slice(6).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      return { ok: true, message: formatStageSummary(compiled, store) };
+    }
+    if (restLow === 'roll') {
+      const res = await generateStage(compiled, store, { readShard: deps.readShard, rng: deps.rng });
+      return { ok: res.ok, message: res.ok ? formatStageSummary(compiled, store) : res.summary[0] };
+    }
+    if (restLow === 'encounter') {
+      const res = rollStageEncounter(compiled, store, { rng: deps.rng });
+      return res.ok && res.entry
+        ? { ok: true, message: `Encounter [${res.roll}]: ${res.entry.label}` }
+        : { ok: false, message: 'No encounter table defined.' };
+    }
+    if (restLow.startsWith('name ')) {
+      const newName = rest.slice(5).trim().replace(/^["']|["']$/g, '');
+      setStageName(store, newName);
+      return { ok: true, message: `Stage renamed to ${newName}.` };
+    }
+    if (restLow.startsWith('set ')) {
+      const setRest = rest.slice(4).trim();
+      const sp = setRest.indexOf(' ');
+      if (sp <= 0) return { ok: false, message: 'Usage: /stage set <field> <value>' };
+      const key = setRest.slice(0, sp).trim();
+      const val = setRest.slice(sp + 1).trim();
+      const res = setStageField(compiled, store, key, val);
+      return { ok: res.ok, message: res.message };
+    }
+    return { ok: false, message: 'Usage: /stage [roll|encounter|name <text>|set <field> <value>]' };
+  }
+
+  if (low.startsWith('/time ')) {
+    const raw = cmd.slice(6).trim().toLowerCase().replace(/^\+/, '');
+    const m = /^(\d+)\s*(m|min|mins|h|hr|hrs)?$/.exec(raw);
+    if (!m) return { ok: false, message: 'Usage: /time +10m | +1h | 30' };
+    const n = Number(m[1]);
+    const unit = m[2] || 'm';
+    const mins = unit.startsWith('h') ? n * 60 : n;
+    advanceTimeMinutes(compiled, store, mins, { rng: deps.rng });
+    return { ok: true, message: `Advanced +${mins}m (Day ${store.world.day}, ${store.world.period}).` };
+  }
+
+  if (low === '/weather') {
+    const res = await rollWorldWeather(compiled, store, { readShard: deps.readShard, rng: deps.rng });
+    return res.ok
+      ? { ok: true, message: `Weather [${res.roll}]: ${res.weather}` }
+      : { ok: false, message: 'No weather table defined.' };
+  }
+
+  if (low.startsWith('/world set ')) {
+    const wRest = cmd.slice(11).trim();
+    const sp = wRest.indexOf(' ');
+    if (sp <= 0) return { ok: false, message: 'Usage: /world set <key> <value>' };
+    const key = wRest.slice(0, sp).trim();
+    const rawVal = wRest.slice(sp + 1).trim();
+    let parsed      = rawVal;
+    if (rawVal.toLowerCase() === 'true') parsed = true;
+    else if (rawVal.toLowerCase() === 'false') parsed = false;
+    else if (/^-?\d+(\.\d+)?$/.test(rawVal)) parsed = Number(rawVal);
+    setWorldVar(store, key, parsed);
+    return { ok: true, message: `world.vars.${key} = ${String(parsed)}` };
+  }
+
+  if (low.startsWith('/spend ')) {
+    const actionId = cmd.slice(7).trim();
+    const res = await executeSpendAction(compiled, store, actionId, {
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
+    return { ok: res.ok, message: res.message };
+  }
+
+  if (low === '/event' || low.startsWith('/event ')) {
+    const arg = cmd.slice(6).trim().toLowerCase();
+    const spendList = compiled.manifest.spendActions || [];
+    if (arg === 'normal' && spendList.some((s) => s.id === 'trigger_normal_event')) {
+      const res = await executeSpendAction(compiled, store, 'trigger_normal_event', {
+        readShard: deps.readShard,
+        rng: deps.rng,
+      });
+      return { ok: res.ok, message: res.message };
+    }
+    if (spendList.some((s) => s.id === 'trigger_random_event')) {
+      const res = await executeSpendAction(compiled, store, 'trigger_random_event', {
+        readShard: deps.readShard,
+        rng: deps.rng,
+      });
+      return { ok: res.ok, message: res.message };
+    }
+    const eventTable = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('event'));
+    if (eventTable) {
+      const rolled = await rollTable(compiled, store, eventTable, {}, { readShard: deps.readShard, rng: deps.rng });
+      store.ui.primedCue = `[${rolled.roll}] ${rolled.label}`;
+      return { ok: true, message: `${eventTable} [${rolled.roll}]: ${rolled.label}` };
+    }
+    return { ok: false, message: 'No event action or table defined.' };
+  }
+
+  if (low.startsWith('/table ')) {
+    const tableId = cmd.slice(7).trim();
+    if (!compiled.manifest.tables?.[tableId]) {
+      return { ok: false, message: `Unknown table: ${tableId}` };
+    }
+    const rolled = await rollTable(compiled, store, tableId, {}, { readShard: deps.readShard, rng: deps.rng });
+    store.ui.primedCue = `[${rolled.roll}] ${rolled.label}`;
+    return { ok: true, message: `${tableId} [${rolled.roll}]: ${rolled.label}` };
+  }
+
   if (low.startsWith('/roll')) {
-    const checkId = compiled.manifest.resolution?.defaultCheckId;
+    const arg = cmd.slice(5).trim();
+    const checkId =
+      arg && compiled.manifest.resolution?.checks?.[arg]
+        ? arg
+        : compiled.manifest.resolution?.defaultCheckId;
     if (!checkId) return { ok: false, message: 'No default check defined.' };
-    const res = runCheck(compiled, store, checkId, {});
+    const res = runCheck(compiled, store, checkId, {}, { rng: deps.rng });
     return { ok: true, message: `${res.outcomeLabel}: ${res.total}` };
   }
   return { ok: false, message: `Unknown command: ${cmd}` };
@@ -3947,7 +5592,144 @@ const DEFAULT_DND55_MANIFEST                  = {
     archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true },
     traits: { label: 'Trait', defaultCount: 2 },
   },
-  chargen: [],
+  chargen: [
+    { id: 'class', label: 'Choose Class', kind: 'pick_or_roll_archetypes', config: { tableId: 'dnd_classes', count: 1 } },
+    { id: 'species', label: 'Choose Species', kind: 'roll_table', config: { tableId: 'dnd_species', count: 1, flagKey: 'species' } },
+    {
+      id: 'abilities',
+      label: 'Ability Scores',
+      kind: 'roll_attributes',
+      config: {
+        expr: '4d6kh3',
+        standardArray: [15, 14, 13, 12, 10, 8],
+        points: 27,
+        costTable: { '8': 0, '9': 1, '10': 2, '11': 3, '12': 4, '13': 5, '14': 7, '15': 9 },
+        methods: ['standard_array', 'roll_4d6kh3', 'point_buy'],
+      },
+    },
+    { id: 'background', label: 'Choose Background', kind: 'roll_table', config: { tableId: 'dnd_backgrounds', count: 1, flagKey: 'background', applyAttrMods: true } },
+    { id: 'skills', label: 'Pick Starting Skills', kind: 'pick_skills', config: { count: 2, initialPts: 2 } },
+    {
+      id: 'spells',
+      label: 'Starter Spells',
+      kind: 'pick_spells',
+      config: {
+        count: 3,
+        archetypePools: {
+          Bard: ['Vicious Mockery', 'Healing Word', 'Charm Person'],
+          Cleric: ['Sacred Flame', 'Cure Wounds', 'Bless'],
+          Druid: ['Produce Flame', 'Entangle', 'Healing Word'],
+          Sorcerer: ['Fire Bolt', 'Magic Missile', 'Shield'],
+          Warlock: ['Eldritch Blast', 'Hex', 'Armor of Agathys'],
+          Wizard: ['Fire Bolt', 'Mage Armor', 'Magic Missile'],
+        },
+      },
+    },
+    {
+      id: 'starting_gear',
+      label: 'Grant Starting Gear',
+      kind: 'grant_items',
+      config: {
+        items: [
+          { key: 'dagger', name: 'Dagger', slot: 'main_hand', equipped: true },
+          { key: 'explorers_pack', name: "Explorer's Pack", equipped: false },
+        ],
+        archetypeItems: {
+          Fighter: [{ key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true }],
+          Wizard: [{ key: 'quarterstaff', name: 'Quarterstaff', slot: 'main_hand', equipped: true }],
+        },
+      },
+    },
+    { id: 'finalize', label: 'Finalize Sheet', kind: 'finalize', config: {} },
+  ],
+  tables: {
+    dnd_classes: {
+      id: 'dnd_classes',
+      label: 'SRD 5.2.1 Classes',
+      kind: 'list_1d',
+      dice: '1d12',
+      entries: [
+        { range: '1', label: 'Barbarian', values: { primaryAttr: 'STR', hitDie: 12 } },
+        { range: '2', label: 'Bard', values: { primaryAttr: 'CHA', hitDie: 8 } },
+        { range: '3', label: 'Cleric', values: { primaryAttr: 'WIS', hitDie: 8 } },
+        { range: '4', label: 'Druid', values: { primaryAttr: 'WIS', hitDie: 8 } },
+        { range: '5', label: 'Fighter', values: { primaryAttr: 'STR', hitDie: 10 } },
+        { range: '6', label: 'Monk', values: { primaryAttr: 'DEX', hitDie: 8 } },
+        { range: '7', label: 'Paladin', values: { primaryAttr: 'STR', hitDie: 10 } },
+        { range: '8', label: 'Ranger', values: { primaryAttr: 'DEX', hitDie: 10 } },
+        { range: '9', label: 'Rogue', values: { primaryAttr: 'DEX', hitDie: 8 } },
+        { range: '10', label: 'Sorcerer', values: { primaryAttr: 'CHA', hitDie: 6 } },
+        { range: '11', label: 'Warlock', values: { primaryAttr: 'CHA', hitDie: 8 } },
+        { range: '12', label: 'Wizard', values: { primaryAttr: 'INT', hitDie: 6 } },
+      ],
+    },
+    dnd_species: {
+      id: 'dnd_species',
+      label: 'SRD 5.2.1 Species',
+      kind: 'list_1d',
+      dice: '1d9',
+      entries: [
+        { range: '1', label: 'Dragonborn' }, { range: '2', label: 'Dwarf' }, { range: '3', label: 'Elf' },
+        { range: '4', label: 'Gnome' }, { range: '5', label: 'Goliath' }, { range: '6', label: 'Halfling' },
+        { range: '7', label: 'Human' }, { range: '8', label: 'Orc' }, { range: '9', label: 'Tiefling' },
+      ],
+    },
+    dnd_backgrounds: {
+      id: 'dnd_backgrounds',
+      label: 'SRD 5.2.1 Backgrounds',
+      kind: 'list_1d',
+      dice: '1d4',
+      entries: [
+        { range: '1', label: 'Acolyte', values: { WIS: 2, INT: 1, trait: 'Magic Initiate (Cleric)' } },
+        { range: '2', label: 'Criminal', values: { DEX: 2, CON: 1, trait: 'Alert' } },
+        { range: '3', label: 'Sage', values: { INT: 2, WIS: 1, trait: 'Magic Initiate (Wizard)' } },
+        { range: '4', label: 'Soldier', values: { STR: 2, CON: 1, trait: 'Savage Attacker' } },
+      ],
+    },
+    dnd_biomes: {
+      id: 'dnd_biomes', label: 'Location Biomes', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Dungeon' }, { range: '2', label: 'Wilderness' }, { range: '3', label: 'Urban' }, { range: '4', label: 'Cavern' },
+        { range: '5', label: 'Underdark' }, { range: '6', label: 'Coastal' }, { range: '7', label: 'Mountain' }, { range: '8', label: 'Planar' },
+      ],
+    },
+    dnd_lighting: {
+      id: 'dnd_lighting', label: 'Lighting Conditions', kind: 'list_1d', dice: '1d3',
+      entries: [{ range: '1', label: 'Bright Light' }, { range: '2', label: 'Dim Light' }, { range: '3', label: 'Darkness' }],
+    },
+    dnd_terrain: {
+      id: 'dnd_terrain', label: 'Terrain Type', kind: 'list_1d', dice: '1d6',
+      entries: [{ range: '1-3', label: 'Normal' }, { range: '4-5', label: 'Difficult Terrain' }, { range: '6', label: 'Hazardous Terrain' }],
+    },
+    dnd_location_features: {
+      id: 'dnd_location_features', label: 'Location Features', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Ancient Altar' }, { range: '2', label: 'Collapsed Archway' }, { range: '3', label: 'Flooded Floor' },
+        { range: '4', label: 'Iron Portcullis' }, { range: '5', label: 'Faded Mural' }, { range: '6', label: 'Hidden Alcove' },
+        { range: '7', label: 'Smoldering Brazier' }, { range: '8', label: 'Echoing Chasm' },
+      ],
+    },
+    dnd_weather: {
+      id: 'dnd_weather', label: 'Weather Conditions', kind: 'list_1d', dice: '1d6',
+      entries: [
+        { range: '1-2', label: 'Clear skies' }, { range: '3', label: 'Overcast and breezy' }, { range: '4', label: 'Steady rain' },
+        { range: '5', label: 'Dense fog' }, { range: '6', label: 'Severe storm' },
+      ],
+    },
+  },
+  stage: {
+    label: 'Location',
+    defaultName: 'Dungeon Chamber',
+    worldWeatherTableId: 'dnd_weather',
+    fields: [
+      { key: 'biome', label: 'Biome', kind: 'enum', options: ['Dungeon', 'Wilderness', 'Urban', 'Cavern', 'Underdark', 'Coastal', 'Mountain', 'Planar'], rollTableId: 'dnd_biomes', narrative: { exposeTo: 'memory', priority: 90 } },
+      { key: 'lighting', label: 'Lighting', kind: 'enum', options: ['Bright Light', 'Dim Light', 'Darkness'], rollTableId: 'dnd_lighting', narrative: { exposeTo: 'an', priority: 85 } },
+      { key: 'terrain', label: 'Terrain', kind: 'enum', options: ['Normal', 'Difficult Terrain', 'Hazardous Terrain'], rollTableId: 'dnd_terrain', narrative: { exposeTo: 'an', priority: 80 } },
+      { key: 'dangerTier', label: 'Danger Tier', kind: 'enum', options: ['Tier 1 (Local)', 'Tier 2 (Realm)', 'Tier 3 (Masters)', 'Tier 4 (Planar)'], defaultValue: 'Tier 1 (Local)', narrative: { exposeTo: 'memory', priority: 70 } },
+      { key: 'restSafety', label: 'Rest Safety', kind: 'enum', options: ['Safe Haven', 'Guarded Camp', 'Hostile Wilds', 'Deadly Dungeon'], defaultValue: 'Hostile Wilds', narrative: { exposeTo: 'memory', priority: 65 } },
+      { key: 'features', label: 'Features', kind: 'list', rollTableId: 'dnd_location_features', rollCount: 2, narrative: { exposeTo: 'memory', priority: 75 } },
+    ],
+  },
   equipment: { slotGroups: [] },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
@@ -3975,6 +5757,25 @@ const DEFAULT_DND55_MANIFEST                  = {
     extraJsonFields: {},
     promptRules: ['Only emit numeric deltas.'],
     doIntentCategories: [{ key: 'attack', description: 'Physical attack', routeToCheckId: 'check' }],
+  },
+  aiPrompts: {
+    storyteller: {
+      systemPrompt:
+        'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
+      mode: 'replace',
+      priority: 980,
+    },
+    author_note: {
+      systemPrompt:
+        'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+      mode: 'replace',
+      priority: 930,
+    },
+    observer: {
+      systemPrompt:
+        'D&D 5.5 Rules: Report numeric deltas only for tracked resources.',
+      mode: 'append',
+    },
   },
 };
 
@@ -4263,7 +6064,9 @@ function appendLog(store            , line        )       {
 async function registerInterpreterHost(
   hostApi     ,
   opts                                                                                    = {}
-)                                                                                {
+)
+
+   {
   const registry                                  = {
     [DEFAULT_DND55_MANIFEST.id]: DEFAULT_DND55_MANIFEST,
     ...(opts.registry || {}),
@@ -4322,8 +6125,48 @@ async function registerInterpreterHost(
     },
     onRollTable: async (tableId        ) => {
       const res = await rollTable(compiled, store, tableId, {}, { readShard });
-      appendLog(store, `Table ${tableId}: ${res.label}`);
-      toast(`${res.label}`, 'info');
+      store.ui.primedCue = `[${res.roll}] ${res.label}`;
+      appendLog(store, `Table ${tableId} [${res.roll}]: ${res.label}`);
+      toast(`[${res.roll}] ${res.label}`, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onSpendAction: async (actionId        ) => {
+      pushSnapshot(store);
+      const res = await executeSpendAction(compiled, store, actionId, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onGenerateStage: async () => {
+      pushSnapshot(store);
+      const res = await generateStage(compiled, store, { readShard });
+      const msg = res.ok ? formatStageSummary(compiled, store) : res.summary[0];
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onRollEncounter: async () => {
+      pushSnapshot(store);
+      const res = rollStageEncounter(compiled, store);
+      const msg = res.ok && res.entry ? `Encounter [${res.roll}]: ${res.entry.label}` : 'No encounter table.';
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'info' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onAdvanceTime: async (minutes        ) => {
+      pushSnapshot(store);
+      advanceTimeMinutes(compiled, store, minutes);
+      const msg = `Time +${minutes}m (Day ${store.world.day}, ${store.world.period})`;
+      appendLog(store, msg);
+      toast(msg, 'info');
+      await dispatcher.requestUpdate();
+    },
+    onRollWeather: async () => {
+      pushSnapshot(store);
+      const res = await rollWorldWeather(compiled, store, { readShard });
+      const msg = res.ok ? `Weather: ${res.weather}` : 'No weather table.';
+      appendLog(store, msg);
+      toast(msg, res.ok ? 'info' : 'warning');
       await dispatcher.requestUpdate();
     },
     onDrawCard: async (deckId        ) => {
@@ -4366,6 +6209,37 @@ async function registerInterpreterHost(
       toast(res.msg, res.ok ? 'success' : 'warning');
       await dispatcher.requestUpdate();
     },
+    onAutoChargen: async () => {
+      pushSnapshot(store);
+      const res = await runChargen(compiled, store, store.activeActorId, { readShard });
+      const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
+      appendLog(store, msg);
+      toast(msg, res.stepsRun.length > 0 ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onStartChargen: async () => {
+      pushSnapshot(store);
+      startChargenWizard(compiled, store, store.activeActorId);
+      await dispatcher.requestUpdate();
+    },
+    onAdvanceChargen: async (choice     ) => {
+      const res = await advanceChargenStep(compiled, store, choice, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      }
+      await dispatcher.requestUpdate();
+    },
+    onFinishChargen: async () => {
+      await finishChargenWizard(compiled, store, { readShard });
+      appendLog(store, 'Character creation auto-finished.');
+      toast('Character creation complete!', 'success');
+      await dispatcher.requestUpdate();
+    },
+    onCancelChargen: async () => {
+      cancelChargenWizard(store);
+      await dispatcher.requestUpdate();
+    },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
@@ -4375,6 +6249,17 @@ async function registerInterpreterHost(
     },
     onQuickAction: async (qa     ) => {
       if (qa?.command) {
+        const lowCmd = String(qa.command).trim().toLowerCase();
+        if (
+          lowCmd.startsWith('/spend') ||
+          lowCmd.startsWith('/event') ||
+          lowCmd.startsWith('/chargen') ||
+          lowCmd.startsWith('/stage') ||
+          lowCmd.startsWith('/time') ||
+          lowCmd.startsWith('/weather')
+        ) {
+          pushSnapshot(store);
+        }
         const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
@@ -4428,6 +6313,8 @@ async function registerInterpreterHost(
 
   return {
     getState: () => ({ compiled, store }),
+    resolvePrompt: (callType        , vars                      ) =>
+      resolveAiPrompt(compiled, store, callType, { vars }),
   };
 }
 
