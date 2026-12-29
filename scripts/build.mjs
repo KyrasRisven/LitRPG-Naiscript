@@ -2,13 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as nodeModule from 'node:module';
+import {
+  extractNaiscriptVersion,
+  normalizeNaiscriptBody,
+  parseVersionCliFlags,
+  resolveNextVersion,
+  sha256,
+  syncSourceVersionFile,
+} from './lib/versioning.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'src');
 const OUT_DIR = path.join(ROOT, 'dist');
 const OUT_FILE = path.join(OUT_DIR, 'ttrpg_interpreter.naiscript');
+const PKG_FILE = path.join(ROOT, 'package.json');
+const LIMITS_FILE = path.join(SRC_DIR, 'core', 'limits.ts');
 
-const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const PKG = JSON.parse(fs.readFileSync(PKG_FILE, 'utf8'));
+const { explicitBump, noBump } = parseVersionCliFlags();
 const SCRIPT_ID = '9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10';
 const NOW = Date.now();
 const MAX_BUNDLE_BYTES = 1024 * 1024 * 2; // 2 MB source sanity ceiling for 8 MB runtime
@@ -24,6 +35,8 @@ const MODULE_ORDER = [
   'manifest/merge.ts',
   'manifest/validator.ts',
   'manifest/compiler.ts',
+  'manifest/rolesClasses.ts',
+  'manifest/itemEffects.ts',
   'state/store.ts',
   'state/cache.ts',
   'state/snapshots.ts',
@@ -36,7 +49,9 @@ const MODULE_ORDER = [
   'engine/chargen.ts',
   'engine/timeAndSafety.ts',
   'engine/stage.ts',
+  'engine/itemsFacilities.ts',
   'narrative/spoilerFirewall.ts',
+  'narrative/appearance.ts',
   'narrative/prompts.ts',
   'narrative/contextBuilder.ts',
   'narrative/observer.ts',
@@ -119,18 +134,49 @@ for (const rel of MODULE_ORDER) {
   chunks.push(`// ---- ${rel} ----\n${cleaned}`);
 }
 
+const rawBody = `(function () {\n'use strict';\n\n${chunks.join('\n\n')}\n\n})();\n`;
+const prevBundle = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, 'utf8') : null;
+const prevVersion = prevBundle ? extractNaiscriptVersion(prevBundle) : null;
+const prevHash = prevBundle ? sha256(normalizeNaiscriptBody(prevBundle)) : null;
+const nextHash = sha256(normalizeNaiscriptBody(rawBody));
+
+const verResult = resolveNextVersion({
+  pkgVersion: PKG.version,
+  prevVersion,
+  prevHash,
+  nextHash,
+  explicitBump,
+  noBump,
+});
+const targetVersion = verResult.version;
+
+if (targetVersion !== PKG.version) {
+  PKG.version = targetVersion;
+  fs.writeFileSync(PKG_FILE, `${JSON.stringify(PKG, null, 2)}\n`, 'utf8');
+}
+syncSourceVersionFile(
+  LIMITS_FILE,
+  /(export\s+const\s+INTERPRETER_VERSION\s*=\s*)['"][^'"]+['"]/,
+  `$1'${targetVersion}'`
+);
+
+const syncedBody = rawBody.replace(
+  /(const\s+INTERPRETER_VERSION\s*=\s*)['"][^'"]+['"]/,
+  `$1'${targetVersion}'`
+);
+
 const header = `/*---
 compatibilityVersion: naiscript-1.0
 id: ${SCRIPT_ID}
 name: LitRPG-Naiscript TTRPG Interpreter
-version: ${PKG.version}
+version: ${targetVersion}
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
 updatedAt: ${NOW}
 ---*/`;
 
-const bundle = `${header}\n\n(function () {\n'use strict';\n\n${chunks.join('\n\n')}\n\n})();\n`;
+const bundle = `${header}\n\n${syncedBody}`;
 
 // Parse-check the generated JS (build-time only; zero eval inside output bundle).
 new Function(bundle);
@@ -143,4 +189,7 @@ if (bytes > MAX_BUNDLE_BYTES) {
 const lineCount = bundle.split('\n').length;
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(OUT_FILE, bundle, 'utf8');
-console.log(`Built ${path.relative(ROOT, OUT_FILE)} (${bytes} bytes, ${lineCount} lines, ${runtimeModules}/${MODULE_ORDER.length} runtime modules)`);
+if (verResult.bumped) {
+  console.log(`Version bumped: ${verResult.from} -> ${targetVersion}`);
+}
+console.log(`Built ${path.relative(ROOT, OUT_FILE)} v${targetVersion} (${bytes} bytes, ${lineCount} lines, ${runtimeModules}/${MODULE_ORDER.length} runtime modules)`);

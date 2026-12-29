@@ -1,6 +1,7 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
 import { attemptEscape, setSlotDamaged, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
+import { cycleItemMode, equipCatalogItem, startItemChoicePicker, unequipCatalogItem, useFacilityAction, useItemAction } from '../engine/itemsFacilities.ts';
 import {
   advanceChargenStep,
   cancelChargenWizard,
@@ -194,6 +195,74 @@ export async function registerInterpreterHost(
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
+    },
+    onSetRole: async (roleKey: string) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/role ${roleKey}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onSetClass: async (classKey: string) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/class set ${classKey}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onUseItem: async (itemKey: string) => {
+      pushSnapshot(store);
+      const started = startItemChoicePicker(compiled, store, store.activeActorId, itemKey, { isFacility: false });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onCycleItemMode: async (itemKey: string) => {
+      pushSnapshot(store);
+      const res = cycleItemMode(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleCatalogItem: async (itemKey: string) => {
+      pushSnapshot(store);
+      const inv = store.actors[store.activeActorId]?.inventory?.find((i) => i.key === itemKey);
+      const res = inv?.equipped
+        ? unequipCatalogItem(compiled, store, store.activeActorId, itemKey)
+        : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onUseFacility: async (facKey: string) => {
+      pushSnapshot(store);
+      const started = startItemChoicePicker(compiled, store, store.activeActorId, facKey, { isFacility: true });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onPickItemChoice: async (value: string | undefined) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'item_choice') return;
+      store.ui.pendingDecision = null;
+      const choice = value !== undefined ? { [pd.choiceKey]: value } : undefined;
+      const res = pd.isFacility
+        ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
+        : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onCancelItemChoice: async () => {
+      if (store.ui.pendingDecision?.kind === 'item_choice') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
     },
     onAddActor: async () => {
       const count = Object.keys(store.actors).length + 1;

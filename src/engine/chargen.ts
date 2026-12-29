@@ -9,6 +9,14 @@ import type {
   TableDef,
 } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import {
+  findClassDef,
+  getClassesForRole,
+  getEffectiveAttributes,
+  getEffectiveDerivedStats,
+  getEffectiveResources,
+  recalcActorResources,
+} from '../manifest/rolesClasses.ts';
 import { rollTable } from './tablesDecks.ts';
 
 export interface ChargenStepResult {
@@ -205,60 +213,7 @@ function pushTraitWithPolicy(
 }
 
 function finalizeActor(compiled: CompiledRuleset, actor: ActorRuntimeState, rng: Rng): string {
-  const m = compiled.manifest;
-  const roleDef = m.roles?.[actor.role];
-  const mod: Record<string, number> = {};
-  for (const a of m.attributes || []) {
-    const val = actor.attr[a.key] ?? a.defaultValue;
-    mod[a.key] = Number(evalExpr(a.modExpr, { val, attr: actor.attr, mod }, { rng }).value ?? 0);
-  }
-
-  const derived: Record<string, number> = {};
-  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
-  for (const k of compiled.derivedOrder) {
-    const def = dMap.get(k);
-    if (!def) continue;
-    let v = Number(
-      evalExpr(
-        def.formulaExpr,
-        { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics },
-        { rng }
-      ).value ?? 0
-    );
-    if (typeof def.min === 'number') v = Math.max(def.min, v);
-    if (typeof def.max === 'number') v = Math.min(def.max, v);
-    derived[k] = v;
-  }
-
-  for (const r of m.resources || []) {
-    const override = roleDef?.resourceOverrides?.[r.key];
-    const maxExpr = override?.maxExpr ?? r.maxExpr;
-    const startExpr = override?.startExpr ?? r.startExpr;
-    const maxVal = maxExpr
-      ? Number(
-          evalExpr(
-            maxExpr,
-            { actor, attr: actor.attr, mod, derived, res: actor.res },
-            { rng }
-          ).value ?? 0
-        )
-      : 0;
-    actor.resMax[r.key] = maxVal;
-    if (startExpr === 'max') {
-      actor.res[r.key] = maxVal;
-    } else if (startExpr) {
-      actor.res[r.key] = Number(
-        evalExpr(
-          startExpr,
-          { actor, attr: actor.attr, mod, derived, res: actor.res },
-          { rng }
-        ).value ?? 0
-      );
-    } else {
-      actor.res[r.key] = 0;
-    }
-  }
-
+  recalcActorResources(compiled, actor, { resetToStart: true, rng });
   actor.flags.chargenComplete = true;
   return `finalized (${Object.entries(actor.res).map(([k, v]) => `${k}=${v}`).join(', ')})`;
 }
@@ -362,12 +317,14 @@ export async function applyChargenStep(
     case 'pick_or_roll_archetypes': {
       const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
       const count = Number(
-        cfg.roleCountMap?.[actor.role] ?? cfg.count ?? m.collections?.archetypes?.count ?? 1
+        cfg.roleCountMap?.[actor.role] ?? m.roles?.[actor.role]?.classCount ?? cfg.count ?? m.collections?.archetypes?.count ?? 1
       );
-      if (count <= 0 || !tableId || !m.tables?.[tableId]) {
-        return { stepId: step.id, label: step.label, summary: 'No archetype table', skipped: true };
+      const roleClasses = getClassesForRole(compiled, actor.role);
+      const useDirectClasses = Boolean(cfg.useClasses) || (!tableId && roleClasses.length > 0);
+      if (count <= 0) {
+        return { stepId: step.id, label: step.label, summary: 'No classes for role', skipped: true };
       }
-      const tDef = m.tables[tableId];
+
       const allowDup = m.collections?.archetypes?.allowDuplicates !== false;
       const choices: string[] = Array.isArray(opts.choice)
         ? opts.choice.map(String)
@@ -377,6 +334,50 @@ export async function applyChargenStep(
       const attrKeys = new Set((m.attributes || []).map((a) => a.key));
       const attrMin = new Map((m.attributes || []).map((a) => [a.key, a.min]));
       const picked: string[] = [];
+
+      if (useDirectClasses && roleClasses.length > 0) {
+        for (let i = 0; i < count; i++) {
+          let cls = choices[i] ? roleClasses.find((c) => c.key.toLowerCase() === choices[i].toLowerCase() || c.label.toLowerCase() === choices[i].toLowerCase()) : undefined;
+          if (!cls) {
+            const pool = allowDup ? roleClasses : roleClasses.filter((c) => !picked.includes(c.label));
+            const srcPool = pool.length > 0 ? pool : roleClasses;
+            cls = srcPool[rng.rollDie(srcPool.length) - 1];
+          }
+          picked.push(cls.label);
+          actor.archetypes.push(cls.label);
+          actor.archetypeLevels[cls.label] = 1;
+          if (cls.statMods) {
+            for (const [k, v] of Object.entries(cls.statMods)) {
+              if (attrKeys.has(k) && typeof v === 'number') {
+                actor.attr[k] = Math.max(attrMin.get(k) ?? 0, (actor.attr[k] ?? 0) + v);
+              }
+            }
+          }
+          if (cls.primaryAttrs?.length) actor.flags.primaryAttr = cls.primaryAttrs[0];
+          if (typeof cls.hitDie === 'number') actor.flags.hitDie = cls.hitDie;
+          if (cls.flagRolls) {
+            for (const [fk, fExpr] of Object.entries(cls.flagRolls)) {
+              if (typeof fExpr === 'string' && fExpr.trim()) {
+                actor.flags[`${fk}Expr`] = fExpr;
+              }
+            }
+          }
+          for (const itm of cls.startingItems || []) {
+            const k = String(itm.key || itm.name || 'item');
+            if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
+          }
+          for (const sk of cls.startingSkills || []) {
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+          }
+        }
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: picked.join(' / ') };
+      }
+
+      if (!tableId || !m.tables?.[tableId]) {
+        return { stepId: step.id, label: step.label, summary: 'No archetype table', skipped: true };
+      }
+      const tDef = m.tables[tableId];
 
       for (let i = 0; i < count; i++) {
         let entry = pickInlineTableEntry(tDef, rng, choices[i]);
@@ -396,6 +397,25 @@ export async function applyChargenStep(
             } else {
               actor.flags[k] = v;
             }
+          }
+        }
+        const matchedCls = findClassDef(compiled, entry.label);
+        if (matchedCls) {
+          if (matchedCls.primaryAttrs?.length && !actor.flags.primaryAttr) actor.flags.primaryAttr = matchedCls.primaryAttrs[0];
+          if (typeof matchedCls.hitDie === 'number' && !actor.flags.hitDie) actor.flags.hitDie = matchedCls.hitDie;
+          if (matchedCls.flagRolls) {
+            for (const [fk, fExpr] of Object.entries(matchedCls.flagRolls)) {
+              if (typeof fExpr === 'string' && fExpr.trim() && !actor.flags[`${fk}Expr`]) {
+                actor.flags[`${fk}Expr`] = fExpr;
+              }
+            }
+          }
+          for (const itm of matchedCls.startingItems || []) {
+            const k = String(itm.key || itm.name || 'item');
+            if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
+          }
+          for (const sk of matchedCls.startingSkills || []) {
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
           }
         }
       }
@@ -471,6 +491,48 @@ export async function applyChargenStep(
       }
       store.stateRev++;
       return { stepId: step.id, label: step.label, summary: results.join(', ') };
+    }
+
+    case 'roll_flag': {
+      const flagKey = String(cfg.flagKey || step.id);
+      const min = typeof cfg.min === 'number' ? cfg.min : undefined;
+      const max = typeof cfg.max === 'number' ? cfg.max : undefined;
+      const explicitChoice = opts.choice !== undefined && opts.choice !== null && String(opts.choice).trim() !== '' ? Number(opts.choice) : NaN;
+      if (Number.isFinite(explicitChoice)) {
+        let val = Math.floor(explicitChoice);
+        if (min !== undefined) val = Math.max(min, val);
+        if (max !== undefined) val = Math.min(max, val);
+        actor.flags[flagKey] = val;
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: `${flagKey} = ${val}` };
+      }
+
+      const exprFromFlag = cfg.exprFromFlag && typeof actor.flags[cfg.exprFromFlag] === 'string'
+        ? String(actor.flags[cfg.exprFromFlag])
+        : undefined;
+      let classExpr: string | undefined;
+      for (const name of actor.archetypes || []) {
+        const cls = findClassDef(compiled, name);
+        if (cls?.flagRolls?.[flagKey]) {
+          classExpr = cls.flagRolls[flagKey];
+          break;
+        }
+      }
+      const expr =
+        exprFromFlag ||
+        classExpr ||
+        cfg.roleExprMap?.[actor.role] ||
+        (typeof cfg.expr === 'string' ? cfg.expr : undefined);
+      if (!expr) {
+        return { stepId: step.id, label: step.label, summary: `No expression for ${flagKey}`, skipped: true };
+      }
+      let val = Math.floor(Number(evalExpr(expr, { actor, attr: actor.attr, res: actor.res }, { rng }).value ?? 0));
+      if (min !== undefined) val = Math.max(min, val);
+      if (max !== undefined) val = Math.min(max, val);
+      actor.flags[flagKey] = val;
+      actor.flags[`${flagKey}Expr`] = expr;
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: `${flagKey} = ${val} (${expr})` };
     }
 
     case 'pick_skills': {
@@ -651,8 +713,14 @@ export function getChargenStepOptions(
   } else if (step.kind === 'pick_or_roll_archetypes') {
     const tableId = (actor && cfg.roleTableMap?.[actor.role]) || cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
-    for (const e of (tDef?.entries || []).slice(0, 12)) {
-      options.push({ label: e.label, value: e.label });
+    if (tDef?.entries?.length) {
+      for (const e of tDef.entries.slice(0, 12)) {
+        options.push({ label: e.label, value: e.label });
+      }
+    } else if (actor) {
+      for (const c of getClassesForRole(compiled, actor.role).slice(0, 12)) {
+        options.push({ label: c.label, value: c.key });
+      }
     }
   } else if (step.kind === 'roll_table' && actor) {
     const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;

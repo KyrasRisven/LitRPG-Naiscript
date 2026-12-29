@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.0
+version: 0.1.8
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798568527671
+updatedAt: 1798573119168
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798568527671
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.0';
+const INTERPRETER_VERSION = '0.1.8';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -163,9 +163,10 @@ function tokenize(src        )        {
 
 function tryParseDiceWord(word        )                 {
   // Matches d66, d666, d100, 2d6, 2d20kh1, 4d6kl1, 1d6!, 2d6!>=10
-  if (word === 'd66') return { type: 'dice_special', kind: 'd66' };
-  if (word === 'd666') return { type: 'dice_special', kind: 'd666' };
-  const m = /^(\d*)d(\d+)(?:(kh|kl)(\d+))?$/.exec(word);
+  const low = word.toLowerCase();
+  if (low === 'd66') return { type: 'dice_special', kind: 'd66' };
+  if (low === 'd666') return { type: 'dice_special', kind: 'd666' };
+  const m = /^(\d*)d(\d+)(?:(kh|kl)(\d+))?$/i.exec(word);
   if (!m) return null;
   const count = m[1] ? parseInt(m[1], 10) : 1;
   const sides = parseInt(m[2], 10);
@@ -350,18 +351,23 @@ function parseExpr(source        )          {
   function parsePrimary()          {
     const t = peek();
     if (t.kind === 'num') {
-      // Check for NdS / NdSkhK / NdSklK glued right after number token
+      // Check for 1d66 / 1d666 or NdS / NdSkhK / NdSklK glued right after number token
       const n2 = peek(1);
-      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/.test(n2.val) && t.pos + t.val.length === n2.pos) {
+      if (t.val === '1' && n2.kind === 'id' && /^(d66|d666)$/i.test(n2.val) && t.pos + t.val.length === n2.pos) {
         next();
         next();
-        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/.exec(n2.val) ;
+        return make({ type: 'dice_special', kind: n2.val.toLowerCase() });
+      }
+      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/i.test(n2.val) && t.pos + t.val.length === n2.pos) {
+        next();
+        next();
+        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/i.exec(n2.val) ;
         return maybeAttachDiceSuffix(
           make({
             type: 'dice',
             count: { type: 'num', value: Number(t.val) },
             sides: { type: 'num', value: Number(dm[1]) },
-            keepMode: dm[2] || null,
+            keepMode: dm[2] ? dm[2].toLowerCase() : null,
             keepCount: dm[3] ? Number(dm[3]) : null,
             explode: false,
             explodeThreshold: null,
@@ -1134,6 +1140,148 @@ function validateManifest(
   for (const h of m.hooks || []) {
     checkAst(`hook.${h.id}.when`, h.when);
   }
+  const classKeys = new Set(Object.keys(m.classes || {}));
+  const roleKeys = new Set(Object.keys(m.roles || {}));
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    if (typeof rDef.statRollExpr === 'string') {
+      checkAst(`role.${rKey}.statRollExpr`, rDef.statRollExpr);
+    } else if (rDef.statRollExpr && typeof rDef.statRollExpr === 'object') {
+      for (const [ak, expr] of Object.entries(rDef.statRollExpr)) {
+        checkAst(`role.${rKey}.statRollExpr.${ak}`, expr);
+      }
+    }
+    for (const [ak, ov] of Object.entries(rDef.attributeOverrides || {})) {
+      checkAst(`role.${rKey}.attributeOverrides.${ak}.modExpr`, ov?.modExpr);
+    }
+    for (const [dk, ov] of Object.entries(rDef.derivedStatOverrides || {})) {
+      checkAst(`role.${rKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    for (const [rk, ov] of Object.entries(rDef.resourceOverrides || {})) {
+      checkAst(`role.${rKey}.resourceOverrides.${rk}.maxExpr`, ov?.maxExpr);
+      checkAst(`role.${rKey}.resourceOverrides.${rk}.startExpr`, ov?.startExpr);
+    }
+    for (const h of rDef.hooks || []) {
+      checkAst(`role.${rKey}.hook.${h.id}.when`, h.when);
+    }
+    if (classKeys.size > 0 && Array.isArray(rDef.allowedClasses)) {
+      for (const ck of rDef.allowedClasses) {
+        if (!classKeys.has(ck)) {
+          errors.push(`Role '${rKey}' allowedClasses references unknown class '${ck}'.`);
+        }
+      }
+    }
+  }
+  for (const [cKey, cDef] of Object.entries(m.classes || {})) {
+    for (const [ak, ov] of Object.entries(cDef.attributeOverrides || {})) {
+      checkAst(`class.${cKey}.attributeOverrides.${ak}.modExpr`, ov?.modExpr);
+    }
+    for (const [dk, ov] of Object.entries(cDef.derivedStatOverrides || {})) {
+      checkAst(`class.${cKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    for (const [rk, ov] of Object.entries(cDef.resourceOverrides || {})) {
+      checkAst(`class.${cKey}.resourceOverrides.${rk}.maxExpr`, ov?.maxExpr);
+      checkAst(`class.${cKey}.resourceOverrides.${rk}.startExpr`, ov?.startExpr);
+    }
+    for (const [fk, fExpr] of Object.entries(cDef.flagRolls || {})) {
+      checkAst(`class.${cKey}.flagRolls.${fk}`, fExpr);
+    }
+    for (const h of cDef.hooks || []) {
+      checkAst(`class.${cKey}.hook.${h.id}.when`, h.when);
+    }
+    for (const f of cDef.features || []) {
+      for (const h of f.hooks || []) {
+        checkAst(`class.${cKey}.feature.${f.key}.hook.${h.id}.when`, h.when);
+      }
+    }
+    if (roleKeys.size > 0 && Array.isArray(cDef.allowedRoles)) {
+      for (const rk of cDef.allowedRoles) {
+        if (!roleKeys.has(rk)) {
+          errors.push(`Class '${cKey}' allowedRoles references unknown role '${rk}'.`);
+        }
+      }
+    }
+  }
+  const validChoiceKinds = new Set(['options', 'attribute', 'class', 'table', 'stage_field_options', 'actor']);
+  const tableIds = new Set(Object.keys(m.tables || {}));
+  const stageFieldKeys = new Set((m.stage?.fields || []).map((f) => f.key));
+  const validateChoices = (owner        , choices        ) => {
+    for (const ch of choices || []) {
+      if (!validChoiceKinds.has(ch.kind)) {
+        errors.push(`${owner}.choice.${ch.key} has invalid kind '${ch.kind}'.`);
+        continue;
+      }
+      if (ch.kind === 'options' && (!Array.isArray(ch.options) || ch.options.length === 0)) {
+        errors.push(`${owner}.choice.${ch.key} (options) requires a non-empty options array.`);
+      }
+      if (ch.kind === 'table') {
+        if (!ch.tableId) errors.push(`${owner}.choice.${ch.key} (table) requires tableId.`);
+        else if (tableIds.size > 0 && !tableIds.has(ch.tableId)) {
+          errors.push(`${owner}.choice.${ch.key} references unknown tableId '${ch.tableId}'.`);
+        }
+      }
+      if (ch.kind === 'stage_field_options') {
+        if (!ch.stageField) errors.push(`${owner}.choice.${ch.key} (stage_field_options) requires stageField.`);
+        else if (stageFieldKeys.size > 0 && !stageFieldKeys.has(ch.stageField)) {
+          errors.push(`${owner}.choice.${ch.key} references unknown stageField '${ch.stageField}'.`);
+        }
+      }
+    }
+  };
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkAst(`item.${iKey}.dieModWhen`, iDef.dieModWhen);
+    checkAst(`item.${iKey}.stressCapExpr`, iDef.stressCapExpr);
+    for (const [dk, ov] of Object.entries(iDef.derivedStatOverrides || {})) {
+      checkAst(`item.${iKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    if (iDef.combat) {
+      checkAst(`item.${iKey}.combat.when`, iDef.combat.when);
+      checkAst(`item.${iKey}.combat.autoWinWhen`, iDef.combat.autoWinWhen);
+      checkAst(`item.${iKey}.combat.autoFailWhen`, iDef.combat.autoFailWhen);
+      checkAst(`item.${iKey}.combat.overrideTotalExpr`, iDef.combat.overrideTotalExpr);
+      checkAst(`item.${iKey}.combat.bonusResultExpr`, iDef.combat.bonusResultExpr);
+    }
+    for (const aa of iDef.activeActions || []) {
+      checkAst(`item.${iKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
+      checkAst(`item.${iKey}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateChoices(`item.${iKey}.action.${aa.id}`, aa.choices);
+    }
+    for (const h of iDef.hooks || []) {
+      checkAst(`item.${iKey}.hook.${h.id}.when`, h.when);
+    }
+  }
+  for (const [fKey, fDef] of Object.entries(m.facilities || {})) {
+    checkAst(`facility.${fKey}.dieModWhen`, fDef.dieModWhen);
+    for (const aa of fDef.activeActions || []) {
+      checkAst(`facility.${fKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
+      checkAst(`facility.${fKey}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateChoices(`facility.${fKey}.action.${aa.id}`, aa.choices);
+    }
+    for (const h of fDef.hooks || []) {
+      checkAst(`facility.${fKey}.hook.${h.id}.when`, h.when);
+    }
+  }
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    checkAst(`role.${rKey}.appearance.when`, rDef.appearance?.when);
+  }
+  for (const [cKey, cDef] of Object.entries(m.classes || {})) {
+    checkAst(`class.${cKey}.appearance.when`, cDef.appearance?.when);
+  }
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkAst(`item.${iKey}.appearance.when`, iDef.appearance?.when);
+    checkAst(`item.${iKey}.damagedAppearance.when`, iDef.damagedAppearance?.when);
+  }
+  for (const [k, condDef] of Object.entries(m.conditions || {})) {
+    checkAst(`condition.${k}.appearance.when`, condDef.appearance?.when);
+  }
+  for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
+    checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
+  }
+  for (const [tKey, tDef] of Object.entries(m.tables || {})) {
+    checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
+    for (const e of tDef.entries || []) {
+      checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+    }
+  }
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
     if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
@@ -1161,6 +1309,16 @@ function validateManifest(
     !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
   ) {
     errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
+
+  for (const st of m.chargen || []) {
+    if (st.chanceExpr) checkAst(`chargen.${st.id}.chanceExpr`, st.chanceExpr);
+    if (st.kind === 'roll_flag' && st.config) {
+      checkAst(`chargen.${st.id}.config.expr`, st.config.expr);
+      for (const [rk, rExpr] of Object.entries(st.config.roleExprMap || {})) {
+        checkAst(`chargen.${st.id}.config.roleExprMap.${rk}`, rExpr          );
+      }
+    }
   }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));
@@ -1270,6 +1428,48 @@ function compileRuleset(
     for (const ch of Object.values(chk.channels || {})) precompile(astCache, ch.diceExpr);
   }
   for (const h of manifest.hooks || []) precompile(astCache, h.when);
+  for (const rDef of Object.values(manifest.roles || {})) {
+    for (const ov of Object.values(rDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
+    for (const ov of Object.values(rDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    for (const ov of Object.values(rDef.resourceOverrides || {})) {
+      precompile(astCache, ov?.maxExpr);
+      precompile(astCache, ov?.startExpr);
+    }
+    for (const h of rDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const cDef of Object.values(manifest.classes || {})) {
+    for (const ov of Object.values(cDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
+    for (const ov of Object.values(cDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    for (const ov of Object.values(cDef.resourceOverrides || {})) {
+      precompile(astCache, ov?.maxExpr);
+      precompile(astCache, ov?.startExpr);
+    }
+    for (const h of cDef.hooks || []) precompile(astCache, h.when);
+    for (const f of cDef.features || []) {
+      for (const h of f.hooks || []) precompile(astCache, h.when);
+    }
+  }
+  for (const iDef of Object.values(manifest.items || {})) {
+    precompile(astCache, iDef.dieModWhen);
+    precompile(astCache, iDef.stressCapExpr);
+    for (const ov of Object.values(iDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    if (iDef.combat) {
+      precompile(astCache, iDef.combat.when);
+      precompile(astCache, iDef.combat.autoWinWhen);
+      precompile(astCache, iDef.combat.autoFailWhen);
+      precompile(astCache, iDef.combat.overrideTotalExpr);
+      precompile(astCache, iDef.combat.bonusResultExpr);
+    }
+    for (const aa of iDef.activeActions || []) {
+      precompile(astCache, aa.requiresExpr);
+      precompile(astCache, aa.costExpr);
+    }
+    for (const h of iDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const fDef of Object.values(manifest.facilities || {})) {
+    precompile(astCache, fDef.dieModWhen);
+    for (const h of fDef.hooks || []) precompile(astCache, h.when);
+  }
   for (const line of manifest.context?.anLines || []) {
     precompile(astCache, line.expr);
     precompile(astCache, line.when);
@@ -1325,6 +1525,572 @@ function compileRuleset(
   };
 }
 
+// ---- manifest/rolesClasses.ts ----
+function getRoleDef(compiled                 , roleKey         )                      {
+  if (!roleKey) return undefined;
+  return compiled.manifest.roles?.[roleKey];
+}
+function getRoleLabel(compiled                 , roleKey         )         {
+  const rd = getRoleDef(compiled, roleKey);
+  return rd?.label || roleKey || 'pc';
+}
+function findClassDef(compiled                 , keyOrLabel         )                       {
+  if (!keyOrLabel) return undefined;
+  const classes = compiled.manifest.classes;
+  if (!classes) return undefined;
+  if (classes[keyOrLabel]) return classes[keyOrLabel];
+  const low = String(keyOrLabel).trim().toLowerCase();
+  for (const cls of Object.values(classes)) {
+    if (cls.key.toLowerCase() === low || cls.label.toLowerCase() === low) {
+      return cls;
+    }
+  }
+  return undefined;
+}
+function resolveActorClasses(compiled                 , actor                )             {
+  const out             = [];
+  for (const name of actor.archetypes || []) {
+    const cls = findClassDef(compiled, name);
+    if (cls && !out.some((x) => x.key === cls.key)) out.push(cls);
+  }
+  return out;
+}
+function isClassAllowedForRole(compiled                 , cls          , roleKey         )          {
+  const roleDef = getRoleDef(compiled, roleKey);
+  if (roleDef?.allowClasses === false) return false;
+  if (Array.isArray(roleDef?.allowedClasses) && roleDef .allowedClasses.length > 0) {
+    if (!roleDef .allowedClasses.includes(cls.key)) return false;
+  }
+  if (Array.isArray(cls.allowedRoles) && cls.allowedRoles.length > 0) {
+    if (!roleKey || !cls.allowedRoles.includes(roleKey)) return false;
+  }
+  return true;
+}
+function getClassesForRole(compiled                 , roleKey         )             {
+  const classes = compiled.manifest.classes;
+  if (!classes) return [];
+  const roleDef = getRoleDef(compiled, roleKey);
+  if (roleDef?.allowClasses === false) return [];
+  return Object.values(classes).filter((cls) => isClassAllowedForRole(compiled, cls, roleKey));
+}
+function getEffectiveAttributes(compiled                 , actorOrRole                )                 {
+  const roleDef = getRoleDef(compiled, actorOrRole.role);
+  const classes = resolveActorClasses(compiled, actorOrRole);
+  const filterSet =
+    Array.isArray(roleDef?.attributes) && roleDef .attributes.length > 0
+      ? new Set(roleDef .attributes)
+      : null;
+
+  return (compiled.manifest.attributes || [])
+    .filter((a) => !filterSet || filterSet.has(a.key))
+    .map((a) => {
+      let merged               = { ...a };
+      const rOv = roleDef?.attributeOverrides?.[a.key];
+      if (rOv) merged = { ...merged, ...rOv };
+      for (const cls of classes) {
+        const cOv = cls.attributeOverrides?.[a.key];
+        if (cOv) merged = { ...merged, ...cOv };
+      }
+      return merged;
+    });
+}
+function getEffectiveDerivedStats(compiled                 , actorOrRole                )                   {
+  const roleDef = getRoleDef(compiled, actorOrRole.role);
+  const classes = resolveActorClasses(compiled, actorOrRole);
+  const filterSet =
+    Array.isArray(roleDef?.derivedStats) && roleDef .derivedStats.length > 0
+      ? new Set(roleDef .derivedStats)
+      : null;
+
+  return (compiled.manifest.derivedStats || [])
+    .filter((d) => !filterSet || filterSet.has(d.key))
+    .map((d) => {
+      let merged                 = { ...d };
+      const rOv = roleDef?.derivedStatOverrides?.[d.key];
+      if (rOv) merged = { ...merged, ...rOv };
+      for (const cls of classes) {
+        const cOv = cls.derivedStatOverrides?.[d.key];
+        if (cOv) merged = { ...merged, ...cOv };
+      }
+      return merged;
+    });
+}
+function getEffectiveResources(compiled                 , actorOrRole                )                {
+  const roleDef = getRoleDef(compiled, actorOrRole.role);
+  const classes = resolveActorClasses(compiled, actorOrRole);
+  const filterSet =
+    Array.isArray(roleDef?.resources) && roleDef .resources.length > 0
+      ? new Set(roleDef .resources)
+      : null;
+
+  return (compiled.manifest.resources || [])
+    .filter((r) => !filterSet || filterSet.has(r.key))
+    .map((r) => {
+      let merged              = { ...r };
+      const rOv = roleDef?.resourceOverrides?.[r.key];
+      if (rOv) {
+        if (rOv.maxExpr !== undefined) merged.maxExpr = rOv.maxExpr;
+        if (rOv.startExpr !== undefined) merged.startExpr = rOv.startExpr;
+        if (rOv.label !== undefined) merged.label = rOv.label;
+      }
+      for (const cls of classes) {
+        const cOv = cls.resourceOverrides?.[r.key];
+        if (cOv) {
+          if (cOv.maxExpr !== undefined) merged.maxExpr = cOv.maxExpr;
+          if (cOv.startExpr !== undefined) merged.startExpr = cOv.startExpr;
+          if (cOv.label !== undefined) merged.label = cOv.label;
+        }
+      }
+      return merged;
+    });
+}
+function getEffectiveChecks(compiled                 , actor                )             {
+  const all = Object.values(compiled.manifest.resolution?.checks || {});
+  const roleDef = getRoleDef(compiled, actor.role);
+  if (!Array.isArray(roleDef?.checks) || roleDef .checks.length === 0) return all;
+  const allowed = new Set(roleDef .checks);
+  return all.filter((c) => allowed.has(c.id));
+}
+function getEffectiveSpendActions(compiled                 , actor                )                   {
+  const all = compiled.manifest.spendActions || [];
+  const roleDef = getRoleDef(compiled, actor.role);
+  if (!Array.isArray(roleDef?.canSpendActions)) return all;
+  const allowed = new Set        (roleDef .canSpendActions);
+  for (const cls of resolveActorClasses(compiled, actor)) {
+    for (const id of cls.canSpendActions || []) allowed.add(id);
+  }
+  return all.filter((sa) => allowed.has(sa.id));
+}
+function getEffectiveSlotGroups(
+  compiled                 ,
+  actor
+)                                                         {
+  const all = compiled.manifest.equipment?.slotGroups || [];
+  const roleDef = getRoleDef(compiled, actor.role);
+  if (!Array.isArray(roleDef?.slotGroups)) return all;
+  const allowed = new Set(roleDef .slotGroups);
+  return all.filter((g) => allowed.has(g.id));
+}
+function getEffectiveProfileFields(
+  compiled                 ,
+  actor
+)                                                    {
+  const roleDef = getRoleDef(compiled, actor.role);
+  if (Array.isArray(roleDef?.profileFields)) return roleDef .profileFields;
+  return compiled.manifest.ui?.profileFields;
+}
+function getActorClassFeatures(compiled                 , actor                )                    {
+  const out                    = [];
+  for (const cls of resolveActorClasses(compiled, actor)) {
+    const clsLevel =
+      actor.archetypeLevels?.[cls.label] ??
+      actor.archetypeLevels?.[cls.key] ??
+      actor.level ??
+      1;
+    for (const f of cls.features || []) {
+      if ((f.level ?? 1) <= clsLevel) out.push(f);
+    }
+  }
+  return out;
+}
+function getActorRoleAndClassHooks(compiled                 , actor                 )             {
+  if (!actor) return [];
+  const out             = [];
+  const roleDef = getRoleDef(compiled, actor.role);
+  if (Array.isArray(roleDef?.hooks)) out.push(...roleDef .hooks);
+  for (const cls of resolveActorClasses(compiled, actor)) {
+    if (Array.isArray(cls.hooks)) out.push(...cls.hooks);
+  }
+  for (const feat of getActorClassFeatures(compiled, actor)) {
+    if (Array.isArray(feat.hooks)) out.push(...feat.hooks);
+  }
+  return out;
+}
+function recalcActorResources(
+  compiled                 ,
+  actor                   ,
+  opts                                        = {}
+)       {
+  const rng = opts.rng ?? createRng();
+  const effAttrs = getEffectiveAttributes(compiled, actor);
+  const effAttrMap = new Map(effAttrs.map((a) => [a.key, a]));
+  const mod                         = {};
+  for (const a of compiled.manifest.attributes || []) {
+    const def = effAttrMap.get(a.key) || a;
+    const val = actor.attr[a.key] ?? def.defaultValue;
+    mod[a.key] = Number(evalExpr(def.modExpr, { val, attr: actor.attr, mod, actor }, { rng }).value ?? 0);
+  }
+
+  const effDerived = getEffectiveDerivedStats(compiled, actor);
+  const effDerivedMap = new Map(effDerived.map((d) => [d.key, d]));
+  const derived                         = {};
+  for (const k of compiled.derivedOrder) {
+    const def = effDerivedMap.get(k);
+    if (!def) continue;
+    let v = Number(
+      evalExpr(def.formulaExpr, { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics }, { rng }).value ?? 0
+    );
+    if (typeof def.min === 'number') v = Math.max(def.min, v);
+    if (typeof def.max === 'number') v = Math.min(def.max, v);
+    derived[k] = v;
+  }
+
+  const effRes = getEffectiveResources(compiled, actor);
+  for (const r of effRes) {
+    const maxVal = r.maxExpr
+      ? Number(evalExpr(r.maxExpr, { actor, attr: actor.attr, mod, derived, res: actor.res }, { rng }).value ?? 0)
+      : 0;
+    actor.resMax[r.key] = maxVal;
+    const shouldReset = opts.resetToStart || !(r.key in actor.res);
+    if (shouldReset) {
+      if (r.startExpr === 'max') actor.res[r.key] = maxVal;
+      else if (r.startExpr) {
+        actor.res[r.key] = Number(evalExpr(r.startExpr, { actor, attr: actor.attr, mod, derived, res: actor.res }, { rng }).value ?? 0);
+      } else {
+        actor.res[r.key] = 0;
+      }
+    } else if (maxVal > 0 && r.direction === 'deplete' && actor.res[r.key] > maxVal) {
+      actor.res[r.key] = maxVal;
+    }
+  }
+}
+function applyClassToActor(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  classKeyOrLabel        ,
+  opts                                                                             = {}
+)                                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const cls = findClassDef(compiled, classKeyOrLabel);
+  if (!cls) return { ok: false, message: `Unknown class '${classKeyOrLabel}'.` };
+  if (!isClassAllowedForRole(compiled, cls, actor.role)) {
+    return {
+      ok: false,
+      message: `Class '${cls.label}' is not allowed for role '${getRoleLabel(compiled, actor.role)}'.`,
+    };
+  }
+
+  const roleDef = getRoleDef(compiled, actor.role);
+  const allowDup = compiled.manifest.collections?.archetypes?.allowDuplicates !== false;
+  const maxCount = roleDef?.classCount;
+  const wasPresent = actor.archetypes.includes(cls.label) || actor.archetypes.includes(cls.key);
+
+  if (opts.replace) {
+    actor.archetypes = [cls.label];
+    actor.archetypeLevels = { [cls.label]: opts.level ?? actor.level ?? 1 };
+  } else {
+    if (!allowDup && wasPresent) {
+      return { ok: false, message: `${actor.name} already has class '${cls.label}'.` };
+    }
+    if (typeof maxCount === 'number' && maxCount > 0 && actor.archetypes.length >= maxCount) {
+      return { ok: false, message: `Role '${getRoleLabel(compiled, actor.role)}' allows at most ${maxCount} class(es).` };
+    }
+    actor.archetypes.push(cls.label);
+    actor.archetypeLevels[cls.label] = opts.level ?? 1;
+  }
+
+  if (!wasPresent && cls.statMods) {
+    const attrMap = new Map((compiled.manifest.attributes || []).map((a) => [a.key, a]));
+    for (const [k, delta] of Object.entries(cls.statMods)) {
+      const aDef = attrMap.get(k);
+      if (aDef && typeof delta === 'number') {
+        actor.attr[k] = Math.max(aDef.min, Math.min(aDef.max, (actor.attr[k] ?? aDef.defaultValue) + delta));
+      }
+    }
+  }
+
+  if (cls.primaryAttrs?.length) actor.flags.primaryAttr = cls.primaryAttrs[0];
+  if (typeof cls.hitDie === 'number') actor.flags.hitDie = cls.hitDie;
+  if (cls.flagRolls) {
+    const rng = opts.rng ?? createRng();
+    for (const [fk, fExpr] of Object.entries(cls.flagRolls)) {
+      if (typeof fExpr === 'string' && fExpr.trim()) {
+        const rolled = Math.floor(Number(evalExpr(fExpr, { actor, attr: actor.attr, res: actor.res }, { rng }).value ?? 0));
+        actor.flags[fk] = rolled;
+        actor.flags[`${fk}Expr`] = fExpr;
+      }
+    }
+  }
+
+  for (const itm of cls.startingItems || []) {
+    const key = String(itm.key || itm.name || 'item');
+    if (!actor.inventory.some((x) => x.key === key)) {
+      actor.inventory.push({ ...itm });
+    }
+  }
+  for (const sk of cls.startingSkills || []) {
+    if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: Boolean(opts.resetResources), rng: opts.rng });
+  store.stateRev++;
+  return { ok: true, message: `${actor.name} is now ${cls.label} (Lv.${actor.archetypeLevels[cls.label]}).`, cls };
+}
+function changeActorRole(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  roleKey        ,
+  opts                                          = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const roles = compiled.manifest.roles || {};
+  const norm = String(roleKey || '').trim().toLowerCase();
+  const matchedKey = Object.keys(roles).find(
+    (k) => k.toLowerCase() === norm || roles[k].label.toLowerCase() === norm
+  );
+  if (Object.keys(roles).length > 0 && !matchedKey) {
+    return { ok: false, message: `Unknown role '${roleKey}'. Available: ${Object.keys(roles).join(', ')}` };
+  }
+  const targetKey = matchedKey || roleKey;
+  actor.role = targetKey;
+
+  const roleDef = roles[targetKey];
+  if (roleDef?.allowClasses === false) {
+    actor.archetypes = [];
+    actor.archetypeLevels = {};
+  } else {
+    actor.archetypes = actor.archetypes.filter((name) => {
+      const cls = findClassDef(compiled, name);
+      return !cls || isClassAllowedForRole(compiled, cls, targetKey);
+    });
+  }
+
+  if (opts.resetInventory && roleDef) {
+    actor.inventory = (roleDef.defaultInventory || []).map((item) => ({ ...item }));
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: true, rng: opts.rng });
+  store.stateRev++;
+  return { ok: true, message: `Changed ${actor.name}'s role to ${getRoleLabel(compiled, targetKey)}.` };
+}
+
+// ---- manifest/itemEffects.ts ----
+function getItemDef(compiled                 , keyOrNameOrRoll                  )                      {
+  const items = compiled.manifest.items;
+  if (!items || keyOrNameOrRoll === undefined || keyOrNameOrRoll === null) return undefined;
+  const raw = String(keyOrNameOrRoll).trim();
+  if (!raw) return undefined;
+  if (items[raw]) return items[raw];
+  if (items[`item_${raw}`]) return items[`item_${raw}`];
+  const low = raw.toLowerCase();
+  for (const def of Object.values(items)) {
+    if (
+      def.key.toLowerCase() === low ||
+      def.name.toLowerCase() === low ||
+      (def.rollCode && def.rollCode === raw)
+    ) {
+      return def;
+    }
+  }
+  return undefined;
+}
+function getFacilityDef(compiled                 , keyOrNameOrRoll                  )                          {
+  const facs = compiled.manifest.facilities;
+  if (!facs || keyOrNameOrRoll === undefined || keyOrNameOrRoll === null) return undefined;
+  const raw = String(keyOrNameOrRoll).trim();
+  if (!raw) return undefined;
+  if (facs[raw]) return facs[raw];
+  if (facs[`fac_${raw}`]) return facs[`fac_${raw}`];
+  if (facs[`item_${raw}`]) return facs[`item_${raw}`];
+  const low = raw.toLowerCase();
+  for (const def of Object.values(facs)) {
+    if (
+      def.key.toLowerCase() === low ||
+      def.name.toLowerCase() === low ||
+      (def.rollCode && def.rollCode === raw)
+    ) {
+      return def;
+    }
+  }
+  return undefined;
+}
+function getActiveStageFacilities(compiled                 , store            )                {
+  const keys = store.stage?.facilities || [];
+  const out                = [];
+  for (const k of keys) {
+    const def = getFacilityDef(compiled, k);
+    if (def && !out.some((x) => x.key === def.key)) out.push(def);
+  }
+  return out;
+}
+function getActiveActorItemDefs(
+  compiled                 ,
+  store            ,
+  actor
+)            {
+  const facs = getActiveStageFacilities(compiled, store);
+  const petsBlocked = facs.some((f) => Array.isArray(f.tags) && f.tags.includes('no_pets'));
+  const out            = [];
+  for (const inv of actor.inventory || []) {
+    const def = getItemDef(compiled, inv.key || inv.name);
+    if (!def) continue;
+    const isAlwaysActive = def.kind === 'technique' || def.kind === 'curse' || def.kind === 'pet';
+    if (!inv.equipped && !isAlwaysActive) continue;
+    if (petsBlocked && (def.kind === 'pet' || def.tags?.includes('pet'))) continue;
+    out.push(def);
+  }
+  return out;
+}
+function getActorItemAndFacilityHooks(
+  compiled                 ,
+  store            ,
+  actor
+)             {
+  const out             = [];
+  if (actor) {
+    for (const def of getActiveActorItemDefs(compiled, store, actor)) {
+      if (Array.isArray(def.hooks)) out.push(...def.hooks);
+    }
+  }
+  for (const fac of getActiveStageFacilities(compiled, store)) {
+    if (Array.isArray(fac.hooks)) out.push(...fac.hooks);
+  }
+  return out;
+}
+
+function mergeNumberMap(target                        , src                         , mode                 = 'add')       {
+  if (!src) return;
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v !== 'number') continue;
+    if (mode === 'mult') target[k] = (target[k] ?? 1) * v;
+    else target[k] = (target[k] ?? 0) + v;
+  }
+}
+function aggregateActorItemMods(
+  compiled                 ,
+  store            ,
+  actor
+)                     {
+  const agg                     = {
+    statMods: {},
+    attrOverrides: {},
+    disabledAttrs: new Set        (),
+    derivedOverrides: {},
+    dieMod: 0,
+    resultMod: 0,
+    stressTakenMod: 0,
+    stressTakenMult: 1,
+    stressCapExpr: null,
+    damageTypeImmunities: new Set        (),
+    resourceGainMod: {},
+    resourceGainMult: {},
+    blockResourceGain: new Set        (),
+    blockResourceSpend: new Set        (),
+    blockResourceLoss: new Set        (),
+    blockSpendActions: new Set        (),
+    decayRateMult: {},
+    immuneUniformPenalty: false,
+    actsAsUniform: false,
+    sidelined: false,
+    combatMods: [],
+    favorSpendDieRemap: null,
+    splitResourceGains: [],
+    autoFailFaces: new Set        (),
+  };
+
+  const baseCtx = {
+    actor,
+    self: actor,
+    attr: actor.attr,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+  };
+
+  const activeItems = getActiveActorItemDefs(compiled, store, actor);
+  for (const def of activeItems) {
+    if (def.immuneUniformPenalty) agg.immuneUniformPenalty = true;
+    if (def.actsAsUniform) agg.actsAsUniform = true;
+    if (def.sidelined) agg.sidelined = true;
+    mergeNumberMap(agg.statMods, def.statMods, 'add');
+
+    if (def.attributeOverrides) {
+      for (const [ak, ov] of Object.entries(def.attributeOverrides)) {
+        agg.attrOverrides[ak] = { ...(agg.attrOverrides[ak] || {}), ...ov };
+        if (ov.disable) agg.disabledAttrs.add(ak);
+      }
+    }
+    if (def.derivedStatOverrides) {
+      for (const [dk, ov] of Object.entries(def.derivedStatOverrides)) {
+        agg.derivedOverrides[dk] = { ...(agg.derivedOverrides[dk] || {}), ...ov };
+      }
+    }
+
+    if (typeof def.dieMod === 'number') {
+      const ok = !def.dieModWhen || Boolean(evalExpr(def.dieModWhen, baseCtx).value);
+      if (ok) agg.dieMod += def.dieMod;
+    }
+    if (typeof def.resultMod === 'number') agg.resultMod += def.resultMod;
+    if (typeof def.stressTakenMod === 'number') agg.stressTakenMod += def.stressTakenMod;
+    if (typeof def.stressTakenMult === 'number') agg.stressTakenMult *= def.stressTakenMult;
+    if (def.stressCapExpr) agg.stressCapExpr = def.stressCapExpr;
+    for (const dt of def.damageTypeImmunities || []) agg.damageTypeImmunities.add(dt);
+
+    mergeNumberMap(agg.resourceGainMod, def.resourceGainMod, 'add');
+    mergeNumberMap(agg.resourceGainMult, def.resourceGainMult, 'mult');
+    for (const r of def.blockResourceGain || []) agg.blockResourceGain.add(r);
+    for (const r of def.blockResourceSpend || []) agg.blockResourceSpend.add(r);
+    for (const r of def.blockResourceLoss || []) agg.blockResourceLoss.add(r);
+    for (const sa of def.blockSpendActions || []) agg.blockSpendActions.add(sa);
+    mergeNumberMap(agg.decayRateMult, def.decayRateMult, 'mult');
+
+    if (def.modes?.length) {
+      const modeId = actor.itemModes?.[def.key] || def.modes[0].id;
+      const mode = def.modes.find((m) => m.id === modeId);
+      if (mode) {
+        mergeNumberMap(agg.statMods, mode.statMods, 'add');
+        if (typeof mode.dieMod === 'number') agg.dieMod += mode.dieMod;
+        if (typeof mode.resultMod === 'number') agg.resultMod += mode.resultMod;
+      }
+    }
+
+    if (def.combat) {
+      agg.combatMods.push(def.combat);
+      if (def.combat.favorSpendDieRemap) agg.favorSpendDieRemap = def.combat.favorSpendDieRemap;
+      for (const f of def.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
+    }
+
+    if (def.splitResourceGain) {
+      agg.splitResourceGains.push({ itemKey: def.key, ...def.splitResourceGain });
+    }
+  }
+
+  for (const te of actor.timedEffects || []) {
+    if (te.sidelined) agg.sidelined = true;
+    mergeNumberMap(agg.statMods, te.statMods, 'add');
+    if (te.attributeOverrides) {
+      for (const [ak, ov] of Object.entries(te.attributeOverrides)) {
+        agg.attrOverrides[ak] = { ...(agg.attrOverrides[ak] || {}), ...ov };
+        if (ov.disable) agg.disabledAttrs.add(ak);
+      }
+    }
+    for (const da of te.disabledAttrs || []) agg.disabledAttrs.add(da);
+  }
+
+  for (const fac of getActiveStageFacilities(compiled, store)) {
+    mergeNumberMap(agg.statMods, fac.statMods, 'add');
+    if (typeof fac.dieMod === 'number') {
+      const ok = !fac.dieModWhen || Boolean(evalExpr(fac.dieModWhen, baseCtx).value);
+      if (ok) agg.dieMod += fac.dieMod;
+    }
+    for (const f of fac.autoFailFaces || []) agg.autoFailFaces.add(f);
+    mergeNumberMap(agg.resourceGainMod, fac.resourceGainMod, 'add');
+    mergeNumberMap(agg.resourceGainMult, fac.resourceGainMult, 'mult');
+    for (const r of fac.blockResourceLoss || []) agg.blockResourceLoss.add(r);
+    for (const sa of fac.blockSpendActions || []) agg.blockSpendActions.add(sa);
+    if (fac.combat) {
+      agg.combatMods.push(fac.combat);
+      for (const f of fac.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
+    }
+  }
+
+  return agg;
+}
+
 // ---- state/store.ts ----
 const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
 function createInitialActor(
@@ -1335,11 +2101,21 @@ function createInitialActor(
 )                    {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
+  const defaultRole =
+    m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
+      ? m.companionSync.castDefaultRole
+      : 'pc';
+  const role = opts.role || defaultRole;
+  const roleRef = { role, archetypes: [], level: 1 };
+  const effAttrs = getEffectiveAttributes(compiled, roleRef);
+  const effAttrMap = new Map(effAttrs.map((a) => [a.key, a]));
+
   const attr                         = {};
   const mod                         = {};
   for (const a of m.attributes || []) {
-    attr[a.key] = a.defaultValue;
-    mod[a.key] = Number(evalExpr(a.modExpr, { val: a.defaultValue, attr, mod }, { rng }).value ?? 0);
+    const def = effAttrMap.get(a.key) || a;
+    attr[a.key] = def.defaultValue;
+    mod[a.key] = Number(evalExpr(def.modExpr, { val: def.defaultValue, attr, mod }, { rng }).value ?? 0);
   }
 
   const biometrics                         = {};
@@ -1348,35 +2124,37 @@ function createInitialActor(
     for (const k of compiled.biometricOrder) {
       const def = bioMap.get(k);
       if (def) {
-        const v = Number(evalExpr(def.rollOrFormulaExpr, { attr, mod, biometrics, actor: { level: 1, attr, biometrics } }, { rng }).value ?? 0);
+        const v = Number(evalExpr(def.rollOrFormulaExpr, { attr, mod, biometrics, actor: { level: 1, role, attr, biometrics } }, { rng }).value ?? 0);
         biometrics[k] = v;
       }
     }
   }
 
+  const effDerived = getEffectiveDerivedStats(compiled, roleRef);
+  const dMap = new Map(effDerived.map((d) => [d.key, d]));
   const derived                         = {};
-  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
   for (const k of compiled.derivedOrder) {
     const def = dMap.get(k);
     if (def) {
-      let v = Number(evalExpr(def.formulaExpr, { attr, mod, derived, biometrics, actor: { level: 1, attr, mod, biometrics } }, { rng }).value ?? 0);
+      let v = Number(evalExpr(def.formulaExpr, { attr, mod, derived, biometrics, actor: { level: 1, role, attr, mod, biometrics } }, { rng }).value ?? 0);
       if (typeof def.min === 'number') v = Math.max(def.min, v);
       if (typeof def.max === 'number') v = Math.min(def.max, v);
       derived[k] = v;
     }
   }
 
+  const effResources = getEffectiveResources(compiled, roleRef);
   const res                         = {};
   const resMax                         = {};
-  for (const r of m.resources || []) {
+  for (const r of effResources) {
     const maxVal = r.maxExpr
-      ? Number(evalExpr(r.maxExpr, { attr, mod, derived, res, actor: { level: 1, attr, mod } }, { rng }).value ?? 0)
+      ? Number(evalExpr(r.maxExpr, { attr, mod, derived, res, actor: { level: 1, role, attr, mod } }, { rng }).value ?? 0)
       : 0;
     resMax[r.key] = maxVal;
     if (r.startExpr === 'max') {
       res[r.key] = maxVal;
     } else if (r.startExpr) {
-      res[r.key] = Number(evalExpr(r.startExpr, { attr, mod, derived, res, actor: { level: 1, attr, mod } }, { rng }).value ?? 0);
+      res[r.key] = Number(evalExpr(r.startExpr, { attr, mod, derived, res, actor: { level: 1, role, attr, mod } }, { rng }).value ?? 0);
     } else {
       res[r.key] = 0;
     }
@@ -1385,11 +2163,6 @@ function createInitialActor(
   const hands                        = {};
   for (const dk of Object.keys(m.decks || {})) hands[dk] = [];
 
-  const defaultRole =
-    m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
-      ? m.companionSync.castDefaultRole
-      : 'pc';
-  const role = opts.role || defaultRole;
   const defaultInv = (m.roles?.[role]?.defaultInventory || []).map((item) => ({ ...item }));
 
   return {
@@ -1625,12 +2398,26 @@ function getActorComputed(
   if (storeMap.size > 64) storeMap.clear();
 
   const m = compiled.manifest;
+  const effAttrs = getEffectiveAttributes(compiled, actor);
+  const effAttrMap = new Map(effAttrs.map((a) => [a.key, a]));
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
   const attr                         = {};
   const mod                         = {};
-  for (const def of m.attributes || []) {
+  for (const baseDef of m.attributes || []) {
+    const def = effAttrMap.get(baseDef.key) || baseDef;
     let val = actor.attr[def.key] ?? def.defaultValue;
-    if (val < def.min) val = def.min;
-    if (val > def.max) val = def.max;
+    const ov = itemMods.attrOverrides[def.key];
+    const hasExactSet = Boolean(ov && typeof ov.set === 'number');
+    if (hasExactSet) val = ov.set ;
+    if (typeof itemMods.statMods[def.key] === 'number') val += itemMods.statMods[def.key];
+    if (ov && typeof ov.min === 'number') val = Math.max(ov.min, val);
+    if (ov && typeof ov.max === 'number') val = Math.min(ov.max, val);
+    if (itemMods.disabledAttrs.has(def.key)) {
+      val = 0;
+    } else if (!hasExactSet) {
+      if (val < def.min) val = def.min;
+      if (val > def.max) val = def.max;
+    }
     attr[def.key] = val;
     const modAst = compiled.astCache.get(def.modExpr) ?? def.modExpr;
     mod[def.key] = Number(evalExpr(modAst, { val, attr, mod, actor }).value ?? 0);
@@ -1638,12 +2425,16 @@ function getActorComputed(
 
   const biometrics                         = { ...(actor.biometrics || {}) };
   const derived                         = {};
-  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
+  const effDerived = getEffectiveDerivedStats(compiled, actor);
+  const dMap = new Map(effDerived.map((d) => [d.key, d]));
   for (const k of compiled.derivedOrder) {
-    const def = dMap.get(k);
-    if (!def) continue;
+    const baseDef = dMap.get(k);
+    if (!baseDef) continue;
+    const dOv = itemMods.derivedOverrides[k];
+    const def = dOv ? { ...baseDef, ...dOv } : baseDef;
     const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
     let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
+    if (typeof itemMods.statMods[k] === 'number') v += itemMods.statMods[k];
     if (typeof def.min === 'number') v = Math.max(def.min, v);
     if (typeof def.max === 'number') v = Math.min(def.max, v);
     derived[k] = v;
@@ -1960,6 +2751,51 @@ function drawCard(
 }
 
 // ---- engine/hooks.ts ----
+function resolveChoiceToken(val     , ctx                     )      {
+  if (typeof val !== 'string') return val;
+  const choice = ctx.choice;
+  if (!choice || typeof choice !== 'object') return val;
+  if (val.startsWith('$choice.')) {
+    const k = val.slice('$choice.'.length);
+    return k in choice ? choice[k] : val;
+  }
+  if (val.includes('{{choice.')) {
+    return val.replace(/\{\{choice\.([^}]+)\}\}/g, (_, k) => {
+      const key = String(k).trim();
+      return key in choice ? String(choice[key] ?? '') : '';
+    });
+  }
+  return val;
+}
+
+function rollInlineTableForHook(
+  compiled                 ,
+  tableId        ,
+  rng
+)                                                                       {
+  const tDef = compiled.manifest.tables?.[tableId];
+  if (!tDef || !Array.isArray(tDef.entries) || tDef.entries.length === 0) return null;
+  const rollVal = tDef.dice
+    ? Number(evalExpr(tDef.dice, {}, { rng }).value ?? 1)
+    : rng.rollDie(tDef.entries.length);
+  const parsed = tDef.entries.map((e) => {
+    const s = String(e.range ?? '').trim();
+    const dash = s.indexOf('-');
+    if (dash > 0) {
+      const a = Number(s.slice(0, dash).trim());
+      const b = Number(s.slice(dash + 1).trim());
+      return { entry: e, min: Math.min(a, b), max: Math.max(a, b) };
+    }
+    const n = Number(s);
+    return { entry: e, min: n, max: n };
+  });
+  parsed.sort((a, b) => a.min - b.min);
+  const hit =
+    parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
+    (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  return { roll: rollVal, label: hit.entry.label, values: hit.entry.values };
+}
+
 function resolveTargetActorId(store            , ref                    , ctx                     )         {
   if (!ref || ref === 'self') return ctx.self?.id || ctx.actor?.id || store.activeActorId;
   if (ref === 'target') return ctx.target?.id || ctx.defender?.id || ctx.self?.id || store.activeActorId;
@@ -2108,17 +2944,394 @@ function executeHookActions(
       case 'set_attr': {
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
-        if (actor && act.attr) {
-          const cur = actor.attr[act.attr] ?? 0;
+        const attrKey = String(resolveChoiceToken(act.attr, ctx) || '');
+        if (actor && attrKey) {
+          const cur = actor.attr[attrKey] ?? 0;
           const v = Number(evalExpr(act.expr, { ...ctx, val: cur }, { rng }).value ?? cur);
-          if (act.mode === 'add') actor.attr[act.attr] = cur + v;
-          else if (act.mode === 'mult') actor.attr[act.attr] = cur * v;
+          if (act.mode === 'add') actor.attr[attrKey] = cur + v;
+          else if (act.mode === 'mult') actor.attr[attrKey] = cur * v;
           else if (act.mode === 'shift_toward') {
             const tgt = Number(evalExpr(act.targetExpr || '0', ctx, { rng }).value ?? 0);
-            actor.attr[act.attr] = cur < tgt ? Math.min(tgt, cur + Math.abs(v)) : Math.max(tgt, cur - Math.abs(v));
+            actor.attr[attrKey] = cur < tgt ? Math.min(tgt, cur + Math.abs(v)) : Math.max(tgt, cur - Math.abs(v));
           } else {
-            actor.attr[act.attr] = v;
+            actor.attr[attrKey] = v;
           }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'add_timed_effect': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor) {
+          if (!Array.isArray(actor.timedEffects)) actor.timedEffects = [];
+          const mins = Math.max(1, Number(act.durationMinutes ?? (act.durationExpr ? evalExpr(act.durationExpr, ctx, { rng }).value : 10)));
+          const id = String(resolveChoiceToken(act.id || act.label || 'effect', ctx));
+          const ex = actor.timedEffects.find((t) => t.id === id);
+          const statMods                                     = act.statMods ? { ...act.statMods } : undefined;
+          const finalStatMods = statMods || (act.statModChoice ? {} : undefined);
+          if (act.statModChoice && finalStatMods) {
+            const chosenAttr = String(resolveChoiceToken(`$choice.${act.statModChoice.choiceKey}`, ctx) || '');
+            if (chosenAttr && chosenAttr !== `$choice.${act.statModChoice.choiceKey}`) {
+              finalStatMods[chosenAttr] = (finalStatMods[chosenAttr] ?? 0) + Number(act.statModChoice.delta ?? 0);
+            }
+          }
+          const attrOverrides                                  = act.attributeOverrides ? { ...act.attributeOverrides } : undefined;
+          const finalAttrOv = attrOverrides || (act.attrOverrideChoice ? {} : undefined);
+          if (act.attrOverrideChoice && finalAttrOv) {
+            const chosenAttr = String(resolveChoiceToken(`$choice.${act.attrOverrideChoice.choiceKey}`, ctx) || '');
+            if (chosenAttr && chosenAttr !== `$choice.${act.attrOverrideChoice.choiceKey}`) {
+              const ov                      = {};
+              if (typeof act.attrOverrideChoice.set === 'number') ov.set = act.attrOverrideChoice.set;
+              if (typeof act.attrOverrideChoice.min === 'number') ov.min = act.attrOverrideChoice.min;
+              if (typeof act.attrOverrideChoice.max === 'number') ov.max = act.attrOverrideChoice.max;
+              finalAttrOv[chosenAttr] = ov;
+            }
+          }
+          let tempClassSwap     ;
+          if (act.tempClassSwap) {
+            const toCls = String(resolveChoiceToken(act.tempClassSwap.toClass, ctx) || '');
+            if (toCls) {
+              const prevArchetypes = [...actor.archetypes];
+              tempClassSwap = { fromClass: act.tempClassSwap.fromClass, toClass: toCls, prevArchetypes };
+              if (actor.archetypes.length > 0) actor.archetypes[0] = toCls;
+              else actor.archetypes.push(toCls);
+            }
+          }
+          const resolvedAppearance = act.appearance
+            ? {
+                ...act.appearance,
+                prose: act.appearance.prose ? String(resolveChoiceToken(act.appearance.prose, ctx)) : undefined,
+                imageTags: act.appearance.imageTags ? String(resolveChoiceToken(act.appearance.imageTags, ctx)) : undefined,
+              }
+            : undefined;
+          const entry = {
+            id,
+            label: String(resolveChoiceToken(act.label || id, ctx)),
+            sourceKey: act.sourceKey,
+            remainingMinutes: mins,
+            statMods: finalStatMods,
+            attributeOverrides: finalAttrOv,
+            disabledAttrs: Array.isArray(act.disabledAttrs) ? [...act.disabledAttrs] : undefined,
+            sidelined: Boolean(act.sidelined),
+            dotResource: act.dotResource ? { ...act.dotResource } : undefined,
+            tempClassSwap,
+            appearance: resolvedAppearance,
+            onExpire: Array.isArray(act.onExpire) ? act.onExpire : undefined,
+          };
+          if (ex) Object.assign(ex, entry);
+          else actor.timedEffects.push(entry);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'add_trait': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const trait = String(resolveChoiceToken(act.trait, ctx) || '');
+        if (actor && trait && !actor.traits.includes(trait)) {
+          actor.traits.push(trait);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'remove_trait': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const trait = String(resolveChoiceToken(act.trait, ctx) || '');
+        if (actor && trait) {
+          actor.traits = actor.traits.filter((t) => t !== trait);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_flag': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const flagKey = String(resolveChoiceToken(act.key, ctx) || '');
+        if (actor && flagKey) {
+          actor.flags[flagKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_explosion': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const val = String(resolveChoiceToken(act.value, ctx) || '');
+        if (actor && val) {
+          actor.flags.stressExplosion = val;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'swap_attrs': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor && act.attrA && act.attrB) {
+          const valA = actor.attr[act.attrA] ?? 0;
+          const valB = actor.attr[act.attrB] ?? 0;
+          const keyB = valA === valB && act.fallbackAttr ? act.fallbackAttr : act.attrB;
+          const tmp = actor.attr[act.attrA] ?? 0;
+          actor.attr[act.attrA] = actor.attr[keyB] ?? 0;
+          actor.attr[keyB] = tmp;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_stage_field': {
+        const fieldKey = String(resolveChoiceToken(act.field, ctx) || '');
+        if (fieldKey) {
+          store.stage.fields[fieldKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'change_role': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor) {
+          if (Array.isArray(act.toggleBetween) && act.toggleBetween.length === 2) {
+            const [r1, r2] = act.toggleBetween;
+            actor.role = actor.role === r1 ? r2 : r1;
+          } else if (act.role) {
+            actor.role = String(resolveChoiceToken(act.role, ctx));
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'swap_class': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const toLabel = String(resolveChoiceToken(act.toClass, ctx) || '');
+        if (actor && toLabel) {
+          if (Array.isArray(act.fromClasses) && act.fromClasses.length > 0) {
+            const idx = actor.archetypes.findIndex((a) => act.fromClasses.includes(a));
+            if (idx >= 0) actor.archetypes[idx] = toLabel;
+            else if (actor.archetypes.length > 0) actor.archetypes[0] = toLabel;
+            else actor.archetypes.push(toLabel);
+          } else if (actor.archetypes.length > 0) {
+            actor.archetypes[0] = toLabel;
+          } else {
+            actor.archetypes.push(toLabel);
+          }
+          if (act.statMods && typeof act.statMods === 'object') {
+            for (const [ak, delta] of Object.entries(act.statMods)) {
+              if (typeof delta === 'number') actor.attr[ak] = Math.max(0, (actor.attr[ak] ?? 0) + delta);
+            }
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'rename_append': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor && act.suffix && !actor.name.endsWith(String(act.suffix))) {
+          actor.name = `${actor.name}${act.suffix}`;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'reassign_edge': {
+        const edgeType = String(act.edgeType || 'seduced_by');
+        const newTo = resolveTargetActorId(store, act.to, ctx);
+        const edge = store.relationships.find((e) => e.edgeType === edgeType);
+        if (edge) {
+          edge.to = newTo;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'spawn_actor': {
+        const baseName = String(resolveChoiceToken(act.name || 'Summon', ctx));
+        const id = `pet_${Object.keys(store.actors).length + 1}_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+        const attr                         = {};
+        for (const a of compiled.manifest.attributes || []) {
+          attr[a.key] = act.attrs?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
+        }
+        const spirit = Number(act.spirit ?? 10);
+        store.actors[id] = {
+          id,
+          name: baseName,
+          role: String(act.role || 'npc'),
+          inScene: true,
+          level: 1,
+          archetypes: [],
+          archetypeLevels: {},
+          archetypeXp: {},
+          traits: Array.isArray(act.traits) ? [...act.traits] : [],
+          attr,
+          res: { stress: 0, hp: spirit },
+          resMax: { stress: spirit, hp: spirit },
+          bodyPartHp: {},
+          disabledZones: [],
+          skillState: {},
+          conditions: [],
+          activeRestraints: [],
+          revealedCurses: [],
+          knownCurseRemovals: [],
+          inventory: [],
+          flags: { spawnedBy: ctx.actor?.id || store.activeActorId },
+          memoizedRolls: {},
+          biometrics: {},
+          hands: {},
+        };
+        store.stateRev++;
+        break;
+      }
+      case 'roll_table': {
+        const targetId = resolveTargetActorId(store, act.targetActor || 'self', ctx);
+        const actor = store.actors[targetId];
+        const dest = act.target || 'cue';
+        if (dest === 'grant_random_item') {
+          const allKeys = Object.keys(compiled.manifest.items || {}).filter((k) => k !== act.excludeKey);
+          if (actor && allKeys.length > 0) {
+            const pickKey = allKeys[rng.rollDie(allKeys.length) - 1];
+            const pickDef = compiled.manifest.items [pickKey];
+            if (!actor.inventory.some((i) => i.key === pickKey)) {
+              actor.inventory.push({ key: pickKey, name: pickDef.name, slot: pickDef.slot || 'equipped_item', equipped: Boolean(pickDef.cursed || pickDef.kind === 'technique') });
+            }
+            const cue = `Rolled item: ${pickDef.name}`;
+            store.ui.primedCue = cue;
+            out.cues.push(cue);
+            store.stateRev++;
+          }
+          break;
+        }
+        let tableId                     = act.tableId;
+        if (act.stageFieldTableMap) {
+          const fieldVal = store.stage?.fields?.[act.stageFieldTableMap.field];
+          tableId = act.stageFieldTableMap.map?.[fieldVal] || act.stageFieldTableMap.defaultTableId;
+        }
+        if (!tableId) break;
+        const count = Math.max(1, Number(act.count ?? 1));
+        const rolledItems                                                                       = [];
+        for (let i = 0; i < count; i++) {
+          const r = rollInlineTableForHook(compiled, tableId, rng);
+          if (r) rolledItems.push(r);
+        }
+        if (rolledItems.length === 0) break;
+        if (dest === 'traits' && actor) {
+          for (const ri of rolledItems) {
+            if (!actor.traits.includes(ri.label)) actor.traits.push(ri.label);
+          }
+          const cue = `Gained trait(s): ${rolledItems.map((r) => r.label).join(', ')}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'flag' && actor) {
+          const fk = String(act.flagKey || tableId);
+          actor.flags[fk] = count > 1 || act.asArray ? rolledItems.map((r) => r.label) : rolledItems[0].label;
+          const cue = `Rolled ${fk}: ${rolledItems.map((r) => r.label).join(', ')}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'weapon' && actor) {
+          const w = rolledItems[0].label;
+          actor.flags.rolledWeapon = w;
+          const cue = `Rolled weapon: ${w}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'spawn_actor') {
+          const ri = rolledItems[0];
+          const baseName = ri.label;
+          const id = `pet_${Object.keys(store.actors).length + 1}_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+          const attr                         = {};
+          for (const a of compiled.manifest.attributes || []) {
+            attr[a.key] = ri.values?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
+          }
+          const spirit = Number(ri.values?.hp ?? act.spirit ?? 10);
+          store.actors[id] = {
+            id,
+            name: baseName,
+            role: String(act.role || 'ally'),
+            inScene: true,
+            level: 1,
+            archetypes: [],
+            archetypeLevels: {},
+            archetypeXp: {},
+            traits: [],
+            attr,
+            res: { stress: 0, hp: spirit },
+            resMax: { stress: spirit, hp: spirit },
+            bodyPartHp: {},
+            disabledZones: [],
+            skillState: {},
+            conditions: [],
+            activeRestraints: [],
+            revealedCurses: [],
+            knownCurseRemovals: [],
+            inventory: [],
+            flags: { spawnedBy: ctx.actor?.id || store.activeActorId },
+            memoizedRolls: {},
+            biometrics: {},
+            hands: {},
+          };
+          const cue = `Summoned ${baseName}!`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else {
+          const ri = rolledItems[0];
+          const cue = `${act.prefix || ''}[${ri.roll}] ${ri.label}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+        }
+        break;
+      }
+      case 'mirror_resource': {
+        const fromId = resolveTargetActorId(store, act.from || 'self', ctx);
+        const toId = resolveTargetActorId(store, act.to || 'target', ctx);
+        const fromActor = store.actors[fromId];
+        if (fromActor && toId && toId !== fromId) {
+          if (!Array.isArray(fromActor.mirrorTargets)) fromActor.mirrorTargets = [];
+          fromActor.mirrorTargets.push({
+            resource: String(act.resource || 'stress'),
+            targetId: toId,
+            sourceKey: String(act.sourceKey || 'mirror'),
+          });
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'reset_all_resource': {
+        const rKey = String(act.resource || 'favor');
+        const rDef = compiled.manifest.resources.find((r) => r.key === rKey);
+        for (const a of Object.values(store.actors)) {
+          if (Array.isArray(act.excludeRoles) && act.excludeRoles.includes(a.role)) continue;
+          if (rDef?.startExpr === 'max') a.res[rKey] = a.resMax[rKey] ?? 0;
+          else if (rDef?.startExpr) a.res[rKey] = Number(evalExpr(rDef.startExpr, { actor: a, attr: a.attr, res: a.res }, { rng }).value ?? 0);
+          else a.res[rKey] = 0;
+        }
+        store.stateRev++;
+        break;
+      }
+      case 'delta_all_resource': {
+        const rKey = String(act.resource || 'stress');
+        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        for (const a of Object.values(store.actors)) {
+          if (!a.inScene) continue;
+          if (deps.applyResourceDelta) {
+            deps.applyResourceDelta(compiled, store, { targetId: a.id, resource: rKey, delta, sourceTag: act.sourceTag }, { ...deps, depth: depth + 1 });
+          } else {
+            a.res[rKey] = (a.res[rKey] ?? 0) + delta;
+          }
+        }
+        store.stateRev++;
+        break;
+      }
+      case 'swap_bodies': {
+        const aId = resolveTargetActorId(store, act.actorA || 'self', ctx);
+        const bId = resolveTargetActorId(store, act.actorB || 'target', ctx);
+        const a = store.actors[aId];
+        const b = store.actors[bId];
+        if (a && b && a.id !== b.id) {
+          const tmpAttr = a.attr; a.attr = b.attr; b.attr = tmpAttr;
+          const tmpArch = a.archetypes; a.archetypes = b.archetypes; b.archetypes = tmpArch;
+          const tmpTraits = a.traits; a.traits = b.traits; b.traits = tmpTraits;
           store.stateRev++;
         }
         break;
@@ -2143,7 +3356,20 @@ function dispatchHooks(
   const agg                     = { cancelledPartnerHooks: false, cues: [], txDelta: null, interrupted: false, log: [] };
   if (depth >= maxDepth) return agg;
 
-  const hooks = (compiled.manifest.hooks || [])
+  const targetActor = ctx.actor || ctx.self || store.actors[store.activeActorId];
+  const combinedHooks = [
+    ...(compiled.manifest.hooks || []),
+    ...getActorRoleAndClassHooks(compiled, targetActor),
+    ...getActorItemAndFacilityHooks(compiled, store, targetActor),
+  ];
+  const dedupedHooks                       = [];
+  const seenDefIds = new Set        ();
+  for (const h of combinedHooks) {
+    if (seenDefIds.has(h.id)) continue;
+    seenDefIds.add(h.id);
+    dedupedHooks.push(h);
+  }
+  const hooks = dedupedHooks
     .filter((h) => h.trigger === trigger)
     .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
 
@@ -2222,6 +3448,7 @@ function applyResourceDelta(
   if (!actor) return out;
   const rDef = compiled.manifest.resources.find((r) => r.key === txInput.resource);
   const computedBefore = getActorComputed(compiled, store, actor.id);
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
 
   // Step 1: onResourceDelta hooks
   const tx = {
@@ -2231,6 +3458,10 @@ function applyResourceDelta(
     damageType: txInput.damageType || '',
     causedBy: txInput.causedBy || '',
   };
+  if (tx.causedBy && tx.delta > 0 && tx.resource === 'stress') {
+    if (!Array.isArray(actor.flags.damagedBy)) actor.flags.damagedBy = [];
+    if (!actor.flags.damagedBy.includes(tx.causedBy)) actor.flags.damagedBy.push(tx.causedBy);
+  }
   const hRes = dispatchHooks(
     compiled,
     store,
@@ -2242,6 +3473,89 @@ function applyResourceDelta(
   out.cues.push(...hRes.cues);
 
   let remaining = tx.delta;
+
+  // Apply item & facility resource/stress modifiers
+  if (remaining > 0) {
+    if (itemMods.blockResourceGain.has(tx.resource)) {
+      remaining = 0;
+    } else if (tx.resource === 'stress' && tx.damageType && itemMods.damageTypeImmunities.has(tx.damageType)) {
+      remaining = 0;
+    } else {
+      const mult = (itemMods.resourceGainMult[tx.resource] ?? 1) * (tx.resource === 'stress' ? itemMods.stressTakenMult : 1);
+      const add = (itemMods.resourceGainMod[tx.resource] ?? 0) + (tx.resource === 'stress' ? itemMods.stressTakenMod : 0);
+      if (mult !== 1) remaining = Math.floor(remaining * mult);
+      if (add !== 0) remaining = Math.max(0, remaining + add);
+      if (tx.resource === 'stress' && remaining > 0 && actor.shields) {
+        for (const [sKey, shield] of Object.entries(actor.shields)) {
+          if (remaining <= 0) break;
+          if (!shield || shield.cur <= 0) continue;
+          const absorb = Math.min(shield.cur, remaining);
+          shield.cur -= absorb;
+          remaining -= absorb;
+          if (shield.cur <= 0) {
+            const srcDef = getItemDef(compiled, shield.sourceKey);
+            const onBreak = srcDef?.shieldPool?.onBreak;
+            if (onBreak) {
+              const br = executeHookActions(compiled, store, onBreak, { self: actor, actor, target: actor, res: actor.res, derived: computedBefore.derived, tx }, { rng, depth: depth + 1, seenHookIds: seen, applyResourceDelta });
+              out.cues.push(...br.cues);
+            }
+            delete actor.shields[sKey];
+          }
+        }
+      }
+      if (tx.resource === 'stress' && itemMods.stressCapExpr && remaining > 0) {
+        const capVal = Number(evalExpr(itemMods.stressCapExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
+        const curStress = actor.res.stress ?? 0;
+        if (Number.isFinite(capVal) && curStress + remaining > capVal) {
+          remaining = Math.max(0, capVal - curStress);
+        }
+      }
+      for (const sp of itemMods.splitResourceGains) {
+        if (sp.resource === tx.resource && remaining > 0) {
+          const diverted = remaining - Math.floor(remaining * (1 - sp.ratio));
+          remaining -= diverted;
+          if (!actor.itemCharges) actor.itemCharges = {};
+          const nextCnt = (actor.itemCharges[sp.counterKey] ?? 0) + diverted;
+          actor.itemCharges[sp.counterKey] = nextCnt;
+          if (typeof sp.promoteAt === 'number' && nextCnt >= sp.promoteAt && !actor.flags[`promoted_${sp.counterKey}`]) {
+            actor.flags[`promoted_${sp.counterKey}`] = true;
+            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(sp.promoteName || 'robot').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+            const pAttr                         = {};
+            for (const a of compiled.manifest.attributes || []) pAttr[a.key] = a.defaultValue;
+            store.actors[pId] = {
+              id: pId,
+              name: sp.promoteName || 'Maid Robot',
+              role: sp.promoteRole || 'maid',
+              inScene: true,
+              level: 1,
+              archetypes: [],
+              archetypeLevels: {},
+              archetypeXp: {},
+              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : ['Robot'],
+              attr: pAttr,
+              res: { stress: 0, favor: nextCnt },
+              resMax: { stress: 20 },
+              bodyPartHp: {},
+              disabledZones: [],
+              skillState: {},
+              conditions: [],
+              activeRestraints: [],
+              revealedCurses: [],
+              knownCurseRemovals: [],
+              inventory: [],
+              flags: { promotedFrom: sp.itemKey },
+              memoizedRolls: {},
+              biometrics: {},
+              hands: {},
+            };
+            out.cues.push(`${sp.promoteName || 'Companion'} reached ${nextCnt} ${tx.resource} and became a full ${sp.promoteRole || 'maid'}!`);
+          }
+        }
+      }
+    }
+  } else if (remaining < 0 && itemMods.blockResourceLoss.has(tx.resource)) {
+    remaining = 0;
+  }
 
   // Step 2: absorptionChain redirection for negative deltas (e.g. tempHp -> hp)
   if (remaining < 0 && Array.isArray(rDef?.absorptionChain) && rDef .absorptionChain.length > 0) {
@@ -2351,6 +3665,21 @@ function applyResourceDelta(
     }
   }
 
+  // Forward mirrored resource deltas (e.g., Cursed Straw Doll)
+  if (out.appliedDelta > 0 && Array.isArray(actor.mirrorTargets) && actor.mirrorTargets.length > 0 && depth + 1 < maxDepth) {
+    for (const mt of actor.mirrorTargets) {
+      if (mt.resource === tx.resource && mt.targetId && mt.targetId !== actor.id && store.actors[mt.targetId]) {
+        const mr = applyResourceDelta(
+          compiled,
+          store,
+          { targetId: mt.targetId, resource: mt.resource, delta: out.appliedDelta, sourceTag: `mirror:${mt.sourceKey}` },
+          { rng, depth: depth + 1, seenHookIds: seen }
+        );
+        out.cues.push(...mr.cues);
+      }
+    }
+  }
+
   return out;
 }
 
@@ -2380,6 +3709,24 @@ async function executeSpendAction(
     return { ok: false, cost: 0, resource: sa.resource, message: 'No active actor.', cues: [] };
   }
 
+  const allowedSpends = getEffectiveSpendActions(compiled, actor);
+  if (!allowedSpends.some((x) => x.id === sa.id)) {
+    return {
+      ok: false,
+      cost: 0,
+      resource: sa.resource,
+      message: `'${sa.label}' is not available for role '${getRoleLabel(compiled, actor.role)}'.`,
+      cues: [],
+    };
+  }
+  const spendItemMods = aggregateActorItemMods(compiled, store, actor);
+  if (spendItemMods.blockResourceSpend.has(sa.resource)) {
+    return { ok: false, cost: 0, resource: sa.resource, message: `Spending ${sa.resource} is currently blocked by an active item or curse.`, cues: [] };
+  }
+  if (spendItemMods.blockSpendActions.has(sa.id)) {
+    return { ok: false, cost: 0, resource: sa.resource, message: `'${sa.label}' is currently blocked by an active item or facility.`, cues: [] };
+  }
+
   const computed = getActorComputed(compiled, store, actor.id);
   const evalCtx                      = {
     actor,
@@ -2406,7 +3753,18 @@ async function executeSpendAction(
     }
   }
 
-  const cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  let cost = 0;
+  if (sa.resource === 'favor' && spendItemMods.favorSpendDieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
+    const parts = sa.costExpr.trim().toLowerCase().split('d');
+    const count = Math.max(1, Number(parts[0] || 1));
+    const sides = Math.max(2, Number(parts[1] || 6));
+    for (let i = 0; i < count; i++) {
+      const r = rng.rollDie(sides);
+      cost += spendItemMods.favorSpendDieRemap[String(r)] ?? r;
+    }
+  } else {
+    cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  }
   const rDef = compiled.manifest.resources.find((r) => r.key === sa.resource);
   const resLabel = rDef?.label || sa.resource;
   if (rDef && rDef.min !== null && (actor.res[sa.resource] ?? 0) - cost < rDef.min) {
@@ -2499,6 +3857,23 @@ function runCheck(
   const rng = deps.rng ?? createRng();
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
+  const itemMods = actor ? aggregateActorItemMods(compiled, store, actor) : null;
+  if (itemMods?.sidelined) {
+    return {
+      checkId,
+      mode: cDef.mode,
+      total: 0,
+      outcomeId: 'sidelined',
+      outcomeLabel: 'Sidelined (unable to act)',
+      secondaryOutcomeIds: [],
+      channels: {},
+      axes: {},
+      stepsRun: [],
+      outputs: {},
+      itemMutations: [],
+      cues: [`${actor.name} is sidelined and cannot act right now.`],
+    };
+  }
   const computed = getActorComputed(compiled, store, actorId);
   const defender = opts.defenderId ? store.actors[opts.defenderId] : undefined;
   const defenderComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
@@ -2515,12 +3890,42 @@ function runCheck(
     for (const [k, v] of Object.entries(opts.inputs)) choice[k] = v;
   }
 
-  const effectiveAttrKey = opts.attr || '';
+  let effectiveAttrKey = opts.attr || '';
+  const activeCombatMods = (itemMods?.combatMods || []).filter((cm) => {
+    if (Array.isArray(cm.checkIds) && cm.checkIds.length > 0 && !cm.checkIds.includes(checkId)) return false;
+    if (cm.when) {
+      const wOk = Boolean(
+        evalExpr(cm.when, {
+          actor,
+          self: actor,
+          defender: defender ? { ...defender, derived: defenderComputed?.derived, attr: defenderComputed?.attr, mod: defenderComputed?.mod } : undefined,
+          attr: computed.attr,
+          mod: computed.mod,
+          derived: computed.derived,
+          res: actor.res,
+          world: store.world,
+          stage: store.stage,
+          choice,
+        }, { rng }).value
+      );
+      if (!wOk) return false;
+    }
+    return true;
+  });
+  for (const cm of activeCombatMods) {
+    if (cm.attrSubstitute?.to && (!cm.attrSubstitute.from || cm.attrSubstitute.from === effectiveAttrKey)) {
+      effectiveAttrKey = cm.attrSubstitute.to;
+    }
+  }
   const effectiveAttr = effectiveAttrKey ? computed.attr[effectiveAttrKey] ?? 0 : 0;
   const helpers = {
     lookup1d: (tid        , val        , col         ) => lookup1d(compiled, tid, val, col),
     lookup2d: (tid        , rv                 , cv                 ) => lookup2d(compiled, tid, rv, cv),
-    mod: (key        ) => computed.mod[key] ?? 0,
+    mod: (key                 ) => {
+      if (typeof key === 'string' && key in computed.mod) return computed.mod[key];
+      if (effectiveAttrKey && effectiveAttrKey in computed.mod) return computed.mod[effectiveAttrKey];
+      return 0;
+    },
     biometric: (key        ) => computed.biometrics[key] ?? 0,
     hasCapability: (cap        ) => computed.capabilities.has(cap),
   };
@@ -2538,8 +3943,8 @@ function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
-    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod,
-    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod,
+    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0),
+    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0),
     dc: opts.dc ?? 10,
     bp: opts.bp ?? 0,
     sim: {},
@@ -2607,6 +4012,22 @@ function runCheck(
       const dr = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
       rolls = dr.rolls;
       rawRolls = dr.rawRolls;
+      if (activeCombatMods.some((cm) => cm.rollMode === 'advantage')) {
+        const dr2 = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
+        const s1 = rolls.reduce((a, b) => a + b, 0);
+        const s2 = dr2.rolls.reduce((a, b) => a + b, 0);
+        if (s2 > s1) {
+          rolls = dr2.rolls;
+          rawRolls = dr2.rawRolls;
+        }
+      }
+    }
+
+    // Apply die face remapping from active combat items (e.g. Card Dueling, Death Reaper)
+    for (const cm of activeCombatMods) {
+      if (cm.dieRemap) {
+        rolls = rolls.map((r) => (String(r) in cm.dieRemap  ? cm.dieRemap [String(r)] : r));
+      }
     }
 
     ch[chId] = makeChannelObj(rolls, rawRolls, sym, baseCtx, rng);
@@ -2621,6 +4042,14 @@ function runCheck(
     total = Number(evalExpr(compiled.astCache.get(cDef.totalExpr) ?? cDef.totalExpr, baseCtx, { rng, helpers }).value ?? 0);
   } else if (ch.main) {
     total = ch.main.sum;
+  }
+  for (const cm of activeCombatMods) {
+    if (cm.overrideTotalExpr) {
+      total = Number(evalExpr(cm.overrideTotalExpr, baseCtx, { rng, helpers }).value ?? total);
+    }
+    if (cm.bonusResultExpr) {
+      total += Number(evalExpr(cm.bonusResultExpr, baseCtx, { rng, helpers }).value ?? 0);
+    }
   }
   baseCtx.total = total;
 
@@ -2677,6 +4106,18 @@ function runCheck(
     }
   }
 
+  // Auto-fail / Auto-win overrides from items & facilities (e.g., Banana Peel, Flying Guillotine)
+  const autoFailedFace = (ch.main?.rawRolls || []).some((r        ) => itemMods?.autoFailFaces.has(r));
+  const autoWinHit = activeCombatMods.some((cm) => cm.autoWinWhen && Boolean(evalExpr(cm.autoWinWhen, baseCtx, { rng, helpers }).value));
+  const autoFailHit = autoFailedFace || activeCombatMods.some((cm) => cm.autoFailWhen && Boolean(evalExpr(cm.autoFailWhen, baseCtx, { rng, helpers }).value));
+  if (autoFailHit) {
+    outcomeId = 'auto_fail';
+    outcomeLabel = autoFailedFace ? 'Auto-Fail (Fumble)' : 'Auto-Fail';
+  } else if (autoWinHit) {
+    outcomeId = 'auto_win';
+    outcomeLabel = 'Auto-Win';
+  }
+
   // Secondary outcomes
   const secondaryOutcomeIds           = [];
   for (const so of cDef.secondaryOutcomes || []) {
@@ -2686,6 +4127,18 @@ function runCheck(
       cues.push(...sr.cues);
     }
   }
+
+  const combatFlags                             = {};
+  for (const cm of activeCombatMods) {
+    if (cm.noDivideStress) combatFlags.noDivideStress = true;
+    if (typeof cm.stressDivisorMod === 'number') combatFlags.stressDivisorMod = (combatFlags.stressDivisorMod ?? 0) + cm.stressDivisorMod;
+    if (cm.targetExplosion) combatFlags.targetExplosion = cm.targetExplosion;
+    if (cm.zeroStressOnWin) combatFlags.zeroStressOnWin = true;
+    if (cm.zeroStressOnFail) combatFlags.zeroStressOnFail = true;
+  }
+
+  const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
+  cues.push(...chkHooks.cues);
 
   return {
     checkId,
@@ -2701,6 +4154,7 @@ function runCheck(
     outputs,
     itemMutations,
     cues,
+    combatFlags,
   };
 }
 function rollInitiativeOrder(
@@ -3112,6 +4566,7 @@ function computeSlotGroupPenalties(
   const actor = store.actors[actorId];
   if (!actor) return out;
   const computed = getActorComputed(compiled, store, actorId);
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
   const ctx = {
     actor,
     self: actor,
@@ -3128,6 +4583,11 @@ function computeSlotGroupPenalties(
     const applyTo = group.penaltiesApplyTo || 'none';
     const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (!hasPenaltySlots && applyTo === 'none') continue;
+
+    if (group.id === 'uniform' && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform)) {
+      out.activeGroups.push({ id: group.id, label: group.label, active: false, penalty: 0, applyTo });
+      continue;
+    }
 
     const active = group.penaltiesActiveWhen
       ? Boolean(evalExpr(group.penaltiesActiveWhen, ctx).value)
@@ -3530,60 +4990,7 @@ function pushTraitWithPolicy(
 }
 
 function finalizeActor(compiled                 , actor                   , rng     )         {
-  const m = compiled.manifest;
-  const roleDef = m.roles?.[actor.role];
-  const mod                         = {};
-  for (const a of m.attributes || []) {
-    const val = actor.attr[a.key] ?? a.defaultValue;
-    mod[a.key] = Number(evalExpr(a.modExpr, { val, attr: actor.attr, mod }, { rng }).value ?? 0);
-  }
-
-  const derived                         = {};
-  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
-  for (const k of compiled.derivedOrder) {
-    const def = dMap.get(k);
-    if (!def) continue;
-    let v = Number(
-      evalExpr(
-        def.formulaExpr,
-        { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics },
-        { rng }
-      ).value ?? 0
-    );
-    if (typeof def.min === 'number') v = Math.max(def.min, v);
-    if (typeof def.max === 'number') v = Math.min(def.max, v);
-    derived[k] = v;
-  }
-
-  for (const r of m.resources || []) {
-    const override = roleDef?.resourceOverrides?.[r.key];
-    const maxExpr = override?.maxExpr ?? r.maxExpr;
-    const startExpr = override?.startExpr ?? r.startExpr;
-    const maxVal = maxExpr
-      ? Number(
-          evalExpr(
-            maxExpr,
-            { actor, attr: actor.attr, mod, derived, res: actor.res },
-            { rng }
-          ).value ?? 0
-        )
-      : 0;
-    actor.resMax[r.key] = maxVal;
-    if (startExpr === 'max') {
-      actor.res[r.key] = maxVal;
-    } else if (startExpr) {
-      actor.res[r.key] = Number(
-        evalExpr(
-          startExpr,
-          { actor, attr: actor.attr, mod, derived, res: actor.res },
-          { rng }
-        ).value ?? 0
-      );
-    } else {
-      actor.res[r.key] = 0;
-    }
-  }
-
+  recalcActorResources(compiled, actor, { resetToStart: true, rng });
   actor.flags.chargenComplete = true;
   return `finalized (${Object.entries(actor.res).map(([k, v]) => `${k}=${v}`).join(', ')})`;
 }
@@ -3682,12 +5089,14 @@ async function applyChargenStep(
     case 'pick_or_roll_archetypes': {
       const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
       const count = Number(
-        cfg.roleCountMap?.[actor.role] ?? cfg.count ?? m.collections?.archetypes?.count ?? 1
+        cfg.roleCountMap?.[actor.role] ?? m.roles?.[actor.role]?.classCount ?? cfg.count ?? m.collections?.archetypes?.count ?? 1
       );
-      if (count <= 0 || !tableId || !m.tables?.[tableId]) {
-        return { stepId: step.id, label: step.label, summary: 'No archetype table', skipped: true };
+      const roleClasses = getClassesForRole(compiled, actor.role);
+      const useDirectClasses = Boolean(cfg.useClasses) || (!tableId && roleClasses.length > 0);
+      if (count <= 0) {
+        return { stepId: step.id, label: step.label, summary: 'No classes for role', skipped: true };
       }
-      const tDef = m.tables[tableId];
+
       const allowDup = m.collections?.archetypes?.allowDuplicates !== false;
       const choices           = Array.isArray(opts.choice)
         ? opts.choice.map(String)
@@ -3697,6 +5106,50 @@ async function applyChargenStep(
       const attrKeys = new Set((m.attributes || []).map((a) => a.key));
       const attrMin = new Map((m.attributes || []).map((a) => [a.key, a.min]));
       const picked           = [];
+
+      if (useDirectClasses && roleClasses.length > 0) {
+        for (let i = 0; i < count; i++) {
+          let cls = choices[i] ? roleClasses.find((c) => c.key.toLowerCase() === choices[i].toLowerCase() || c.label.toLowerCase() === choices[i].toLowerCase()) : undefined;
+          if (!cls) {
+            const pool = allowDup ? roleClasses : roleClasses.filter((c) => !picked.includes(c.label));
+            const srcPool = pool.length > 0 ? pool : roleClasses;
+            cls = srcPool[rng.rollDie(srcPool.length) - 1];
+          }
+          picked.push(cls.label);
+          actor.archetypes.push(cls.label);
+          actor.archetypeLevels[cls.label] = 1;
+          if (cls.statMods) {
+            for (const [k, v] of Object.entries(cls.statMods)) {
+              if (attrKeys.has(k) && typeof v === 'number') {
+                actor.attr[k] = Math.max(attrMin.get(k) ?? 0, (actor.attr[k] ?? 0) + v);
+              }
+            }
+          }
+          if (cls.primaryAttrs?.length) actor.flags.primaryAttr = cls.primaryAttrs[0];
+          if (typeof cls.hitDie === 'number') actor.flags.hitDie = cls.hitDie;
+          if (cls.flagRolls) {
+            for (const [fk, fExpr] of Object.entries(cls.flagRolls)) {
+              if (typeof fExpr === 'string' && fExpr.trim()) {
+                actor.flags[`${fk}Expr`] = fExpr;
+              }
+            }
+          }
+          for (const itm of cls.startingItems || []) {
+            const k = String(itm.key || itm.name || 'item');
+            if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
+          }
+          for (const sk of cls.startingSkills || []) {
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+          }
+        }
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: picked.join(' / ') };
+      }
+
+      if (!tableId || !m.tables?.[tableId]) {
+        return { stepId: step.id, label: step.label, summary: 'No archetype table', skipped: true };
+      }
+      const tDef = m.tables[tableId];
 
       for (let i = 0; i < count; i++) {
         let entry = pickInlineTableEntry(tDef, rng, choices[i]);
@@ -3716,6 +5169,25 @@ async function applyChargenStep(
             } else {
               actor.flags[k] = v;
             }
+          }
+        }
+        const matchedCls = findClassDef(compiled, entry.label);
+        if (matchedCls) {
+          if (matchedCls.primaryAttrs?.length && !actor.flags.primaryAttr) actor.flags.primaryAttr = matchedCls.primaryAttrs[0];
+          if (typeof matchedCls.hitDie === 'number' && !actor.flags.hitDie) actor.flags.hitDie = matchedCls.hitDie;
+          if (matchedCls.flagRolls) {
+            for (const [fk, fExpr] of Object.entries(matchedCls.flagRolls)) {
+              if (typeof fExpr === 'string' && fExpr.trim() && !actor.flags[`${fk}Expr`]) {
+                actor.flags[`${fk}Expr`] = fExpr;
+              }
+            }
+          }
+          for (const itm of matchedCls.startingItems || []) {
+            const k = String(itm.key || itm.name || 'item');
+            if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
+          }
+          for (const sk of matchedCls.startingSkills || []) {
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
           }
         }
       }
@@ -3791,6 +5263,48 @@ async function applyChargenStep(
       }
       store.stateRev++;
       return { stepId: step.id, label: step.label, summary: results.join(', ') };
+    }
+
+    case 'roll_flag': {
+      const flagKey = String(cfg.flagKey || step.id);
+      const min = typeof cfg.min === 'number' ? cfg.min : undefined;
+      const max = typeof cfg.max === 'number' ? cfg.max : undefined;
+      const explicitChoice = opts.choice !== undefined && opts.choice !== null && String(opts.choice).trim() !== '' ? Number(opts.choice) : NaN;
+      if (Number.isFinite(explicitChoice)) {
+        let val = Math.floor(explicitChoice);
+        if (min !== undefined) val = Math.max(min, val);
+        if (max !== undefined) val = Math.min(max, val);
+        actor.flags[flagKey] = val;
+        store.stateRev++;
+        return { stepId: step.id, label: step.label, summary: `${flagKey} = ${val}` };
+      }
+
+      const exprFromFlag = cfg.exprFromFlag && typeof actor.flags[cfg.exprFromFlag] === 'string'
+        ? String(actor.flags[cfg.exprFromFlag])
+        : undefined;
+      let classExpr                    ;
+      for (const name of actor.archetypes || []) {
+        const cls = findClassDef(compiled, name);
+        if (cls?.flagRolls?.[flagKey]) {
+          classExpr = cls.flagRolls[flagKey];
+          break;
+        }
+      }
+      const expr =
+        exprFromFlag ||
+        classExpr ||
+        cfg.roleExprMap?.[actor.role] ||
+        (typeof cfg.expr === 'string' ? cfg.expr : undefined);
+      if (!expr) {
+        return { stepId: step.id, label: step.label, summary: `No expression for ${flagKey}`, skipped: true };
+      }
+      let val = Math.floor(Number(evalExpr(expr, { actor, attr: actor.attr, res: actor.res }, { rng }).value ?? 0));
+      if (min !== undefined) val = Math.max(min, val);
+      if (max !== undefined) val = Math.min(max, val);
+      actor.flags[flagKey] = val;
+      actor.flags[`${flagKey}Expr`] = expr;
+      store.stateRev++;
+      return { stepId: step.id, label: step.label, summary: `${flagKey} = ${val} (${expr})` };
     }
 
     case 'pick_skills': {
@@ -3969,8 +5483,14 @@ function getChargenStepOptions(
   } else if (step.kind === 'pick_or_roll_archetypes') {
     const tableId = (actor && cfg.roleTableMap?.[actor.role]) || cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
-    for (const e of (tDef?.entries || []).slice(0, 12)) {
-      options.push({ label: e.label, value: e.label });
+    if (tDef?.entries?.length) {
+      for (const e of tDef.entries.slice(0, 12)) {
+        options.push({ label: e.label, value: e.label });
+      }
+    } else if (actor) {
+      for (const c of getClassesForRole(compiled, actor.role).slice(0, 12)) {
+        options.push({ label: c.label, value: c.key });
+      }
     }
   } else if (step.kind === 'roll_table' && actor) {
     const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
@@ -4177,6 +5697,7 @@ function advanceTimeMinutes(
 
     if (dt > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
+      const itemMods = aggregateActorItemMods(compiled, store, actor);
       const ctx = {
         actor,
         self: actor,
@@ -4194,7 +5715,8 @@ function advanceTimeMinutes(
             ? Boolean(evalExpr(rDef.decayBlockedWhen, ctx, { rng }).value)
             : false;
           if (!blocked) {
-            const rate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const baseRate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const rate = baseRate * (itemMods.decayRateMult[rDef.key] ?? 1);
             const cur = actor.res[rDef.key] ?? 0;
             const minVal = rDef.min ?? 0;
             if (rate > 0 && cur > minVal) {
@@ -4215,6 +5737,37 @@ function advanceTimeMinutes(
             actor.res[rDef.key] = next;
           }
         }
+      }
+
+      if (Array.isArray(actor.timedEffects) && actor.timedEffects.length > 0) {
+        const surviving                            = [];
+        for (const te of actor.timedEffects) {
+          if (te.dotResource && te.dotResource.perMinute > 0) {
+            applyResourceDelta(
+              compiled,
+              store,
+              {
+                targetId: actor.id,
+                resource: te.dotResource.resource,
+                delta: Math.floor(te.dotResource.perMinute * dt),
+                sourceTag: te.dotResource.sourceTag || 'timed_dot',
+              },
+              { rng }
+            );
+          }
+          te.remainingMinutes -= dt;
+          if (te.remainingMinutes > 0) {
+            surviving.push(te);
+          } else {
+            if (te.tempClassSwap?.prevArchetypes) {
+              actor.archetypes = [...te.tempClassSwap.prevArchetypes];
+            }
+            if (Array.isArray(te.onExpire) && te.onExpire.length > 0) {
+              executeHookActions(compiled, store, te.onExpire, ctx, { rng, applyResourceDelta });
+            }
+          }
+        }
+        actor.timedEffects = surviving;
       }
     }
   }
@@ -4477,6 +6030,525 @@ function formatStageSummary(compiled                 , store            )       
   return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : `${head}: Unrolled`;
 }
 
+// ---- engine/itemsFacilities.ts ----
+function addStageFacility(
+  compiled                 ,
+  store            ,
+  keyOrNameOrRoll
+)                                                 {
+  const def = getFacilityDef(compiled, keyOrNameOrRoll);
+  if (!def) return { ok: false, message: `Unknown facility '${keyOrNameOrRoll}'.` };
+  if (!Array.isArray(store.stage.facilities)) store.stage.facilities = [];
+  if (!store.stage.facilities.includes(def.key)) {
+    store.stage.facilities.push(def.key);
+  }
+  store.stateRev++;
+  return { ok: true, message: `Installed facility: ${def.name}.`, key: def.key };
+}
+function removeStageFacility(
+  compiled                 ,
+  store            ,
+  keyOrNameOrRoll
+)                                   {
+  const def = getFacilityDef(compiled, keyOrNameOrRoll);
+  const targetKey = def?.key || String(keyOrNameOrRoll);
+  if (!Array.isArray(store.stage.facilities) || !store.stage.facilities.includes(targetKey)) {
+    return { ok: false, message: `Facility '${keyOrNameOrRoll}' is not installed.` };
+  }
+  store.stage.facilities = store.stage.facilities.filter((k) => k !== targetKey);
+  store.stateRev++;
+  return { ok: true, message: `Removed facility: ${def?.name || targetKey}.` };
+}
+function grantCatalogItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  opts                                     = {}
+)                                                                       {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const rng = opts.rng ?? createRng();
+
+  const facDef = getFacilityDef(compiled, keyOrNameOrRoll);
+  if (facDef) {
+    const r = addStageFacility(compiled, store, facDef.key);
+    return { ...r, isFacility: true };
+  }
+
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def) return { ok: false, message: `Unknown item '${keyOrNameOrRoll}'.` };
+
+  if (Array.isArray(def.allowedRoles) && def.allowedRoles.length > 0 && !def.allowedRoles.includes(actor.role)) {
+    return { ok: false, message: `${def.name} cannot be used by role '${actor.role}'.` };
+  }
+  if (Array.isArray(def.allowedClasses) && def.allowedClasses.length > 0) {
+    const hasMatch = actor.archetypes.some((a) => def.allowedClasses .some((ac) => ac.toLowerCase() === a.toLowerCase()));
+    if (!hasMatch) {
+      return { ok: false, message: `${def.name} requires class: ${def.allowedClasses.join(' / ')}.` };
+    }
+  }
+
+  const shouldEquip =
+    opts.autoEquip !== undefined
+      ? opts.autoEquip
+      : Boolean(def.autoEquip || def.cursed || def.kind === 'technique' || def.kind === 'uniform' || def.kind === 'equipment');
+
+  let inv = actor.inventory.find((i) => i.key === def.key);
+  if (!inv) {
+    inv = {
+      key: def.key,
+      name: def.name,
+      slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+      layerId: def.layerId || (def.kind === 'uniform' ? 'uniform' : undefined),
+      equipped: shouldEquip,
+      curse: def.cursed ? { bindOnEquip: true } : undefined,
+      locked: Boolean(def.locked),
+    };
+    actor.inventory.push(inv);
+  } else if (shouldEquip) {
+    inv.equipped = true;
+  }
+
+  if (def.shieldPool) {
+    if (!actor.shields) actor.shields = {};
+    actor.shields[def.shieldPool.key] = {
+      cur: def.shieldPool.max,
+      max: def.shieldPool.max,
+      sourceKey: def.key,
+    };
+  }
+
+  if (def.petTemplate) {
+    const petName = def.petTemplate.name || def.name;
+    const exists = Object.values(store.actors).some((a) => a.flags?.spawnedBy === actor.id && a.name === petName);
+    if (!exists) {
+      const pId = `pet_${Object.keys(store.actors).length + 1}_${petName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      const pAttr                         = {};
+      for (const a of compiled.manifest.attributes || []) {
+        pAttr[a.key] = def.petTemplate.attrs?.[a.key] ?? a.defaultValue;
+      }
+      const sp = def.petTemplate.spirit ?? 10;
+      store.actors[pId] = {
+        id: pId,
+        name: petName,
+        role: def.petTemplate.role || 'npc',
+        inScene: true,
+        level: 1,
+        archetypes: [],
+        archetypeLevels: {},
+        archetypeXp: {},
+        traits: Array.isArray(def.petTemplate.traits) ? [...def.petTemplate.traits] : [],
+        attr: pAttr,
+        res: { stress: 0, hp: sp },
+        resMax: { stress: sp, hp: sp },
+        bodyPartHp: {},
+        disabledZones: [],
+        skillState: {},
+        conditions: [],
+        activeRestraints: [],
+        revealedCurses: [],
+        knownCurseRemovals: [],
+        inventory: [],
+        flags: { spawnedBy: actor.id, petItemKey: def.key },
+        memoizedRolls: {},
+        biometrics: {},
+        hands: {},
+      };
+    }
+  }
+
+  if (shouldEquip && Array.isArray(def.onEquip) && def.onEquip.length > 0) {
+    const computed = getActorComputed(compiled, store, actor.id);
+    executeHookActions(
+      compiled,
+      store,
+      def.onEquip,
+      { self: actor, actor, target: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage },
+      { rng, applyResourceDelta }
+    );
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: false, rng });
+  store.stateRev++;
+  return { ok: true, message: `Granted ${def.name}${shouldEquip ? ' (equipped)' : ''}.`, key: def.key };
+}
+function equipCatalogItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  opts                = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def) return { ok: false, message: `Unknown item '${keyOrNameOrRoll}'.` };
+  const inv = actor.inventory.find((i) => i.key === def.key);
+  if (!inv) return grantCatalogItem(compiled, store, actorId, def.key, { autoEquip: true, rng: opts.rng });
+  if (inv.equipped) return { ok: true, message: `${def.name} is already equipped.` };
+  inv.equipped = true;
+  if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
+    const computed = getActorComputed(compiled, store, actor.id);
+    executeHookActions(
+      compiled,
+      store,
+      def.onEquip,
+      { self: actor, actor, target: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage },
+      { rng: opts.rng, applyResourceDelta }
+    );
+  }
+  store.stateRev++;
+  return { ok: true, message: `Equipped ${def.name}.` };
+}
+function unequipCatalogItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  opts                                 = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  const inv = actor.inventory.find((i) => i.key === (def?.key || keyOrNameOrRoll) && i.equipped);
+  if (!inv) return { ok: false, message: `${def?.name || keyOrNameOrRoll} is not equipped.` };
+  if (!opts.force && (def?.cursed || def?.locked || inv.curse?.bindOnEquip || inv.locked)) {
+    return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
+  }
+  inv.equipped = false;
+  if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
+    const computed = getActorComputed(compiled, store, actor.id);
+    executeHookActions(
+      compiled,
+      store,
+      def.onUnequip,
+      { self: actor, actor, target: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage },
+      { rng: opts.rng, applyResourceDelta }
+    );
+  }
+  store.stateRev++;
+  return { ok: true, message: `Unequipped ${def?.name || inv.name}.` };
+}
+function setItemMode(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  modeId
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def || !def.modes?.length) return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no modes.` };
+  const mode = def.modes.find((m) => m.id.toLowerCase() === modeId.toLowerCase() || m.label.toLowerCase() === modeId.toLowerCase());
+  if (!mode) return { ok: false, message: `Unknown mode '${modeId}' for ${def.name}. Available: ${def.modes.map((m) => m.id).join(', ')}` };
+  if (!actor.itemModes) actor.itemModes = {};
+  actor.itemModes[def.key] = mode.id;
+  store.stateRev++;
+  return { ok: true, message: `${def.name} switched to ${mode.label} mode.` };
+}
+function cycleItemMode(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def || !def.modes?.length) return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no modes.` };
+  const curId = actor.itemModes?.[def.key] || def.modes[0].id;
+  const idx = def.modes.findIndex((m) => m.id === curId);
+  const next = def.modes[(idx + 1) % def.modes.length];
+  return setItemMode(compiled, store, actorId, def.key, next.id);
+}
+function resolveItemChoiceOptions(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  choiceDef
+)                        {
+  const actor = store.actors[actorId];
+  if (!actor) return [];
+  switch (choiceDef.kind) {
+    case 'options':
+      return (choiceDef.options || []).map((o) =>
+        typeof o === 'string' ? { value: o, label: o } : { value: o.value, label: o.label, actions: o.actions }
+      );
+    case 'attribute':
+      return getEffectiveAttributes(compiled, actor).map((a) => ({ value: a.key, label: a.label }));
+    case 'class': {
+      const allowed = getClassesForRole(compiled, actor.role);
+      const filterSet =
+        Array.isArray(choiceDef.options) && choiceDef.options.length > 0
+          ? new Set(choiceDef.options.map((o) => (typeof o === 'string' ? o : o.value).toLowerCase()))
+          : null;
+      return allowed
+        .filter((c) => !filterSet || filterSet.has(c.key.toLowerCase()) || filterSet.has(c.label.toLowerCase()))
+        .map((c) => ({ value: c.label, label: c.label }));
+    }
+    case 'stage_field_options': {
+      const field = (compiled.manifest.stage?.fields || []).find((f) => f.key === choiceDef.stageField);
+      return (field?.options || []).map((opt) => ({ value: opt, label: opt }));
+    }
+    case 'table': {
+      const tDef = choiceDef.tableId ? compiled.manifest.tables?.[choiceDef.tableId] : undefined;
+      return (tDef?.entries || []).map((e) => ({ value: e.label, label: e.label }));
+    }
+    case 'actor':
+      return Object.values(store.actors).map((a) => ({ value: a.id, label: a.name }));
+    default:
+      return [];
+  }
+}
+
+function buildChoiceMapAndBranchActions(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  choices                             ,
+  rawChoice                                             ,
+  rng
+)                                                                                                                {
+  const choiceMap                         = {};
+  const branchActions               = [];
+  if (!Array.isArray(choices) || choices.length === 0) {
+    return { ok: true, choiceMap, branchActions };
+  }
+  for (const cDef of choices) {
+    const optsList = resolveItemChoiceOptions(compiled, store, actorId, cDef);
+    if (optsList.length === 0) continue;
+    let supplied                    ;
+    if (typeof rawChoice === 'string' && choices.length === 1) {
+      supplied = rawChoice;
+    } else if (rawChoice && typeof rawChoice === 'object' && cDef.key in rawChoice) {
+      supplied = String(rawChoice[cDef.key]);
+    }
+    let picked                                 ;
+    if (supplied !== undefined && supplied.trim() !== '') {
+      const low = supplied.trim().toLowerCase();
+      picked = optsList.find((o) => o.value.toLowerCase() === low || o.label.toLowerCase() === low);
+      if (!picked) {
+        return {
+          ok: false,
+          message: `Invalid choice '${supplied}' for ${cDef.label}. Options: ${optsList.map((o) => o.value).join(', ')}`,
+        };
+      }
+    } else if (cDef.random || !cDef.defaultValue) {
+      picked = optsList[rng.rollDie(optsList.length) - 1];
+    } else {
+      const low = cDef.defaultValue.toLowerCase();
+      picked = optsList.find((o) => o.value.toLowerCase() === low || o.label.toLowerCase() === low) || optsList[0];
+    }
+    choiceMap[cDef.key] = picked.value;
+    if (Array.isArray(picked.actions) && picked.actions.length > 0) {
+      branchActions.push(...picked.actions);
+    }
+  }
+  return { ok: true, choiceMap, branchActions };
+}
+function startItemChoicePicker(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  opts                                                         = {}
+)                                                                                      {
+  const def = opts.isFacility
+    ? getFacilityDef(compiled, keyOrNameOrRoll)
+    : getItemDef(compiled, keyOrNameOrRoll);
+  const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
+  const c0 = aa?.choices?.[0];
+  if (def && aa && c0 && !c0.random) {
+    const optsList = resolveItemChoiceOptions(compiled, store, actorId, c0);
+    if (optsList.length > 1) {
+      store.ui.pendingDecision = {
+        kind: 'item_choice',
+        isFacility: Boolean(opts.isFacility),
+        actorId,
+        key: def.key,
+        actionId: aa.id,
+        choiceKey: c0.key,
+        prompt: `${def.name}: ${c0.label}`,
+        options: optsList.slice(0, 8).map((o) => ({ value: o.value, label: o.label })),
+      };
+      store.stateRev++;
+      return { needsChoice: true };
+    }
+  }
+  const result = opts.isFacility
+    ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { rng: opts.rng })
+    : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { rng: opts.rng });
+  return { needsChoice: false, result };
+}
+function useItemAction(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  actionId         ,
+  opts                                                                             = {}
+)                                                                                    {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.', cues: [] };
+  const rng = opts.rng ?? createRng();
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
+  if (itemMods.sidelined) return { ok: false, message: `${actor.name} is sidelined.`, cues: [] };
+
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def || !def.activeActions?.length) {
+    return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no active uses.`, cues: [] };
+  }
+  const aa = actionId
+    ? def.activeActions.find((a) => a.id.toLowerCase() === actionId.toLowerCase())
+    : def.activeActions[0];
+  if (!aa) return { ok: false, message: `Unknown action '${actionId}' on ${def.name}.`, cues: [] };
+
+  const chargeKey = `${def.key}:${aa.id}`;
+  if (!actor.itemCharges) actor.itemCharges = {};
+  const maxCharges = aa.charges ?? aa.usesPerSession;
+  if (typeof maxCharges === 'number') {
+    const used = actor.itemCharges[chargeKey] ?? 0;
+    if (used >= maxCharges) {
+      return { ok: false, message: `${def.name} (${aa.label}) has no charges left (${used}/${maxCharges}).`, cues: [] };
+    }
+  }
+
+  if (!actor.itemCooldowns) actor.itemCooldowns = {};
+  const readyAt = actor.itemCooldowns[chargeKey] ?? 0;
+  if (aa.cooldownMinutes && store.world.timeMinutes < readyAt) {
+    return { ok: false, message: `${def.name} on cooldown (${readyAt - store.world.timeMinutes}m remaining).`, cues: [] };
+  }
+
+  const choiceRes = buildChoiceMapAndBranchActions(compiled, store, actor.id, aa.choices, opts.choice, rng);
+  if (!choiceRes.ok) {
+    return { ok: false, message: choiceRes.message, cues: [] };
+  }
+
+  const target = opts.targetId && store.actors[opts.targetId] ? store.actors[opts.targetId] : actor;
+  const computed = getActorComputed(compiled, store, actor.id);
+  const ctx = {
+    self: actor,
+    actor,
+    target,
+    choice: choiceRes.choiceMap,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+  };
+
+  if (aa.requiresExpr && !evalExpr(aa.requiresExpr, ctx, { rng }).value) {
+    return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] };
+  }
+
+  let cost = 0;
+  if (aa.costResource && aa.costExpr) {
+    if (aa.costResource === 'favor' && itemMods.favorSpendDieRemap && /^\d*d\d+$/i.test(aa.costExpr.trim())) {
+      const parts = aa.costExpr.trim().toLowerCase().split('d');
+      const cnt = Math.max(1, Number(parts[0] || 1));
+      const sides = Math.max(2, Number(parts[1] || 6));
+      for (let i = 0; i < cnt; i++) {
+        const r = rng.rollDie(sides);
+        cost += itemMods.favorSpendDieRemap[String(r)] ?? r;
+      }
+    } else {
+      cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, ctx, { rng }).value ?? 0)));
+    }
+    if (cost > 0) {
+      applyResourceDelta(compiled, store, { targetId: actor.id, resource: aa.costResource, delta: -cost, sourceTag: `item:${def.key}` }, { rng });
+    }
+  }
+
+  if (typeof maxCharges === 'number') {
+    actor.itemCharges[chargeKey] = (actor.itemCharges[chargeKey] ?? 0) + 1;
+  }
+  if (aa.cooldownMinutes) {
+    actor.itemCooldowns[chargeKey] = store.world.timeMinutes + aa.cooldownMinutes;
+  }
+
+  const allActions = [...aa.actions, ...choiceRes.branchActions];
+  const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
+  if (aa.consumable) {
+    actor.inventory = actor.inventory.filter((i) => i.key !== def.key);
+  }
+  store.stateRev++;
+  return {
+    ok: true,
+    message: hRes.cues[0] || `Used ${def.name}: ${aa.label}${cost > 0 ? ` (-${cost} ${aa.costResource})` : ''}.`,
+    cues: hRes.cues,
+    chosen: choiceRes.choiceMap,
+  };
+}
+function useFacilityAction(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrNameOrRoll                 ,
+  opts                                                                             = {}
+)                                                                                    {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.', cues: [] };
+  const def = getFacilityDef(compiled, keyOrNameOrRoll);
+  if (!def || !def.activeActions?.length) {
+    return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no active uses.`, cues: [] };
+  }
+  const aa = def.activeActions[0];
+  const rng = opts.rng ?? createRng();
+  const choiceRes = buildChoiceMapAndBranchActions(compiled, store, actor.id, aa.choices, opts.choice, rng);
+  if (!choiceRes.ok) {
+    return { ok: false, message: choiceRes.message, cues: [] };
+  }
+  const target = opts.targetId && store.actors[opts.targetId] ? store.actors[opts.targetId] : actor;
+  const computed = getActorComputed(compiled, store, actor.id);
+  const ctx = {
+    self: actor,
+    actor,
+    target,
+    choice: choiceRes.choiceMap,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+  };
+  if (aa.costResource && aa.costExpr) {
+    const cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, ctx, { rng }).value ?? 0)));
+    if (cost > 0) {
+      applyResourceDelta(compiled, store, { targetId: actor.id, resource: aa.costResource, delta: -cost, sourceTag: `facility:${def.key}` }, { rng });
+    }
+  }
+  const allActions = [...aa.actions, ...choiceRes.branchActions];
+  const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
+  store.stateRev++;
+  return {
+    ok: true,
+    message: hRes.cues[0] || `Activated ${def.name}: ${aa.label}.`,
+    cues: hRes.cues,
+    chosen: choiceRes.choiceMap,
+  };
+}
+async function rollAndGrantItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  tableId        ,
+  deps                                                                                     = {}
+)                                                                         {
+  const rolled = await rollTable(compiled, store, tableId, { actorId, fixedRoll: deps.fixedRoll }, deps);
+  const granted = grantCatalogItem(compiled, store, actorId, rolled.roll, { rng: deps.rng });
+  return {
+    ok: granted.ok,
+    message: granted.ok ? `[${rolled.roll}] ${granted.message}` : `[${rolled.roll}] ${rolled.label}`,
+    roll: rolled.roll,
+    label: rolled.label,
+  };
+}
+
 // ---- narrative/spoilerFirewall.ts ----
 function interp(template        , vars                     )         {
   return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => String(vars[k] ?? ''));
@@ -4610,6 +6682,242 @@ function projectStorytellerView(
   }
 
   return view;
+}
+
+// ---- narrative/appearance.ts ----
+function renderAppearanceTemplate(str                    , vars                        )                     {
+  if (!str) return undefined;
+  return str.replace(/\{\{([^}]+)\}\}/g, (_, rawKey) => {
+    const k = String(rawKey).trim();
+    return k in vars ? vars[k] : '';
+  }).trim() || undefined;
+}
+
+function normalizeStrList(val     )           {
+  if (Array.isArray(val)) return val.map((v) => String(v || '').trim()).filter(Boolean);
+  if (typeof val === 'string' && val.trim()) return [val.trim()];
+  return [];
+}
+
+function checkAppearanceWhen(app               , evalCtx                     )          {
+  if (!app.when) return true;
+  return Boolean(evalExpr(app.when, evalCtx).value);
+}
+
+function matrixContainsValue(cells                     , valueLow        )          {
+  if (!Array.isArray(cells)) return false;
+  for (const row of cells) {
+    if (!Array.isArray(row)) continue;
+    for (const cell of row) {
+      if (String(cell ?? '').trim().toLowerCase() === valueLow) return true;
+    }
+  }
+  return false;
+}
+function buildCharacterAppearance(
+  compiled                 ,
+  store            ,
+  opts                       = {}
+)                            {
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) return { prose: '', imageTags: '', entries: [] };
+
+  const evalCtx                      = {
+    actor,
+    self: actor,
+    attr: actor.attr,
+    res: actor.res,
+    resMax: actor.resMax,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+
+  const rawEntries                    = [];
+  const pushApp = (
+    source        ,
+    app                           ,
+    defaultSlot        ,
+    defaultPriority        ,
+    templateVars
+  ) => {
+    if (!app || (!app.prose && !app.imageTags)) return;
+    if (!checkAppearanceWhen(app, evalCtx)) return;
+    const vars = templateVars || { 'actor.name': actor.name };
+    const prose = renderAppearanceTemplate(app.prose, vars);
+    const imageTags = renderAppearanceTemplate(app.imageTags, vars);
+    if (!prose && !imageTags) return;
+    rawEntries.push({
+      source,
+      slot: app.slot || defaultSlot,
+      priority: app.priority ?? defaultPriority,
+      prose,
+      imageTags,
+      replacesSlot: Boolean(app.replacesSlot),
+    });
+  };
+
+  // 1. Role appearance
+  const roleDef = getRoleDef(compiled, actor.role);
+  pushApp(`role:${actor.role}`, roleDef?.appearance, 'role', 100);
+
+  // 2. Active Class / Archetype appearance
+  for (const archName of actor.archetypes || []) {
+    const cls = findClassDef(compiled, archName);
+    pushApp(`class:${archName}`, cls?.appearance, 'class', 90);
+  }
+
+  // 3. User-custom appearance overrides
+  if (actor.flags?.customAppearanceProse || actor.flags?.customAppearanceTags) {
+    pushApp(
+      'custom',
+      {
+        prose: typeof actor.flags.customAppearanceProse === 'string' ? actor.flags.customAppearanceProse : undefined,
+        imageTags: typeof actor.flags.customAppearanceTags === 'string' ? actor.flags.customAppearanceTags : undefined,
+        priority: 95,
+      },
+      'custom',
+      95
+    );
+  }
+
+  // 4. Traits + Table entries / matrix appearanceTemplate
+  const lookupValues = new Map                ();
+  for (const t of actor.traits || []) {
+    const clean = String(t).trim();
+    if (clean) lookupValues.set(clean.toLowerCase(), clean);
+  }
+  const f = actor.flags || {};
+  for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
+    for (const v of normalizeStrList(f[flagKey])) {
+      lookupValues.set(v.toLowerCase(), v);
+    }
+  }
+
+  const traitDefs = (compiled.manifest       ).traits;
+  if (Array.isArray(traitDefs)) {
+    for (const td of traitDefs) {
+      if (td?.appearance && (actor.traits || []).includes(td.key || td.name)) {
+        pushApp(`trait:${td.key}`, td.appearance, 'trait', 78);
+      }
+    }
+  }
+
+  const matchedTableValues = new Set        ();
+  for (const tDef of Object.values(compiled.manifest.tables || {})) {
+    if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
+      for (const e of tDef.entries) {
+        const labelLow = String(e.label || '').trim().toLowerCase();
+        if (!labelLow || !lookupValues.has(labelLow)) continue;
+        const val = lookupValues.get(labelLow) ;
+        const vars = { value: val, value_lower: val.toLowerCase(), label: e.label, 'actor.name': actor.name };
+        if (e.appearance) {
+          pushApp(`table:${tDef.id}:${e.label}`, e.appearance, e.appearance.slot || `table:${tDef.id}`, 72, vars);
+          matchedTableValues.add(`${tDef.id}:${labelLow}`);
+        } else if (tDef.appearanceTemplate) {
+          pushApp(`table:${tDef.id}:${e.label}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 72, vars);
+          matchedTableValues.add(`${tDef.id}:${labelLow}`);
+        }
+      }
+    } else if (tDef.kind === 'matrix_2d' && tDef.appearanceTemplate) {
+      for (const [low, orig] of lookupValues.entries()) {
+        if (matchedTableValues.has(`${tDef.id}:${low}`)) continue;
+        if (matrixContainsValue(tDef.cells, low)) {
+          const vars = { value: orig, value_lower: orig.toLowerCase(), label: orig, 'actor.name': actor.name };
+          pushApp(`matrix:${tDef.id}:${orig}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 75, vars);
+          matchedTableValues.add(`${tDef.id}:${low}`);
+        }
+      }
+    }
+  }
+
+  // 5. Equipped Gear / Items (respects damaged state & hidden curses)
+  const slotDefMap = new Map                       ();
+  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+    for (const s of group.slots || []) {
+      if (s.appearance) slotDefMap.set(s.key, s.appearance);
+    }
+  }
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
+    const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
+    const itemDef = getItemDef(compiled, inv.key || inv.name);
+    let app                           ;
+    if (isDamaged && inv.damagedAppearance) app = inv.damagedAppearance;
+    else if (inv.appearance) app = inv.appearance;
+    else if (isDamaged && itemDef?.damagedAppearance) app = itemDef.damagedAppearance;
+    else if (itemDef?.appearance) app = itemDef.appearance;
+    else if (inv.slot && slotDefMap.has(inv.slot)) app = slotDefMap.get(inv.slot);
+    pushApp(`item:${inv.key || inv.name}`, app, inv.slot || 'gear', 65);
+  }
+
+  // 6. Active Restraints
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    pushApp(`restraint:${ar.key}`, rDef?.appearance, 'restraint', 80);
+  }
+
+  // 7. Active Conditions
+  for (const ac of actor.conditions || []) {
+    const cDef = compiled.conditionMap.get(ac.key);
+    pushApp(`condition:${ac.key}`, cDef?.appearance, 'condition', 70);
+  }
+
+  // 8. Active Timed Effects
+  for (const te of actor.timedEffects || []) {
+    pushApp(`effect:${te.id}`, te.appearance, 'effect', 85);
+  }
+
+  // Slot replacement: if any entry in a slot has replacesSlot: true, keep highest-priority replacer and entries above it
+  const slotMaxReplacer = new Map                ();
+  for (const e of rawEntries) {
+    if (e.slot && e.replacesSlot) {
+      const cur = slotMaxReplacer.get(e.slot);
+      if (cur === undefined || e.priority > cur) slotMaxReplacer.set(e.slot, e.priority);
+    }
+  }
+  const surviving = rawEntries.filter((e) => {
+    if (!e.slot || !slotMaxReplacer.has(e.slot)) return true;
+    const minPri = slotMaxReplacer.get(e.slot) ;
+    if (e.priority > minPri) return true;
+    return e.priority === minPri && Boolean(e.replacesSlot);
+  });
+
+  surviving.sort((a, b) => b.priority - a.priority);
+
+  const proseSeen = new Set        ();
+  const proseParts           = [];
+  const tagSeen = new Set        ();
+  const tags           = [];
+
+  for (const e of surviving) {
+    if (e.prose) {
+      const pClean = e.prose.trim();
+      const pLow = pClean.toLowerCase();
+      if (pClean && !proseSeen.has(pLow)) {
+        proseSeen.add(pLow);
+        proseParts.push(pClean);
+      }
+    }
+    if (e.imageTags) {
+      for (const rawTag of e.imageTags.split(',')) {
+        const t = rawTag.trim();
+        const tLow = t.toLowerCase();
+        if (t && !tagSeen.has(tLow)) {
+          tagSeen.add(tLow);
+          tags.push(t);
+        }
+      }
+    }
+  }
+
+  return {
+    prose: proseParts.join(', '),
+    imageTags: tags.join(', '),
+    entries: surviving,
+  };
 }
 
 // ---- narrative/prompts.ts ----
@@ -4858,24 +7166,36 @@ function buildMemoryBlock(
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
   if (actor) {
-    const rolePart = actor.role ? `${actor.role} · ` : '';
+    const roleLabel = actor.role ? `${getRoleLabel(compiled, actor.role)} · ` : '';
     const archPart = actor.archetypes?.length ? `${actor.archetypes.join(' / ')} · ` : '';
-    lines.push({ text: `Character: ${actor.name} (${rolePart}${archPart}Lv.${actor.level})`, priority: 950 });
+    lines.push({ text: `Character: ${actor.name} (${roleLabel}${archPart}Lv.${actor.level})`, priority: 950 });
 
     const f = actor.flags || {};
     const profileParts           = [];
-    if (f.species) profileParts.push(`Species: ${f.species}`);
-    if (f.background) profileParts.push(`Background: ${f.background}`);
-    if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
-    if (f.roots) profileParts.push(`Roots: ${f.roots}`);
-    if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
-    if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    const effProfileFields = getEffectiveProfileFields(compiled, actor);
+    if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
+      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+      for (const pf of effProfileFields) {
+        const val = f[pf.key];
+        if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+        profileParts.push(`${pf.label}: ${Array.isArray(val) ? val.join(', ') : String(val)}`);
+      }
+    } else {
+      if (f.species) profileParts.push(`Species: ${f.species}`);
+      if (f.background) profileParts.push(`Background: ${f.background}`);
+      if (f.age !== undefined && f.age !== '') profileParts.push(`Age: ${f.age}`);
+      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+      if (f.roots) profileParts.push(`Roots: ${f.roots}`);
+      if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
+      if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    }
     if (profileParts.length > 0) {
       lines.push({ text: profileParts.join(' · '), priority: 900 });
     }
 
-    if (computed && (compiled.manifest.attributes || []).length > 0) {
-      const statParts = compiled.manifest.attributes.map((a) => {
+    const effAttrs = getEffectiveAttributes(compiled, actor);
+    if (computed && effAttrs.length > 0) {
+      const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
         const m = computed.mod[a.key] ?? val;
         const lbl = a.shortLabel || a.label;
@@ -4884,7 +7204,19 @@ function buildMemoryBlock(
       lines.push({ text: `Stats: ${statParts.join(', ')}`, priority: 890 });
     }
 
+    const appearance = buildCharacterAppearance(compiled, store, { actorId });
+    if (appearance.prose && ctxCfg?.includeAppearanceInMemory !== false) {
+      lines.push({ text: `Appearance: ${appearance.prose}`, priority: 885 });
+    }
+    if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
+      lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
+    }
+
     const loadoutParts           = [];
+    const clsFeatures = getActorClassFeatures(compiled, actor);
+    if (clsFeatures.length > 0) {
+      loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+    }
     if (Array.isArray(f.powers) && f.powers.length) loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
     if (Array.isArray(f.spells) && f.spells.length) loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
     if (Array.isArray(f.weapons) && f.weapons.length) loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
@@ -5256,7 +7588,7 @@ function renderPlayTab(compiled                 , store            , actions    
 
   const renderResources = ()        => {
     const resNodes        = [];
-    for (const rDef of (compiled.manifest.resources || []).slice(0, 6)) {
+    for (const rDef of getEffectiveResources(compiled, actor).slice(0, 6)) {
       const val = actor.res[rDef.key] ?? 0;
       const max = actor.resMax[rDef.key] ?? 0;
       const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
@@ -5370,7 +7702,7 @@ function tablePriority(id        )         {
 function renderRollTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
   const rb = compiled.manifest.ui?.rollBuilder;
-  const attrs = compiled.manifest.attributes || [];
+  const attrs = actor ? getEffectiveAttributes(compiled, actor) : (compiled.manifest.attributes || []);
   const draft = store.ui.rollDraft || {};
   const activeAttr = draft.attr || attrs[0]?.key || '';
   const activeDc = draft.dc ?? 6;
@@ -5432,7 +7764,7 @@ function renderRollTab(compiled                 , store            , actions    
     out.push(uiBox(builderNodes));
   }
 
-  const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
+  const checks = (actor ? getEffectiveChecks(compiled, actor) : Object.values(compiled.manifest.resolution?.checks || {})).slice(0, 6);
   const checkBtns = checks.map((c) =>
     uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 4px' })
   );
@@ -5445,7 +7777,7 @@ function renderRollTab(compiled                 , store            , actions    
     ])
   );
 
-  const spendActions = (compiled.manifest.spendActions || []).slice(0, 6);
+  const spendActions = (actor ? getEffectiveSpendActions(compiled, actor) : (compiled.manifest.spendActions || [])).slice(0, 6);
   if (spendActions.length > 0) {
     out.push(
       uiSection(
@@ -5490,13 +7822,13 @@ function renderSheetTab(compiled                 , store            , actions   
   const computed = getActorComputed(compiled, store, actor.id);
   const view = projectStorytellerView(compiled, store);
 
-  const attrLines = (compiled.manifest.attributes || []).slice(0, 8).map((a) => {
+  const attrLines = getEffectiveAttributes(compiled, actor).slice(0, 8).map((a) => {
     const val = computed.attr[a.key] ?? a.defaultValue;
     const m = computed.mod[a.key] ?? 0;
     return uiText(`${a.shortLabel || a.label}: ${val} (${m >= 0 ? `+${m}` : m})`, { fontSize: '0.72em' });
   });
 
-  const headerParts = [actor.name, actor.role, `Lv.${actor.level}`];
+  const headerParts = [actor.name, getRoleLabel(compiled, actor.role), `Lv.${actor.level}`];
   const archLine = actor.archetypes.length > 0 ? actor.archetypes.join(' / ') : '';
 
   const chargenSteps = compiled.manifest.chargen || [];
@@ -5515,7 +7847,7 @@ function renderSheetTab(compiled                 , store            , actions   
 
   const flagSummary           = [];
   const f = actor.flags || {};
-  const profileFields = compiled.manifest.ui?.profileFields;
+  const profileFields = getEffectiveProfileFields(compiled, actor);
   if (Array.isArray(profileFields) && profileFields.length > 0) {
     for (const pf of profileFields) {
       const val = f[pf.key];
@@ -5634,6 +7966,70 @@ function renderSheetTab(compiled                 , store            , actions   
     out.push(uiSection('Profile', detailLines, 'ui.sheet.profile', false));
   }
 
+  const appearance = buildCharacterAppearance(compiled, store, { actorId: actor.id });
+  if (appearance.prose || appearance.imageTags) {
+    const appLines        = [];
+    if (appearance.prose) {
+      appLines.push(uiText(`Prose: ${appearance.prose}`, { fontSize: '0.66em' }));
+    }
+    if (appearance.imageTags) {
+      appLines.push(uiText(`NAI V5: ${appearance.imageTags}`, { fontSize: '0.64em', opacity: '0.9' }));
+    }
+    out.push(uiSection('Appearance & NAI V5', appLines, 'ui.sheet.appearance', true));
+  }
+
+  const roleKeys = Object.keys(compiled.manifest.roles || {});
+  const allowedClasses = getClassesForRole(compiled, actor.role);
+  if (roleKeys.length > 1 || allowedClasses.length > 0) {
+    const rcNodes        = [];
+    if (roleKeys.length > 1) {
+      const roleBtns = roleKeys.slice(0, 6).map((rk) =>
+        uiBtn(
+          getRoleLabel(compiled, rk),
+          () => actions.onSetRole?.(rk),
+          {
+            ...(actor.role === rk ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+            fontSize: '0.62em',
+            padding: '2px 4px',
+            flex: '1',
+          }
+        )
+      );
+      rcNodes.push(uiText('Role', { fontSize: '0.64em', fontWeight: '600' }), ...chunkRows(roleBtns, 3));
+    }
+    if (allowedClasses.length > 0) {
+      const clsBtns = allowedClasses.slice(0, 6).map((cls) =>
+        uiBtn(
+          cls.label.slice(0, 14),
+          () => actions.onSetClass?.(cls.key),
+          {
+            ...(actor.archetypes.includes(cls.label) || actor.archetypes.includes(cls.key)
+              ? UI_THEME.accentBtn
+              : UI_THEME.secondaryBtn),
+            fontSize: '0.62em',
+            padding: '2px 4px',
+            flex: '1',
+          }
+        )
+      );
+      const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
+      rcNodes.push(uiText(clsLabel, { fontSize: '0.64em', fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
+    }
+    out.push(uiSection('Role & Class', rcNodes, 'ui.sheet.roleClass', true));
+  }
+
+  const classFeatures = getActorClassFeatures(compiled, actor);
+  if (classFeatures.length > 0) {
+    out.push(
+      uiSection(
+        'Features',
+        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (Lv.${feat.level})`, { fontSize: '0.68em' })),
+        'ui.sheet.features',
+        true
+      )
+    );
+  }
+
   const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);
   if (skills.length > 0) {
     out.push(
@@ -5667,9 +8063,41 @@ function renderBodyTab(compiled                 , store            , actions    
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
   const out        = [];
 
+  // Active Item / Facility Choice Picker
+  const pd = store.ui.pendingDecision;
+  if (pd?.kind === 'item_choice' && Array.isArray(pd.options)) {
+    const optBtns = pd.options.slice(0, 6).map((opt     ) =>
+      uiBtn(
+        String(opt.label || opt.value).slice(0, 16),
+        () => actions.onPickItemChoice?.(opt.value),
+        { ...UI_THEME.secondaryBtn, fontSize: '0.62em', padding: '2px 4px', marginRight: '2px' }
+      )
+    );
+    const rows        = [];
+    for (let i = 0; i < optBtns.length; i += 3) {
+      rows.push(uiRow(optBtns.slice(i, i + 3), { marginBottom: '2px' }));
+    }
+    out.push(
+      uiBox(
+        [
+          uiText(pd.prompt || 'Choose option', { fontSize: '0.7em', fontWeight: '600' }),
+          ...rows,
+          uiRow(
+            [
+              uiBtn('Random', () => actions.onPickItemChoice?.(undefined), { ...UI_THEME.accentBtn, fontSize: '0.62em', padding: '2px 5px' }),
+              uiBtn('Cancel', () => actions.onCancelItemChoice?.(), { ...UI_THEME.dangerBtn, fontSize: '0.62em', padding: '2px 5px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   // Slot groups with missing/damaged penalty tracking (e.g., Maid Uniform)
   const penInfo = computeSlotGroupPenalties(compiled, store, actor.id);
-  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+  for (const group of getEffectiveSlotGroups(compiled, actor)) {
     const penSlots = (group.slots || []).filter((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (penSlots.length === 0) continue;
     const gState = penInfo.activeGroups.find((g) => g.id === group.id);
@@ -5731,6 +8159,69 @@ function renderBodyTab(compiled                 , store            , actions    
       )
     );
   }
+
+  // Timed Effects (game-minute buffs, DoTs, sidelined status)
+  const timed = (actor.timedEffects || []).slice(0, 6);
+  if (timed.length > 0) {
+    out.push(
+      uiBox(
+        [
+          uiText('TIMED EFFECTS', { fontSize: '0.68em', fontWeight: '600' }),
+          ...timed.map((te) =>
+            uiText(`${te.sidelined ? '⏸ ' : '⏱ '}${te.label} (${te.remainingMinutes}m)`, { fontSize: '0.68em' })
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
+  // Catalog Items & Abilities with compact Use / Mode / On-Off buttons
+  const catalogRows        = [];
+  for (const inv of (actor.inventory || []).slice(0, Math.min(maxRows, 6))) {
+    const def = getItemDef(compiled, inv.key || inv.name);
+    if (!def) continue;
+    const isEquipped = Boolean(inv.equipped);
+    const activeMode = def.modes?.length ? (actor.itemModes?.[def.key] || def.modes[0].id) : '';
+    const modeTag = activeMode ? ` [${activeMode}]` : '';
+    const btns        = [];
+    if (def.activeActions?.length) {
+      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    if (def.modes?.length) {
+      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    if (!def.cursed && !def.locked && def.kind !== 'technique' && def.kind !== 'consumable') {
+      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    catalogRows.push(
+      uiRow(
+        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: '0.66em', flex: '1' }), ...btns],
+        { alignItems: 'center', marginBottom: '2px' }
+      )
+    );
+  }
+  if (catalogRows.length > 0) {
+    out.push(uiSection('Items & Abilities', catalogRows, 'ui.body.items', true));
+  }
+
+  // Active Stage Facilities
+  const facs = getActiveStageFacilities(compiled, store).slice(0, 6);
+  if (facs.length > 0) {
+    const facRows = facs.map((fac) =>
+      uiRow(
+        [
+          uiText(`🏛 ${fac.name}`, { fontSize: '0.66em', flex: '1' }),
+          ...(fac.activeActions?.length
+            ? [uiBtn('Use', () => actions.onUseFacility?.(fac.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+            : []),
+        ],
+        { alignItems: 'center', marginBottom: '2px' }
+      )
+    );
+    out.push(uiSection('Stage Facilities', facRows, 'ui.body.facilities', true));
+  }
+
   return out;
 }
 
@@ -5766,7 +8257,7 @@ function renderSystemTab(compiled                 , store            , actions  
 
   const out        = [
     uiBox([
-      uiText(`${compiled.manifest.name} [${activeCatLabel}] (${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
+      uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
       ...switcherNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
@@ -5897,7 +8388,7 @@ function renderBottomBar(
     }
   } else if (actor) {
     statusBits.push(actor.name);
-    for (const rDef of (compiled.manifest.resources || []).slice(0, 3)) {
+    for (const rDef of getEffectiveResources(compiled, actor).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
   }
@@ -5989,6 +8480,57 @@ function createUiDispatcher(
 
   return { requestUpdate };
 }
+
+function handleActorAgeCommand(
+  compiled                 ,
+  store            ,
+  rawArg        ,
+  deps
+)                                   {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const arg = String(rawArg || '').trim();
+  const argLow = arg.toLowerCase();
+  if (!arg) {
+    return actor.flags.age !== undefined && actor.flags.age !== ''
+      ? { ok: true, message: `${actor.name}'s age: ${actor.flags.age}` }
+      : { ok: true, message: `${actor.name}'s age is not set. Use /age <number|roll>.` };
+  }
+  if (argLow === 'roll') {
+    const rng = deps.rng ?? createRng();
+    let expr                     = typeof actor.flags.ageExpr === 'string' ? actor.flags.ageExpr : undefined;
+    if (!expr) {
+      for (const name of actor.archetypes || []) {
+        const cls = findClassDef(compiled, name);
+        if (cls?.flagRolls?.age) {
+          expr = cls.flagRolls.age;
+          break;
+        }
+      }
+    }
+    const ageStep = (compiled.manifest.chargen || []).find(
+      (st) => st.kind === 'roll_flag' && String(st.config?.flagKey || st.id) === 'age'
+    );
+    if (!expr) {
+      expr = ageStep?.config?.roleExprMap?.[actor.role] || ageStep?.config?.expr || 'd66';
+    }
+    let val = Math.floor(Number(evalExpr(expr, { actor, attr: actor.attr, res: actor.res }, { rng }).value ?? 0));
+    if (typeof ageStep?.config?.min === 'number') val = Math.max(ageStep.config.min, val);
+    if (typeof ageStep?.config?.max === 'number') val = Math.min(ageStep.config.max, val);
+    actor.flags.age = val;
+    actor.flags.ageExpr = expr;
+    store.stateRev++;
+    return { ok: true, message: `Rolled ${actor.name}'s age: ${val} (${expr}).` };
+  }
+  const parsed = Number(arg);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { ok: false, message: 'Usage: /age [number|roll]' };
+  }
+  const val = Math.floor(parsed);
+  actor.flags.age = val;
+  store.stateRev++;
+  return { ok: true, message: `Set ${actor.name}'s age to ${val}.` };
+}
 async function runSlashCommand(
   compiled                 ,
   store            ,
@@ -6067,6 +8609,21 @@ async function runSlashCommand(
     const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
     return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
   }
+  if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
+    const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();
+    const app = buildCharacterAppearance(compiled, store);
+    if (arg === 'prose') {
+      return { ok: true, message: app.prose || 'No appearance defined.' };
+    }
+    if (arg === 'tags' || arg === 'v5' || arg === 'image') {
+      return { ok: true, message: app.imageTags || 'No NAI V5 image tags defined.' };
+    }
+    const parts           = [];
+    if (app.prose) parts.push(`Prose: ${app.prose}`);
+    if (app.imageTags) parts.push(`NAI V5 Tags: ${app.imageTags}`);
+    return { ok: true, message: parts.length > 0 ? parts.join('\n') : 'No appearance defined.' };
+  }
+
   if (low === '/prompt' || low.startsWith('/prompt ')) {
     const callType = cmd.slice(7).trim();
     if (!callType) {
@@ -6290,9 +8847,134 @@ async function runSlashCommand(
     return { ok: true, message: `Renamed character to ${cleanName}.` };
   }
 
+  if (low === '/item' || low.startsWith('/item ')) {
+    const rest = cmd.slice(5).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (sub === 'roll') {
+      const tableId = parts[1] || Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const r = await rollAndGrantItem(compiled, store, actor.id, tableId, { rng: deps.rng, readShard: deps.readShard, fixedRoll: deps.fixedRoll });
+      return { ok: r.ok, message: r.message };
+    }
+    if (sub === 'grant' && parts[1]) {
+      return grantCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'equip' && parts[1]) {
+      return equipCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'unequip' && parts[1]) {
+      return unequipCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'mode' && parts[1] && parts[2]) {
+      return setItemMode(compiled, store, actor.id, parts[1], parts[2]);
+    }
+    if (sub === 'use' && parts[1]) {
+      const a2 = parts[2];
+      const a3 = parts[3];
+      const isA2Actor = Boolean(a2 && store.actors[a2]);
+      const choice = isA2Actor ? undefined : a2;
+      const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
+      return useItemAction(compiled, store, actor.id, parts[1], undefined, { choice, targetId, rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|mode <key> <mode>|use <key> [targetId]]' };
+  }
+
+  if (low === '/facility' || low.startsWith('/facility ')) {
+    const rest = cmd.slice(9).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    if (!sub || sub === 'list') {
+      const active = store.stage.facilities || [];
+      return { ok: true, message: active.length > 0 ? `Facilities: ${active.join(', ')}` : 'No active stage facilities.' };
+    }
+    if (sub === 'add' && parts[1]) {
+      return addStageFacility(compiled, store, parts.slice(1).join(' '));
+    }
+    if (sub === 'remove' && parts[1]) {
+      return removeStageFacility(compiled, store, parts.slice(1).join(' '));
+    }
+    if (sub === 'use' && parts[1]) {
+      const a2 = parts[2];
+      const a3 = parts[3];
+      const isA2Actor = Boolean(a2 && store.actors[a2]);
+      const choice = isA2Actor ? undefined : a2;
+      const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
+      return useFacilityAction(compiled, store, store.activeActorId, parts[1], { choice, targetId, rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /facility [list|add <key>|remove <key>|use <key> [targetId]]' };
+  }
+
+  if (low === '/role' || low.startsWith('/role ')) {
+    const roleArg = cmd.slice(5).trim();
+    if (!roleArg) {
+      const roleKeys = Object.keys(compiled.manifest.roles || {});
+      return { ok: true, message: `Current role: ${store.actors[store.activeActorId]?.role || 'pc'}. Available: ${roleKeys.join(', ') || 'none'}` };
+    }
+    const res = changeActorRole(compiled, store, store.activeActorId, roleArg, { resetInventory: true, rng: deps.rng });
+    if (res.ok && compiled.manifest.stage?.encounterTableSize) {
+      buildEncounterTable(compiled, store);
+    }
+    return res;
+  }
+
+  if (low === '/age' || low.startsWith('/age ')) {
+    return handleActorAgeCommand(compiled, store, cmd.slice(4).trim(), deps);
+  }
+
+  if (low === '/class' || low.startsWith('/class ')) {
+    const rest = cmd.slice(6).trim();
+    const restLow = rest.toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (!rest || restLow === 'list') {
+      const avail = getClassesForRole(compiled, actor.role);
+      return {
+        ok: true,
+        message: avail.length > 0 ? `Classes for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No classes available for role '${actor.role}'.`,
+      };
+    }
+    if (restLow.startsWith('set ')) {
+      return applyClassToActor(compiled, store, actor.id, rest.slice(4).trim(), { replace: true, resetResources: true, rng: deps.rng });
+    }
+    if (restLow.startsWith('add ')) {
+      return applyClassToActor(compiled, store, actor.id, rest.slice(4).trim(), { replace: false, resetResources: false, rng: deps.rng });
+    }
+    if (restLow === 'levelup' || restLow.startsWith('levelup ')) {
+      const targetArg = rest.slice(7).trim();
+      const targetName = targetArg
+        ? (findClassDef(compiled, targetArg)?.label || targetArg)
+        : actor.archetypes[0];
+      if (!targetName) return { ok: false, message: 'No class assigned to level up.' };
+      const beforeFeats = new Set(getActorClassFeatures(compiled, actor).map((f) => f.key));
+      actor.level = (actor.level || 1) + 1;
+      actor.archetypeLevels[targetName] = (actor.archetypeLevels[targetName] ?? 1) + 1;
+      recalcActorResources(compiled, actor, { resetToStart: false, rng: deps.rng });
+      const newFeats = getActorClassFeatures(compiled, actor)
+        .filter((f) => !beforeFeats.has(f.key))
+        .map((f) => f.label);
+      store.stateRev++;
+      const unlockedMsg = newFeats.length > 0 ? ` Unlocked: ${newFeats.join(', ')}.` : '';
+      return { ok: true, message: `${actor.name} leveled up to Lv.${actor.level} (${targetName} Lv.${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
+    }
+    return { ok: false, message: 'Usage: /class [list|set <name>|add <name>|levelup [name]]' };
+  }
+
   if (low.startsWith('/actor ')) {
     const rest = cmd.slice(7).trim();
     const restLow = rest.toLowerCase();
+    if (restLow === 'age' || restLow.startsWith('age ')) {
+      return handleActorAgeCommand(compiled, store, rest.slice(3).trim(), deps);
+    }
+    if (restLow.startsWith('role ')) {
+      const roleArg = rest.slice(5).trim();
+      const res = changeActorRole(compiled, store, store.activeActorId, roleArg, { resetInventory: true, rng: deps.rng });
+      if (res.ok && compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      return res;
+    }
     if (restLow === 'rename' || restLow.startsWith('rename ')) {
       const rawName = rest.slice(6);
       if (!rawName.trim()) return { ok: false, message: 'Usage: /actor rename <newName>' };
@@ -6332,7 +9014,7 @@ async function runSlashCommand(
       store.stateRev++;
       return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
     }
-    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>]' };
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>|role <roleKey>]' };
   }
 
   if (low.startsWith('/roll')) {
@@ -6440,7 +9122,202 @@ const DEFAULT_DND55_MANIFEST                  = {
     },
   },
   spendActions: [],
-  roles: {},
+  roles: {
+    pc: {
+      key: 'pc',
+      label: 'Player Character',
+      archetypeLabel: 'Class',
+      resources: ['tempHp', 'hp'],
+      derivedStats: ['pb', 'ac', 'critThreshold'],
+      checks: ['check'],
+      description: 'Heroic adventurer controlled by the player.',
+      hooks: [],
+    },
+    ally: {
+      key: 'ally',
+      label: 'Companion / Ally',
+      archetypeLabel: 'Class',
+      resources: ['tempHp', 'hp'],
+      derivedStats: ['pb', 'ac', 'critThreshold'],
+      checks: ['check'],
+      description: 'Allied party member or sidekick.',
+      hooks: [],
+    },
+    npc: {
+      key: 'npc',
+      label: 'NPC / Monster',
+      allowClasses: false,
+      resources: ['tempHp', 'hp'],
+      derivedStats: ['ac'],
+      checks: ['check'],
+      description: 'Non-player character or creature without PC classes.',
+      hooks: [],
+    },
+  },
+  classes: {
+    barbarian: {
+      key: 'barbarian', label: 'Barbarian', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 12,
+      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.CON', min: 5 } },
+      resourceOverrides: { hp: { maxExpr: '12 + mod.CON + (actor.level - 1) * (7 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'rage', label: 'Rage' }, { level: 2, key: 'reckless_attack', label: 'Reckless Attack' }],
+    },
+    bard: {
+      key: 'bard', label: 'Bard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'bardic_inspiration', label: 'Bardic Inspiration' }],
+    },
+    cleric: {
+      key: 'cleric', label: 'Cleric', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'divine_order', label: 'Divine Order' }],
+    },
+    druid: {
+      key: 'druid', label: 'Druid', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'primal_order', label: 'Primal Order' }],
+    },
+    fighter: {
+      key: 'fighter', label: 'Fighter', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'second_wind', label: 'Second Wind' }, { level: 2, key: 'action_surge', label: 'Action Surge' }],
+    },
+    monk: {
+      key: 'monk', label: 'Monk', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
+      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.WIS', min: 5 } },
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'martial_arts', label: 'Martial Arts' }],
+    },
+    paladin: {
+      key: 'paladin', label: 'Paladin', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'lay_on_hands', label: 'Lay on Hands' }],
+    },
+    ranger: {
+      key: 'ranger', label: 'Ranger', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 10,
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'favored_enemy', label: 'Favored Enemy' }],
+    },
+    rogue: {
+      key: 'rogue', label: 'Rogue', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'sneak_attack', label: 'Sneak Attack' }],
+    },
+    sorcerer: {
+      key: 'sorcerer', label: 'Sorcerer', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 6,
+      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'innate_sorcery', label: 'Innate Sorcery' }],
+    },
+    warlock: {
+      key: 'warlock', label: 'Warlock', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'eldritch_invocations', label: 'Eldritch Invocations' }],
+    },
+    wizard: {
+      key: 'wizard', label: 'Wizard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['INT'], hitDie: 6,
+      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'arcane_recovery', label: 'Arcane Recovery' }],
+    },
+  },
+  items: {
+    potion_of_healing: {
+      key: 'potion_of_healing', name: 'Potion of Healing', kind: 'consumable',
+      summary: 'Drink to regain 2d4+2 HP.',
+      activeActions: [{ id: 'drink', label: 'Drink (2d4+2 HP)', consumable: true, actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '2d4 + 2', sourceTag: 'potion' }] }],
+    },
+    cloak_of_protection: {
+      key: 'cloak_of_protection', name: 'Cloak of Protection', kind: 'equipment', slot: 'cloak',
+      summary: '+1 bonus to AC.',
+      statMods: { ac: 1 },
+      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'cloak', priority: 70 },
+    },
+    gauntlets_of_ogre_power: {
+      key: 'gauntlets_of_ogre_power', name: 'Gauntlets of Ogre Power', kind: 'equipment', slot: 'hands',
+      summary: 'Your Strength score is 19 while you wear these gauntlets.',
+      attributeOverrides: { STR: { min: 19 } },
+      appearance: { prose: 'wearing heavy iron gauntlets of ogre power', imageTags: 'heavy gauntlets, iron gauntlets, armored hands', slot: 'hands', priority: 68 },
+    },
+    berserker_axe: {
+      key: 'berserker_axe', name: 'Berserker Axe', kind: 'curse', slot: 'main_hand',
+      cursed: true,
+      summary: 'Cursed weapon; cannot be unequipped until curse is broken.',
+      dieMod: 1,
+    },
+    elixir_of_giant_strength: {
+      key: 'elixir_of_giant_strength', name: 'Elixir of Hill Giant Strength', kind: 'consumable',
+      summary: 'Sets STR to 21 for 60 minutes.',
+      activeActions: [{ id: 'drink', label: 'Drink (60m STR 21)', consumable: true, actions: [{ op: 'add_timed_effect', target: 'self', id: 'giant_strength', label: 'Giant Strength (STR 21)', durationMinutes: 60, attributeOverrides: { STR: { set: 21 } } }] }],
+    },
+    bag_of_tricks: {
+      key: 'bag_of_tricks', name: 'Bag of Tricks', kind: 'tool',
+      summary: 'Summon a random beast companion (3 charges).',
+      activeActions: [{ id: 'pull', label: 'Pull Random Beast', charges: 3, actions: [{ op: 'roll_table', tableId: 'dnd_bag_of_tricks_beasts', target: 'spawn_actor', role: 'ally' }] }],
+    },
+    wand_of_wonder: {
+      key: 'wand_of_wonder', name: 'Wand of Wonder', kind: 'tool',
+      summary: '7 charges to trigger a random magical effect.',
+      activeActions: [{ id: 'cast', label: 'Cast Wonder', charges: 7, actions: [{ op: 'roll_table', tableId: 'dnd_wonder_effects', target: 'cue', prefix: 'WAND OF WONDER: ' }] }],
+    },
+    potion_of_resistance: {
+      key: 'potion_of_resistance', name: 'Potion of Resistance', kind: 'consumable',
+      summary: 'Gain resistance to a chosen damage type for 60 minutes.',
+      activeActions: [{
+        id: 'drink',
+        label: 'Drink (Choose Type)',
+        consumable: true,
+        choices: [{ key: 'element', label: 'Damage Type', kind: 'options', options: ['Fire', 'Cold', 'Lightning', 'Acid', 'Poison', 'Necrotic'] }],
+        actions: [{ op: 'add_timed_effect', target: 'self', id: 'potion_resistance', label: 'Resist {{choice.element}}', durationMinutes: 60, appearance: { prose: 'wreathed in a protective {{choice.element}} aura', imageTags: 'elemental aura, glowing aura, {{choice.element}}', slot: 'aura', priority: 84 } }],
+      }],
+    },
+    elixir_of_random_prowess: {
+      key: 'elixir_of_random_prowess', name: 'Elixir of Random Prowess', kind: 'consumable',
+      summary: 'Gain +4 to a randomly chosen ability score for 60 minutes.',
+      activeActions: [{
+        id: 'drink',
+        label: 'Drink (+4 Random Stat)',
+        consumable: true,
+        choices: [{ key: 'attr', label: 'Random Ability', kind: 'attribute', random: true }],
+        actions: [{ op: 'add_timed_effect', target: 'self', id: 'random_prowess', label: 'Prowess (+4 {{choice.attr}})', durationMinutes: 60, statModChoice: { choiceKey: 'attr', delta: 4 } }],
+      }],
+    },
+    tome_of_training: {
+      key: 'tome_of_training', name: 'Tome of Training', kind: 'consumable',
+      summary: 'Permanently gain +2 to a chosen ability score.',
+      activeActions: [{
+        id: 'read',
+        label: 'Read (+2 Chosen Stat)',
+        consumable: true,
+        choices: [{ key: 'attr', label: 'Ability Score', kind: 'attribute' }],
+        actions: [{ op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '2' }],
+      }],
+    },
+    ring_of_spell_storing: {
+      key: 'ring_of_spell_storing', name: 'Ring of Spell Storing', kind: 'equipment', slot: 'ring',
+      summary: '3 charges; choose between Cure Wounds, Shield, or Misty Step.',
+      activeActions: [{
+        id: 'cast',
+        label: 'Cast Stored Spell',
+        charges: 3,
+        choices: [{
+          key: 'spell',
+          label: 'Stored Spell',
+          kind: 'options',
+          options: [
+            { value: 'cure_wounds', label: 'Cure Wounds (+1d8+3)', actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '1d8 + 3', sourceTag: 'ring_spell' }] },
+            { value: 'shield', label: 'Shield (+5 AC, 1m)', actions: [{ op: 'add_timed_effect', target: 'self', id: 'spell_shield', label: 'Shield (+5 AC)', durationMinutes: 1, statMods: { ac: 5 } }] },
+            { value: 'misty_step', label: 'Misty Step (30 ft)', actions: [{ op: 'prime_cue', textExpr: "'Misty Step: teleport up to 30 ft to an unoccupied space!'" }] },
+          ],
+        }],
+        actions: [],
+      }],
+    },
+  },
+  facilities: {
+    desecrated_ground: {
+      key: 'desecrated_ground', name: 'Desecrated Ground',
+      summary: 'Unhallowed aura applies -1 penalty to d20 tests.',
+      dieMod: -1,
+    },
+  },
   collections: {
     archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true },
     traits: { label: 'Trait', defaultCount: 2 },
@@ -6522,9 +9399,15 @@ const DEFAULT_DND55_MANIFEST                  = {
       kind: 'list_1d',
       dice: '1d9',
       entries: [
-        { range: '1', label: 'Dragonborn' }, { range: '2', label: 'Dwarf' }, { range: '3', label: 'Elf' },
-        { range: '4', label: 'Gnome' }, { range: '5', label: 'Goliath' }, { range: '6', label: 'Halfling' },
-        { range: '7', label: 'Human' }, { range: '8', label: 'Orc' }, { range: '9', label: 'Tiefling' },
+        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian, horns', slot: 'species', priority: 92 } },
+        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, stout, muscular, beard', slot: 'species', priority: 92 } },
+        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf, pointy ears, slender', slot: 'species', priority: 92 } },
+        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome, petite, pointy ears', slot: 'species', priority: 92 } },
+        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath, giant, towering, muscular', slot: 'species', priority: 92 } },
+        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling, petite, agile', slot: 'species', priority: 92 } },
+        { range: '7', label: 'Human', appearance: { prose: 'human', imageTags: 'human', slot: 'species', priority: 92 } },
+        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks, muscular, green skin', slot: 'species', priority: 92 } },
+        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling, demon horns, demon tail, pointy ears', slot: 'species', priority: 92 } },
       ],
     },
     dnd_backgrounds: {
@@ -6569,6 +9452,32 @@ const DEFAULT_DND55_MANIFEST                  = {
         { range: '5', label: 'Dense fog' }, { range: '6', label: 'Severe storm' },
       ],
     },
+    dnd_bag_of_tricks_beasts: {
+      id: 'dnd_bag_of_tricks_beasts', label: 'Bag of Tricks Beasts', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Weasel', values: { STR: 3, DEX: 16, hp: 1 } },
+        { range: '2', label: 'Giant Rat', values: { STR: 7, DEX: 15, hp: 7 } },
+        { range: '3', label: 'Badger', values: { STR: 4, DEX: 11, hp: 3 } },
+        { range: '4', label: 'Boar', values: { STR: 13, DEX: 11, hp: 11 } },
+        { range: '5', label: 'Panther', values: { STR: 14, DEX: 15, hp: 13 } },
+        { range: '6', label: 'Giant Badger', values: { STR: 13, DEX: 10, hp: 13 } },
+        { range: '7', label: 'Dire Wolf', values: { STR: 17, DEX: 15, hp: 37 } },
+        { range: '8', label: 'Giant Elk', values: { STR: 19, DEX: 16, hp: 42 } },
+      ],
+    },
+    dnd_wonder_effects: {
+      id: 'dnd_wonder_effects', label: 'Wand of Wonder Effects', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Target is Slowed for 1 minute.' },
+        { range: '2', label: 'Target is Faerie Fire illuminated.' },
+        { range: '3', label: 'A gust of wind blasts backward 60 ft.' },
+        { range: '4', label: 'Confetti and butterflies burst out.' },
+        { range: '5', label: 'Lightning Bolt arcs 120 ft (8d6).' },
+        { range: '6', label: 'Heavy rain falls in a 60-ft radius.' },
+        { range: '7', label: 'Target is Enlarged for 1 minute.' },
+        { range: '8', label: 'Fireball erupts (8d6 fire).' },
+      ],
+    },
   },
   stage: {
     label: 'Location',
@@ -6586,9 +9495,11 @@ const DEFAULT_DND55_MANIFEST                  = {
   equipment: { slotGroups: [] },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
-  companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
+  companionSync: { castDefaultRole: 'pc', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
   ui: {
     panelTitle: 'LitRPG-Naiscript',
+    actorSwitcher: true,
+    actorCreateRoles: ['pc', 'ally', 'npc'],
     sheet: {
       nameInput: {
         enabled: true,
@@ -7055,6 +9966,74 @@ async function registerInterpreterHost(
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
+    },
+    onSetRole: async (roleKey        ) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/role ${roleKey}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onSetClass: async (classKey        ) => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/class set ${classKey}`, { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onUseItem: async (itemKey        ) => {
+      pushSnapshot(store);
+      const started = startItemChoicePicker(compiled, store, store.activeActorId, itemKey, { isFacility: false });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onCycleItemMode: async (itemKey        ) => {
+      pushSnapshot(store);
+      const res = cycleItemMode(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleCatalogItem: async (itemKey        ) => {
+      pushSnapshot(store);
+      const inv = store.actors[store.activeActorId]?.inventory?.find((i) => i.key === itemKey);
+      const res = inv?.equipped
+        ? unequipCatalogItem(compiled, store, store.activeActorId, itemKey)
+        : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onUseFacility: async (facKey        ) => {
+      pushSnapshot(store);
+      const started = startItemChoicePicker(compiled, store, store.activeActorId, facKey, { isFacility: true });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onPickItemChoice: async (value                    ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'item_choice') return;
+      store.ui.pendingDecision = null;
+      const choice = value !== undefined ? { [pd.choiceKey]: value } : undefined;
+      const res = pd.isFacility
+        ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
+        : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onCancelItemChoice: async () => {
+      if (store.ui.pendingDecision?.kind === 'item_choice') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
     },
     onAddActor: async () => {
       const count = Object.keys(store.actors).length + 1;

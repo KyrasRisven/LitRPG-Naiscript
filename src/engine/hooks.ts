@@ -2,6 +2,8 @@ import { LIMITS } from '../core/limits.ts';
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, HookAction, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { getActorRoleAndClassHooks } from '../manifest/rolesClasses.ts';
+import { getActorItemAndFacilityHooks } from '../manifest/itemEffects.ts';
 import { drawCard, shuffleDeck } from './tablesDecks.ts';
 
 export interface HookDispatchResult {
@@ -18,6 +20,51 @@ export interface HookDeps {
   seenHookIds?: Set<string>;
   onLog?: (msg: string) => void;
   applyResourceDelta?: (compiled: CompiledRuleset, store: StoreState, tx: any, deps: any) => any;
+}
+
+function resolveChoiceToken(val: any, ctx: Record<string, any>): any {
+  if (typeof val !== 'string') return val;
+  const choice = ctx.choice;
+  if (!choice || typeof choice !== 'object') return val;
+  if (val.startsWith('$choice.')) {
+    const k = val.slice('$choice.'.length);
+    return k in choice ? choice[k] : val;
+  }
+  if (val.includes('{{choice.')) {
+    return val.replace(/\{\{choice\.([^}]+)\}\}/g, (_, k) => {
+      const key = String(k).trim();
+      return key in choice ? String(choice[key] ?? '') : '';
+    });
+  }
+  return val;
+}
+
+function rollInlineTableForHook(
+  compiled: CompiledRuleset,
+  tableId: string,
+  rng: Rng
+): { roll: number; label: string; values?: Record<string, any> } | null {
+  const tDef = compiled.manifest.tables?.[tableId];
+  if (!tDef || !Array.isArray(tDef.entries) || tDef.entries.length === 0) return null;
+  const rollVal = tDef.dice
+    ? Number(evalExpr(tDef.dice, {}, { rng }).value ?? 1)
+    : rng.rollDie(tDef.entries.length);
+  const parsed = tDef.entries.map((e) => {
+    const s = String(e.range ?? '').trim();
+    const dash = s.indexOf('-');
+    if (dash > 0) {
+      const a = Number(s.slice(0, dash).trim());
+      const b = Number(s.slice(dash + 1).trim());
+      return { entry: e, min: Math.min(a, b), max: Math.max(a, b) };
+    }
+    const n = Number(s);
+    return { entry: e, min: n, max: n };
+  });
+  parsed.sort((a, b) => a.min - b.min);
+  const hit =
+    parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
+    (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  return { roll: rollVal, label: hit.entry.label, values: hit.entry.values };
 }
 
 function resolveTargetActorId(store: StoreState, ref: string | undefined, ctx: Record<string, any>): string {
@@ -169,17 +216,394 @@ export function executeHookActions(
       case 'set_attr': {
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
-        if (actor && act.attr) {
-          const cur = actor.attr[act.attr] ?? 0;
+        const attrKey = String(resolveChoiceToken(act.attr, ctx) || '');
+        if (actor && attrKey) {
+          const cur = actor.attr[attrKey] ?? 0;
           const v = Number(evalExpr(act.expr, { ...ctx, val: cur }, { rng }).value ?? cur);
-          if (act.mode === 'add') actor.attr[act.attr] = cur + v;
-          else if (act.mode === 'mult') actor.attr[act.attr] = cur * v;
+          if (act.mode === 'add') actor.attr[attrKey] = cur + v;
+          else if (act.mode === 'mult') actor.attr[attrKey] = cur * v;
           else if (act.mode === 'shift_toward') {
             const tgt = Number(evalExpr(act.targetExpr || '0', ctx, { rng }).value ?? 0);
-            actor.attr[act.attr] = cur < tgt ? Math.min(tgt, cur + Math.abs(v)) : Math.max(tgt, cur - Math.abs(v));
+            actor.attr[attrKey] = cur < tgt ? Math.min(tgt, cur + Math.abs(v)) : Math.max(tgt, cur - Math.abs(v));
           } else {
-            actor.attr[act.attr] = v;
+            actor.attr[attrKey] = v;
           }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'add_timed_effect': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor) {
+          if (!Array.isArray(actor.timedEffects)) actor.timedEffects = [];
+          const mins = Math.max(1, Number(act.durationMinutes ?? (act.durationExpr ? evalExpr(act.durationExpr, ctx, { rng }).value : 10)));
+          const id = String(resolveChoiceToken(act.id || act.label || 'effect', ctx));
+          const ex = actor.timedEffects.find((t) => t.id === id);
+          const statMods: Record<string, number> | undefined = act.statMods ? { ...act.statMods } : undefined;
+          const finalStatMods = statMods || (act.statModChoice ? {} : undefined);
+          if (act.statModChoice && finalStatMods) {
+            const chosenAttr = String(resolveChoiceToken(`$choice.${act.statModChoice.choiceKey}`, ctx) || '');
+            if (chosenAttr && chosenAttr !== `$choice.${act.statModChoice.choiceKey}`) {
+              finalStatMods[chosenAttr] = (finalStatMods[chosenAttr] ?? 0) + Number(act.statModChoice.delta ?? 0);
+            }
+          }
+          const attrOverrides: Record<string, any> | undefined = act.attributeOverrides ? { ...act.attributeOverrides } : undefined;
+          const finalAttrOv = attrOverrides || (act.attrOverrideChoice ? {} : undefined);
+          if (act.attrOverrideChoice && finalAttrOv) {
+            const chosenAttr = String(resolveChoiceToken(`$choice.${act.attrOverrideChoice.choiceKey}`, ctx) || '');
+            if (chosenAttr && chosenAttr !== `$choice.${act.attrOverrideChoice.choiceKey}`) {
+              const ov: Record<string, any> = {};
+              if (typeof act.attrOverrideChoice.set === 'number') ov.set = act.attrOverrideChoice.set;
+              if (typeof act.attrOverrideChoice.min === 'number') ov.min = act.attrOverrideChoice.min;
+              if (typeof act.attrOverrideChoice.max === 'number') ov.max = act.attrOverrideChoice.max;
+              finalAttrOv[chosenAttr] = ov;
+            }
+          }
+          let tempClassSwap: any;
+          if (act.tempClassSwap) {
+            const toCls = String(resolveChoiceToken(act.tempClassSwap.toClass, ctx) || '');
+            if (toCls) {
+              const prevArchetypes = [...actor.archetypes];
+              tempClassSwap = { fromClass: act.tempClassSwap.fromClass, toClass: toCls, prevArchetypes };
+              if (actor.archetypes.length > 0) actor.archetypes[0] = toCls;
+              else actor.archetypes.push(toCls);
+            }
+          }
+          const resolvedAppearance = act.appearance
+            ? {
+                ...act.appearance,
+                prose: act.appearance.prose ? String(resolveChoiceToken(act.appearance.prose, ctx)) : undefined,
+                imageTags: act.appearance.imageTags ? String(resolveChoiceToken(act.appearance.imageTags, ctx)) : undefined,
+              }
+            : undefined;
+          const entry = {
+            id,
+            label: String(resolveChoiceToken(act.label || id, ctx)),
+            sourceKey: act.sourceKey,
+            remainingMinutes: mins,
+            statMods: finalStatMods,
+            attributeOverrides: finalAttrOv,
+            disabledAttrs: Array.isArray(act.disabledAttrs) ? [...act.disabledAttrs] : undefined,
+            sidelined: Boolean(act.sidelined),
+            dotResource: act.dotResource ? { ...act.dotResource } : undefined,
+            tempClassSwap,
+            appearance: resolvedAppearance,
+            onExpire: Array.isArray(act.onExpire) ? act.onExpire : undefined,
+          };
+          if (ex) Object.assign(ex, entry);
+          else actor.timedEffects.push(entry);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'add_trait': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const trait = String(resolveChoiceToken(act.trait, ctx) || '');
+        if (actor && trait && !actor.traits.includes(trait)) {
+          actor.traits.push(trait);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'remove_trait': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const trait = String(resolveChoiceToken(act.trait, ctx) || '');
+        if (actor && trait) {
+          actor.traits = actor.traits.filter((t) => t !== trait);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_flag': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const flagKey = String(resolveChoiceToken(act.key, ctx) || '');
+        if (actor && flagKey) {
+          actor.flags[flagKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_explosion': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const val = String(resolveChoiceToken(act.value, ctx) || '');
+        if (actor && val) {
+          actor.flags.stressExplosion = val;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'swap_attrs': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor && act.attrA && act.attrB) {
+          const valA = actor.attr[act.attrA] ?? 0;
+          const valB = actor.attr[act.attrB] ?? 0;
+          const keyB = valA === valB && act.fallbackAttr ? act.fallbackAttr : act.attrB;
+          const tmp = actor.attr[act.attrA] ?? 0;
+          actor.attr[act.attrA] = actor.attr[keyB] ?? 0;
+          actor.attr[keyB] = tmp;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'set_stage_field': {
+        const fieldKey = String(resolveChoiceToken(act.field, ctx) || '');
+        if (fieldKey) {
+          store.stage.fields[fieldKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'change_role': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor) {
+          if (Array.isArray(act.toggleBetween) && act.toggleBetween.length === 2) {
+            const [r1, r2] = act.toggleBetween;
+            actor.role = actor.role === r1 ? r2 : r1;
+          } else if (act.role) {
+            actor.role = String(resolveChoiceToken(act.role, ctx));
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'swap_class': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const toLabel = String(resolveChoiceToken(act.toClass, ctx) || '');
+        if (actor && toLabel) {
+          if (Array.isArray(act.fromClasses) && act.fromClasses.length > 0) {
+            const idx = actor.archetypes.findIndex((a) => act.fromClasses.includes(a));
+            if (idx >= 0) actor.archetypes[idx] = toLabel;
+            else if (actor.archetypes.length > 0) actor.archetypes[0] = toLabel;
+            else actor.archetypes.push(toLabel);
+          } else if (actor.archetypes.length > 0) {
+            actor.archetypes[0] = toLabel;
+          } else {
+            actor.archetypes.push(toLabel);
+          }
+          if (act.statMods && typeof act.statMods === 'object') {
+            for (const [ak, delta] of Object.entries(act.statMods)) {
+              if (typeof delta === 'number') actor.attr[ak] = Math.max(0, (actor.attr[ak] ?? 0) + delta);
+            }
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'rename_append': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor && act.suffix && !actor.name.endsWith(String(act.suffix))) {
+          actor.name = `${actor.name}${act.suffix}`;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'reassign_edge': {
+        const edgeType = String(act.edgeType || 'seduced_by');
+        const newTo = resolveTargetActorId(store, act.to, ctx);
+        const edge = store.relationships.find((e) => e.edgeType === edgeType);
+        if (edge) {
+          edge.to = newTo;
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'spawn_actor': {
+        const baseName = String(resolveChoiceToken(act.name || 'Summon', ctx));
+        const id = `pet_${Object.keys(store.actors).length + 1}_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+        const attr: Record<string, number> = {};
+        for (const a of compiled.manifest.attributes || []) {
+          attr[a.key] = act.attrs?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
+        }
+        const spirit = Number(act.spirit ?? 10);
+        store.actors[id] = {
+          id,
+          name: baseName,
+          role: String(act.role || 'npc'),
+          inScene: true,
+          level: 1,
+          archetypes: [],
+          archetypeLevels: {},
+          archetypeXp: {},
+          traits: Array.isArray(act.traits) ? [...act.traits] : [],
+          attr,
+          res: { stress: 0, hp: spirit },
+          resMax: { stress: spirit, hp: spirit },
+          bodyPartHp: {},
+          disabledZones: [],
+          skillState: {},
+          conditions: [],
+          activeRestraints: [],
+          revealedCurses: [],
+          knownCurseRemovals: [],
+          inventory: [],
+          flags: { spawnedBy: ctx.actor?.id || store.activeActorId },
+          memoizedRolls: {},
+          biometrics: {},
+          hands: {},
+        };
+        store.stateRev++;
+        break;
+      }
+      case 'roll_table': {
+        const targetId = resolveTargetActorId(store, act.targetActor || 'self', ctx);
+        const actor = store.actors[targetId];
+        const dest = act.target || 'cue';
+        if (dest === 'grant_random_item') {
+          const allKeys = Object.keys(compiled.manifest.items || {}).filter((k) => k !== act.excludeKey);
+          if (actor && allKeys.length > 0) {
+            const pickKey = allKeys[rng.rollDie(allKeys.length) - 1];
+            const pickDef = compiled.manifest.items![pickKey];
+            if (!actor.inventory.some((i) => i.key === pickKey)) {
+              actor.inventory.push({ key: pickKey, name: pickDef.name, slot: pickDef.slot || 'equipped_item', equipped: Boolean(pickDef.cursed || pickDef.kind === 'technique') });
+            }
+            const cue = `Rolled item: ${pickDef.name}`;
+            store.ui.primedCue = cue;
+            out.cues.push(cue);
+            store.stateRev++;
+          }
+          break;
+        }
+        let tableId: string | undefined = act.tableId;
+        if (act.stageFieldTableMap) {
+          const fieldVal = store.stage?.fields?.[act.stageFieldTableMap.field];
+          tableId = act.stageFieldTableMap.map?.[fieldVal] || act.stageFieldTableMap.defaultTableId;
+        }
+        if (!tableId) break;
+        const count = Math.max(1, Number(act.count ?? 1));
+        const rolledItems: Array<{ roll: number; label: string; values?: Record<string, any> }> = [];
+        for (let i = 0; i < count; i++) {
+          const r = rollInlineTableForHook(compiled, tableId, rng);
+          if (r) rolledItems.push(r);
+        }
+        if (rolledItems.length === 0) break;
+        if (dest === 'traits' && actor) {
+          for (const ri of rolledItems) {
+            if (!actor.traits.includes(ri.label)) actor.traits.push(ri.label);
+          }
+          const cue = `Gained trait(s): ${rolledItems.map((r) => r.label).join(', ')}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'flag' && actor) {
+          const fk = String(act.flagKey || tableId);
+          actor.flags[fk] = count > 1 || act.asArray ? rolledItems.map((r) => r.label) : rolledItems[0].label;
+          const cue = `Rolled ${fk}: ${rolledItems.map((r) => r.label).join(', ')}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'weapon' && actor) {
+          const w = rolledItems[0].label;
+          actor.flags.rolledWeapon = w;
+          const cue = `Rolled weapon: ${w}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else if (dest === 'spawn_actor') {
+          const ri = rolledItems[0];
+          const baseName = ri.label;
+          const id = `pet_${Object.keys(store.actors).length + 1}_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+          const attr: Record<string, number> = {};
+          for (const a of compiled.manifest.attributes || []) {
+            attr[a.key] = ri.values?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
+          }
+          const spirit = Number(ri.values?.hp ?? act.spirit ?? 10);
+          store.actors[id] = {
+            id,
+            name: baseName,
+            role: String(act.role || 'ally'),
+            inScene: true,
+            level: 1,
+            archetypes: [],
+            archetypeLevels: {},
+            archetypeXp: {},
+            traits: [],
+            attr,
+            res: { stress: 0, hp: spirit },
+            resMax: { stress: spirit, hp: spirit },
+            bodyPartHp: {},
+            disabledZones: [],
+            skillState: {},
+            conditions: [],
+            activeRestraints: [],
+            revealedCurses: [],
+            knownCurseRemovals: [],
+            inventory: [],
+            flags: { spawnedBy: ctx.actor?.id || store.activeActorId },
+            memoizedRolls: {},
+            biometrics: {},
+            hands: {},
+          };
+          const cue = `Summoned ${baseName}!`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+          store.stateRev++;
+        } else {
+          const ri = rolledItems[0];
+          const cue = `${act.prefix || ''}[${ri.roll}] ${ri.label}`;
+          store.ui.primedCue = cue;
+          out.cues.push(cue);
+        }
+        break;
+      }
+      case 'mirror_resource': {
+        const fromId = resolveTargetActorId(store, act.from || 'self', ctx);
+        const toId = resolveTargetActorId(store, act.to || 'target', ctx);
+        const fromActor = store.actors[fromId];
+        if (fromActor && toId && toId !== fromId) {
+          if (!Array.isArray(fromActor.mirrorTargets)) fromActor.mirrorTargets = [];
+          fromActor.mirrorTargets.push({
+            resource: String(act.resource || 'stress'),
+            targetId: toId,
+            sourceKey: String(act.sourceKey || 'mirror'),
+          });
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'reset_all_resource': {
+        const rKey = String(act.resource || 'favor');
+        const rDef = compiled.manifest.resources.find((r) => r.key === rKey);
+        for (const a of Object.values(store.actors)) {
+          if (Array.isArray(act.excludeRoles) && act.excludeRoles.includes(a.role)) continue;
+          if (rDef?.startExpr === 'max') a.res[rKey] = a.resMax[rKey] ?? 0;
+          else if (rDef?.startExpr) a.res[rKey] = Number(evalExpr(rDef.startExpr, { actor: a, attr: a.attr, res: a.res }, { rng }).value ?? 0);
+          else a.res[rKey] = 0;
+        }
+        store.stateRev++;
+        break;
+      }
+      case 'delta_all_resource': {
+        const rKey = String(act.resource || 'stress');
+        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        for (const a of Object.values(store.actors)) {
+          if (!a.inScene) continue;
+          if (deps.applyResourceDelta) {
+            deps.applyResourceDelta(compiled, store, { targetId: a.id, resource: rKey, delta, sourceTag: act.sourceTag }, { ...deps, depth: depth + 1 });
+          } else {
+            a.res[rKey] = (a.res[rKey] ?? 0) + delta;
+          }
+        }
+        store.stateRev++;
+        break;
+      }
+      case 'swap_bodies': {
+        const aId = resolveTargetActorId(store, act.actorA || 'self', ctx);
+        const bId = resolveTargetActorId(store, act.actorB || 'target', ctx);
+        const a = store.actors[aId];
+        const b = store.actors[bId];
+        if (a && b && a.id !== b.id) {
+          const tmpAttr = a.attr; a.attr = b.attr; b.attr = tmpAttr;
+          const tmpArch = a.archetypes; a.archetypes = b.archetypes; b.archetypes = tmpArch;
+          const tmpTraits = a.traits; a.traits = b.traits; b.traits = tmpTraits;
           store.stateRev++;
         }
         break;
@@ -205,7 +629,20 @@ export function dispatchHooks(
   const agg: HookDispatchResult = { cancelledPartnerHooks: false, cues: [], txDelta: null, interrupted: false, log: [] };
   if (depth >= maxDepth) return agg;
 
-  const hooks = (compiled.manifest.hooks || [])
+  const targetActor = ctx.actor || ctx.self || store.actors[store.activeActorId];
+  const combinedHooks = [
+    ...(compiled.manifest.hooks || []),
+    ...getActorRoleAndClassHooks(compiled, targetActor),
+    ...getActorItemAndFacilityHooks(compiled, store, targetActor),
+  ];
+  const dedupedHooks: typeof combinedHooks = [];
+  const seenDefIds = new Set<string>();
+  for (const h of combinedHooks) {
+    if (seenDefIds.has(h.id)) continue;
+    seenDefIds.add(h.id);
+    dedupedHooks.push(h);
+  }
+  const hooks = dedupedHooks
     .filter((h) => h.trigger === trigger)
     .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
 

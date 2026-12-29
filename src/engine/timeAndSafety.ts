@@ -1,6 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
@@ -114,6 +115,7 @@ export function advanceTimeMinutes(
 
     if (dt > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
+      const itemMods = aggregateActorItemMods(compiled, store, actor);
       const ctx = {
         actor,
         self: actor,
@@ -131,7 +133,8 @@ export function advanceTimeMinutes(
             ? Boolean(evalExpr(rDef.decayBlockedWhen, ctx, { rng }).value)
             : false;
           if (!blocked) {
-            const rate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const baseRate = Number(evalExpr(rDef.decayPerMinuteExpr, ctx, { rng }).value ?? 0);
+            const rate = baseRate * (itemMods.decayRateMult[rDef.key] ?? 1);
             const cur = actor.res[rDef.key] ?? 0;
             const minVal = rDef.min ?? 0;
             if (rate > 0 && cur > minVal) {
@@ -152,6 +155,37 @@ export function advanceTimeMinutes(
             actor.res[rDef.key] = next;
           }
         }
+      }
+
+      if (Array.isArray(actor.timedEffects) && actor.timedEffects.length > 0) {
+        const surviving: typeof actor.timedEffects = [];
+        for (const te of actor.timedEffects) {
+          if (te.dotResource && te.dotResource.perMinute > 0) {
+            applyResourceDelta(
+              compiled,
+              store,
+              {
+                targetId: actor.id,
+                resource: te.dotResource.resource,
+                delta: Math.floor(te.dotResource.perMinute * dt),
+                sourceTag: te.dotResource.sourceTag || 'timed_dot',
+              },
+              { rng }
+            );
+          }
+          te.remainingMinutes -= dt;
+          if (te.remainingMinutes > 0) {
+            surviving.push(te);
+          } else {
+            if (te.tempClassSwap?.prevArchetypes) {
+              actor.archetypes = [...te.tempClassSwap.prevArchetypes];
+            }
+            if (Array.isArray(te.onExpire) && te.onExpire.length > 0) {
+              executeHookActions(compiled, store, te.onExpire, ctx, { rng, applyResourceDelta });
+            }
+          }
+        }
+        actor.timedEffects = surviving;
       }
     }
   }

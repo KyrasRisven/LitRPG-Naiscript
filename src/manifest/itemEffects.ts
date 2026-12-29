@@ -1,0 +1,273 @@
+import type {
+  ActorRuntimeState,
+  CompiledRuleset,
+  FacilityDef,
+  ItemCombatModDef,
+  ItemDef,
+  RuleHook,
+  StoreState,
+} from '../core/types.ts';
+import { evalExpr } from '../expr/evaluator.ts';
+
+export interface AggregatedItemMods {
+  statMods: Record<string, number>;
+  attrOverrides: Record<string, { min?: number; max?: number; set?: number; disable?: boolean }>;
+  disabledAttrs: Set<string>;
+  derivedOverrides: Record<string, { formulaExpr?: string; min?: number; max?: number }>;
+  dieMod: number;
+  resultMod: number;
+  stressTakenMod: number;
+  stressTakenMult: number;
+  stressCapExpr: string | null;
+  damageTypeImmunities: Set<string>;
+  resourceGainMod: Record<string, number>;
+  resourceGainMult: Record<string, number>;
+  blockResourceGain: Set<string>;
+  blockResourceSpend: Set<string>;
+  blockResourceLoss: Set<string>;
+  blockSpendActions: Set<string>;
+  decayRateMult: Record<string, number>;
+  immuneUniformPenalty: boolean;
+  actsAsUniform: boolean;
+  sidelined: boolean;
+  combatMods: ItemCombatModDef[];
+  favorSpendDieRemap: Record<string, number> | null;
+  splitResourceGains: Array<{
+    itemKey: string;
+    resource: string;
+    ratio: number;
+    counterKey: string;
+    promoteAt?: number;
+    promoteRole?: string;
+    promoteName?: string;
+    promoteTraits?: string[];
+  }>;
+  autoFailFaces: Set<number>;
+}
+
+export function getItemDef(compiled: CompiledRuleset, keyOrNameOrRoll?: string | number): ItemDef | undefined {
+  const items = compiled.manifest.items;
+  if (!items || keyOrNameOrRoll === undefined || keyOrNameOrRoll === null) return undefined;
+  const raw = String(keyOrNameOrRoll).trim();
+  if (!raw) return undefined;
+  if (items[raw]) return items[raw];
+  if (items[`item_${raw}`]) return items[`item_${raw}`];
+  const low = raw.toLowerCase();
+  for (const def of Object.values(items)) {
+    if (
+      def.key.toLowerCase() === low ||
+      def.name.toLowerCase() === low ||
+      (def.rollCode && def.rollCode === raw)
+    ) {
+      return def;
+    }
+  }
+  return undefined;
+}
+
+export function getFacilityDef(compiled: CompiledRuleset, keyOrNameOrRoll?: string | number): FacilityDef | undefined {
+  const facs = compiled.manifest.facilities;
+  if (!facs || keyOrNameOrRoll === undefined || keyOrNameOrRoll === null) return undefined;
+  const raw = String(keyOrNameOrRoll).trim();
+  if (!raw) return undefined;
+  if (facs[raw]) return facs[raw];
+  if (facs[`fac_${raw}`]) return facs[`fac_${raw}`];
+  if (facs[`item_${raw}`]) return facs[`item_${raw}`];
+  const low = raw.toLowerCase();
+  for (const def of Object.values(facs)) {
+    if (
+      def.key.toLowerCase() === low ||
+      def.name.toLowerCase() === low ||
+      (def.rollCode && def.rollCode === raw)
+    ) {
+      return def;
+    }
+  }
+  return undefined;
+}
+
+export function getActiveStageFacilities(compiled: CompiledRuleset, store: StoreState): FacilityDef[] {
+  const keys = store.stage?.facilities || [];
+  const out: FacilityDef[] = [];
+  for (const k of keys) {
+    const def = getFacilityDef(compiled, k);
+    if (def && !out.some((x) => x.key === def.key)) out.push(def);
+  }
+  return out;
+}
+
+export function getActiveActorItemDefs(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actor: ActorRuntimeState
+): ItemDef[] {
+  const facs = getActiveStageFacilities(compiled, store);
+  const petsBlocked = facs.some((f) => Array.isArray(f.tags) && f.tags.includes('no_pets'));
+  const out: ItemDef[] = [];
+  for (const inv of actor.inventory || []) {
+    const def = getItemDef(compiled, inv.key || inv.name);
+    if (!def) continue;
+    const isAlwaysActive = def.kind === 'technique' || def.kind === 'curse' || def.kind === 'pet';
+    if (!inv.equipped && !isAlwaysActive) continue;
+    if (petsBlocked && (def.kind === 'pet' || def.tags?.includes('pet'))) continue;
+    out.push(def);
+  }
+  return out;
+}
+
+export function getActorItemAndFacilityHooks(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actor?: ActorRuntimeState
+): RuleHook[] {
+  const out: RuleHook[] = [];
+  if (actor) {
+    for (const def of getActiveActorItemDefs(compiled, store, actor)) {
+      if (Array.isArray(def.hooks)) out.push(...def.hooks);
+    }
+  }
+  for (const fac of getActiveStageFacilities(compiled, store)) {
+    if (Array.isArray(fac.hooks)) out.push(...fac.hooks);
+  }
+  return out;
+}
+
+function mergeNumberMap(target: Record<string, number>, src?: Record<string, number>, mode: 'add' | 'mult' = 'add'): void {
+  if (!src) return;
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v !== 'number') continue;
+    if (mode === 'mult') target[k] = (target[k] ?? 1) * v;
+    else target[k] = (target[k] ?? 0) + v;
+  }
+}
+
+export function aggregateActorItemMods(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actor: ActorRuntimeState
+): AggregatedItemMods {
+  const agg: AggregatedItemMods = {
+    statMods: {},
+    attrOverrides: {},
+    disabledAttrs: new Set<string>(),
+    derivedOverrides: {},
+    dieMod: 0,
+    resultMod: 0,
+    stressTakenMod: 0,
+    stressTakenMult: 1,
+    stressCapExpr: null,
+    damageTypeImmunities: new Set<string>(),
+    resourceGainMod: {},
+    resourceGainMult: {},
+    blockResourceGain: new Set<string>(),
+    blockResourceSpend: new Set<string>(),
+    blockResourceLoss: new Set<string>(),
+    blockSpendActions: new Set<string>(),
+    decayRateMult: {},
+    immuneUniformPenalty: false,
+    actsAsUniform: false,
+    sidelined: false,
+    combatMods: [],
+    favorSpendDieRemap: null,
+    splitResourceGains: [],
+    autoFailFaces: new Set<number>(),
+  };
+
+  const baseCtx = {
+    actor,
+    self: actor,
+    attr: actor.attr,
+    res: actor.res,
+    world: store.world,
+    stage: store.stage,
+  };
+
+  const activeItems = getActiveActorItemDefs(compiled, store, actor);
+  for (const def of activeItems) {
+    if (def.immuneUniformPenalty) agg.immuneUniformPenalty = true;
+    if (def.actsAsUniform) agg.actsAsUniform = true;
+    if (def.sidelined) agg.sidelined = true;
+    mergeNumberMap(agg.statMods, def.statMods, 'add');
+
+    if (def.attributeOverrides) {
+      for (const [ak, ov] of Object.entries(def.attributeOverrides)) {
+        agg.attrOverrides[ak] = { ...(agg.attrOverrides[ak] || {}), ...ov };
+        if (ov.disable) agg.disabledAttrs.add(ak);
+      }
+    }
+    if (def.derivedStatOverrides) {
+      for (const [dk, ov] of Object.entries(def.derivedStatOverrides)) {
+        agg.derivedOverrides[dk] = { ...(agg.derivedOverrides[dk] || {}), ...ov };
+      }
+    }
+
+    if (typeof def.dieMod === 'number') {
+      const ok = !def.dieModWhen || Boolean(evalExpr(def.dieModWhen, baseCtx).value);
+      if (ok) agg.dieMod += def.dieMod;
+    }
+    if (typeof def.resultMod === 'number') agg.resultMod += def.resultMod;
+    if (typeof def.stressTakenMod === 'number') agg.stressTakenMod += def.stressTakenMod;
+    if (typeof def.stressTakenMult === 'number') agg.stressTakenMult *= def.stressTakenMult;
+    if (def.stressCapExpr) agg.stressCapExpr = def.stressCapExpr;
+    for (const dt of def.damageTypeImmunities || []) agg.damageTypeImmunities.add(dt);
+
+    mergeNumberMap(agg.resourceGainMod, def.resourceGainMod, 'add');
+    mergeNumberMap(agg.resourceGainMult, def.resourceGainMult, 'mult');
+    for (const r of def.blockResourceGain || []) agg.blockResourceGain.add(r);
+    for (const r of def.blockResourceSpend || []) agg.blockResourceSpend.add(r);
+    for (const r of def.blockResourceLoss || []) agg.blockResourceLoss.add(r);
+    for (const sa of def.blockSpendActions || []) agg.blockSpendActions.add(sa);
+    mergeNumberMap(agg.decayRateMult, def.decayRateMult, 'mult');
+
+    if (def.modes?.length) {
+      const modeId = actor.itemModes?.[def.key] || def.modes[0].id;
+      const mode = def.modes.find((m) => m.id === modeId);
+      if (mode) {
+        mergeNumberMap(agg.statMods, mode.statMods, 'add');
+        if (typeof mode.dieMod === 'number') agg.dieMod += mode.dieMod;
+        if (typeof mode.resultMod === 'number') agg.resultMod += mode.resultMod;
+      }
+    }
+
+    if (def.combat) {
+      agg.combatMods.push(def.combat);
+      if (def.combat.favorSpendDieRemap) agg.favorSpendDieRemap = def.combat.favorSpendDieRemap;
+      for (const f of def.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
+    }
+
+    if (def.splitResourceGain) {
+      agg.splitResourceGains.push({ itemKey: def.key, ...def.splitResourceGain });
+    }
+  }
+
+  for (const te of actor.timedEffects || []) {
+    if (te.sidelined) agg.sidelined = true;
+    mergeNumberMap(agg.statMods, te.statMods, 'add');
+    if (te.attributeOverrides) {
+      for (const [ak, ov] of Object.entries(te.attributeOverrides)) {
+        agg.attrOverrides[ak] = { ...(agg.attrOverrides[ak] || {}), ...ov };
+        if (ov.disable) agg.disabledAttrs.add(ak);
+      }
+    }
+    for (const da of te.disabledAttrs || []) agg.disabledAttrs.add(da);
+  }
+
+  for (const fac of getActiveStageFacilities(compiled, store)) {
+    mergeNumberMap(agg.statMods, fac.statMods, 'add');
+    if (typeof fac.dieMod === 'number') {
+      const ok = !fac.dieModWhen || Boolean(evalExpr(fac.dieModWhen, baseCtx).value);
+      if (ok) agg.dieMod += fac.dieMod;
+    }
+    for (const f of fac.autoFailFaces || []) agg.autoFailFaces.add(f);
+    mergeNumberMap(agg.resourceGainMod, fac.resourceGainMod, 'add');
+    mergeNumberMap(agg.resourceGainMult, fac.resourceGainMult, 'mult');
+    for (const r of fac.blockResourceLoss || []) agg.blockResourceLoss.add(r);
+    for (const sa of fac.blockSpendActions || []) agg.blockSpendActions.add(sa);
+    if (fac.combat) {
+      agg.combatMods.push(fac.combat);
+      for (const f of fac.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
+    }
+  }
+
+  return agg;
+}

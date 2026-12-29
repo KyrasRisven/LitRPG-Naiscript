@@ -1,8 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildMaidItemsAndFacilitiesFromTsv } from './lib/maid_items_catalog.mjs';
+import {
+  extractLorebookManifestVersion,
+  normalizeLorebookForHash,
+  parseVersionCliFlags,
+  resolveNextVersion,
+  sha256,
+  syncSourceVersionFile,
+} from './lib/versioning.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const THIS_FILE = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(THIS_FILE), '..');
+const { explicitBump, noBump } = parseVersionCliFlags();
 const REF_LOREBOOK = path.join(ROOT, 'lorebooks', 'dnd55_srd.lorebook');
 const OUT_DIR = path.join(ROOT, 'lorebooks');
 const OUT_FILE = path.join(OUT_DIR, 'maid_rpg.lorebook');
@@ -15,23 +26,51 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const BASIC_MAID_UNIFORM = [
-  { key: 'uniform_headdress', name: 'Headdress', slot: 'headdress', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
-  { key: 'uniform_apron', name: 'Apron', slot: 'apron', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
-  { key: 'uniform_blouse', name: 'Blouse', slot: 'blouse', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
-  { key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
-  { key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true, damaged: false, wear: 100, maxWear: 100 },
-  { key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  {
+    key: 'uniform_headdress', name: 'Headdress', slot: 'headdress', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'wearing a frilled white maid headdress', imageTags: 'maid headdress, white headband, frills', slot: 'headdress', priority: 70 },
+    damagedAppearance: { prose: 'with a torn, crooked maid headdress', imageTags: 'damaged maid headdress, disheveled', slot: 'headdress', priority: 70 },
+  },
+  {
+    key: 'uniform_apron', name: 'Apron', slot: 'apron', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'wearing a crisp white frilled apron', imageTags: 'white apron, maid apron, frills', slot: 'apron', priority: 68 },
+    damagedAppearance: { prose: 'wearing a torn, rumpled white apron', imageTags: 'torn clothes, torn apron, messy', slot: 'apron', priority: 68 },
+  },
+  {
+    key: 'uniform_blouse', name: 'Blouse', slot: 'blouse', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'in a collared maid blouse', imageTags: 'maid dress, white shirt, collared shirt, puffy sleeves', slot: 'blouse', priority: 67 },
+    damagedAppearance: { prose: 'in a torn, undone maid blouse', imageTags: 'torn clothes, torn shirt, disheveled', slot: 'blouse', priority: 67 },
+  },
+  {
+    key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'with a pleated maid skirt', imageTags: 'pleated skirt, frilled skirt', slot: 'skirt', priority: 66 },
+    damagedAppearance: { prose: 'with a shredded, tattered maid skirt', imageTags: 'torn skirt, torn clothes', slot: 'skirt', priority: 66 },
+  },
+  {
+    key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'wearing neat undergarments', imageTags: '', slot: 'underwear', priority: 20 },
+    damagedAppearance: { prose: 'with damaged undergarments', imageTags: 'torn clothes', slot: 'underwear', priority: 20 },
+  },
+  {
+    key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'in thigh-high stockings', imageTags: 'thighhighs, white thighhighs', slot: 'stockings', priority: 64 },
+    damagedAppearance: { prose: 'in torn, laddered stockings', imageTags: 'torn thighhighs', slot: 'stockings', priority: 64 },
+  },
 ];
 
 const BASIC_BUTLER_SUIT = [
-  { key: 'butler_suit', name: 'Tailored Suit', slot: 'primary_costume', layerId: 'costume', equipped: true, damaged: false, wear: 100, maxWear: 100 },
+  {
+    key: 'butler_suit', name: 'Tailored Suit', slot: 'primary_costume', layerId: 'costume', equipped: true, damaged: false, wear: 100, maxWear: 100,
+    appearance: { prose: 'wearing a sharp tailored butler suit and bow tie', imageTags: 'butler, black suit, white shirt, bow tie, gloves', slot: 'outfit', priority: 75 },
+    damagedAppearance: { prose: 'wearing a rumpled, torn butler suit', imageTags: 'butler, torn suit, disheveled', slot: 'outfit', priority: 75 },
+  },
 ];
 
 const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.0',
+  version: '1.5.6',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -266,6 +305,7 @@ const MAID_RPG_MANIFEST = {
     stress_explosion: {
       key: 'stress_explosion',
       label: 'Stress Explosion',
+      appearance: { prose: 'visibly frantic and unhinged in a Stress Explosion', imageTags: 'flustered, sweatdrop, crazy eyes, messy hair', slot: 'mood', priority: 82 },
       narrative: { exposeTo: 'an', proseCue: 'In the throes of a Stress Explosion; can only act according to their explosion type until Stress drops to 0.', priority: 95 },
     },
     tragedy: {
@@ -281,17 +321,20 @@ const MAID_RPG_MANIFEST = {
     seduced: {
       key: 'seduced',
       label: 'Seduced',
+      appearance: { prose: 'blushing deeply with smitten eyes', imageTags: 'heavy blush, heart-shaped pupils, shy', slot: 'mood', priority: 78 },
       narrative: { exposeTo: 'an', proseCue: 'Smitten and romantically compromised; automatically loses combat against their seducer.', priority: 80 },
     },
     fainted: {
       key: 'fainted',
       label: 'Fainted',
       blocksCapabilities: ['hands', 'legs', 'speech', 'movement', 'item_use'],
+      appearance: { prose: 'collapsed unconscious on the floor', imageTags: 'unconscious, lying, closed eyes', slot: 'pose', priority: 85 },
       narrative: { exposeTo: 'an', proseCue: 'Unconscious from fainting; unable to make rolls or act until recovered.', priority: 95 },
     },
     costume_changed: {
       key: 'costume_changed',
       label: 'Costume Changed',
+      appearance: { prose: 'dressed in an alternate costume', imageTags: 'alternate costume', slot: 'outfit_note', priority: 55 },
       narrative: { exposeTo: 'an', proseCue: 'Wearing a non-maid costume: uniform penalties and Maid Powers suspended; Stress Explosion becomes Fainting.', priority: 65 },
     },
     uniform_damaged: {
@@ -539,20 +582,52 @@ const MAID_RPG_MANIFEST = {
     maid: {
       key: 'maid',
       label: 'Maid',
+      archetypeLabel: 'Maid Type',
+      classCount: 2,
+      allowedClasses: ['lolita', 'sexy', 'pure', 'cool', 'boyish', 'heroine'],
+      resources: ['stress', 'favor'],
+      derivedStats: ['spirit', 'startingFavor'],
+      slotGroups: ['uniform', 'costume_and_gear'],
+      checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors' },
+        { key: 'roots', label: 'Roots' },
+        { key: 'stressExplosion', label: 'Explosion' },
+        { key: 'powers', label: 'Powers' },
+        { key: 'weapons', label: 'Weapons' },
+      ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Serves the Master and mansion; subject to Maid Uniform penalties and Stress Explosions.', priority: 50 },
+      appearance: { prose: 'an anime mansion maid', imageTags: '1girl, maid, anime style', slot: 'role', priority: 100 },
       hooks: [],
     },
     head_maid: {
       key: 'head_maid',
       label: 'Head Maid',
       uniqueInStage: true,
+      archetypeLabel: 'Maid Type',
+      classCount: 2,
+      allowedClasses: ['lolita', 'sexy', 'pure', 'cool', 'boyish', 'heroine'],
+      resources: ['stress', 'favor'],
+      derivedStats: ['spirit', 'startingFavor'],
+      slotGroups: ['uniform', 'costume_and_gear'],
+      checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors' },
+        { key: 'roots', label: 'Roots' },
+        { key: 'stressExplosion', label: 'Explosion' },
+        { key: 'powers', label: 'Powers' },
+        { key: 'weapons', label: 'Weapons' },
+      ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Unique Head Maid: +1 die vs other maids in combat/seduction, gains half of ordered maids Favor gains (and loses half their penalties), cannot trigger Random Events, demoted at 0 Favor.', priority: 70 },
+      appearance: { prose: 'a poised and commanding head maid', imageTags: '1girl, maid, mature female, stern', slot: 'role', priority: 100 },
       hooks: [
         {
           id: 'head_maid_resist_explosion',
@@ -567,25 +642,67 @@ const MAID_RPG_MANIFEST = {
       key: 'butler',
       label: 'Butler',
       uniqueInStage: true,
+      archetypeLabel: 'Butler Type',
+      classCount: 2,
+      allowedClasses: ['shadow', 'elite', 'monster', 'partner', 'gothic', 'veteran'],
+      resources: ['stress', 'favor'],
+      derivedStats: ['spirit', 'startingFavor'],
+      slotGroups: ['costume_and_gear'],
+      checks: ['action', 'combat', 'seduction', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors' },
+        { key: 'roots', label: 'Roots' },
+        { key: 'powers', label: 'Powers' },
+        { key: 'weapons', label: 'Weapons' },
+      ],
       statRollExpr: { Athletics: 'floor(2d6 / 2)', Affection: 'floor(2d6 / 2)', Skill: 'floor(2d6 / 2)', Cunning: 'floor(2d6 / 2)', Luck: 'floor(2d6 / 3)', Will: '2d6' },
       defaultInventory: BASIC_BUTLER_SUIT,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'sacrifice_attribute_for_favor'],
       narrative: { exposeTo: 'memory', proseCue: 'Unique Butler: wears a suit (no uniform penalties), no Stress Explosions or timed Stress decay, cannot trigger Random Events, automatically loses combat vs Master/maids unless ordered, lowers attributes for 5x new level Favor.', priority: 70 },
+      appearance: { prose: 'a refined mansion butler', imageTags: '1boy, butler, handsome, composed', slot: 'role', priority: 100 },
       hooks: [],
     },
     master: {
       key: 'master',
       label: 'Master',
       uniqueInStage: true,
+      archetypeLabel: 'Master Type',
+      classCount: 1,
+      allowedClasses: ['small_child', 'legitimate_child', 'layman', 'natural_born', 'aristocrat', 'recluse'],
+      resources: ['stress', 'powerSources'],
+      derivedStats: ['spirit'],
+      slotGroups: [],
+      checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'stressExplosion', label: 'Explosion' },
+        { key: 'powers', label: 'Power Sources' },
+      ],
       statRollExpr: { Athletics: 'floor(2d6 / 4)', Affection: 'floor(2d6 / 4)', Skill: 'floor(2d6 / 4)', Cunning: 'floor(2d6 / 4)', Luck: 'floor(2d6 / 4)', Will: '2' },
       resourceOverrides: { powerSources: { startExpr: '2' } },
       canSpendActions: ['session_order'],
       narrative: { exposeTo: 'memory', proseCue: 'Absolute authority in the mansion. No Favor or uniform penalties. Uses Power Sources for Session Orders. While Master is in a Stress Explosion, maids cannot remove Stress by time.', priority: 80 },
+      appearance: { prose: 'the eccentric Master of the mansion', imageTags: 'aristocrat, noble clothes, smirk', slot: 'role', priority: 100 },
       hooks: [],
     },
     apprentice_maid: {
       key: 'apprentice_maid',
       label: 'Apprentice Maid',
+      archetypeLabel: 'Maid Type',
+      classCount: 1,
+      allowedClasses: ['lolita', 'pure', 'heroine'],
+      resources: ['stress', 'favor'],
+      derivedStats: ['spirit', 'startingFavor'],
+      slotGroups: ['uniform', 'costume_and_gear'],
+      checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors' },
+        { key: 'roots', label: 'Roots' },
+        { key: 'stressExplosion', label: 'Explosion' },
+        { key: 'weapons', label: 'Weapons' },
+      ],
       statRollExpr: 'max(0, floor(2d6 / 3) - 1)',
       defaultInventory: BASIC_MAID_UNIFORM,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event'],
@@ -595,6 +712,19 @@ const MAID_RPG_MANIFEST = {
     apprentice_butler: {
       key: 'apprentice_butler',
       label: 'Apprentice Butler',
+      archetypeLabel: 'Butler Type',
+      classCount: 1,
+      allowedClasses: ['shadow', 'elite', 'partner'],
+      resources: ['stress', 'favor'],
+      derivedStats: ['spirit', 'startingFavor'],
+      slotGroups: ['costume_and_gear'],
+      checks: ['action', 'combat', 'seduction', 'comforting'],
+      profileFields: [
+        { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors' },
+        { key: 'roots', label: 'Roots' },
+        { key: 'weapons', label: 'Weapons' },
+      ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_BUTLER_SUIT,
       canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event'],
@@ -604,10 +734,34 @@ const MAID_RPG_MANIFEST = {
     npc: {
       key: 'npc',
       label: 'NPC',
+      allowClasses: false,
+      resources: ['stress'],
+      derivedStats: ['spirit'],
+      slotGroups: [],
       statRollExpr: '2',
       narrative: { exposeTo: 'memory', proseCue: 'NPCs do not have Stress Explosions; exceeding Spirit defeats/incapacitates them.', priority: 40 },
       hooks: [],
     },
+  },
+  classes: {
+    lolita: { key: 'lolita', label: 'Lolita', allowedRoles: ['maid', 'head_maid', 'apprentice_maid'], statMods: { Affection: 1, Skill: 1, Athletics: -1, Will: -1 }, description: 'Cute and petite maid archetype.', appearance: { prose: 'petite with a sweet, cute demeanor', imageTags: 'petite, cute, large eyes, ribbon', slot: 'archetype' } },
+    sexy: { key: 'sexy', label: 'Sexy', allowedRoles: ['maid', 'head_maid'], statMods: { Cunning: 1, Affection: 1, Luck: -1, Skill: -1 }, description: 'Alluring and charismatic maid archetype.', appearance: { prose: 'alluring with a confident, curvaceous figure', imageTags: 'curvy, alluring, bedroom eyes, confident smile', slot: 'archetype' } },
+    pure: { key: 'pure', label: 'Pure', allowedRoles: ['maid', 'head_maid', 'apprentice_maid'], statMods: { Skill: 1, Will: 1, Cunning: -1, Athletics: -1 }, description: 'Innocent and earnest maid archetype.', appearance: { prose: 'gentle-eyed and innocent-looking', imageTags: 'gentle smile, innocent, soft expression', slot: 'archetype' } },
+    cool: { key: 'cool', label: 'Cool', allowedRoles: ['maid', 'head_maid'], statMods: { Cunning: 1, Will: 1, Affection: -1, Luck: -1 }, description: 'Composed and sharp maid archetype.', appearance: { prose: 'composed with a cool, sharp gaze', imageTags: 'cool beauty, expressionless, sharp eyes', slot: 'archetype' } },
+    boyish: { key: 'boyish', label: 'Boyish', allowedRoles: ['maid', 'head_maid'], statMods: { Athletics: 1, Luck: 1, Affection: -1, Skill: -1 }, description: 'Energetic tomboy maid archetype.', appearance: { prose: 'sporty and energetic with a tomboyish flair', imageTags: 'tomboy, short hair, energetic, grin', slot: 'archetype' } },
+    heroine: { key: 'heroine', label: 'Heroine', allowedRoles: ['maid', 'head_maid', 'apprentice_maid'], statMods: { Athletics: 1, Will: 1, Cunning: -1, Skill: -1 }, description: 'Protagonist-spirited maid archetype.', appearance: { prose: 'bright and determined with protagonist energy', imageTags: 'determined, sparkling eyes, dynamic pose', slot: 'archetype' } },
+    shadow: { key: 'shadow', label: 'Shadow', allowedRoles: ['butler', 'apprentice_butler'], statMods: { Athletics: 1 }, description: 'Stealthy protector butler.', appearance: { prose: 'poised in dark, stealthy elegance', imageTags: 'dark aura, sleek, mysterious', slot: 'archetype' } },
+    elite: { key: 'elite', label: 'Elite', allowedRoles: ['butler', 'apprentice_butler'], statMods: { Cunning: 1 }, description: 'Refined, calculating butler.', appearance: { prose: 'impeccably groomed with sharp precision', imageTags: 'sharp eyes, immaculate suit, smirk', slot: 'archetype' } },
+    monster: { key: 'monster', label: 'Monster', allowedRoles: ['butler'], statMods: { Athletics: 1 }, description: 'Supernaturally powerful butler.', appearance: { prose: 'imposing with supernatural presence', imageTags: 'imposing, glowing eyes, supernatural', slot: 'archetype' } },
+    partner: { key: 'partner', label: 'Partner', allowedRoles: ['butler', 'apprentice_butler'], statMods: { Affection: 1 }, description: 'Devoted confidant butler.', appearance: { prose: 'warm and approachable with gentle eyes', imageTags: 'gentle smile, reliable, warm expression', slot: 'archetype' } },
+    gothic: { key: 'gothic', label: 'Gothic', allowedRoles: ['butler'], statMods: { Skill: 1 }, description: 'Darkly stylish butler.', appearance: { prose: 'dressed in gothic aristocratic style', imageTags: 'gothic, pale skin, dark clothes', slot: 'archetype' } },
+    veteran: { key: 'veteran', label: 'Veteran', allowedRoles: ['butler'], statMods: { Will: 1 }, description: 'Seasoned old-hand butler.', appearance: { prose: 'seasoned and dignified with calm authority', imageTags: 'mature male, dignified, calm', slot: 'archetype' } },
+    small_child: { key: 'small_child', label: 'Small Child', allowedRoles: ['master'], flagRolls: { age: '2d6' }, description: 'Young heir master (Age 2d6).', features: [{ level: 1, key: 'heir_charm', label: 'Heir Charm' }], appearance: { prose: 'a young, precocious noble heir', imageTags: 'young noble, aristocrat', slot: 'archetype' } },
+    legitimate_child: { key: 'legitimate_child', label: 'Legitimate Child', allowedRoles: ['master'], flagRolls: { age: '5 + 2d6' }, description: 'Formal household heir (Age 5+2d6).', features: [{ level: 1, key: 'noble_poise', label: 'Noble Poise' }], appearance: { prose: 'a dignified formal heir', imageTags: 'formal clothes, noble', slot: 'archetype' } },
+    layman: { key: 'layman', label: 'Layman', allowedRoles: ['master'], flagRolls: { age: '8 + 2d6' }, description: 'Ordinary person thrust into command (Age 8+2d6).', features: [{ level: 1, key: 'grounded_view', label: 'Grounded View' }], appearance: { prose: 'an ordinary-looking person in casual noblewear', imageTags: 'casual clothes, approachable', slot: 'archetype' } },
+    natural_born: { key: 'natural_born', label: 'Natural Born', allowedRoles: ['master'], flagRolls: { age: '12 + 2d6' }, description: 'Eccentric innate master (Age 12+2d6).', features: [{ level: 1, key: 'innate_aura', label: 'Innate Aura' }], appearance: { prose: 'radiating eccentric natural charisma', imageTags: 'charismatic, confident, bright eyes', slot: 'archetype' } },
+    aristocrat: { key: 'aristocrat', label: 'Aristocrat', allowedRoles: ['master'], flagRolls: { age: 'd66' }, description: 'High-born eccentric noble (Age d66).', features: [{ level: 1, key: 'high_command', label: 'High Command' }], appearance: { prose: 'clad in opulent aristocratic finery', imageTags: 'opulent coat, gold trim, noble, regal', slot: 'archetype' } },
+    recluse: { key: 'recluse', label: 'Recluse', allowedRoles: ['master'], flagRolls: { age: 'd66 + 10' }, description: 'Shut-in veteran master (Age d66+10).', features: [{ level: 1, key: 'absolute_authority', label: 'Absolute Authority' }], appearance: { prose: 'secluded and mysterious in draped noblewear', imageTags: 'mysterious, recluse, shadowed, regal coat', slot: 'archetype' } },
   },
   collections: {
     archetypes: { label: 'Maid Type', count: 2, allowDuplicates: true, recalcStatsOnChange: true },
@@ -637,6 +791,26 @@ const MAID_RPG_MANIFEST = {
           apprentice_butler: 'apprentice_butler_types',
         },
         roleCountMap: { maid: 2, head_maid: 2, butler: 2, master: 1, apprentice_maid: 1, apprentice_butler: 1 },
+      },
+    },
+    {
+      id: 'age',
+      label: 'Roll Age',
+      kind: 'roll_flag',
+      config: {
+        flagKey: 'age',
+        exprFromFlag: 'ageExpr',
+        roleExprMap: {
+          maid: '14 + 2d6',
+          head_maid: '18 + 2d6',
+          butler: '18 + 3d6',
+          apprentice_maid: '11 + 1d6',
+          apprentice_butler: '13 + 1d6',
+          master: 'd66',
+        },
+        expr: '16 + 2d6',
+        min: 2,
+        max: 120,
       },
     },
     { id: 'colors', label: 'Roll Colors (d66)', kind: 'roll_table', config: { tableId: 'maid_colors', count: 3, flagKey: 'colors', asArray: true } },
@@ -955,12 +1129,20 @@ const MAID_RPG_MANIFEST = {
       kind: 'list_1d',
       dice: 'd66',
       entries: [
-        { range: '11', label: 'Glasses' }, { range: '12', label: 'Freckles' }, { range: '13', label: 'Sickly' },
+        { range: '11', label: 'Glasses', appearance: { prose: 'wearing stylish glasses', imageTags: 'glasses' } },
+        { range: '12', label: 'Freckles', appearance: { prose: 'with light freckles across her cheeks', imageTags: 'freckles' } },
+        { range: '13', label: 'Sickly', appearance: { prose: 'with a delicate, pale look', imageTags: 'pale skin, delicate' } },
         { range: '14', label: 'Quiet' }, { range: '15', label: 'Easygoing' }, { range: '16', label: 'Neat Freak' },
-        { range: '21', label: 'Brown Skin' }, { range: '22', label: 'Albino' }, { range: '23', label: 'Shy' },
+        { range: '21', label: 'Brown Skin', appearance: { prose: 'with warm brown skin', imageTags: 'dark skin, brown skin' } },
+        { range: '22', label: 'Albino', appearance: { prose: 'with snow-white hair and pale albino features', imageTags: 'albino, white hair, red eyes, pale skin' } },
+        { range: '23', label: 'Shy' },
         { range: '24', label: 'Actually A Guy' }, { range: '25', label: 'Overactive Imagination' }, { range: '26', label: 'Greedy' },
-        { range: '31', label: 'Elf Ears' }, { range: '32', label: 'Nekomimi' }, { range: '33', label: 'Android/Gynoid' },
-        { range: '34', label: 'Vampire' }, { range: '35', label: 'Princess' }, { range: '36', label: 'Angel/Devil' },
+        { range: '31', label: 'Elf Ears', appearance: { prose: 'with pointed elf ears', imageTags: 'pointy ears, elf ears' } },
+        { range: '32', label: 'Nekomimi', appearance: { prose: 'with twitching cat ears and a tail', imageTags: 'cat ears, cat tail, animal ears' } },
+        { range: '33', label: 'Android/Gynoid', appearance: { prose: 'with sleek android seams and mechanical accents', imageTags: 'android, mechanical parts, glowing eyes' } },
+        { range: '34', label: 'Vampire', appearance: { prose: 'with small fangs and crimson eyes', imageTags: 'vampire, fangs, red eyes, pale skin' } },
+        { range: '35', label: 'Princess', appearance: { prose: 'bearing a regal tiara-like poise', imageTags: 'tiara, regal, noble' } },
+        { range: '36', label: 'Angel/Devil', appearance: { prose: 'with ethereal feathered or horned accents', imageTags: 'wings, halo' } },
         { range: '41', label: 'Uniform', subtableRef: 'sq_uniform' },
         { range: '42', label: 'Symbol', subtableRef: 'sq_symbol' },
         { range: '43', label: 'Delinquent', subtableRef: 'sq_delinquent' },
@@ -1058,6 +1240,7 @@ const MAID_RPG_MANIFEST = {
     },
     maid_weapons: {
       id: 'maid_weapons', label: 'Maid Weapons (d66)', kind: 'list_1d', dice: 'd66',
+      appearanceTemplate: { prose: 'wielding a {{value}}', imageTags: 'holding {{value_lower}}', slot: 'weapon', priority: 60 },
       entries: [
         { range: '11', label: 'Mop/Broom' }, { range: '12', label: 'Stun Gun' }, { range: '13', label: 'Kitchen Knife' }, { range: '14', label: 'Frying Pan' }, { range: '15', label: 'Vase/Bottle/Pot' }, { range: '16', label: 'Hand-to-Hand' },
         { range: '21', label: 'Revolver' }, { range: '22', label: 'Machinegun' }, { range: '23', label: 'Rifle' }, { range: '24', label: 'Bomb/Grenade' }, { range: '25', label: 'Bazooka' }, { range: '26', label: 'Ray Gun' },
@@ -1082,6 +1265,7 @@ const MAID_RPG_MANIFEST = {
       id: 'maid_colors',
       label: 'Maid Color Table (d66)',
       kind: 'matrix_2d',
+      appearanceTemplate: { prose: '{{value}} color accents', imageTags: '{{value_lower}} theme, {{value_lower}} accents', slot: 'color', priority: 75 },
       rows: [1, 2, 3, 4, 5, 6],
       cols: [1, 2, 3, 4, 5, 6],
       cells: [
@@ -1153,12 +1337,12 @@ const MAID_RPG_MANIFEST = {
       kind: 'list_1d',
       dice: '1d6',
       entries: [
-        { range: '1', label: 'Small Child (Age 2d6)' },
-        { range: '2', label: 'Legitimate Child (Age 5+2d6)' },
-        { range: '3', label: 'Layman (Age 8+2d6)' },
-        { range: '4', label: 'Natural Born (Age 12+2d6)' },
-        { range: '5', label: 'Aristocrat (Age d66)' },
-        { range: '6', label: 'Recluse (Age d66+10)' },
+        { range: '1', label: 'Small Child', values: { ageExpr: '2d6' } },
+        { range: '2', label: 'Legitimate Child', values: { ageExpr: '5 + 2d6' } },
+        { range: '3', label: 'Layman', values: { ageExpr: '8 + 2d6' } },
+        { range: '4', label: 'Natural Born', values: { ageExpr: '12 + 2d6' } },
+        { range: '5', label: 'Aristocrat', values: { ageExpr: 'd66' } },
+        { range: '6', label: 'Recluse', values: { ageExpr: 'd66 + 10' } },
       ],
     },
     master_power_sources: {
@@ -1586,8 +1770,19 @@ const MAID_RPG_MANIFEST = {
     ],
     actionGroups: [
       {
+        id: 'master_commands',
+        label: 'Master Commands',
+        when: "actor.role == 'master'",
+        buttons: [
+          { label: 'Session Order', command: '/spend session_order', style: 'accent' },
+          { label: 'Master Exp', command: '/world set masterInExplosion true', style: 'danger' },
+          { label: 'Clear Exp', command: '/world set masterInExplosion false', style: 'secondary' },
+        ],
+      },
+      {
         id: 'master_eval',
         label: "Master's Evaluation",
+        when: "actor.role != 'master' && actor.role != 'npc'",
         buttons: [
           { label: '+1d6 Fav', command: '/res favor +1d6', style: 'accent' },
           { label: '+2d6 Fav', command: '/res favor +2d6', style: 'accent' },
@@ -1600,7 +1795,7 @@ const MAID_RPG_MANIFEST = {
       {
         id: 'crisis_actions',
         label: 'Crisis & Recovery',
-        when: 'res.stress > derived.spirit || res.favor < 0 || cond.stress_explosion || cond.tragedy',
+        when: "actor.role != 'master' && (res.stress > derived.spirit || res.favor < 0 || cond.stress_explosion || cond.tragedy)",
         buttons: [
           { label: 'Tragedy DC8', command: '/roll tragedy_resist Will 8', style: 'danger' },
           { label: 'Tragedy Tbl', command: '/table tragedy_table', style: 'danger' },
@@ -1611,6 +1806,7 @@ const MAID_RPG_MANIFEST = {
       },
     ],
     profileFields: [
+      { key: 'age', label: 'Age' },
       { key: 'colors', label: 'Colors' },
       { key: 'roots', label: 'Roots' },
       { key: 'stressExplosion', label: 'Explosion' },
@@ -1632,8 +1828,8 @@ const MAID_RPG_MANIFEST = {
       summaryExprs: [
         "actor.name + ' (' + actor.role + ')'",
         "'Stress ' + res.stress + '/' + derived.spirit",
-        "'Favor ' + res.favor",
-        "uniformPenalty < 0 ? ('Uniform ' + uniformPenalty + 'd') : 'Uniform OK'",
+        "actor.role == 'master' ? ('Power ' + res.powerSources) : ('Favor ' + res.favor)",
+        "actor.role == 'master' ? 'Master' : (uniformPenalty < 0 ? ('Uniform ' + uniformPenalty + 'd') : 'Uniform OK')",
       ],
     },
     quickActions: [
@@ -2327,6 +2523,10 @@ function makeEntry(id, displayName, text, comment) {
   };
 }
 
+const { items: MAID_CATALOG_ITEMS, facilities: MAID_CATALOG_FACILITIES } = buildMaidItemsAndFacilitiesFromTsv(ITEMS_SHARD_TSV);
+MAID_RPG_MANIFEST.items = MAID_CATALOG_ITEMS;
+MAID_RPG_MANIFEST.facilities = MAID_CATALOG_FACILITIES;
+
 const manifestEntry = makeEntry(
   'entry-maid-rpg-ruleset-manifest',
   'LitRPG: Ruleset Manifest (Maid RPG)',
@@ -2370,9 +2570,42 @@ const outLorebook = {
   entries,
 };
 
+const prevLb = fs.existsSync(OUT_FILE) ? JSON.parse(fs.readFileSync(OUT_FILE, 'utf8')) : null;
+const prevVer = prevLb ? extractLorebookManifestVersion(prevLb) : null;
+const prevHash = prevLb ? sha256(normalizeLorebookForHash(prevLb)) : null;
+const nextHash = sha256(normalizeLorebookForHash(outLorebook));
+
+const verResult = resolveNextVersion({
+  pkgVersion: MAID_RPG_MANIFEST.version,
+  prevVersion: prevVer,
+  prevHash,
+  nextHash,
+  explicitBump,
+  noBump,
+});
+
+if (verResult.version !== MAID_RPG_MANIFEST.version) {
+  MAID_RPG_MANIFEST.version = verResult.version;
+  manifestEntry.text = [
+    MANIFEST_MARKER,
+    '# Maid RPG Ruleset Manifest (In-Tabletop Edition)',
+    DATA_START,
+    JSON.stringify(MAID_RPG_MANIFEST, null, 2),
+    DATA_END,
+  ].join('\n');
+  syncSourceVersionFile(
+    THIS_FILE,
+    /(id:\s*'maid_rpg',[\s\S]*?version:\s*)'[^']+'/,
+    `$1'${verResult.version}'`
+  );
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
 const outText = JSON.stringify(outLorebook, null, 2);
 fs.writeFileSync(OUT_FILE, outText, 'utf8');
+if (verResult.bumped) {
+  console.log(`Maid RPG manifest version bumped: ${verResult.from} -> ${verResult.version}`);
+}
 console.log(
-  `Built ${path.relative(ROOT, OUT_FILE)} (${Buffer.byteLength(outText, 'utf8')} bytes, ${outLorebook.categories.length} category '${CATEGORY_NAME}', ${outLorebook.entries.length} entries)`
+  `Built ${path.relative(ROOT, OUT_FILE)} v${MAID_RPG_MANIFEST.version} (${Buffer.byteLength(outText, 'utf8')} bytes, ${outLorebook.categories.length} category '${CATEGORY_NAME}', ${outLorebook.entries.length} entries)`
 );

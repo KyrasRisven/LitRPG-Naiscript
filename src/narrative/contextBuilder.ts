@@ -2,7 +2,14 @@ import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import {
+  getActorClassFeatures,
+  getEffectiveAttributes,
+  getEffectiveProfileFields,
+  getRoleLabel,
+} from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
+import { buildCharacterAppearance } from './appearance.ts';
 import { resolveAiPrompt } from './prompts.ts';
 import { projectStorytellerView } from './spoilerFirewall.ts';
 
@@ -82,24 +89,36 @@ export function buildMemoryBlock(
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
   if (actor) {
-    const rolePart = actor.role ? `${actor.role} · ` : '';
+    const roleLabel = actor.role ? `${getRoleLabel(compiled, actor.role)} · ` : '';
     const archPart = actor.archetypes?.length ? `${actor.archetypes.join(' / ')} · ` : '';
-    lines.push({ text: `Character: ${actor.name} (${rolePart}${archPart}Lv.${actor.level})`, priority: 950 });
+    lines.push({ text: `Character: ${actor.name} (${roleLabel}${archPart}Lv.${actor.level})`, priority: 950 });
 
     const f = actor.flags || {};
     const profileParts: string[] = [];
-    if (f.species) profileParts.push(`Species: ${f.species}`);
-    if (f.background) profileParts.push(`Background: ${f.background}`);
-    if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
-    if (f.roots) profileParts.push(`Roots: ${f.roots}`);
-    if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
-    if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    const effProfileFields = getEffectiveProfileFields(compiled, actor);
+    if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
+      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+      for (const pf of effProfileFields) {
+        const val = f[pf.key];
+        if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+        profileParts.push(`${pf.label}: ${Array.isArray(val) ? val.join(', ') : String(val)}`);
+      }
+    } else {
+      if (f.species) profileParts.push(`Species: ${f.species}`);
+      if (f.background) profileParts.push(`Background: ${f.background}`);
+      if (f.age !== undefined && f.age !== '') profileParts.push(`Age: ${f.age}`);
+      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+      if (f.roots) profileParts.push(`Roots: ${f.roots}`);
+      if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
+      if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+    }
     if (profileParts.length > 0) {
       lines.push({ text: profileParts.join(' · '), priority: 900 });
     }
 
-    if (computed && (compiled.manifest.attributes || []).length > 0) {
-      const statParts = compiled.manifest.attributes.map((a) => {
+    const effAttrs = getEffectiveAttributes(compiled, actor);
+    if (computed && effAttrs.length > 0) {
+      const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
         const m = computed.mod[a.key] ?? val;
         const lbl = a.shortLabel || a.label;
@@ -108,7 +127,19 @@ export function buildMemoryBlock(
       lines.push({ text: `Stats: ${statParts.join(', ')}`, priority: 890 });
     }
 
+    const appearance = buildCharacterAppearance(compiled, store, { actorId });
+    if (appearance.prose && ctxCfg?.includeAppearanceInMemory !== false) {
+      lines.push({ text: `Appearance: ${appearance.prose}`, priority: 885 });
+    }
+    if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
+      lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
+    }
+
     const loadoutParts: string[] = [];
+    const clsFeatures = getActorClassFeatures(compiled, actor);
+    if (clsFeatures.length > 0) {
+      loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+    }
     if (Array.isArray(f.powers) && f.powers.length) loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
     if (Array.isArray(f.spells) && f.spells.length) loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
     if (Array.isArray(f.weapons) && f.weapons.length) loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);

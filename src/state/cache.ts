@@ -1,5 +1,7 @@
 import type { ActorComputedState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { getEffectiveAttributes, getEffectiveDerivedStats } from '../manifest/rolesClasses.ts';
+import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 
 const memo = new WeakMap<StoreState, Map<string, ActorComputedState>>();
 
@@ -27,12 +29,26 @@ export function getActorComputed(
   if (storeMap.size > 64) storeMap.clear();
 
   const m = compiled.manifest;
+  const effAttrs = getEffectiveAttributes(compiled, actor);
+  const effAttrMap = new Map(effAttrs.map((a) => [a.key, a]));
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
   const attr: Record<string, number> = {};
   const mod: Record<string, number> = {};
-  for (const def of m.attributes || []) {
+  for (const baseDef of m.attributes || []) {
+    const def = effAttrMap.get(baseDef.key) || baseDef;
     let val = actor.attr[def.key] ?? def.defaultValue;
-    if (val < def.min) val = def.min;
-    if (val > def.max) val = def.max;
+    const ov = itemMods.attrOverrides[def.key];
+    const hasExactSet = Boolean(ov && typeof ov.set === 'number');
+    if (hasExactSet) val = ov.set!;
+    if (typeof itemMods.statMods[def.key] === 'number') val += itemMods.statMods[def.key];
+    if (ov && typeof ov.min === 'number') val = Math.max(ov.min, val);
+    if (ov && typeof ov.max === 'number') val = Math.min(ov.max, val);
+    if (itemMods.disabledAttrs.has(def.key)) {
+      val = 0;
+    } else if (!hasExactSet) {
+      if (val < def.min) val = def.min;
+      if (val > def.max) val = def.max;
+    }
     attr[def.key] = val;
     const modAst = compiled.astCache.get(def.modExpr) ?? def.modExpr;
     mod[def.key] = Number(evalExpr(modAst, { val, attr, mod, actor }).value ?? 0);
@@ -40,12 +56,16 @@ export function getActorComputed(
 
   const biometrics: Record<string, number> = { ...(actor.biometrics || {}) };
   const derived: Record<string, number> = {};
-  const dMap = new Map((m.derivedStats || []).map((d) => [d.key, d]));
+  const effDerived = getEffectiveDerivedStats(compiled, actor);
+  const dMap = new Map(effDerived.map((d) => [d.key, d]));
   for (const k of compiled.derivedOrder) {
-    const def = dMap.get(k);
-    if (!def) continue;
+    const baseDef = dMap.get(k);
+    if (!baseDef) continue;
+    const dOv = itemMods.derivedOverrides[k];
+    const def = dOv ? { ...baseDef, ...dOv } : baseDef;
     const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
     let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
+    if (typeof itemMods.statMods[k] === 'number') v += itemMods.statMods[k];
     if (typeof def.min === 'number') v = Math.max(def.min, v);
     if (typeof def.max === 'number') v = Math.min(def.max, v);
     derived[k] = v;

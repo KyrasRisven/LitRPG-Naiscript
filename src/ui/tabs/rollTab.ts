@@ -1,5 +1,10 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
+import {
+  getEffectiveAttributes,
+  getEffectiveChecks,
+  getEffectiveSpendActions,
+} from '../../manifest/rolesClasses.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
 
 function tablePriority(id: string): number {
@@ -14,7 +19,7 @@ function tablePriority(id: string): number {
 export function renderRollTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
   const rb = compiled.manifest.ui?.rollBuilder;
-  const attrs = compiled.manifest.attributes || [];
+  const attrs = actor ? getEffectiveAttributes(compiled, actor) : (compiled.manifest.attributes || []);
   const draft = store.ui.rollDraft || {};
   const activeAttr = draft.attr || attrs[0]?.key || '';
   const activeDc = draft.dc ?? 6;
@@ -76,7 +81,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     out.push(uiBox(builderNodes));
   }
 
-  const checks = Object.values(compiled.manifest.resolution?.checks || {}).slice(0, 6);
+  const checks = (actor ? getEffectiveChecks(compiled, actor) : Object.values(compiled.manifest.resolution?.checks || {})).slice(0, 6);
   const checkBtns = checks.map((c) =>
     uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 4px' })
   );
@@ -89,7 +94,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     ])
   );
 
-  const spendActions = (compiled.manifest.spendActions || []).slice(0, 6);
+  const spendActions = (actor ? getEffectiveSpendActions(compiled, actor) : (compiled.manifest.spendActions || [])).slice(0, 6);
   if (spendActions.length > 0) {
     out.push(
       uiSection(

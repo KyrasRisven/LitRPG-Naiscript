@@ -1,6 +1,7 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { getEffectiveResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { uiBox, uiBtn, uiCol, uiRow, uiText, UI_THEME } from './primitives.ts';
 
@@ -110,7 +111,7 @@ export function renderBottomBar(
     }
   } else if (actor) {
     statusBits.push(actor.name);
-    for (const rDef of (compiled.manifest.resources || []).slice(0, 3)) {
+    for (const rDef of getEffectiveResources(compiled, actor).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
   }

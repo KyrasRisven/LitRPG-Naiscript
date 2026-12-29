@@ -3,6 +3,8 @@ import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, ResourceDef, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
+import { getEffectiveSpendActions, getRoleLabel } from '../manifest/rolesClasses.ts';
+import { aggregateActorItemMods, getItemDef } from '../manifest/itemEffects.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
 
@@ -76,6 +78,7 @@ export function applyResourceDelta(
   if (!actor) return out;
   const rDef = compiled.manifest.resources.find((r) => r.key === txInput.resource);
   const computedBefore = getActorComputed(compiled, store, actor.id);
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
 
   // Step 1: onResourceDelta hooks
   const tx = {
@@ -85,6 +88,10 @@ export function applyResourceDelta(
     damageType: txInput.damageType || '',
     causedBy: txInput.causedBy || '',
   };
+  if (tx.causedBy && tx.delta > 0 && tx.resource === 'stress') {
+    if (!Array.isArray(actor.flags.damagedBy)) actor.flags.damagedBy = [];
+    if (!actor.flags.damagedBy.includes(tx.causedBy)) actor.flags.damagedBy.push(tx.causedBy);
+  }
   const hRes = dispatchHooks(
     compiled,
     store,
@@ -96,6 +103,89 @@ export function applyResourceDelta(
   out.cues.push(...hRes.cues);
 
   let remaining = tx.delta;
+
+  // Apply item & facility resource/stress modifiers
+  if (remaining > 0) {
+    if (itemMods.blockResourceGain.has(tx.resource)) {
+      remaining = 0;
+    } else if (tx.resource === 'stress' && tx.damageType && itemMods.damageTypeImmunities.has(tx.damageType)) {
+      remaining = 0;
+    } else {
+      const mult = (itemMods.resourceGainMult[tx.resource] ?? 1) * (tx.resource === 'stress' ? itemMods.stressTakenMult : 1);
+      const add = (itemMods.resourceGainMod[tx.resource] ?? 0) + (tx.resource === 'stress' ? itemMods.stressTakenMod : 0);
+      if (mult !== 1) remaining = Math.floor(remaining * mult);
+      if (add !== 0) remaining = Math.max(0, remaining + add);
+      if (tx.resource === 'stress' && remaining > 0 && actor.shields) {
+        for (const [sKey, shield] of Object.entries(actor.shields)) {
+          if (remaining <= 0) break;
+          if (!shield || shield.cur <= 0) continue;
+          const absorb = Math.min(shield.cur, remaining);
+          shield.cur -= absorb;
+          remaining -= absorb;
+          if (shield.cur <= 0) {
+            const srcDef = getItemDef(compiled, shield.sourceKey);
+            const onBreak = srcDef?.shieldPool?.onBreak;
+            if (onBreak) {
+              const br = executeHookActions(compiled, store, onBreak, { self: actor, actor, target: actor, res: actor.res, derived: computedBefore.derived, tx }, { rng, depth: depth + 1, seenHookIds: seen, applyResourceDelta });
+              out.cues.push(...br.cues);
+            }
+            delete actor.shields[sKey];
+          }
+        }
+      }
+      if (tx.resource === 'stress' && itemMods.stressCapExpr && remaining > 0) {
+        const capVal = Number(evalExpr(itemMods.stressCapExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
+        const curStress = actor.res.stress ?? 0;
+        if (Number.isFinite(capVal) && curStress + remaining > capVal) {
+          remaining = Math.max(0, capVal - curStress);
+        }
+      }
+      for (const sp of itemMods.splitResourceGains) {
+        if (sp.resource === tx.resource && remaining > 0) {
+          const diverted = remaining - Math.floor(remaining * (1 - sp.ratio));
+          remaining -= diverted;
+          if (!actor.itemCharges) actor.itemCharges = {};
+          const nextCnt = (actor.itemCharges[sp.counterKey] ?? 0) + diverted;
+          actor.itemCharges[sp.counterKey] = nextCnt;
+          if (typeof sp.promoteAt === 'number' && nextCnt >= sp.promoteAt && !actor.flags[`promoted_${sp.counterKey}`]) {
+            actor.flags[`promoted_${sp.counterKey}`] = true;
+            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(sp.promoteName || 'robot').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+            const pAttr: Record<string, number> = {};
+            for (const a of compiled.manifest.attributes || []) pAttr[a.key] = a.defaultValue;
+            store.actors[pId] = {
+              id: pId,
+              name: sp.promoteName || 'Maid Robot',
+              role: sp.promoteRole || 'maid',
+              inScene: true,
+              level: 1,
+              archetypes: [],
+              archetypeLevels: {},
+              archetypeXp: {},
+              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : ['Robot'],
+              attr: pAttr,
+              res: { stress: 0, favor: nextCnt },
+              resMax: { stress: 20 },
+              bodyPartHp: {},
+              disabledZones: [],
+              skillState: {},
+              conditions: [],
+              activeRestraints: [],
+              revealedCurses: [],
+              knownCurseRemovals: [],
+              inventory: [],
+              flags: { promotedFrom: sp.itemKey },
+              memoizedRolls: {},
+              biometrics: {},
+              hands: {},
+            };
+            out.cues.push(`${sp.promoteName || 'Companion'} reached ${nextCnt} ${tx.resource} and became a full ${sp.promoteRole || 'maid'}!`);
+          }
+        }
+      }
+    }
+  } else if (remaining < 0 && itemMods.blockResourceLoss.has(tx.resource)) {
+    remaining = 0;
+  }
 
   // Step 2: absorptionChain redirection for negative deltas (e.g. tempHp -> hp)
   if (remaining < 0 && Array.isArray(rDef?.absorptionChain) && rDef!.absorptionChain.length > 0) {
@@ -205,6 +295,21 @@ export function applyResourceDelta(
     }
   }
 
+  // Forward mirrored resource deltas (e.g., Cursed Straw Doll)
+  if (out.appliedDelta > 0 && Array.isArray(actor.mirrorTargets) && actor.mirrorTargets.length > 0 && depth + 1 < maxDepth) {
+    for (const mt of actor.mirrorTargets) {
+      if (mt.resource === tx.resource && mt.targetId && mt.targetId !== actor.id && store.actors[mt.targetId]) {
+        const mr = applyResourceDelta(
+          compiled,
+          store,
+          { targetId: mt.targetId, resource: mt.resource, delta: out.appliedDelta, sourceTag: `mirror:${mt.sourceKey}` },
+          { rng, depth: depth + 1, seenHookIds: seen }
+        );
+        out.cues.push(...mr.cues);
+      }
+    }
+  }
+
   return out;
 }
 
@@ -245,6 +350,24 @@ export async function executeSpendAction(
     return { ok: false, cost: 0, resource: sa.resource, message: 'No active actor.', cues: [] };
   }
 
+  const allowedSpends = getEffectiveSpendActions(compiled, actor);
+  if (!allowedSpends.some((x) => x.id === sa.id)) {
+    return {
+      ok: false,
+      cost: 0,
+      resource: sa.resource,
+      message: `'${sa.label}' is not available for role '${getRoleLabel(compiled, actor.role)}'.`,
+      cues: [],
+    };
+  }
+  const spendItemMods = aggregateActorItemMods(compiled, store, actor);
+  if (spendItemMods.blockResourceSpend.has(sa.resource)) {
+    return { ok: false, cost: 0, resource: sa.resource, message: `Spending ${sa.resource} is currently blocked by an active item or curse.`, cues: [] };
+  }
+  if (spendItemMods.blockSpendActions.has(sa.id)) {
+    return { ok: false, cost: 0, resource: sa.resource, message: `'${sa.label}' is currently blocked by an active item or facility.`, cues: [] };
+  }
+
   const computed = getActorComputed(compiled, store, actor.id);
   const evalCtx: Record<string, any> = {
     actor,
@@ -271,7 +394,18 @@ export async function executeSpendAction(
     }
   }
 
-  const cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  let cost = 0;
+  if (sa.resource === 'favor' && spendItemMods.favorSpendDieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
+    const parts = sa.costExpr.trim().toLowerCase().split('d');
+    const count = Math.max(1, Number(parts[0] || 1));
+    const sides = Math.max(2, Number(parts[1] || 6));
+    for (let i = 0; i < count; i++) {
+      const r = rng.rollDie(sides);
+      cost += spendItemMods.favorSpendDieRemap[String(r)] ?? r;
+    }
+  } else {
+    cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+  }
   const rDef = compiled.manifest.resources.find((r) => r.key === sa.resource);
   const resLabel = rDef?.label || sa.resource;
   if (rDef && rDef.min !== null && (actor.res[sa.resource] ?? 0) - cost < rDef.min) {

@@ -1,6 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { evalExpr, rollDiceChannel } from '../expr/evaluator.ts';
+import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { computeSlotGroupPenalties } from './bodyGear.ts';
@@ -21,6 +22,13 @@ export interface CheckResult {
   outputs: Record<string, any>;
   itemMutations: Array<{ prop: string; value: any }>;
   cues: string[];
+  combatFlags?: {
+    noDivideStress?: boolean;
+    stressDivisorMod?: number;
+    targetExplosion?: string;
+    zeroStressOnWin?: boolean;
+    zeroStressOnFail?: boolean;
+  };
 }
 
 function makeChannelObj(rolls: number[], rawRolls: number[], sym: Record<string, number>, baseCtx: Record<string, any>, rng: Rng): any {
@@ -62,6 +70,23 @@ export function runCheck(
   const rng = deps.rng ?? createRng();
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
+  const itemMods = actor ? aggregateActorItemMods(compiled, store, actor) : null;
+  if (itemMods?.sidelined) {
+    return {
+      checkId,
+      mode: cDef.mode,
+      total: 0,
+      outcomeId: 'sidelined',
+      outcomeLabel: 'Sidelined (unable to act)',
+      secondaryOutcomeIds: [],
+      channels: {},
+      axes: {},
+      stepsRun: [],
+      outputs: {},
+      itemMutations: [],
+      cues: [`${actor.name} is sidelined and cannot act right now.`],
+    };
+  }
   const computed = getActorComputed(compiled, store, actorId);
   const defender = opts.defenderId ? store.actors[opts.defenderId] : undefined;
   const defenderComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
@@ -78,12 +103,42 @@ export function runCheck(
     for (const [k, v] of Object.entries(opts.inputs)) choice[k] = v;
   }
 
-  const effectiveAttrKey = opts.attr || '';
+  let effectiveAttrKey = opts.attr || '';
+  const activeCombatMods = (itemMods?.combatMods || []).filter((cm) => {
+    if (Array.isArray(cm.checkIds) && cm.checkIds.length > 0 && !cm.checkIds.includes(checkId)) return false;
+    if (cm.when) {
+      const wOk = Boolean(
+        evalExpr(cm.when, {
+          actor,
+          self: actor,
+          defender: defender ? { ...defender, derived: defenderComputed?.derived, attr: defenderComputed?.attr, mod: defenderComputed?.mod } : undefined,
+          attr: computed.attr,
+          mod: computed.mod,
+          derived: computed.derived,
+          res: actor.res,
+          world: store.world,
+          stage: store.stage,
+          choice,
+        }, { rng }).value
+      );
+      if (!wOk) return false;
+    }
+    return true;
+  });
+  for (const cm of activeCombatMods) {
+    if (cm.attrSubstitute?.to && (!cm.attrSubstitute.from || cm.attrSubstitute.from === effectiveAttrKey)) {
+      effectiveAttrKey = cm.attrSubstitute.to;
+    }
+  }
   const effectiveAttr = effectiveAttrKey ? computed.attr[effectiveAttrKey] ?? 0 : 0;
   const helpers = {
     lookup1d: (tid: string, val: number, col?: string) => lookup1d(compiled, tid, val, col),
     lookup2d: (tid: string, rv: number | string, cv: number | string) => lookup2d(compiled, tid, rv, cv),
-    mod: (key: string) => computed.mod[key] ?? 0,
+    mod: (key: string | number) => {
+      if (typeof key === 'string' && key in computed.mod) return computed.mod[key];
+      if (effectiveAttrKey && effectiveAttrKey in computed.mod) return computed.mod[effectiveAttrKey];
+      return 0;
+    },
     biometric: (key: string) => computed.biometrics[key] ?? 0,
     hasCapability: (cap: string) => computed.capabilities.has(cap),
   };
@@ -101,8 +156,8 @@ export function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
-    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod,
-    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod,
+    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0),
+    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0),
     dc: opts.dc ?? 10,
     bp: opts.bp ?? 0,
     sim: {},
@@ -170,6 +225,22 @@ export function runCheck(
       const dr = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
       rolls = dr.rolls;
       rawRolls = dr.rawRolls;
+      if (activeCombatMods.some((cm) => cm.rollMode === 'advantage')) {
+        const dr2 = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
+        const s1 = rolls.reduce((a, b) => a + b, 0);
+        const s2 = dr2.rolls.reduce((a, b) => a + b, 0);
+        if (s2 > s1) {
+          rolls = dr2.rolls;
+          rawRolls = dr2.rawRolls;
+        }
+      }
+    }
+
+    // Apply die face remapping from active combat items (e.g. Card Dueling, Death Reaper)
+    for (const cm of activeCombatMods) {
+      if (cm.dieRemap) {
+        rolls = rolls.map((r) => (String(r) in cm.dieRemap! ? cm.dieRemap![String(r)] : r));
+      }
     }
 
     ch[chId] = makeChannelObj(rolls, rawRolls, sym, baseCtx, rng);
@@ -184,6 +255,14 @@ export function runCheck(
     total = Number(evalExpr(compiled.astCache.get(cDef.totalExpr) ?? cDef.totalExpr, baseCtx, { rng, helpers }).value ?? 0);
   } else if (ch.main) {
     total = ch.main.sum;
+  }
+  for (const cm of activeCombatMods) {
+    if (cm.overrideTotalExpr) {
+      total = Number(evalExpr(cm.overrideTotalExpr, baseCtx, { rng, helpers }).value ?? total);
+    }
+    if (cm.bonusResultExpr) {
+      total += Number(evalExpr(cm.bonusResultExpr, baseCtx, { rng, helpers }).value ?? 0);
+    }
   }
   baseCtx.total = total;
 
@@ -240,6 +319,18 @@ export function runCheck(
     }
   }
 
+  // Auto-fail / Auto-win overrides from items & facilities (e.g., Banana Peel, Flying Guillotine)
+  const autoFailedFace = (ch.main?.rawRolls || []).some((r: number) => itemMods?.autoFailFaces.has(r));
+  const autoWinHit = activeCombatMods.some((cm) => cm.autoWinWhen && Boolean(evalExpr(cm.autoWinWhen, baseCtx, { rng, helpers }).value));
+  const autoFailHit = autoFailedFace || activeCombatMods.some((cm) => cm.autoFailWhen && Boolean(evalExpr(cm.autoFailWhen, baseCtx, { rng, helpers }).value));
+  if (autoFailHit) {
+    outcomeId = 'auto_fail';
+    outcomeLabel = autoFailedFace ? 'Auto-Fail (Fumble)' : 'Auto-Fail';
+  } else if (autoWinHit) {
+    outcomeId = 'auto_win';
+    outcomeLabel = 'Auto-Win';
+  }
+
   // Secondary outcomes
   const secondaryOutcomeIds: string[] = [];
   for (const so of cDef.secondaryOutcomes || []) {
@@ -249,6 +340,18 @@ export function runCheck(
       cues.push(...sr.cues);
     }
   }
+
+  const combatFlags: CheckResult['combatFlags'] = {};
+  for (const cm of activeCombatMods) {
+    if (cm.noDivideStress) combatFlags.noDivideStress = true;
+    if (typeof cm.stressDivisorMod === 'number') combatFlags.stressDivisorMod = (combatFlags.stressDivisorMod ?? 0) + cm.stressDivisorMod;
+    if (cm.targetExplosion) combatFlags.targetExplosion = cm.targetExplosion;
+    if (cm.zeroStressOnWin) combatFlags.zeroStressOnWin = true;
+    if (cm.zeroStressOnFail) combatFlags.zeroStressOnFail = true;
+  }
+
+  const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
+  cues.push(...chkHooks.cues);
 
   return {
     checkId,
@@ -264,6 +367,7 @@ export function runCheck(
     outputs,
     itemMutations,
     cues,
+    combatFlags,
   };
 }
 

@@ -53,6 +53,148 @@ export function validateManifest(
   for (const h of m.hooks || []) {
     checkAst(`hook.${h.id}.when`, h.when);
   }
+  const classKeys = new Set(Object.keys(m.classes || {}));
+  const roleKeys = new Set(Object.keys(m.roles || {}));
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    if (typeof rDef.statRollExpr === 'string') {
+      checkAst(`role.${rKey}.statRollExpr`, rDef.statRollExpr);
+    } else if (rDef.statRollExpr && typeof rDef.statRollExpr === 'object') {
+      for (const [ak, expr] of Object.entries(rDef.statRollExpr)) {
+        checkAst(`role.${rKey}.statRollExpr.${ak}`, expr);
+      }
+    }
+    for (const [ak, ov] of Object.entries(rDef.attributeOverrides || {})) {
+      checkAst(`role.${rKey}.attributeOverrides.${ak}.modExpr`, ov?.modExpr);
+    }
+    for (const [dk, ov] of Object.entries(rDef.derivedStatOverrides || {})) {
+      checkAst(`role.${rKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    for (const [rk, ov] of Object.entries(rDef.resourceOverrides || {})) {
+      checkAst(`role.${rKey}.resourceOverrides.${rk}.maxExpr`, ov?.maxExpr);
+      checkAst(`role.${rKey}.resourceOverrides.${rk}.startExpr`, ov?.startExpr);
+    }
+    for (const h of rDef.hooks || []) {
+      checkAst(`role.${rKey}.hook.${h.id}.when`, h.when);
+    }
+    if (classKeys.size > 0 && Array.isArray(rDef.allowedClasses)) {
+      for (const ck of rDef.allowedClasses) {
+        if (!classKeys.has(ck)) {
+          errors.push(`Role '${rKey}' allowedClasses references unknown class '${ck}'.`);
+        }
+      }
+    }
+  }
+  for (const [cKey, cDef] of Object.entries(m.classes || {})) {
+    for (const [ak, ov] of Object.entries(cDef.attributeOverrides || {})) {
+      checkAst(`class.${cKey}.attributeOverrides.${ak}.modExpr`, ov?.modExpr);
+    }
+    for (const [dk, ov] of Object.entries(cDef.derivedStatOverrides || {})) {
+      checkAst(`class.${cKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    for (const [rk, ov] of Object.entries(cDef.resourceOverrides || {})) {
+      checkAst(`class.${cKey}.resourceOverrides.${rk}.maxExpr`, ov?.maxExpr);
+      checkAst(`class.${cKey}.resourceOverrides.${rk}.startExpr`, ov?.startExpr);
+    }
+    for (const [fk, fExpr] of Object.entries(cDef.flagRolls || {})) {
+      checkAst(`class.${cKey}.flagRolls.${fk}`, fExpr);
+    }
+    for (const h of cDef.hooks || []) {
+      checkAst(`class.${cKey}.hook.${h.id}.when`, h.when);
+    }
+    for (const f of cDef.features || []) {
+      for (const h of f.hooks || []) {
+        checkAst(`class.${cKey}.feature.${f.key}.hook.${h.id}.when`, h.when);
+      }
+    }
+    if (roleKeys.size > 0 && Array.isArray(cDef.allowedRoles)) {
+      for (const rk of cDef.allowedRoles) {
+        if (!roleKeys.has(rk)) {
+          errors.push(`Class '${cKey}' allowedRoles references unknown role '${rk}'.`);
+        }
+      }
+    }
+  }
+  const validChoiceKinds = new Set(['options', 'attribute', 'class', 'table', 'stage_field_options', 'actor']);
+  const tableIds = new Set(Object.keys(m.tables || {}));
+  const stageFieldKeys = new Set((m.stage?.fields || []).map((f) => f.key));
+  const validateChoices = (owner: string, choices?: any[]) => {
+    for (const ch of choices || []) {
+      if (!validChoiceKinds.has(ch.kind)) {
+        errors.push(`${owner}.choice.${ch.key} has invalid kind '${ch.kind}'.`);
+        continue;
+      }
+      if (ch.kind === 'options' && (!Array.isArray(ch.options) || ch.options.length === 0)) {
+        errors.push(`${owner}.choice.${ch.key} (options) requires a non-empty options array.`);
+      }
+      if (ch.kind === 'table') {
+        if (!ch.tableId) errors.push(`${owner}.choice.${ch.key} (table) requires tableId.`);
+        else if (tableIds.size > 0 && !tableIds.has(ch.tableId)) {
+          errors.push(`${owner}.choice.${ch.key} references unknown tableId '${ch.tableId}'.`);
+        }
+      }
+      if (ch.kind === 'stage_field_options') {
+        if (!ch.stageField) errors.push(`${owner}.choice.${ch.key} (stage_field_options) requires stageField.`);
+        else if (stageFieldKeys.size > 0 && !stageFieldKeys.has(ch.stageField)) {
+          errors.push(`${owner}.choice.${ch.key} references unknown stageField '${ch.stageField}'.`);
+        }
+      }
+    }
+  };
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkAst(`item.${iKey}.dieModWhen`, iDef.dieModWhen);
+    checkAst(`item.${iKey}.stressCapExpr`, iDef.stressCapExpr);
+    for (const [dk, ov] of Object.entries(iDef.derivedStatOverrides || {})) {
+      checkAst(`item.${iKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
+    }
+    if (iDef.combat) {
+      checkAst(`item.${iKey}.combat.when`, iDef.combat.when);
+      checkAst(`item.${iKey}.combat.autoWinWhen`, iDef.combat.autoWinWhen);
+      checkAst(`item.${iKey}.combat.autoFailWhen`, iDef.combat.autoFailWhen);
+      checkAst(`item.${iKey}.combat.overrideTotalExpr`, iDef.combat.overrideTotalExpr);
+      checkAst(`item.${iKey}.combat.bonusResultExpr`, iDef.combat.bonusResultExpr);
+    }
+    for (const aa of iDef.activeActions || []) {
+      checkAst(`item.${iKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
+      checkAst(`item.${iKey}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateChoices(`item.${iKey}.action.${aa.id}`, aa.choices);
+    }
+    for (const h of iDef.hooks || []) {
+      checkAst(`item.${iKey}.hook.${h.id}.when`, h.when);
+    }
+  }
+  for (const [fKey, fDef] of Object.entries(m.facilities || {})) {
+    checkAst(`facility.${fKey}.dieModWhen`, fDef.dieModWhen);
+    for (const aa of fDef.activeActions || []) {
+      checkAst(`facility.${fKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
+      checkAst(`facility.${fKey}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateChoices(`facility.${fKey}.action.${aa.id}`, aa.choices);
+    }
+    for (const h of fDef.hooks || []) {
+      checkAst(`facility.${fKey}.hook.${h.id}.when`, h.when);
+    }
+  }
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    checkAst(`role.${rKey}.appearance.when`, rDef.appearance?.when);
+  }
+  for (const [cKey, cDef] of Object.entries(m.classes || {})) {
+    checkAst(`class.${cKey}.appearance.when`, cDef.appearance?.when);
+  }
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkAst(`item.${iKey}.appearance.when`, iDef.appearance?.when);
+    checkAst(`item.${iKey}.damagedAppearance.when`, iDef.damagedAppearance?.when);
+  }
+  for (const [k, condDef] of Object.entries(m.conditions || {})) {
+    checkAst(`condition.${k}.appearance.when`, condDef.appearance?.when);
+  }
+  for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
+    checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
+  }
+  for (const [tKey, tDef] of Object.entries(m.tables || {})) {
+    checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
+    for (const e of tDef.entries || []) {
+      checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+    }
+  }
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
     if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
@@ -80,6 +222,16 @@ export function validateManifest(
     !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
   ) {
     errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
+
+  for (const st of m.chargen || []) {
+    if (st.chanceExpr) checkAst(`chargen.${st.id}.chanceExpr`, st.chanceExpr);
+    if (st.kind === 'roll_flag' && st.config) {
+      checkAst(`chargen.${st.id}.config.expr`, st.config.expr);
+      for (const [rk, rExpr] of Object.entries(st.config.roleExprMap || {})) {
+        checkAst(`chargen.${st.id}.config.roleExprMap.${rk}`, rExpr as string);
+      }
+    }
   }
 
   const checkIds = new Set(Object.keys(m.resolution?.checks || {}));

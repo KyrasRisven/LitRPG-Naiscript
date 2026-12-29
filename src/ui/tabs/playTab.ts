@@ -3,6 +3,7 @@ import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
+import { getEffectiveResources } from '../../manifest/rolesClasses.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../../state/cache.ts';
 import { uiBar, uiBox, uiBtn, uiClockPips, uiCol, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
@@ -61,7 +62,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
 
   const renderResources = (): any[] => {
     const resNodes: any[] = [];
-    for (const rDef of (compiled.manifest.resources || []).slice(0, 6)) {
+    for (const rDef of getEffectiveResources(compiled, actor).slice(0, 6)) {
       const val = actor.res[rDef.key] ?? 0;
       const max = actor.resMax[rDef.key] ?? 0;
       const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';

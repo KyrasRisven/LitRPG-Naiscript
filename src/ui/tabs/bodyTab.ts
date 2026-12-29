@@ -1,6 +1,8 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
+import { getActiveStageFacilities, getItemDef } from '../../manifest/itemEffects.ts';
+import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
 
 export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
@@ -9,9 +11,41 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
   const out: any[] = [];
 
+  // Active Item / Facility Choice Picker
+  const pd = store.ui.pendingDecision;
+  if (pd?.kind === 'item_choice' && Array.isArray(pd.options)) {
+    const optBtns = pd.options.slice(0, 6).map((opt: any) =>
+      uiBtn(
+        String(opt.label || opt.value).slice(0, 16),
+        () => actions.onPickItemChoice?.(opt.value),
+        { ...UI_THEME.secondaryBtn, fontSize: '0.62em', padding: '2px 4px', marginRight: '2px' }
+      )
+    );
+    const rows: any[] = [];
+    for (let i = 0; i < optBtns.length; i += 3) {
+      rows.push(uiRow(optBtns.slice(i, i + 3), { marginBottom: '2px' }));
+    }
+    out.push(
+      uiBox(
+        [
+          uiText(pd.prompt || 'Choose option', { fontSize: '0.7em', fontWeight: '600' }),
+          ...rows,
+          uiRow(
+            [
+              uiBtn('Random', () => actions.onPickItemChoice?.(undefined), { ...UI_THEME.accentBtn, fontSize: '0.62em', padding: '2px 5px' }),
+              uiBtn('Cancel', () => actions.onCancelItemChoice?.(), { ...UI_THEME.dangerBtn, fontSize: '0.62em', padding: '2px 5px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   // Slot groups with missing/damaged penalty tracking (e.g., Maid Uniform)
   const penInfo = computeSlotGroupPenalties(compiled, store, actor.id);
-  for (const group of compiled.manifest.equipment?.slotGroups || []) {
+  for (const group of getEffectiveSlotGroups(compiled, actor)) {
     const penSlots = (group.slots || []).filter((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (penSlots.length === 0) continue;
     const gState = penInfo.activeGroups.find((g) => g.id === group.id);
@@ -73,5 +107,68 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
       )
     );
   }
+
+  // Timed Effects (game-minute buffs, DoTs, sidelined status)
+  const timed = (actor.timedEffects || []).slice(0, 6);
+  if (timed.length > 0) {
+    out.push(
+      uiBox(
+        [
+          uiText('TIMED EFFECTS', { fontSize: '0.68em', fontWeight: '600' }),
+          ...timed.map((te) =>
+            uiText(`${te.sidelined ? '⏸ ' : '⏱ '}${te.label} (${te.remainingMinutes}m)`, { fontSize: '0.68em' })
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
+  // Catalog Items & Abilities with compact Use / Mode / On-Off buttons
+  const catalogRows: any[] = [];
+  for (const inv of (actor.inventory || []).slice(0, Math.min(maxRows, 6))) {
+    const def = getItemDef(compiled, inv.key || inv.name);
+    if (!def) continue;
+    const isEquipped = Boolean(inv.equipped);
+    const activeMode = def.modes?.length ? (actor.itemModes?.[def.key] || def.modes[0].id) : '';
+    const modeTag = activeMode ? ` [${activeMode}]` : '';
+    const btns: any[] = [];
+    if (def.activeActions?.length) {
+      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    if (def.modes?.length) {
+      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    if (!def.cursed && !def.locked && def.kind !== 'technique' && def.kind !== 'consumable') {
+      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+    }
+    catalogRows.push(
+      uiRow(
+        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: '0.66em', flex: '1' }), ...btns],
+        { alignItems: 'center', marginBottom: '2px' }
+      )
+    );
+  }
+  if (catalogRows.length > 0) {
+    out.push(uiSection('Items & Abilities', catalogRows, 'ui.body.items', true));
+  }
+
+  // Active Stage Facilities
+  const facs = getActiveStageFacilities(compiled, store).slice(0, 6);
+  if (facs.length > 0) {
+    const facRows = facs.map((fac) =>
+      uiRow(
+        [
+          uiText(`🏛 ${fac.name}`, { fontSize: '0.66em', flex: '1' }),
+          ...(fac.activeActions?.length
+            ? [uiBtn('Use', () => actions.onUseFacility?.(fac.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+            : []),
+        ],
+        { alignItems: 'center', marginBottom: '2px' }
+      )
+    );
+    out.push(uiSection('Stage Facilities', facRows, 'ui.body.facilities', true));
+  }
+
   return out;
 }

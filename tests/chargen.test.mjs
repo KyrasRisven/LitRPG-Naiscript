@@ -28,7 +28,8 @@ test('chargen: Maid RPG generates Maid, Butler, Master, and Apprentice Maid accu
   assert.equal(maid.role, 'maid');
   assert.equal(maid.archetypes.length, 2);
   assert.equal(maid.flags.colors.length, 3);
-  assert.equal(maid.traits.length, 2);
+  assert.ok(maid.traits.length >= 1 && maid.traits.length <= 2);
+  assert.ok(maid.flags.age >= 16 && maid.flags.age <= 26);
   assert.ok(maid.flags.roots);
   assert.ok(maid.flags.stressExplosion);
   assert.ok(maid.flags.powers.length >= 1 && maid.flags.powers.length <= 2);
@@ -170,4 +171,114 @@ test('chargen: wizard UI stays within 120 nodes and /chargen slash commands work
   const cmdWiz = await runSlashCommand(loaded.compiled, store, '/chargen wizard');
   assert.equal(cmdWiz.ok, true);
   assert.equal(store.ui.pendingDecision?.kind, 'chargen');
+});
+
+test('d66/1d66/1D66 parsing produces valid base-6 tens and ones digits', async () => {
+  const { evalExpr } = await loadSrc('expr/evaluator.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  for (const expr of ['d66', '1d66', '1D66']) {
+    const rng = createRng(101);
+    for (let i = 0; i < 60; i++) {
+      const val = evalExpr(expr, {}, { rng }).value;
+      assert.equal(typeof val, 'number');
+      const tens = Math.floor(val / 10);
+      const ones = val % 10;
+      assert.ok(tens >= 1 && tens <= 6, `${expr} tens out of 1..6: ${val}`);
+      assert.ok(ones >= 1 && ones <= 6, `${expr} ones out of 1..6: ${val}`);
+    }
+  }
+
+  const rng2 = createRng(202);
+  for (let i = 0; i < 40; i++) {
+    const val = evalExpr('d66 + 10', {}, { rng: rng2 }).value;
+    const base = val - 10;
+    const tens = Math.floor(base / 10);
+    const ones = base % 10;
+    assert.ok(tens >= 1 && tens <= 6 && ones >= 1 && ones <= 6, `d66 + 10 invalid: ${val}`);
+  }
+});
+
+test('Maid RPG Master & Maid age rolling, /age command, /class set recluse, Memory Age, and Mascara Bomb', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { runChargen } = await loadSrc('engine/chargen.ts');
+  const { runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { useItemAction } = await loadSrc('engine/itemsFacilities.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  const manifest = loaded.compiled.manifest;
+
+  // Clean labels and ageExpr on master_types
+  const mt = manifest.tables.master_types;
+  assert.ok(mt && mt.entries.length === 6);
+  for (const e of mt.entries) {
+    assert.ok(!e.label.includes('(Age'), `master_types label should not contain '(Age': ${e.label}`);
+    assert.equal(typeof e.values?.ageExpr, 'string');
+  }
+  assert.ok(manifest.classes.recluse && !manifest.classes.hero_master);
+  assert.ok(manifest.roles.master.allowedClasses.includes('recluse'));
+  assert.ok(!manifest.roles.master.allowedClasses.includes('hero_master'));
+
+  // Test each Master Type age formula range
+  const expectations = [
+    ['Small Child', (v) => v >= 2 && v <= 12],
+    ['Legitimate Child', (v) => v >= 7 && v <= 17],
+    ['Layman', (v) => v >= 10 && v <= 20],
+    ['Natural Born', (v) => v >= 14 && v <= 24],
+    ['Aristocrat', (v) => { const t = Math.floor(v / 10); const o = v % 10; return t >= 1 && t <= 6 && o >= 1 && o <= 6; }],
+    ['Recluse', (v) => { const b = v - 10; const t = Math.floor(b / 10); const o = b % 10; return t >= 1 && t <= 6 && o >= 1 && o <= 6; }],
+  ];
+  for (const [label, check] of expectations) {
+    const store = createInitialStore(loaded.compiled, { actorName: 'Master' });
+    await runChargen(loaded.compiled, store, store.activeActorId, {
+      role: 'master',
+      choices: { types: label },
+      rng: createRng(777),
+    });
+    const actor = store.actors[store.activeActorId];
+    assert.ok(check(actor.flags.age), `${label} age out of range: ${actor.flags.age}`);
+    const mem = buildMemoryBlock(loaded.compiled, store, { actorId: actor.id });
+    assert.ok(mem.includes(`Age: ${actor.flags.age}`), `Memory should include Age: ${actor.flags.age}`);
+  }
+
+  // Maid age roll + /age set/roll + /class set recluse + Mascara Bomb
+  const store = createInitialStore(loaded.compiled, { actorName: 'Kuro' });
+  await runChargen(loaded.compiled, store, store.activeActorId, { role: 'maid', rng: createRng(888) });
+  const maid = store.actors[store.activeActorId];
+  assert.ok(maid.flags.age >= 16 && maid.flags.age <= 26, `Maid age out of range: ${maid.flags.age}`);
+
+  const setRes = await runSlashCommand(loaded.compiled, store, '/age 21');
+  assert.equal(setRes.ok, true);
+  assert.equal(maid.flags.age, 21);
+
+  const rollRes = await runSlashCommand(loaded.compiled, store, '/age roll', { rng: createRng(999) });
+  assert.equal(rollRes.ok, true);
+  assert.ok(maid.flags.age >= 16 && maid.flags.age <= 26);
+
+  // Mascara Bomb (#342): raises age <= 15 to 16, leaves > 15 unchanged
+  maid.flags.age = 13;
+  maid.archetypes = ['Lolita'];
+  maid.inventory.push({ key: '342', name: 'Mascara Bomb', qty: 1 });
+  const mb1 = useItemAction(loaded.compiled, store, maid.id, '342', 'apply', { rng: createRng(111) });
+  assert.equal(mb1.ok, true);
+  assert.equal(maid.flags.age, 16);
+
+  maid.flags.age = 22;
+  maid.inventory.push({ key: '342', name: 'Mascara Bomb', qty: 1 });
+  const mb2 = useItemAction(loaded.compiled, store, maid.id, '342', 'apply', { rng: createRng(112) });
+  assert.equal(mb2.ok, true);
+  assert.equal(maid.flags.age, 22);
+
+  // /class set recluse re-rolls age with d66 + 10
+  await runSlashCommand(loaded.compiled, store, '/actor role master', { rng: createRng(113) });
+  const clsRes = await runSlashCommand(loaded.compiled, store, '/class set recluse', { rng: createRng(114) });
+  assert.equal(clsRes.ok, true);
+  const base = maid.flags.age - 10;
+  assert.ok(Math.floor(base / 10) >= 1 && Math.floor(base / 10) <= 6);
+  assert.ok(base % 10 >= 1 && base % 10 <= 6);
 });

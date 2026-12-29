@@ -1,5 +1,17 @@
+import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { attemptEscape, setSlotDamaged, toggleEquipSlot, unequipItem } from '../engine/bodyGear.ts';
+import {
+  addStageFacility,
+  equipCatalogItem,
+  grantCatalogItem,
+  removeStageFacility,
+  rollAndGrantItem,
+  setItemMode,
+  unequipCatalogItem,
+  useFacilityAction,
+  useItemAction,
+} from '../engine/itemsFacilities.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
@@ -19,6 +31,15 @@ import {
 } from '../engine/timeAndSafety.ts';
 import { applyResourceDelta, executeSpendAction } from '../engine/transactions.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import {
+  applyClassToActor,
+  changeActorRole,
+  findClassDef,
+  getActorClassFeatures,
+  getClassesForRole,
+  recalcActorResources,
+} from '../manifest/rolesClasses.ts';
+import { buildCharacterAppearance } from '../narrative/appearance.ts';
 import { listAiPromptTypes, resolveAiPrompt } from '../narrative/prompts.ts';
 import { undoSnapshot } from '../state/snapshots.ts';
 import { createInitialActor } from '../state/store.ts';
@@ -85,6 +106,57 @@ export function createUiDispatcher(
   }
 
   return { requestUpdate };
+}
+
+function handleActorAgeCommand(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  rawArg: string,
+  deps: Record<string, any>
+): { ok: boolean; message: string } {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const arg = String(rawArg || '').trim();
+  const argLow = arg.toLowerCase();
+  if (!arg) {
+    return actor.flags.age !== undefined && actor.flags.age !== ''
+      ? { ok: true, message: `${actor.name}'s age: ${actor.flags.age}` }
+      : { ok: true, message: `${actor.name}'s age is not set. Use /age <number|roll>.` };
+  }
+  if (argLow === 'roll') {
+    const rng = deps.rng ?? createRng();
+    let expr: string | undefined = typeof actor.flags.ageExpr === 'string' ? actor.flags.ageExpr : undefined;
+    if (!expr) {
+      for (const name of actor.archetypes || []) {
+        const cls = findClassDef(compiled, name);
+        if (cls?.flagRolls?.age) {
+          expr = cls.flagRolls.age;
+          break;
+        }
+      }
+    }
+    const ageStep = (compiled.manifest.chargen || []).find(
+      (st) => st.kind === 'roll_flag' && String(st.config?.flagKey || st.id) === 'age'
+    );
+    if (!expr) {
+      expr = ageStep?.config?.roleExprMap?.[actor.role] || ageStep?.config?.expr || 'd66';
+    }
+    let val = Math.floor(Number(evalExpr(expr, { actor, attr: actor.attr, res: actor.res }, { rng }).value ?? 0));
+    if (typeof ageStep?.config?.min === 'number') val = Math.max(ageStep.config.min, val);
+    if (typeof ageStep?.config?.max === 'number') val = Math.min(ageStep.config.max, val);
+    actor.flags.age = val;
+    actor.flags.ageExpr = expr;
+    store.stateRev++;
+    return { ok: true, message: `Rolled ${actor.name}'s age: ${val} (${expr}).` };
+  }
+  const parsed = Number(arg);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { ok: false, message: 'Usage: /age [number|roll]' };
+  }
+  const val = Math.floor(parsed);
+  actor.flags.age = val;
+  store.stateRev++;
+  return { ok: true, message: `Set ${actor.name}'s age to ${val}.` };
 }
 
 export async function runSlashCommand(
@@ -165,6 +237,21 @@ export async function runSlashCommand(
     const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
     return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
   }
+  if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
+    const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();
+    const app = buildCharacterAppearance(compiled, store);
+    if (arg === 'prose') {
+      return { ok: true, message: app.prose || 'No appearance defined.' };
+    }
+    if (arg === 'tags' || arg === 'v5' || arg === 'image') {
+      return { ok: true, message: app.imageTags || 'No NAI V5 image tags defined.' };
+    }
+    const parts: string[] = [];
+    if (app.prose) parts.push(`Prose: ${app.prose}`);
+    if (app.imageTags) parts.push(`NAI V5 Tags: ${app.imageTags}`);
+    return { ok: true, message: parts.length > 0 ? parts.join('\n') : 'No appearance defined.' };
+  }
+
   if (low === '/prompt' || low.startsWith('/prompt ')) {
     const callType = cmd.slice(7).trim();
     if (!callType) {
@@ -388,9 +475,134 @@ export async function runSlashCommand(
     return { ok: true, message: `Renamed character to ${cleanName}.` };
   }
 
+  if (low === '/item' || low.startsWith('/item ')) {
+    const rest = cmd.slice(5).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (sub === 'roll') {
+      const tableId = parts[1] || Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const r = await rollAndGrantItem(compiled, store, actor.id, tableId, { rng: deps.rng, readShard: deps.readShard, fixedRoll: deps.fixedRoll });
+      return { ok: r.ok, message: r.message };
+    }
+    if (sub === 'grant' && parts[1]) {
+      return grantCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'equip' && parts[1]) {
+      return equipCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'unequip' && parts[1]) {
+      return unequipCatalogItem(compiled, store, actor.id, parts.slice(1).join(' '), { rng: deps.rng });
+    }
+    if (sub === 'mode' && parts[1] && parts[2]) {
+      return setItemMode(compiled, store, actor.id, parts[1], parts[2]);
+    }
+    if (sub === 'use' && parts[1]) {
+      const a2 = parts[2];
+      const a3 = parts[3];
+      const isA2Actor = Boolean(a2 && store.actors[a2]);
+      const choice = isA2Actor ? undefined : a2;
+      const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
+      return useItemAction(compiled, store, actor.id, parts[1], undefined, { choice, targetId, rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|mode <key> <mode>|use <key> [targetId]]' };
+  }
+
+  if (low === '/facility' || low.startsWith('/facility ')) {
+    const rest = cmd.slice(9).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    if (!sub || sub === 'list') {
+      const active = store.stage.facilities || [];
+      return { ok: true, message: active.length > 0 ? `Facilities: ${active.join(', ')}` : 'No active stage facilities.' };
+    }
+    if (sub === 'add' && parts[1]) {
+      return addStageFacility(compiled, store, parts.slice(1).join(' '));
+    }
+    if (sub === 'remove' && parts[1]) {
+      return removeStageFacility(compiled, store, parts.slice(1).join(' '));
+    }
+    if (sub === 'use' && parts[1]) {
+      const a2 = parts[2];
+      const a3 = parts[3];
+      const isA2Actor = Boolean(a2 && store.actors[a2]);
+      const choice = isA2Actor ? undefined : a2;
+      const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
+      return useFacilityAction(compiled, store, store.activeActorId, parts[1], { choice, targetId, rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /facility [list|add <key>|remove <key>|use <key> [targetId]]' };
+  }
+
+  if (low === '/role' || low.startsWith('/role ')) {
+    const roleArg = cmd.slice(5).trim();
+    if (!roleArg) {
+      const roleKeys = Object.keys(compiled.manifest.roles || {});
+      return { ok: true, message: `Current role: ${store.actors[store.activeActorId]?.role || 'pc'}. Available: ${roleKeys.join(', ') || 'none'}` };
+    }
+    const res = changeActorRole(compiled, store, store.activeActorId, roleArg, { resetInventory: true, rng: deps.rng });
+    if (res.ok && compiled.manifest.stage?.encounterTableSize) {
+      buildEncounterTable(compiled, store);
+    }
+    return res;
+  }
+
+  if (low === '/age' || low.startsWith('/age ')) {
+    return handleActorAgeCommand(compiled, store, cmd.slice(4).trim(), deps);
+  }
+
+  if (low === '/class' || low.startsWith('/class ')) {
+    const rest = cmd.slice(6).trim();
+    const restLow = rest.toLowerCase();
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (!rest || restLow === 'list') {
+      const avail = getClassesForRole(compiled, actor.role);
+      return {
+        ok: true,
+        message: avail.length > 0 ? `Classes for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No classes available for role '${actor.role}'.`,
+      };
+    }
+    if (restLow.startsWith('set ')) {
+      return applyClassToActor(compiled, store, actor.id, rest.slice(4).trim(), { replace: true, resetResources: true, rng: deps.rng });
+    }
+    if (restLow.startsWith('add ')) {
+      return applyClassToActor(compiled, store, actor.id, rest.slice(4).trim(), { replace: false, resetResources: false, rng: deps.rng });
+    }
+    if (restLow === 'levelup' || restLow.startsWith('levelup ')) {
+      const targetArg = rest.slice(7).trim();
+      const targetName = targetArg
+        ? (findClassDef(compiled, targetArg)?.label || targetArg)
+        : actor.archetypes[0];
+      if (!targetName) return { ok: false, message: 'No class assigned to level up.' };
+      const beforeFeats = new Set(getActorClassFeatures(compiled, actor).map((f) => f.key));
+      actor.level = (actor.level || 1) + 1;
+      actor.archetypeLevels[targetName] = (actor.archetypeLevels[targetName] ?? 1) + 1;
+      recalcActorResources(compiled, actor, { resetToStart: false, rng: deps.rng });
+      const newFeats = getActorClassFeatures(compiled, actor)
+        .filter((f) => !beforeFeats.has(f.key))
+        .map((f) => f.label);
+      store.stateRev++;
+      const unlockedMsg = newFeats.length > 0 ? ` Unlocked: ${newFeats.join(', ')}.` : '';
+      return { ok: true, message: `${actor.name} leveled up to Lv.${actor.level} (${targetName} Lv.${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
+    }
+    return { ok: false, message: 'Usage: /class [list|set <name>|add <name>|levelup [name]]' };
+  }
+
   if (low.startsWith('/actor ')) {
     const rest = cmd.slice(7).trim();
     const restLow = rest.toLowerCase();
+    if (restLow === 'age' || restLow.startsWith('age ')) {
+      return handleActorAgeCommand(compiled, store, rest.slice(3).trim(), deps);
+    }
+    if (restLow.startsWith('role ')) {
+      const roleArg = rest.slice(5).trim();
+      const res = changeActorRole(compiled, store, store.activeActorId, roleArg, { resetInventory: true, rng: deps.rng });
+      if (res.ok && compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      return res;
+    }
     if (restLow === 'rename' || restLow.startsWith('rename ')) {
       const rawName = rest.slice(6);
       if (!rawName.trim()) return { ok: false, message: 'Usage: /actor rename <newName>' };
@@ -430,7 +642,7 @@ export async function runSlashCommand(
       store.stateRev++;
       return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
     }
-    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>]' };
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>|role <roleKey>]' };
   }
 
   if (low.startsWith('/roll')) {

@@ -1,4 +1,4 @@
-import { LIMITS } from '../../core/limits.ts';
+import { INTERPRETER_VERSION, LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { buildAuthorNoteBlock, buildMemoryBlock } from '../../narrative/contextBuilder.ts';
 import { uiBar, uiBox, uiBtn, uiRow, uiText, UI_THEME } from '../primitives.ts';
@@ -34,7 +34,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
 
   const out: any[] = [
     uiBox([
-      uiText(`${compiled.manifest.name} [${activeCatLabel}] (${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
+      uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
       ...switcherNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),

@@ -2,6 +2,14 @@ import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
+import {
+  getActorClassFeatures,
+  getClassesForRole,
+  getEffectiveAttributes,
+  getEffectiveProfileFields,
+  getRoleLabel,
+} from '../../manifest/rolesClasses.ts';
+import { buildCharacterAppearance } from '../../narrative/appearance.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../../state/cache.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
@@ -20,13 +28,13 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
   const computed = getActorComputed(compiled, store, actor.id);
   const view = projectStorytellerView(compiled, store);
 
-  const attrLines = (compiled.manifest.attributes || []).slice(0, 8).map((a) => {
+  const attrLines = getEffectiveAttributes(compiled, actor).slice(0, 8).map((a) => {
     const val = computed.attr[a.key] ?? a.defaultValue;
     const m = computed.mod[a.key] ?? 0;
     return uiText(`${a.shortLabel || a.label}: ${val} (${m >= 0 ? `+${m}` : m})`, { fontSize: '0.72em' });
   });
 
-  const headerParts = [actor.name, actor.role, `Lv.${actor.level}`];
+  const headerParts = [actor.name, getRoleLabel(compiled, actor.role), `Lv.${actor.level}`];
   const archLine = actor.archetypes.length > 0 ? actor.archetypes.join(' / ') : '';
 
   const chargenSteps = compiled.manifest.chargen || [];
@@ -45,7 +53,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
 
   const flagSummary: string[] = [];
   const f = actor.flags || {};
-  const profileFields = compiled.manifest.ui?.profileFields;
+  const profileFields = getEffectiveProfileFields(compiled, actor);
   if (Array.isArray(profileFields) && profileFields.length > 0) {
     for (const pf of profileFields) {
       const val = f[pf.key];
@@ -162,6 +170,70 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
       detailLines.push(uiText(line, { fontSize: '0.68em' }));
     }
     out.push(uiSection('Profile', detailLines, 'ui.sheet.profile', false));
+  }
+
+  const appearance = buildCharacterAppearance(compiled, store, { actorId: actor.id });
+  if (appearance.prose || appearance.imageTags) {
+    const appLines: any[] = [];
+    if (appearance.prose) {
+      appLines.push(uiText(`Prose: ${appearance.prose}`, { fontSize: '0.66em' }));
+    }
+    if (appearance.imageTags) {
+      appLines.push(uiText(`NAI V5: ${appearance.imageTags}`, { fontSize: '0.64em', opacity: '0.9' }));
+    }
+    out.push(uiSection('Appearance & NAI V5', appLines, 'ui.sheet.appearance', true));
+  }
+
+  const roleKeys = Object.keys(compiled.manifest.roles || {});
+  const allowedClasses = getClassesForRole(compiled, actor.role);
+  if (roleKeys.length > 1 || allowedClasses.length > 0) {
+    const rcNodes: any[] = [];
+    if (roleKeys.length > 1) {
+      const roleBtns = roleKeys.slice(0, 6).map((rk) =>
+        uiBtn(
+          getRoleLabel(compiled, rk),
+          () => actions.onSetRole?.(rk),
+          {
+            ...(actor.role === rk ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+            fontSize: '0.62em',
+            padding: '2px 4px',
+            flex: '1',
+          }
+        )
+      );
+      rcNodes.push(uiText('Role', { fontSize: '0.64em', fontWeight: '600' }), ...chunkRows(roleBtns, 3));
+    }
+    if (allowedClasses.length > 0) {
+      const clsBtns = allowedClasses.slice(0, 6).map((cls) =>
+        uiBtn(
+          cls.label.slice(0, 14),
+          () => actions.onSetClass?.(cls.key),
+          {
+            ...(actor.archetypes.includes(cls.label) || actor.archetypes.includes(cls.key)
+              ? UI_THEME.accentBtn
+              : UI_THEME.secondaryBtn),
+            fontSize: '0.62em',
+            padding: '2px 4px',
+            flex: '1',
+          }
+        )
+      );
+      const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
+      rcNodes.push(uiText(clsLabel, { fontSize: '0.64em', fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
+    }
+    out.push(uiSection('Role & Class', rcNodes, 'ui.sheet.roleClass', true));
+  }
+
+  const classFeatures = getActorClassFeatures(compiled, actor);
+  if (classFeatures.length > 0) {
+    out.push(
+      uiSection(
+        'Features',
+        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (Lv.${feat.level})`, { fontSize: '0.68em' })),
+        'ui.sheet.features',
+        true
+      )
+    );
   }
 
   const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);

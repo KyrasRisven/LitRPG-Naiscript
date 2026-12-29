@@ -1,6 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
 import { applyResourceDelta } from './transactions.ts';
@@ -408,6 +409,7 @@ export function computeSlotGroupPenalties(
   const actor = store.actors[actorId];
   if (!actor) return out;
   const computed = getActorComputed(compiled, store, actorId);
+  const itemMods = aggregateActorItemMods(compiled, store, actor);
   const ctx = {
     actor,
     self: actor,
@@ -424,6 +426,11 @@ export function computeSlotGroupPenalties(
     const applyTo = group.penaltiesApplyTo || 'none';
     const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (!hasPenaltySlots && applyTo === 'none') continue;
+
+    if (group.id === 'uniform' && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform)) {
+      out.activeGroups.push({ id: group.id, label: group.label, active: false, penalty: 0, applyTo });
+      continue;
+    }
 
     const active = group.penaltiesActiveWhen
       ? Boolean(evalExpr(group.penaltiesActiveWhen, ctx).value)

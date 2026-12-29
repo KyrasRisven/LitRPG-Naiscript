@@ -54,6 +54,48 @@ export function compileRuleset(
     for (const ch of Object.values(chk.channels || {})) precompile(astCache, ch.diceExpr);
   }
   for (const h of manifest.hooks || []) precompile(astCache, h.when);
+  for (const rDef of Object.values(manifest.roles || {})) {
+    for (const ov of Object.values(rDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
+    for (const ov of Object.values(rDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    for (const ov of Object.values(rDef.resourceOverrides || {})) {
+      precompile(astCache, ov?.maxExpr);
+      precompile(astCache, ov?.startExpr);
+    }
+    for (const h of rDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const cDef of Object.values(manifest.classes || {})) {
+    for (const ov of Object.values(cDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
+    for (const ov of Object.values(cDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    for (const ov of Object.values(cDef.resourceOverrides || {})) {
+      precompile(astCache, ov?.maxExpr);
+      precompile(astCache, ov?.startExpr);
+    }
+    for (const h of cDef.hooks || []) precompile(astCache, h.when);
+    for (const f of cDef.features || []) {
+      for (const h of f.hooks || []) precompile(astCache, h.when);
+    }
+  }
+  for (const iDef of Object.values(manifest.items || {})) {
+    precompile(astCache, iDef.dieModWhen);
+    precompile(astCache, iDef.stressCapExpr);
+    for (const ov of Object.values(iDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
+    if (iDef.combat) {
+      precompile(astCache, iDef.combat.when);
+      precompile(astCache, iDef.combat.autoWinWhen);
+      precompile(astCache, iDef.combat.autoFailWhen);
+      precompile(astCache, iDef.combat.overrideTotalExpr);
+      precompile(astCache, iDef.combat.bonusResultExpr);
+    }
+    for (const aa of iDef.activeActions || []) {
+      precompile(astCache, aa.requiresExpr);
+      precompile(astCache, aa.costExpr);
+    }
+    for (const h of iDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const fDef of Object.values(manifest.facilities || {})) {
+    precompile(astCache, fDef.dieModWhen);
+    for (const h of fDef.hooks || []) precompile(astCache, h.when);
+  }
   for (const line of manifest.context?.anLines || []) {
     precompile(astCache, line.expr);
     precompile(astCache, line.when);

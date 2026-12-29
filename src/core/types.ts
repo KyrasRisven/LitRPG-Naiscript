@@ -1,5 +1,14 @@
 // ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
 
+export interface AppearanceDef {
+  prose?: string;
+  imageTags?: string;
+  slot?: string;
+  priority?: number;
+  when?: string;
+  replacesSlot?: boolean;
+}
+
 export interface NarrativeHook {
   exposeTo?: 'none' | 'memory' | 'an' | 'event' | 'observer';
   proseCue?: string;
@@ -27,6 +36,9 @@ export interface RulesetManifest {
   resolution: ResolutionDef;
   spendActions: SpendActionDef[];
   roles: Record<string, RoleDef>;
+  classes?: Record<string, ClassDef>;
+  items?: Record<string, ItemDef>;
+  facilities?: Record<string, FacilityDef>;
   collections: CollectionsDef;
   chargen: ChargenStepDef[];
   equipment: EquipmentDef;
@@ -323,15 +335,212 @@ export interface SpendActionDef {
   actions: HookAction[];
 }
 
+export interface ItemCombatModDef {
+  checkIds?: string[];
+  combatKinds?: string[];
+  when?: string;
+  dieRemap?: Record<string, number>;
+  favorSpendDieRemap?: Record<string, number>;
+  autoFailFaces?: number[];
+  rollMode?: 'advantage' | 'disadvantage';
+  attrSubstitute?: { from?: string; to: string };
+  allowAnyAttr?: boolean;
+  allowedAttrs?: string[];
+  noDivideStress?: boolean;
+  stressDivisorMod?: number;
+  autoWinWhen?: string;
+  autoFailWhen?: string;
+  overrideTotalExpr?: string;
+  targetExplosion?: string;
+  zeroStressOnWin?: boolean;
+  zeroStressOnFail?: boolean;
+  allowAttackerSpend?: boolean;
+  blockDefenderSpend?: boolean;
+  bonusResultExpr?: string;
+}
+
+export interface ItemModeDef {
+  id: string;
+  label: string;
+  statMods?: Record<string, number>;
+  dieMod?: number;
+  resultMod?: number;
+}
+
+export interface ItemChoiceOptionDef {
+  value: string;
+  label: string;
+  actions?: HookAction[];
+}
+
+export interface ItemChoiceDef {
+  key: string;
+  label: string;
+  kind: 'options' | 'attribute' | 'class' | 'table' | 'stage_field_options' | 'actor';
+  options?: Array<string | ItemChoiceOptionDef>;
+  tableId?: string;
+  stageField?: string;
+  random?: boolean;
+  defaultValue?: string;
+}
+
+export interface ItemActiveActionDef {
+  id: string;
+  label: string;
+  requiresExpr?: string;
+  costResource?: string;
+  costExpr?: string;
+  usesPerSession?: number;
+  charges?: number;
+  cooldownMinutes?: number;
+  consumable?: boolean;
+  targetRequired?: boolean;
+  choices?: ItemChoiceDef[];
+  actions: HookAction[];
+}
+
+export interface ItemDef {
+  key: string;
+  name: string;
+  kind: 'equipment' | 'tool' | 'consumable' | 'technique' | 'curse' | 'pet' | 'uniform' | 'facility';
+  rollCode?: string;
+  slot?: string;
+  layerId?: string;
+  tags?: string[];
+  summary: string;
+  allowedRoles?: string[];
+  allowedClasses?: string[];
+  cursed?: boolean;
+  locked?: boolean;
+  autoEquip?: boolean;
+  actsAsUniform?: boolean;
+  immuneUniformPenalty?: boolean;
+  sidelined?: boolean;
+  statMods?: Record<string, number>;
+  attributeOverrides?: Record<string, { min?: number; max?: number; set?: number; disable?: boolean }>;
+  derivedStatOverrides?: Record<string, { formulaExpr?: string; min?: number; max?: number }>;
+  dieMod?: number;
+  dieModWhen?: string;
+  resultMod?: number;
+  stressTakenMod?: number;
+  stressTakenMult?: number;
+  stressCapExpr?: string;
+  damageTypeImmunities?: string[];
+  resourceGainMod?: Record<string, number>;
+  resourceGainMult?: Record<string, number>;
+  blockResourceGain?: string[];
+  blockResourceSpend?: string[];
+  blockResourceLoss?: string[];
+  blockSpendActions?: string[];
+  decayRateMult?: Record<string, number>;
+  shieldPool?: { key: string; max: number; onBreak?: HookAction[] };
+  splitResourceGain?: { resource: string; ratio: number; counterKey: string; promoteAt?: number; promoteRole?: string; promoteName?: string; promoteTraits?: string[] };
+  petTemplate?: { name: string; role?: string; attrs?: Record<string, number>; traits?: string[]; spirit?: number };
+  combat?: ItemCombatModDef;
+  modes?: ItemModeDef[];
+  activeActions?: ItemActiveActionDef[];
+  onEquip?: HookAction[];
+  onUnequip?: HookAction[];
+  hooks?: RuleHook[];
+  narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
+  damagedAppearance?: AppearanceDef;
+}
+
+export interface FacilityDef {
+  key: string;
+  name: string;
+  rollCode?: string;
+  tags?: string[];
+  summary: string;
+  statMods?: Record<string, number>;
+  dieMod?: number;
+  dieModWhen?: string;
+  autoFailFaces?: number[];
+  resourceGainMod?: Record<string, number>;
+  resourceGainMult?: Record<string, number>;
+  blockResourceLoss?: string[];
+  blockSpendActions?: string[];
+  combat?: ItemCombatModDef;
+  activeActions?: ItemActiveActionDef[];
+  hooks?: RuleHook[];
+  narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
+  damagedAppearance?: AppearanceDef;
+}
+
+export interface TimedEffectRuntime {
+  id: string;
+  label: string;
+  sourceKey?: string;
+  remainingMinutes: number;
+  statMods?: Record<string, number>;
+  attributeOverrides?: Record<string, { min?: number; max?: number; set?: number; disable?: boolean }>;
+  disabledAttrs?: string[];
+  sidelined?: boolean;
+  dotResource?: { resource: string; perMinute: number; sourceTag?: string };
+  tempClassSwap?: { fromClass?: string; toClass: string; prevArchetypes?: string[] };
+  appearance?: AppearanceDef;
+  onExpire?: HookAction[];
+}
+
+export interface ClassFeatureDef {
+  level: number;
+  key: string;
+  label: string;
+  summary?: string;
+  narrative?: NarrativeHook;
+  hooks?: RuleHook[];
+}
+
+export interface ClassDef {
+  key: string;
+  label: string;
+  description?: string;
+  allowedRoles?: string[];
+  primaryAttrs?: string[];
+  hitDie?: number;
+  statMods?: Record<string, number>;
+  attributeOverrides?: Record<string, { min?: number; max?: number; defaultValue?: number; modExpr?: string }>;
+  derivedStatOverrides?: Record<string, { formulaExpr?: string; min?: number; max?: number }>;
+  resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string; label?: string }>;
+  savingThrows?: string[];
+  startingSkills?: string[];
+  skillChoices?: { count: number; pool?: string[] };
+  spellcasting?: { ability?: string; spellPool?: string[]; startingSpellCount?: number };
+  startingItems?: Array<Record<string, any>>;
+  flagRolls?: Record<string, string>;
+  canSpendActions?: string[];
+  features?: ClassFeatureDef[];
+  subclasses?: Record<string, { key: string; label: string; unlockLevel?: number; features?: ClassFeatureDef[] }>;
+  narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
+  hooks?: RuleHook[];
+}
+
 export interface RoleDef {
   key: string;
   label: string;
+  description?: string;
   uniqueInStage?: boolean;
+  allowClasses?: boolean;
+  classCount?: number;
+  archetypeLabel?: string;
+  allowedClasses?: string[];
+  attributes?: string[];
+  attributeOverrides?: Record<string, { min?: number; max?: number; defaultValue?: number; modExpr?: string }>;
+  derivedStats?: string[];
+  derivedStatOverrides?: Record<string, { formulaExpr?: string; min?: number; max?: number }>;
+  resources?: string[];
   statRollExpr?: string | Record<string, string>;
-  resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string }>;
+  resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string; label?: string }>;
+  checks?: string[];
+  slotGroups?: string[];
+  profileFields?: Array<{ key: string; label: string }>;
   canSpendActions?: string[];
   defaultInventory?: Array<Record<string, any>>;
   narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
   hooks: RuleHook[];
 }
 
@@ -367,13 +576,14 @@ export interface TraitDef {
     onFail: HookAction[];
   };
   narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
   hooks?: RuleHook[];
 }
 
 export interface ChargenStepDef {
   id: string;
   label: string;
-  kind: 'pick_role' | 'roll_attributes' | 'point_buy' | 'pick_or_roll_archetypes' | 'roll_table' | 'pick_skills' | 'pick_spells' | 'grant_items' | 'loop_age_years' | 'roll_biometrics' | 'finalize';
+  kind: 'pick_role' | 'roll_attributes' | 'point_buy' | 'pick_or_roll_archetypes' | 'roll_table' | 'roll_flag' | 'pick_skills' | 'pick_spells' | 'grant_items' | 'loop_age_years' | 'roll_biometrics' | 'finalize';
   chanceExpr?: string;
   config: Record<string, any>;
 }
@@ -398,7 +608,7 @@ export interface EquipmentDef {
   slotGroups: Array<{
     id: string;
     label: string;
-    slots: Array<{ key: string; label: string; missingPenalty?: number; pairedWith?: string }>;
+    slots: Array<{ key: string; label: string; missingPenalty?: number; pairedWith?: string; appearance?: AppearanceDef }>;
     penaltiesApplyTo?: 'dieMod' | 'resultMod' | 'none';
     penaltiesActiveWhen?: string;
   }>;
@@ -447,6 +657,7 @@ export interface CurseDef {
   }>;
   tickIntervalExpr?: string;
   narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
   onTick?: HookAction[];
   onEquip?: HookAction[];
   onRemove?: HookAction[];
@@ -463,6 +674,7 @@ export interface RestraintDef {
   lock?: LockDef;
   curse?: CurseDef;
   narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
   escapeMethods: Array<{
     method: 'struggle' | 'slip' | 'pick' | 'cut' | 'unlock' | 'magic' | 'ally_rescue';
     checkId?: string;
@@ -541,6 +753,7 @@ export interface ConditionDef {
   rollMods?: Record<string, number>;
   tickIntervalExpr?: string;
   narrative?: NarrativeHook;
+  appearance?: AppearanceDef;
   onTick?: HookAction[];
   onExpire?: HookAction[];
 }
@@ -608,11 +821,13 @@ export interface TableDef {
   shardFormat?: 'json' | 'compact_tsv';
   memoizeScope?: 'none' | 'actor' | 'world';
   memoizeKeyExpr?: string;
+  appearanceTemplate?: AppearanceDef;
   columns?: string[];
   entries?: Array<{
     range: string;
     label: string;
     proseCue?: string;
+    appearance?: AppearanceDef;
     values?: Record<string, number | string>;
     subtableRef?: string;
     effects?: HookAction[];
@@ -781,6 +996,8 @@ export interface ContextTemplateDef {
   maxAnChars?: number;
   maxMemoryChars?: number;
   compactBodyAndRestraints?: boolean;
+  includeAppearanceInMemory?: boolean;
+  includeImageTagsInMemory?: boolean;
   anLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
   memoryLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
 }
@@ -857,6 +1074,12 @@ export interface ActorRuntimeState {
   memoizedRolls: Record<string, any>;
   biometrics: Record<string, number>;
   hands: Record<string, any[]>;
+  timedEffects?: TimedEffectRuntime[];
+  itemCharges?: Record<string, number>;
+  itemCooldowns?: Record<string, number>;
+  itemModes?: Record<string, string>;
+  shields?: Record<string, { cur: number; max: number; sourceKey: string }>;
+  mirrorTargets?: Array<{ resource: string; targetId: string; sourceKey: string }>;
 }
 
 export interface ActorComputedState {
@@ -884,6 +1107,7 @@ export interface StoreState {
     roundScale: string;
     fields: Record<string, any>;
     encounterTable?: Array<{ slot: number; actorId?: string; label: string }>;
+    facilities?: string[];
   };
   ui: {
     activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system';

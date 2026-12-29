@@ -98,9 +98,10 @@ function tokenize(src: string): Tok[] {
 
 function tryParseDiceWord(word: string): AstNode | null {
   // Matches d66, d666, d100, 2d6, 2d20kh1, 4d6kl1, 1d6!, 2d6!>=10
-  if (word === 'd66') return { type: 'dice_special', kind: 'd66' };
-  if (word === 'd666') return { type: 'dice_special', kind: 'd666' };
-  const m = /^(\d*)d(\d+)(?:(kh|kl)(\d+))?$/.exec(word);
+  const low = word.toLowerCase();
+  if (low === 'd66') return { type: 'dice_special', kind: 'd66' };
+  if (low === 'd666') return { type: 'dice_special', kind: 'd666' };
+  const m = /^(\d*)d(\d+)(?:(kh|kl)(\d+))?$/i.exec(word);
   if (!m) return null;
   const count = m[1] ? parseInt(m[1], 10) : 1;
   const sides = parseInt(m[2], 10);
@@ -285,18 +286,23 @@ export function parseExpr(source: string): AstNode {
   function parsePrimary(): AstNode {
     const t = peek();
     if (t.kind === 'num') {
-      // Check for NdS / NdSkhK / NdSklK glued right after number token
+      // Check for 1d66 / 1d666 or NdS / NdSkhK / NdSklK glued right after number token
       const n2 = peek(1);
-      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/.test(n2.val) && t.pos + t.val.length === n2.pos) {
+      if (t.val === '1' && n2.kind === 'id' && /^(d66|d666)$/i.test(n2.val) && t.pos + t.val.length === n2.pos) {
         next();
         next();
-        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/.exec(n2.val)!;
+        return make({ type: 'dice_special', kind: n2.val.toLowerCase() });
+      }
+      if (n2.kind === 'id' && /^d(\d+)(?:(kh|kl)(\d+))?$/i.test(n2.val) && t.pos + t.val.length === n2.pos) {
+        next();
+        next();
+        const dm = /^d(\d+)(?:(kh|kl)(\d+))?$/i.exec(n2.val)!;
         return maybeAttachDiceSuffix(
           make({
             type: 'dice',
             count: { type: 'num', value: Number(t.val) },
             sides: { type: 'num', value: Number(dm[1]) },
-            keepMode: dm[2] || null,
+            keepMode: dm[2] ? dm[2].toLowerCase() : null,
             keepCount: dm[3] ? Number(dm[3]) : null,
             explode: false,
             explodeThreshold: null,

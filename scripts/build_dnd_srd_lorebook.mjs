@@ -1,8 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  extractLorebookManifestVersion,
+  normalizeLorebookForHash,
+  parseVersionCliFlags,
+  resolveNextVersion,
+  sha256,
+  syncSourceVersionFile,
+} from './lib/versioning.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const THIS_FILE = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(THIS_FILE), '..');
+const { explicitBump, noBump } = parseVersionCliFlags();
 const REF_LOREBOOK = 'C:/Users/Kai/.gemini/antigravity/scratch/litrpg-system/dnd55_srd_default.lorebook';
 const OUT_DIR = path.join(ROOT, 'lorebooks');
 const OUT_FILE = path.join(OUT_DIR, 'dnd55_srd.lorebook');
@@ -18,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.0',
+  version: '1.5.4',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -120,14 +130,14 @@ const DND55_FULL_MANIFEST = {
     frightened: { key: 'frightened', label: 'Frightened', narrative: { exposeTo: 'an', proseCue: 'Shaken by fear while the threat stays in sight.', priority: 80 } },
     grappled: { key: 'grappled', label: 'Grappled', blocksCapabilities: ['movement'], narrative: { exposeTo: 'an', proseCue: 'Grappled tightly and unable to move freely.', priority: 85 } },
     incapacitated: { key: 'incapacitated', label: 'Incapacitated', blocksCapabilities: ['hands', 'somatic', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Incapacitated and unable to take actions.', priority: 90 } },
-    invisible: { key: 'invisible', label: 'Invisible', narrative: { exposeTo: 'an', proseCue: 'Invisible to ordinary sight.', priority: 85 } },
+    invisible: { key: 'invisible', label: 'Invisible', appearance: { prose: 'shimmering invisibly out of plain sight', imageTags: 'invisible, translucent, fading', slot: 'visibility', priority: 90 }, narrative: { exposeTo: 'an', proseCue: 'Invisible to ordinary sight.', priority: 85 } },
     paralyzed: { key: 'paralyzed', label: 'Paralyzed', blocksCapabilities: ['hands', 'legs', 'speech', 'somatic', 'verbal', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Completely paralyzed and unable to move or speak.', priority: 95 } },
-    petrified: { key: 'petrified', label: 'Petrified', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Turned to solid stone.', priority: 95 } },
+    petrified: { key: 'petrified', label: 'Petrified', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], appearance: { prose: 'turned completely to cold gray stone', imageTags: 'petrification, stone statue, gray skin', slot: 'skin', priority: 95 }, narrative: { exposeTo: 'an', proseCue: 'Turned to solid stone.', priority: 95 } },
     poisoned: { key: 'poisoned', label: 'Poisoned', narrative: { exposeTo: 'an', proseCue: 'Sickened by poison; hands unsteady.', priority: 75 } },
-    prone: { key: 'prone', label: 'Prone', narrative: { exposeTo: 'an', proseCue: 'Knocked prone on the ground.', priority: 80 } },
-    restrained: { key: 'restrained', label: 'Restrained', blocksCapabilities: ['movement', 'legs'], narrative: { exposeTo: 'an', proseCue: 'Restrained in place and struggling for leverage.', priority: 85 } },
+    prone: { key: 'prone', label: 'Prone', appearance: { prose: 'sprawled prone on the ground', imageTags: 'lying, on ground, fallen', slot: 'pose', priority: 76 }, narrative: { exposeTo: 'an', proseCue: 'Knocked prone on the ground.', priority: 80 } },
+    restrained: { key: 'restrained', label: 'Restrained', blocksCapabilities: ['movement', 'legs'], appearance: { prose: 'bound and restrained in place', imageTags: 'bound, restrained', slot: 'restraint', priority: 82 }, narrative: { exposeTo: 'an', proseCue: 'Restrained in place and struggling for leverage.', priority: 85 } },
     stunned: { key: 'stunned', label: 'Stunned', blocksCapabilities: ['hands', 'legs', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Stunned and reeling, unable to act.', priority: 90 } },
-    unconscious: { key: 'unconscious', label: 'Unconscious', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Unconscious and completely defenseless.', priority: 98 } },
+    unconscious: { key: 'unconscious', label: 'Unconscious', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], appearance: { prose: 'lying unconscious', imageTags: 'unconscious, closed eyes, lying', slot: 'pose', priority: 90 }, narrative: { exposeTo: 'an', proseCue: 'Unconscious and completely defenseless.', priority: 98 } },
   },
   derivedStats: [
     { key: 'pb', label: 'Proficiency Bonus', formulaExpr: '2 + floor((actor.level - 1) / 4)' },
@@ -240,7 +250,237 @@ const DND55_FULL_MANIFEST = {
     },
   },
   spendActions: [],
-  roles: {},
+  roles: {
+    pc: {
+      key: 'pc',
+      label: 'Player Character',
+      archetypeLabel: 'Class',
+      resources: ['tempHp', 'hp', 'hitDice', 'coins'],
+      derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],
+      checks: ['check', 'attack', 'save', 'death_save', 'initiative'],
+      description: 'Heroic adventurer controlled by the player.',
+      appearance: { prose: 'a heroic fantasy adventurer', imageTags: 'fantasy, adventurer, detailed', slot: 'role', priority: 100 },
+      hooks: [],
+    },
+    ally: {
+      key: 'ally',
+      label: 'Companion / Ally',
+      archetypeLabel: 'Class',
+      resources: ['tempHp', 'hp', 'hitDice', 'coins'],
+      derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],
+      checks: ['check', 'attack', 'save', 'death_save', 'initiative'],
+      description: 'Allied party member or sidekick.',
+      hooks: [],
+    },
+    npc: {
+      key: 'npc',
+      label: 'NPC / Monster',
+      allowClasses: false,
+      resources: ['tempHp', 'hp'],
+      derivedStats: ['ac', 'initiative', 'passivePerception'],
+      checks: ['check', 'attack', 'save', 'initiative'],
+      description: 'Non-player character or creature without PC classes.',
+      hooks: [],
+    },
+  },
+  classes: {
+    barbarian: {
+      key: 'barbarian', label: 'Barbarian', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 12,
+      savingThrows: ['STR', 'CON'],
+      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.CON', min: 5 } },
+      resourceOverrides: { hp: { maxExpr: '12 + mod.CON + (actor.level - 1) * (7 + mod.CON)', startExpr: 'max' } },
+      startingItems: [{ key: 'greataxe', name: 'Greataxe', slot: 'main_hand', equipped: true }],
+      features: [{ level: 1, key: 'rage', label: 'Rage' }, { level: 1, key: 'unarmored_defense_barb', label: 'Unarmored Defense' }, { level: 2, key: 'reckless_attack', label: 'Reckless Attack' }],
+    },
+    bard: {
+      key: 'bard', label: 'Bard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
+      savingThrows: ['DEX', 'CHA'],
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'CHA', spellPool: ['Vicious Mockery', 'Healing Word', 'Charm Person'], startingSpellCount: 3 },
+      features: [{ level: 1, key: 'bardic_inspiration', label: 'Bardic Inspiration' }, { level: 2, key: 'jack_of_all_trades', label: 'Jack of All Trades' }],
+    },
+    cleric: {
+      key: 'cleric', label: 'Cleric', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
+      savingThrows: ['WIS', 'CHA'],
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'WIS', spellPool: ['Sacred Flame', 'Cure Wounds', 'Bless'], startingSpellCount: 3 },
+      features: [{ level: 1, key: 'divine_order', label: 'Divine Order' }, { level: 2, key: 'channel_divinity', label: 'Channel Divinity' }],
+    },
+    druid: {
+      key: 'druid', label: 'Druid', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
+      savingThrows: ['INT', 'WIS'],
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'WIS', spellPool: ['Produce Flame', 'Entangle', 'Healing Word'], startingSpellCount: 3 },
+      features: [{ level: 1, key: 'primal_order', label: 'Primal Order' }, { level: 2, key: 'wild_shape', label: 'Wild Shape' }],
+    },
+    fighter: {
+      key: 'fighter', label: 'Fighter', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
+      savingThrows: ['STR', 'CON'],
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      startingItems: [
+        { key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true },
+        { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
+      ],
+      features: [{ level: 1, key: 'second_wind', label: 'Second Wind' }, { level: 2, key: 'action_surge', label: 'Action Surge' }],
+    },
+    monk: {
+      key: 'monk', label: 'Monk', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
+      savingThrows: ['STR', 'DEX'],
+      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.WIS', min: 5 } },
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'martial_arts', label: 'Martial Arts' }, { level: 1, key: 'unarmored_defense_monk', label: 'Unarmored Defense' }, { level: 2, key: 'monks_focus', label: "Monk's Focus" }],
+    },
+    paladin: {
+      key: 'paladin', label: 'Paladin', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
+      savingThrows: ['WIS', 'CHA'],
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      startingItems: [
+        { key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true },
+        { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
+      ],
+      features: [{ level: 1, key: 'lay_on_hands', label: 'Lay on Hands' }, { level: 2, key: 'divine_smite', label: 'Divine Smite' }],
+    },
+    ranger: {
+      key: 'ranger', label: 'Ranger', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 10,
+      savingThrows: ['STR', 'DEX'],
+      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'favored_enemy', label: 'Favored Enemy' }, { level: 2, key: 'deft_explorer', label: 'Deft Explorer' }],
+    },
+    rogue: {
+      key: 'rogue', label: 'Rogue', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
+      savingThrows: ['DEX', 'INT'],
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      features: [{ level: 1, key: 'sneak_attack', label: 'Sneak Attack' }, { level: 2, key: 'cunning_action', label: 'Cunning Action' }],
+    },
+    sorcerer: {
+      key: 'sorcerer', label: 'Sorcerer', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 6,
+      savingThrows: ['CON', 'CHA'],
+      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'CHA', spellPool: ['Fire Bolt', 'Magic Missile', 'Shield'], startingSpellCount: 3 },
+      features: [{ level: 1, key: 'innate_sorcery', label: 'Innate Sorcery' }, { level: 2, key: 'font_of_magic', label: 'Font of Magic' }],
+    },
+    warlock: {
+      key: 'warlock', label: 'Warlock', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
+      savingThrows: ['WIS', 'CHA'],
+      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'CHA', spellPool: ['Eldritch Blast', 'Hex', 'Armor of Agathys'], startingSpellCount: 3 },
+      features: [{ level: 1, key: 'eldritch_invocations', label: 'Eldritch Invocations' }, { level: 2, key: 'magical_cunning', label: 'Magical Cunning' }],
+    },
+    wizard: {
+      key: 'wizard', label: 'Wizard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['INT'], hitDie: 6,
+      savingThrows: ['INT', 'WIS'],
+      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
+      spellcasting: { ability: 'INT', spellPool: ['Fire Bolt', 'Mage Armor', 'Magic Missile'], startingSpellCount: 3 },
+      startingItems: [{ key: 'quarterstaff', name: 'Quarterstaff', slot: 'main_hand', equipped: true }],
+      features: [{ level: 1, key: 'arcane_recovery', label: 'Arcane Recovery' }, { level: 2, key: 'scholar', label: 'Scholar' }],
+      appearance: { prose: 'draped in embroidered arcane wizard robes', imageTags: 'wizard, arcane robes, spellcaster, magic staff', slot: 'class' },
+    },
+  },
+  items: {
+    potion_of_healing: {
+      key: 'potion_of_healing', name: 'Potion of Healing', kind: 'consumable',
+      summary: 'Drink to regain 2d4+2 HP.',
+      activeActions: [{ id: 'drink', label: 'Drink (2d4+2 HP)', consumable: true, actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '2d4 + 2', sourceTag: 'potion' }] }],
+    },
+    cloak_of_protection: {
+      key: 'cloak_of_protection', name: 'Cloak of Protection', kind: 'equipment', slot: 'cloak',
+      summary: '+1 bonus to AC.',
+      statMods: { ac: 1 },
+      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'cloak', priority: 70 },
+    },
+    gauntlets_of_ogre_power: {
+      key: 'gauntlets_of_ogre_power', name: 'Gauntlets of Ogre Power', kind: 'equipment', slot: 'hands',
+      summary: 'Your Strength score is 19 while you wear these gauntlets.',
+      attributeOverrides: { STR: { min: 19 } },
+      appearance: { prose: 'wearing heavy iron gauntlets of ogre power', imageTags: 'heavy gauntlets, iron gauntlets, armored hands', slot: 'hands', priority: 68 },
+    },
+    ring_of_evasion: {
+      key: 'ring_of_evasion', name: 'Ring of Evasion', kind: 'equipment', slot: 'ring',
+      summary: '3 charges to succeed on a failed Dexterity saving throw.',
+      activeActions: [{ id: 'evade', label: 'Evade Save', charges: 3, actions: [{ op: 'prime_cue', textExpr: "'Ring of Evasion: turned failed DEX save into a success!'" }] }],
+    },
+    berserker_axe: {
+      key: 'berserker_axe', name: 'Berserker Axe', kind: 'curse', slot: 'main_hand',
+      cursed: true,
+      summary: 'Cursed weapon; cannot be unequipped until curse is broken.',
+      dieMod: 1,
+    },
+    elixir_of_giant_strength: {
+      key: 'elixir_of_giant_strength', name: 'Elixir of Hill Giant Strength', kind: 'consumable',
+      summary: 'Sets STR to 21 for 60 minutes.',
+      activeActions: [{ id: 'drink', label: 'Drink (60m STR 21)', consumable: true, actions: [{ op: 'add_timed_effect', target: 'self', id: 'giant_strength', label: 'Giant Strength (STR 21)', durationMinutes: 60, attributeOverrides: { STR: { set: 21 } } }] }],
+    },
+    bag_of_tricks: {
+      key: 'bag_of_tricks', name: 'Bag of Tricks', kind: 'tool',
+      summary: 'Summon a random beast companion (3 charges).',
+      activeActions: [{ id: 'pull', label: 'Pull Random Beast', charges: 3, actions: [{ op: 'roll_table', tableId: 'dnd_bag_of_tricks_beasts', target: 'spawn_actor', role: 'ally' }] }],
+    },
+    wand_of_wonder: {
+      key: 'wand_of_wonder', name: 'Wand of Wonder', kind: 'tool',
+      summary: '7 charges to trigger a random magical effect.',
+      activeActions: [{ id: 'cast', label: 'Cast Wonder', charges: 7, actions: [{ op: 'roll_table', tableId: 'dnd_wonder_effects', target: 'cue', prefix: 'WAND OF WONDER: ' }] }],
+    },
+    potion_of_resistance: {
+      key: 'potion_of_resistance', name: 'Potion of Resistance', kind: 'consumable',
+      summary: 'Gain resistance to a chosen damage type for 60 minutes.',
+      activeActions: [{
+        id: 'drink',
+        label: 'Drink (Choose Type)',
+        consumable: true,
+        choices: [{ key: 'element', label: 'Damage Type', kind: 'options', options: ['Fire', 'Cold', 'Lightning', 'Acid', 'Poison', 'Necrotic'] }],
+        actions: [{ op: 'add_timed_effect', target: 'self', id: 'potion_resistance', label: 'Resist {{choice.element}}', durationMinutes: 60, appearance: { prose: 'wreathed in a protective {{choice.element}} aura', imageTags: 'elemental aura, glowing aura, {{choice.element}}', slot: 'aura', priority: 84 } }],
+      }],
+    },
+    elixir_of_random_prowess: {
+      key: 'elixir_of_random_prowess', name: 'Elixir of Random Prowess', kind: 'consumable',
+      summary: 'Gain +4 to a randomly chosen ability score for 60 minutes.',
+      activeActions: [{
+        id: 'drink',
+        label: 'Drink (+4 Random Stat)',
+        consumable: true,
+        choices: [{ key: 'attr', label: 'Random Ability', kind: 'attribute', random: true }],
+        actions: [{ op: 'add_timed_effect', target: 'self', id: 'random_prowess', label: 'Prowess (+4 {{choice.attr}})', durationMinutes: 60, statModChoice: { choiceKey: 'attr', delta: 4 } }],
+      }],
+    },
+    tome_of_training: {
+      key: 'tome_of_training', name: 'Tome of Training', kind: 'consumable',
+      summary: 'Permanently gain +2 to a chosen ability score.',
+      activeActions: [{
+        id: 'read',
+        label: 'Read (+2 Chosen Stat)',
+        consumable: true,
+        choices: [{ key: 'attr', label: 'Ability Score', kind: 'attribute' }],
+        actions: [{ op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '2' }],
+      }],
+    },
+    ring_of_spell_storing: {
+      key: 'ring_of_spell_storing', name: 'Ring of Spell Storing', kind: 'equipment', slot: 'ring',
+      summary: '3 charges; choose between Cure Wounds, Shield, or Misty Step.',
+      activeActions: [{
+        id: 'cast',
+        label: 'Cast Stored Spell',
+        charges: 3,
+        choices: [{
+          key: 'spell',
+          label: 'Stored Spell',
+          kind: 'options',
+          options: [
+            { value: 'cure_wounds', label: 'Cure Wounds (+1d8+3)', actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '1d8 + 3', sourceTag: 'ring_spell' }] },
+            { value: 'shield', label: 'Shield (+5 AC, 1m)', actions: [{ op: 'add_timed_effect', target: 'self', id: 'spell_shield', label: 'Shield (+5 AC)', durationMinutes: 1, statMods: { ac: 5 } }] },
+            { value: 'misty_step', label: 'Misty Step (30 ft)', actions: [{ op: 'prime_cue', textExpr: "'Misty Step: teleport up to 30 ft to an unoccupied space!'" }] },
+          ],
+        }],
+        actions: [],
+      }],
+    },
+  },
+  facilities: {
+    desecrated_ground: {
+      key: 'desecrated_ground', name: 'Desecrated Ground',
+      summary: 'Unhallowed aura applies -1 penalty to d20 tests.',
+      dieMod: -1,
+    },
+  },
   collections: {
     archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true, trackIndependentLevel: true },
     traits: { label: 'Trait', defaultCount: 2 },
@@ -337,9 +577,15 @@ const DND55_FULL_MANIFEST = {
       kind: 'list_1d',
       dice: '1d9',
       entries: [
-        { range: '1', label: 'Dragonborn' }, { range: '2', label: 'Dwarf' }, { range: '3', label: 'Elf' },
-        { range: '4', label: 'Gnome' }, { range: '5', label: 'Goliath' }, { range: '6', label: 'Halfling' },
-        { range: '7', label: 'Human' }, { range: '8', label: 'Orc' }, { range: '9', label: 'Tiefling' },
+        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian, horns', slot: 'species', priority: 92 } },
+        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, stout, muscular, beard', slot: 'species', priority: 92 } },
+        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf, pointy ears, slender', slot: 'species', priority: 92 } },
+        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome, petite, pointy ears', slot: 'species', priority: 92 } },
+        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath, giant, towering, muscular', slot: 'species', priority: 92 } },
+        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling, petite, agile', slot: 'species', priority: 92 } },
+        { range: '7', label: 'Human', appearance: { prose: 'human', imageTags: 'human', slot: 'species', priority: 92 } },
+        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks, muscular, green skin', slot: 'species', priority: 92 } },
+        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling, demon horns, demon tail, pointy ears', slot: 'species', priority: 92 } },
       ],
     },
     dnd_backgrounds: {
@@ -382,6 +628,32 @@ const DND55_FULL_MANIFEST = {
       entries: [
         { range: '1-2', label: 'Clear skies' }, { range: '3', label: 'Overcast and breezy' }, { range: '4', label: 'Steady rain' },
         { range: '5', label: 'Dense fog' }, { range: '6', label: 'Severe storm' },
+      ],
+    },
+    dnd_bag_of_tricks_beasts: {
+      id: 'dnd_bag_of_tricks_beasts', label: 'Bag of Tricks Beasts', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Weasel', values: { STR: 3, DEX: 16, hp: 1 } },
+        { range: '2', label: 'Giant Rat', values: { STR: 7, DEX: 15, hp: 7 } },
+        { range: '3', label: 'Badger', values: { STR: 4, DEX: 11, hp: 3 } },
+        { range: '4', label: 'Boar', values: { STR: 13, DEX: 11, hp: 11 } },
+        { range: '5', label: 'Panther', values: { STR: 14, DEX: 15, hp: 13 } },
+        { range: '6', label: 'Giant Badger', values: { STR: 13, DEX: 10, hp: 13 } },
+        { range: '7', label: 'Dire Wolf', values: { STR: 17, DEX: 15, hp: 37 } },
+        { range: '8', label: 'Giant Elk', values: { STR: 19, DEX: 16, hp: 42 } },
+      ],
+    },
+    dnd_wonder_effects: {
+      id: 'dnd_wonder_effects', label: 'Wand of Wonder Effects', kind: 'list_1d', dice: '1d8',
+      entries: [
+        { range: '1', label: 'Target is Slowed for 1 minute.' },
+        { range: '2', label: 'Target is Faerie Fire illuminated.' },
+        { range: '3', label: 'A gust of wind blasts backward 60 ft.' },
+        { range: '4', label: 'Confetti and butterflies burst out.' },
+        { range: '5', label: 'Lightning Bolt arcs 120 ft (8d6).' },
+        { range: '6', label: 'Heavy rain falls in a 60-ft radius.' },
+        { range: '7', label: 'Target is Enlarged for 1 minute.' },
+        { range: '8', label: 'Fireball erupts (8d6 fire).' },
       ],
     },
   },
@@ -436,9 +708,11 @@ const DND55_FULL_MANIFEST = {
   },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
-  companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
+  companionSync: { castDefaultRole: 'pc', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
   ui: {
     panelTitle: 'D&D 5.5 SRD',
+    actorSwitcher: true,
+    actorCreateRoles: ['pc', 'ally', 'npc'],
     sheet: {
       nameInput: {
         enabled: true,
@@ -568,9 +842,42 @@ const outLorebook = {
   entries: [manifestEntry, ...normalizedEntries],
 };
 
+const prevLb = fs.existsSync(OUT_FILE) ? JSON.parse(fs.readFileSync(OUT_FILE, 'utf8')) : null;
+const prevVer = prevLb ? extractLorebookManifestVersion(prevLb) : null;
+const prevHash = prevLb ? sha256(normalizeLorebookForHash(prevLb)) : null;
+const nextHash = sha256(normalizeLorebookForHash(outLorebook));
+
+const verResult = resolveNextVersion({
+  pkgVersion: DND55_FULL_MANIFEST.version,
+  prevVersion: prevVer,
+  prevHash,
+  nextHash,
+  explicitBump,
+  noBump,
+});
+
+if (verResult.version !== DND55_FULL_MANIFEST.version) {
+  DND55_FULL_MANIFEST.version = verResult.version;
+  manifestEntry.text = [
+    MANIFEST_MARKER,
+    '# D&D 5.5 (SRD 5.2.1) Ruleset Manifest',
+    DATA_START,
+    JSON.stringify(DND55_FULL_MANIFEST, null, 2),
+    DATA_END,
+  ].join('\n');
+  syncSourceVersionFile(
+    THIS_FILE,
+    /(id:\s*'dnd55_srd',[\s\S]*?version:\s*)'[^']+'/,
+    `$1'${verResult.version}'`
+  );
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
 const outText = JSON.stringify(outLorebook, null, 2);
 fs.writeFileSync(OUT_FILE, outText, 'utf8');
+if (verResult.bumped) {
+  console.log(`D&D 5.5 SRD manifest version bumped: ${verResult.from} -> ${verResult.version}`);
+}
 console.log(
-  `Built ${path.relative(ROOT, OUT_FILE)} (${Buffer.byteLength(outText, 'utf8')} bytes, ${outLorebook.categories.length} category '${CATEGORY_NAME}', ${outLorebook.entries.length} entries)`
+  `Built ${path.relative(ROOT, OUT_FILE)} v${DND55_FULL_MANIFEST.version} (${Buffer.byteLength(outText, 'utf8')} bytes, ${outLorebook.categories.length} category '${CATEGORY_NAME}', ${outLorebook.entries.length} entries)`
 );
