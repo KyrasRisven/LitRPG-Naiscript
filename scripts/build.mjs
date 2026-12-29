@@ -31,6 +31,9 @@ const MODULE_ORDER = [
   'engine/hooks.ts',
   'engine/transactions.ts',
   'engine/resolution.ts',
+  'engine/bodyGear.ts',
+  'engine/tracksSocial.ts',
+  'engine/timeAndSafety.ts',
   'host/entry.ts',
 ];
 

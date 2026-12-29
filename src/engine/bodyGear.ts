@@ -1,0 +1,378 @@
+import { createRng } from '../core/rng.ts';
+import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import { evalExpr } from '../expr/evaluator.ts';
+import { getActorComputed } from '../state/cache.ts';
+import { executeHookActions } from './hooks.ts';
+import { applyResourceDelta } from './transactions.ts';
+
+function getLayerOrder(compiled: CompiledRuleset, layerId?: string): number {
+  if (!layerId) return 0;
+  const found = (compiled.manifest.equipment?.layers || []).find((l) => l.id === layerId);
+  return found ? found.order : 0;
+}
+
+export function equipItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  item: Record<string, any>
+): { ok: boolean; revealedCurse?: boolean } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false };
+  let existing = actor.inventory.find((i) => i.key === item.key);
+  if (!existing) {
+    existing = { ...item };
+    actor.inventory.push(existing);
+  } else {
+    Object.assign(existing, item);
+  }
+  existing.equipped = true;
+
+  let revealedCurse = false;
+  if (existing.curse?.bindOnEquip && existing.curse?.hiddenUntilEquipped) {
+    if (!actor.revealedCurses.includes(existing.key)) {
+      actor.revealedCurses.push(existing.key);
+    }
+    revealedCurse = true;
+  }
+  store.stateRev++;
+  return { ok: true, revealedCurse };
+}
+
+export function isSlotOccluded(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slot: string
+): boolean {
+  const actor = store.actors[actorId];
+  if (!actor) return false;
+  if (!compiled.manifest.restraints?.enforceOuterLayerOcclusion) return false;
+  const targetItem = actor.inventory.find((i) => i.equipped && (i.slot === slot || i.key === slot));
+  const targetOrder = getLayerOrder(compiled, targetItem?.layerId || 'clothing');
+
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    if (!rDef) continue;
+    const layer = (compiled.manifest.equipment?.layers || []).find((l) => l.id === rDef.layerId);
+    if (layer?.occludesLower && layer.order > targetOrder) return true;
+  }
+  for (const other of actor.inventory || []) {
+    if (!other.equipped || other === targetItem) continue;
+    const layer = (compiled.manifest.equipment?.layers || []).find((l) => l.id === other.layerId);
+    if (layer?.occludesLower && layer.order > targetOrder) return true;
+  }
+  return false;
+}
+
+export function unequipItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotOrKey: string
+): { ok: boolean; reason?: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, reason: 'actor_not_found' };
+  const item = actor.inventory.find((i) => i.equipped && (i.slot === slotOrKey || i.key === slotOrKey));
+  if (!item) return { ok: false, reason: 'not_equipped' };
+  if (isSlotOccluded(compiled, store, actorId, item.slot || item.key)) {
+    return { ok: false, reason: 'occluded' };
+  }
+  if (item.curse && (item.curse.bindOnEquip || item.curse.preventsSlotReplace)) {
+    return { ok: false, reason: 'cursed' };
+  }
+  item.equipped = false;
+  store.stateRev++;
+  return { ok: true };
+}
+
+export function getActiveCapabilities(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string
+): Set<string> {
+  const actor = store.actors[actorId];
+  const caps = new Set(getActorComputed(compiled, store, actorId).capabilities);
+  const traitDefs = (compiled.manifest as any).traits;
+  if (actor && Array.isArray(traitDefs)) {
+    for (const tKey of actor.traits || []) {
+      const td = traitDefs.find((t: any) => t.key === tKey);
+      for (const cap of td?.bypassCapabilities || []) caps.add(cap);
+    }
+  }
+  return caps;
+}
+
+export function damageItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotOrKey: string,
+  amount: number,
+  damageType?: string
+): { curWear: number; maxWear: number; pct: number; bandLabel?: string; appliedCondition?: string } {
+  const actor = store.actors[actorId];
+  const item = actor?.inventory.find((i) => i.slot === slotOrKey || i.key === slotOrKey);
+  if (!actor || !item) return { curWear: 0, maxWear: 0, pct: 0 };
+
+  const wearDef = item.wearModel || compiled.manifest.equipment?.defaultWearModel;
+  if (wearDef?.kind === 'by_damage_type' && damageType && wearDef.byDamageType && wearDef.byDamageType[damageType] === null) {
+    const maxW = Number(item.maxWear ?? wearDef.max ?? 100);
+    const curW = Number(item.wear ?? maxW);
+    return { curWear: curW, maxWear: maxW, pct: maxW > 0 ? Math.round((curW / maxW) * 100) : 0 };
+  }
+
+  const maxWear = Number(item.maxWear ?? wearDef?.max ?? 100);
+  const curWear = Math.max(0, Number(item.wear ?? maxWear) - Math.max(0, amount));
+  item.maxWear = maxWear;
+  item.wear = curWear;
+  const pct = maxWear > 0 ? Math.round((curWear / maxWear) * 100) : 0;
+
+  let bandLabel: string | undefined;
+  let appliedCondition: string | undefined;
+  const bands = [...(wearDef?.degradationBands || [])].sort((a, b) => a.maxPct - b.maxPct);
+  for (const b of bands) {
+    if (pct <= b.maxPct) {
+      bandLabel = b.label;
+      if (b.applyCondition) {
+        appliedCondition = b.applyCondition;
+        if (!actor.conditions.some((c) => c.key === b.applyCondition)) {
+          actor.conditions.push({ key: b.applyCondition, unit: 'permanent' });
+        }
+      }
+      break;
+    }
+  }
+  store.stateRev++;
+  return { curWear, maxWear, pct, bandLabel, appliedCondition };
+}
+
+export function applyRestraint(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  restraintKey: string
+): { ok: boolean } {
+  const actor = store.actors[actorId];
+  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
+  if (!actor || !rDef) return { ok: false };
+  const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
+  actor.activeRestraints.push({
+    key: restraintKey,
+    durability: maxWear,
+    tightness: rDef.tightness,
+    progress: 0,
+    lockState: rDef.lock
+      ? {
+          locked: true,
+          lockType: rDef.lock.lockType,
+          unlockAtMinutes:
+            typeof rDef.lock.unlockAtMinutes === 'number'
+              ? store.world.timeMinutes + rDef.lock.unlockAtMinutes
+              : undefined,
+        }
+      : undefined,
+  });
+  store.stateRev++;
+  return { ok: true };
+}
+
+export function unlockItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  restraintKey: string,
+  opts: { method?: string; keyTag?: string } = {}
+): { ok: boolean; reason?: string } {
+  const actor = store.actors[actorId];
+  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
+  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
+  if (!actor || !ar || !rDef?.lock) return { ok: false, reason: 'not_locked' };
+
+  const lock = rDef.lock;
+  if (opts.keyTag && Array.isArray(lock.keyTags) && lock.keyTags.includes(opts.keyTag)) {
+    if (ar.lockState) ar.lockState.locked = false;
+    store.stateRev++;
+    return { ok: true };
+  }
+  if (typeof ar.lockState?.unlockAtMinutes === 'number' && store.world.timeMinutes >= ar.lockState.unlockAtMinutes) {
+    ar.lockState.locked = false;
+    store.stateRev++;
+    return { ok: true };
+  }
+  if (opts.method === 'pick') {
+    if (!lock.pickable) return { ok: false, reason: 'not_pickable' };
+    if (lock.requiresExpr) {
+      const computed = getActorComputed(compiled, store, actorId);
+      const okReq = Boolean(evalExpr(lock.requiresExpr, { actor, res: actor.res, attr: computed.attr, mod: computed.mod, derived: computed.derived }).value);
+      if (!okReq) return { ok: false, reason: 'requirements_not_met' };
+    }
+    if (ar.lockState) ar.lockState.locked = false;
+    store.stateRev++;
+    return { ok: true };
+  }
+  return { ok: false, reason: 'locked' };
+}
+
+export function attemptEscape(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  restraintKey: string,
+  method: string,
+  opts: { fixedRoll?: number } = {},
+  deps: { rng?: Rng } = {}
+): { escaped: boolean; roll: number; dc: number } {
+  const rng = deps.rng ?? createRng();
+  const actor = store.actors[actorId];
+  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
+  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
+  const em = rDef?.escapeMethods.find((m) => m.method === method);
+  if (!actor || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
+
+  const computed = getActorComputed(compiled, store, actorId);
+  const ctx = {
+    actor,
+    self: actor,
+    item: ar,
+    res: actor.res,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    capabilities: computed.capabilities,
+  };
+
+  if (em.costResource && em.costExpr) {
+    const cost = Math.abs(Number(evalExpr(em.costExpr, ctx, { rng }).value ?? 0));
+    applyResourceDelta(compiled, store, { targetId: actorId, resource: em.costResource, delta: -cost, sourceTag: method }, { rng });
+  }
+
+  const dc = Number(em.dcExpr ? evalExpr(em.dcExpr, ctx, { rng }).value : 12);
+  const roll = typeof opts.fixedRoll === 'number' ? opts.fixedRoll : rng.rollDie(20);
+  if (roll >= dc) {
+    const mult = ar.lockState?.locked && rDef.lock?.escapeRateMult ? rDef.lock.escapeRateMult : 1;
+    const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
+    ar.progress = (ar.progress || 0) + prog;
+    if (ar.progress >= 100 || !em.progressExpr) {
+      actor.activeRestraints = actor.activeRestraints.filter((r) => r.key !== restraintKey);
+      store.stateRev++;
+      return { escaped: true, roll, dc };
+    }
+    store.stateRev++;
+    return { escaped: false, roll, dc };
+  }
+
+  if (em.onFail) {
+    executeHookActions(compiled, store, em.onFail, ctx, { rng, applyResourceDelta });
+  }
+  return { escaped: false, roll, dc };
+}
+
+export function liftCurse(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotOrKey: string,
+  attempt: { kind: string; tag?: string }
+): { ok: boolean } {
+  const actor = store.actors[actorId];
+  const item = actor?.inventory.find((i) => i.slot === slotOrKey || i.key === slotOrKey);
+  if (!actor || !item?.curse) return { ok: false };
+  const rules = item.curse.removalRules || [];
+  const matches = (r: any) => r.kind === attempt.kind && (!r.tagOrExpr || r.tagOrExpr === attempt.tag);
+  const ok = item.curse.removalMode === 'all' ? rules.every(matches) : rules.some(matches);
+  if (!ok) return { ok: false };
+  delete item.curse;
+  store.stateRev++;
+  return { ok: true };
+}
+
+export function applyZoneDamage(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  zoneKey: string,
+  damage: number
+): { zoneHpAfter: number; mainLoss: number; vitalKill: boolean; disabledDistal: string[] } {
+  const actor = store.actors[actorId];
+  const zDef = compiled.zoneMap.get(zoneKey);
+  if (!actor || !zDef) return { zoneHpAfter: 0, mainLoss: 0, vitalKill: false, disabledDistal: [] };
+
+  const computed = getActorComputed(compiled, store, actorId);
+  const mainKey = actor.res.lp !== undefined ? 'lp' : 'hp';
+  const maxZoneHp = zDef.hpExpr
+    ? Math.max(1, Number(evalExpr(zDef.hpExpr, { actor, res: actor.res, resMax: actor.resMax, attr: computed.attr, mod: computed.mod, derived: computed.derived, biometrics: computed.biometrics }).value ?? 10))
+    : 10;
+  const curZoneHp = actor.bodyPartHp[zoneKey] ?? maxZoneHp;
+  const zoneHpAfter = Math.max(0, curZoneHp - Math.max(0, damage));
+  actor.bodyPartHp[zoneKey] = zoneHpAfter;
+
+  const mainLoss = zDef.capMainHpLossToLocation ? Math.min(Math.max(0, damage), curZoneHp) : Math.max(0, damage);
+  if (mainLoss > 0) {
+    actor.res[mainKey] = Math.max(0, (actor.res[mainKey] ?? 0) - mainLoss);
+  }
+
+  const disabledDistal: string[] = [];
+  if (zoneHpAfter <= 0 && Array.isArray(zDef.distalChildren)) {
+    for (const child of zDef.distalChildren) {
+      disabledDistal.push(child);
+      if (!actor.disabledZones.includes(child)) actor.disabledZones.push(child);
+    }
+  }
+  store.stateRev++;
+  return {
+    zoneHpAfter,
+    mainLoss,
+    vitalKill: Boolean(zDef.vital && zoneHpAfter <= 0),
+    disabledDistal,
+  };
+}
+
+export function computeFitSimilarity(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  garmentMeasurements: Record<string, number>
+): number {
+  const actor = store.actors[actorId];
+  if (!actor) return 0;
+  const computed = getActorComputed(compiled, store, actorId);
+  const keys = Object.keys(garmentMeasurements);
+  if (keys.length === 0) return 1;
+  let sum = 0;
+  for (const k of keys) {
+    const a = Number(computed.biometrics[k] ?? 0);
+    const g = Number(garmentMeasurements[k] ?? 0);
+    const denom = Math.max(Math.abs(a), Math.abs(g), 1);
+    sum += Math.max(0, 1 - Math.abs(a - g) / denom);
+  }
+  return Math.round((sum / keys.length) * 10000) / 10000;
+}
+
+export function getEncumbranceState(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  carriedWeight: number
+): { tierKey: string; label: string; statMods: Record<string, number>; statMults: Record<string, number>; rollMods: Record<string, number> } {
+  const tiers = compiled.manifest.inventoryBudget?.tiers || [];
+  const actor = store.actors[actorId];
+  const computed = getActorComputed(compiled, store, actorId);
+  const ctx = { actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res };
+  for (const t of tiers) {
+    const maxLoad = Number(evalExpr(t.maxLoadExpr, ctx).value ?? Infinity);
+    if (carriedWeight <= maxLoad) {
+      return {
+        tierKey: t.key,
+        label: t.label,
+        statMods: { ...(t.statMods || {}) },
+        statMults: { ...(t.statMults || {}) },
+        rollMods: { ...(t.rollMods || {}) },
+      };
+    }
+  }
+  const last = tiers[tiers.length - 1];
+  return last
+    ? { tierKey: last.key, label: last.label, statMods: { ...(last.statMods || {}) }, statMults: { ...(last.statMults || {}) }, rollMods: { ...(last.rollMods || {}) } }
+    : { tierKey: 'none', label: 'Unencumbered', statMods: {}, statMults: {}, rollMods: {} };
+}

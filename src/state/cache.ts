@@ -63,6 +63,13 @@ export function getActorComputed(
     const cDef = compiled.conditionMap.get(ac.key);
     for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
   }
+  const traitDefs = (m as any).traits;
+  if (Array.isArray(traitDefs)) {
+    for (const tKey of actor.traits || []) {
+      const td = traitDefs.find((t: any) => t.key === tKey);
+      for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
+    }
+  }
 
   const computed: ActorComputedState = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities };
   storeMap.set(cacheKey, computed);

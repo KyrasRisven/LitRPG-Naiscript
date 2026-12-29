@@ -208,6 +208,16 @@ export function evalExpr(
         return node.name in ctx ? ctx[node.name] : undefined;
       case 'member': {
         const obj = run(node.object);
+        if (
+          node.property === 'max' &&
+          typeof obj === 'number' &&
+          node.object?.type === 'member' &&
+          node.object.object?.type === 'id' &&
+          node.object.object.name === 'res'
+        ) {
+          const rKey = node.object.property;
+          return ctx.resMax?.[rKey] ?? ctx.actor?.resMax?.[rKey] ?? obj;
+        }
         if (obj == null) return undefined;
         return obj[node.property];
       }
