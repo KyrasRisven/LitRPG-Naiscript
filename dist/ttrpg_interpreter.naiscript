@@ -6,7 +6,7 @@ version: 0.1.0
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798519044118
+updatedAt: 1798519361514
 ---*/
 
 (function () {
@@ -3977,6 +3977,341 @@ function invokeSafetyOverride(
 
 
 //# sourceURL=engine/timeAndSafety.ts
+
+// ---- narrative/spoilerFirewall.ts ----
+function interp(template        , vars                     )         {
+  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => String(vars[k] ?? ''));
+}
+
+/**
+ * Central Spoiler Firewall projecting only Storyteller-safe cues from state.
+ */
+function projectStorytellerView(
+  compiled                 ,
+  store            ,
+  opts                       = {}
+)                  {
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  const view                  = {
+    hiddenCursesBlocked: 0,
+    activeConstraints: [],
+    stateCues: [],
+    benchmarks: [],
+    inSceneRelations: [],
+    safetyLines: [...(compiled.manifest.safetyOverride?.lines || [])],
+    safetyVeils: [...(compiled.manifest.safetyOverride?.veils || [])],
+    damagedZones: [],
+  };
+  if (!actor) return view;
+
+  const computed = getActorComputed(compiled, store, actorId);
+
+  // Rule 1: CurseDef Spoiler Firewall (revealed + removalKnown)
+  for (const item of actor.inventory || []) {
+    const curse = item.curse;
+    if (!curse) continue;
+    const isHidden = Boolean(curse.hiddenUntilEquipped || curse.narrative?.secretUntilRevealed);
+    const isRevealed = !isHidden || actor.revealedCurses.includes(item.key);
+    if (!isRevealed) {
+      view.hiddenCursesBlocked++;
+      continue;
+    }
+    if (curse.narrative?.proseCue && curse.narrative.exposeTo !== 'none') {
+      view.activeConstraints.push({
+        text: curse.narrative.proseCue,
+        priority: curse.narrative.priority ?? 85,
+      });
+    }
+    // Never emit removalRules unless explicitly discovered (removalKnown)
+    if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0) {
+      view.activeConstraints.push({
+        text: `Known removal: ${curse.removalRules.map((r     ) => r.kind).join(', ')}.`,
+        priority: 40,
+      });
+    }
+  }
+
+  // Rule 2: Active restraints & LockDef observable surface only (NEVER DCs/timers/escapeRateMult)
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    if (!rDef) continue;
+    if (rDef.narrative?.proseCue && rDef.narrative.exposeTo !== 'none') {
+      view.activeConstraints.push({
+        text: rDef.narrative.proseCue,
+        priority: rDef.narrative.priority ?? 95,
+      });
+    }
+    if (ar.lockState?.locked && rDef.lock?.narrative?.proseCue && rDef.lock.narrative.exposeTo !== 'none') {
+      view.activeConstraints.push({
+        text: rDef.lock.narrative.proseCue,
+        priority: rDef.lock.narrative.priority ?? 80,
+      });
+    }
+  }
+
+  // Rule 3: Effective conditions only (mutually suspended opposed conditions omitted)
+  const effective = getEffectiveConditions(compiled, store, actorId);
+  for (const c of effective) {
+    const cDef = compiled.conditionMap.get(c.key);
+    if (cDef?.narrative?.proseCue && cDef.narrative.exposeTo !== 'none') {
+      view.activeConstraints.push({
+        text: cDef.narrative.proseCue,
+        priority: cDef.narrative.priority ?? 80,
+      });
+    }
+  }
+
+  // Resource stateBands
+  for (const rDef of compiled.manifest.resources || []) {
+    if (!Array.isArray(rDef.stateBands) || rDef.stateBands.length === 0) continue;
+    const val = actor.res[rDef.key] ?? 0;
+    const max = actor.resMax[rDef.key] ?? 0;
+    const pct = max > 0 ? (val / max) * 100 : 0;
+    for (const band of rDef.stateBands) {
+      const okMin = band.min === undefined || val >= band.min;
+      const okMax = band.max === undefined || val <= band.max;
+      const okPct = band.maxPct === undefined || pct <= band.maxPct;
+      if (okMin && okMax && okPct) {
+        view.stateCues.push({ text: band.anCue, priority: band.priority ?? 70 });
+        break;
+      }
+    }
+  }
+
+  // Attribute benchmarks
+  for (const aDef of compiled.manifest.attributes || []) {
+    if (!Array.isArray(aDef.benchmarks) || aDef.benchmarks.length === 0) continue;
+    const val = computed.attr[aDef.key] ?? aDef.defaultValue;
+    const sorted = [...aDef.benchmarks].sort((a, b) => a.max - b.max);
+    const hit = sorted.find((b) => val <= b.max) || sorted[sorted.length - 1];
+    if (hit) view.benchmarks.push(`${aDef.label}: ${hit.prose}`);
+  }
+
+  // Damaged body zones only
+  for (const [zKey, hp] of Object.entries(actor.bodyPartHp || {})) {
+    const zDef = compiled.zoneMap.get(zKey);
+    if (zDef?.crippledCue && hp <= 0) {
+      view.damagedZones.push({ text: zDef.crippledCue, priority: zDef.narrative?.priority ?? 85 });
+    }
+  }
+
+  // Rule 5: Relationships filtered to inScene actors only
+  for (const edge of store.relationships || []) {
+    const fromActor = store.actors[edge.from];
+    const toActor = store.actors[edge.to];
+    if (!fromActor || !toActor || !fromActor.inScene || !toActor.inScene) continue;
+    const eDef = compiled.manifest.relationships?.edgeTypes.find((e) => e.key === edge.edgeType);
+    if (eDef?.proseTemplate) {
+      view.inSceneRelations.push({
+        text: interp(eDef.proseTemplate, { from: fromActor.name, to: toActor.name, value: edge.value }),
+        priority: 65,
+      });
+    }
+  }
+
+  return view;
+}
+
+
+//# sourceURL=narrative/spoilerFirewall.ts
+
+// ---- narrative/contextBuilder.ts ----
+function packLines(lines                                           , maxChars        )         {
+  const sorted = [...lines].filter((l) => l.text && l.text.trim()).sort((a, b) => b.priority - a.priority);
+  const kept           = [];
+  let len = 0;
+  for (const l of sorted) {
+    const addLen = (kept.length > 0 ? 1 : 0) + l.text.length;
+    if (len + addLen <= maxChars) {
+      kept.push(l.text);
+      len += addLen;
+    }
+  }
+  return kept.join('\n');
+}
+function formatSystemBox(compiled                 , text        )         {
+  const prefix = compiled.manifest.context?.boxPrefix || '[System:';
+  return `${prefix} ${text}]`;
+}
+function buildMemoryBlock(
+  compiled                 ,
+  store            ,
+  opts                       = {}
+)         {
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  const ctxCfg = compiled.manifest.context;
+  const maxChars = ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
+  const view = projectStorytellerView(compiled, store, { actorId });
+  const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+
+  const lines                                            = [];
+  if (ctxCfg?.genreCue) {
+    lines.push({ text: `Tone: ${ctxCfg.genreCue}`, priority: 1000 });
+  }
+  if (actor) {
+    lines.push({ text: `Character: ${actor.name} (Lv.${actor.level})`, priority: 950 });
+  }
+  for (const bm of view.benchmarks) {
+    lines.push({ text: bm, priority: 70 });
+  }
+  for (const rel of view.inSceneRelations) {
+    lines.push({ text: rel.text, priority: rel.priority });
+  }
+  if (actor && computed) {
+    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, resMax: actor.resMax };
+    for (const ml of ctxCfg?.memoryLines || []) {
+      if (ml.when && !evalExpr(ml.when, evalCtx).value) continue;
+      const val = evalExpr(ml.expr, evalCtx).value;
+      lines.push({ text: `${ml.label}: ${String(val ?? '')}`, priority: ml.priority ?? 50 });
+    }
+  }
+  return packLines(lines, maxChars);
+}
+function buildAuthorNoteBlock(
+  compiled                 ,
+  store            ,
+  opts                       = {}
+)         {
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  const ctxCfg = compiled.manifest.context;
+  const maxChars = ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
+  const view = projectStorytellerView(compiled, store, { actorId });
+  const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+
+  const lines                                            = [];
+  // Rule 4: Safety lines/veils at maximum priority
+  if (view.safetyLines.length > 0) {
+    lines.push({ text: `Hard Lines (NEVER depict): ${view.safetyLines.join('; ')}`, priority: 1000 });
+  }
+  if (view.safetyVeils.length > 0) {
+    lines.push({ text: `Veils (fade-to-black): ${view.safetyVeils.join('; ')}`, priority: 990 });
+  }
+  if (store.ui.primedCue?.trim()) {
+    lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
+  }
+  for (const c of view.activeConstraints) lines.push(c);
+  for (const s of view.stateCues) lines.push(s);
+  for (const z of view.damagedZones) lines.push(z);
+
+  if (actor && computed) {
+    const evalCtx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, resMax: actor.resMax };
+    for (const al of ctxCfg?.anLines || []) {
+      if (al.when && !evalExpr(al.when, evalCtx).value) continue;
+      const val = evalExpr(al.expr, evalCtx).value;
+      lines.push({ text: `${al.label}: ${String(val ?? '')}`, priority: al.priority ?? 50 });
+    }
+  }
+  return packLines(lines, maxChars);
+}
+
+
+//# sourceURL=narrative/contextBuilder.ts
+
+// ---- narrative/observer.ts ----
+function buildObserverPrompt(
+  compiled                 ,
+  store            ,
+  prevContext        ,
+  newPassage        
+)                                               {
+  const obs = compiled.manifest.observer;
+  const maxExtras = obs?.maxExtraJsonFields ?? 8;
+  const extraKeys = Object.keys(obs?.extraJsonFields || {}).slice(0, maxExtras);
+  const rules = (obs?.promptRules || []).map((r) => `- ${r}`).join('\n');
+  const intents = (obs?.doIntentCategories || [])
+    .map((c) => `- ${c.key}: ${c.description}`)
+    .join('\n');
+
+  const systemPrompt = [
+    `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
+    `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
+    extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
+    intents ? `Intent categories:\n${intents}` : '',
+    rules ? `Rules:\n${rules}` : '',
+    'Return ONLY valid JSON: { "deltas": { ... }, "intent": null, "extras": {} }.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const actor = store.actors[store.activeActorId];
+  const userPrompt = [
+    actor ? `Active character: ${actor.name}` : '',
+    prevContext ? `Previous context:\n${prevContext}` : '',
+    `New passage:\n${newPassage}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return { systemPrompt, userPrompt };
+}
+function parseAndClampObserverJson(
+  compiled                 ,
+  _store            ,
+  rawJson        
+)                                                                                                {
+  const obs = compiled.manifest.observer;
+  const tracked = new Set(obs?.trackedResources || []);
+  const deltas                         = {};
+  const extras                      = {};
+  let intentCheckId                = null;
+
+  let parsed      = null;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { deltas, extras, intentCheckId };
+  }
+  if (!parsed || typeof parsed !== 'object') return { deltas, extras, intentCheckId };
+
+  if (parsed.deltas && typeof parsed.deltas === 'object') {
+    for (const [k, v] of Object.entries(parsed.deltas)) {
+      if (!tracked.has(k)) continue;
+      const n = Number(v);
+      if (Number.isFinite(n)) {
+        deltas[k] = Math.max(-999, Math.min(999, Math.round(n)));
+      }
+    }
+  }
+
+  const maxExtras = obs?.maxExtraJsonFields ?? 8;
+  const allowedExtras = Object.keys(obs?.extraJsonFields || {}).slice(0, maxExtras);
+  if (parsed.extras && typeof parsed.extras === 'object') {
+    for (const k of allowedExtras) {
+      if (k in parsed.extras) extras[k] = parsed.extras[k];
+    }
+  }
+
+  if (typeof parsed.intent === 'string') {
+    const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
+    if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
+  }
+
+  return { deltas, extras, intentCheckId };
+}
+function createAutoStopGuard(compiled                 )                                         {
+  const prefix = compiled.manifest.context?.boxPrefix || '[System:';
+  const markers = Array.from(
+    new Set([
+      `\n${prefix}`,
+      '\n[System:',
+      '\n[Ding!',
+      '\n[Level Up',
+      '\n[Status:',
+    ])
+  );
+  return {
+    inspect(text        )          {
+      const s = String(text || '');
+      return markers.some((m) => s.includes(m));
+    },
+  };
+}
+
+
+//# sourceURL=narrative/observer.ts
 
 // ---- host/entry.ts ----
 function getInterpreterMeta()   

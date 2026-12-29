@@ -34,6 +34,9 @@ const MODULE_ORDER = [
   'engine/bodyGear.ts',
   'engine/tracksSocial.ts',
   'engine/timeAndSafety.ts',
+  'narrative/spoilerFirewall.ts',
+  'narrative/contextBuilder.ts',
+  'narrative/observer.ts',
   'host/entry.ts',
 ];
 
