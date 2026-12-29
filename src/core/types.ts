@@ -810,4 +810,7 @@ export interface StoreState {
   snapshots: any[];
   memoizedRolls: Record<string, any>;
   shardCacheSize?: number;
+  activeCategoryId?: string | null;
+  activeCategoryName?: string;
+  availableManifests?: Array<{ id: string; name: string; categoryId: string | null; categoryName: string }>;
 }

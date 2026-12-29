@@ -72,11 +72,20 @@ export async function runSlashCommand(
   compiled: CompiledRuleset,
   store: StoreState,
   rawCmd: string,
-  _deps: Record<string, any> = {}
+  deps: Record<string, any> = {}
 ): Promise<{ ok: boolean; message: string }> {
   const cmd = String(rawCmd || '').trim();
   if (!cmd) return { ok: false, message: 'Empty command.' };
   const low = cmd.toLowerCase();
+
+  if (low.startsWith('/ruleset ')) {
+    const targetId = cmd.slice(9).trim();
+    if (typeof deps.onSelectManifest === 'function') {
+      await deps.onSelectManifest(targetId, null);
+      return { ok: true, message: `Switched ruleset to ${targetId}.` };
+    }
+    return { ok: false, message: 'Ruleset switching unavailable.' };
+  }
 
   const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
   if (low === safetyCmd) {

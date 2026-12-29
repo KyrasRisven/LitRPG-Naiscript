@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadSrc } from './helpers/loadModule.mjs';
+import { createMockApi, collectUiNodes, VALID_NAISCRIPT_WIDGETS } from './helpers/mockApi.mjs';
+import { DND55_MANIFEST, MAID_MANIFEST, ERO_TRAP_OVERLAY_MANIFEST } from './helpers/fixtures.mjs';
+
+function makeManifestEntry(id, displayName, category, manifestObj) {
+  return {
+    id,
+    displayName,
+    category,
+    enabled: false,
+    text: `##<!-- LITRPG_LB_RULESET_MANIFEST -->\n<!-- LITRPG_DATA_START -->\n${JSON.stringify(manifestObj)}\n<!-- LITRPG_DATA_END -->`,
+  };
+}
+
+function makeThreeRulesetMock() {
+  const velvetOverwrite = { ...ERO_TRAP_OVERLAY_MANIFEST, id: 'velvet_overwrite', name: 'Velvet Overwrite', lorebookModeDefault: 'overwrite' };
+  return createMockApi({
+    categories: [
+      { id: 'cat-dnd', name: 'D&D 5.5 SRD Database', enabled: true },
+      { id: 'cat-maid', name: 'Maid RPG Database', enabled: true },
+      { id: 'cat-velvet', name: 'Velvet Labyrinth Database', enabled: true },
+      { id: 'cat-velvet-ow', name: 'Velvet Overwrite Database', enabled: true },
+    ],
+    entries: [
+      makeManifestEntry('m-dnd', 'LitRPG: Ruleset Manifest', 'cat-dnd', DND55_MANIFEST),
+      { id: 'i-dnd', displayName: 'D&D Items', category: 'cat-dnd', enabled: false, text: '##<!-- LITRPG_LB_ITEMS_DETAILS -->\n[]' },
+      { id: 's-dnd', displayName: 'LitRPG Table: Mishaps [1-500]', category: 'cat-dnd', enabled: false, text: '1-500\tDND_MISHAP\t' },
+
+      makeManifestEntry('m-maid', 'LitRPG: Ruleset Manifest (Maid)', 'cat-maid', MAID_MANIFEST),
+      { id: 'i-maid', displayName: 'Maid Items', category: 'cat-maid', enabled: false, text: '##<!-- LITRPG_LB_ITEMS_DETAILS -->\n[]' },
+      { id: 's-maid', displayName: 'LitRPG Table: Mishaps [1-500]', category: 'cat-maid', enabled: false, text: '1-500\tMAID_MISHAP\t' },
+
+      makeManifestEntry('m-velvet', 'LitRPG: Ruleset Manifest (Velvet)', 'cat-velvet', ERO_TRAP_OVERLAY_MANIFEST),
+      { id: 'i-velvet', displayName: 'Velvet Items', category: 'cat-velvet', enabled: false, text: '##<!-- LITRPG_LB_ITEMS_DETAILS -->\n[]' },
+
+      makeManifestEntry('m-velvet-ow', 'LitRPG: Ruleset Manifest (Velvet OW)', 'cat-velvet-ow', velvetOverwrite),
+      { id: 'i-velvet-ow', displayName: 'Velvet OW Items', category: 'cat-velvet-ow', enabled: false, text: '##<!-- LITRPG_LB_ITEMS_DETAILS -->\n[]' },
+    ],
+  });
+}
+
+test('multi-manifest: discoverLorebookManifests finds all manifests with exact category IDs and names', async () => {
+  const { discoverLorebookManifests } = await loadSrc('host/lorebook.ts');
+  const mock = makeThreeRulesetMock();
+  const { manifests, errors } = await discoverLorebookManifests(mock.api);
+  assert.equal(errors.length, 0);
+  assert.equal(manifests.length, 4);
+  assert.deepEqual(
+    manifests.map((m) => [m.id, m.categoryId, m.categoryName]),
+    [
+      ['dnd55_srd', 'cat-dnd', 'D&D 5.5 SRD Database'],
+      ['maid_rpg', 'cat-maid', 'Maid RPG Database'],
+      ['velvet_labyrinth', 'cat-velvet', 'Velvet Labyrinth Database'],
+      ['velvet_overwrite', 'cat-velvet-ow', 'Velvet Overwrite Database'],
+    ]
+  );
+});
+
+test('multi-manifest: selecting maid_rpg loads ONLY Maid category entries and Maid shard', async () => {
+  const { loadManifestFromLorebook, createLorebookShardReader } = await loadSrc('host/lorebook.ts');
+  const mock = makeThreeRulesetMock();
+  const loaded = await loadManifestFromLorebook(mock.api, {}, { selectedManifestId: 'maid_rpg' });
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.activeCategoryId, 'cat-maid');
+  assert.deepEqual(loaded.categoryChain, ['cat-maid']);
+  assert.deepEqual(loaded.catalogs.entries.map((e) => e.displayName), ['Maid Items', 'LitRPG Table: Mishaps [1-500]']);
+
+  const readShard = createLorebookShardReader(mock.api, loaded.activeCategoryId);
+  const shard = await readShard('LitRPG Table: Mishaps [1-500]');
+  assert.ok(shard?.text.includes('MAID_MISHAP'));
+});
+
+test('multi-manifest: merge overlay resolves extends from another category and scopes to [base, overlay]', async () => {
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const mock = makeThreeRulesetMock();
+  const loaded = await loadManifestFromLorebook(mock.api, {}, { selectedManifestId: 'velvet_labyrinth' });
+  assert.equal(loaded.ok, true);
+  assert.deepEqual(loaded.categoryChain, ['cat-dnd', 'cat-velvet']);
+  const names = loaded.catalogs.entries.map((e) => e.displayName);
+  assert.ok(names.includes('D&D Items'));
+  assert.ok(names.includes('Velvet Items'));
+  assert.equal(names.includes('Maid Items'), false);
+});
+
+test('multi-manifest: overwrite mode loads ONLY active manifest category even when extends is set', async () => {
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const mock = makeThreeRulesetMock();
+  const loaded = await loadManifestFromLorebook(mock.api, {}, { selectedManifestId: 'velvet_overwrite' });
+  assert.equal(loaded.ok, true);
+  assert.deepEqual(loaded.categoryChain, ['cat-velvet-ow']);
+  assert.deepEqual(loaded.catalogs.entries.map((e) => e.displayName), ['Velvet OW Items']);
+});
+
+test('multi-manifest: System tab renders switcher buttons cleanly within 120 nodes', async () => {
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const mock = makeThreeRulesetMock();
+  const host = await registerInterpreterHost(mock.api, { defaultManifest: DND55_MANIFEST });
+  await mock.triggerHook('onScriptsLoaded');
+  const { compiled, store } = host.getState();
+  assert.equal(store.availableManifests.length, 4);
+  store.ui.activeTab = 'system';
+  const panel = renderSidebarPanel(compiled, store, {});
+  const nodes = collectUiNodes(panel);
+  assert.ok(nodes.length <= 120, `System tab exceeded 120 nodes (${nodes.length})`);
+  for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type));
+  assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Maid RPG'));
+});

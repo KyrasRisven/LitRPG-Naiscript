@@ -9,9 +9,33 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
   const anLen = buildAuthorNoteBlock(compiled, store).length;
   const memLen = buildMemoryBlock(compiled, store).length;
 
+  const activeCatLabel = store.activeCategoryName || 'Built-in';
+  const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
+  const switcherNodes: any[] =
+    manifestList.length > 1
+      ? [
+          uiRow(
+            manifestList.slice(0, 6).map((m) =>
+              uiBtn(
+                m.name,
+                () => actions.onSelectManifest?.(m.id, m.categoryId),
+                {
+                  ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
+                    ? UI_THEME.primaryBtn
+                    : UI_THEME.secondaryBtn),
+                  fontSize: '0.64em',
+                  padding: '2px 5px',
+                }
+              )
+            )
+          ),
+        ]
+      : [];
+
   const out: any[] = [
     uiBox([
-      uiText(`${compiled.manifest.name} (${compiled.contentHash})`, { fontSize: '0.74em', fontWeight: '600' }),
+      uiText(`${compiled.manifest.name} [${activeCatLabel}] (${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
+      ...switcherNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
         uiBtn('Reload LB', () => actions.onReload?.(), UI_THEME.accentBtn),

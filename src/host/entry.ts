@@ -51,12 +51,40 @@ export async function registerInterpreterHost(
   let compiled: CompiledRuleset = compileRuleset(fallback, { registry });
   let store: StoreState = createInitialStore(compiled);
   let guard = createAutoStopGuard(compiled);
+  let activeCategoryId: string | null = null;
   let cmdDraft = '';
 
-  const readShard = createLorebookShardReader(hostApi);
+  let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
     hostApi.v1.ui?.toast?.(msg, { type });
   };
+
+  async function applyLoadedManifest(selectedManifestId?: string, selectedCategoryId?: string | null): Promise<{ ok: boolean; msg: string }> {
+    const loaded = await loadManifestFromLorebook(hostApi, registry, { selectedManifestId, selectedCategoryId });
+    if (loaded.ok) {
+      compiled = loaded.compiled;
+      activeCategoryId = loaded.activeCategoryId;
+      readShard = createLorebookShardReader(hostApi, activeCategoryId);
+      store = createInitialStore(compiled);
+      guard = createAutoStopGuard(compiled);
+      store.activeCategoryId = loaded.activeCategoryId;
+      store.activeCategoryName = loaded.activeCategoryName;
+      store.availableManifests = loaded.discovered.map((d) => ({
+        id: d.id,
+        name: d.name,
+        categoryId: d.categoryId,
+        categoryName: d.categoryName,
+      }));
+      return { ok: true, msg: `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]` };
+    }
+    store.availableManifests = loaded.discovered.map((d) => ({
+      id: d.id,
+      name: d.name,
+      categoryId: d.categoryId,
+      categoryName: d.categoryName,
+    }));
+    return { ok: false, msg: `Fallback: ${loaded.errors[0] || 'default'}` };
+  }
 
   const actions: Record<string, any> = {
     onSwitchTab: async (tab: 'play' | 'roll' | 'sheet' | 'body' | 'system') => {
@@ -106,11 +134,13 @@ export async function registerInterpreterHost(
       await dispatcher.requestUpdate();
     },
     onReload: async () => {
-      const loaded = await loadManifestFromLorebook(hostApi, registry);
-      compiled = loaded.compiled;
-      store = createInitialStore(compiled);
-      guard = createAutoStopGuard(compiled);
-      toast(loaded.ok ? `Loaded ${compiled.manifest.name}` : `Fallback: ${loaded.errors[0] || 'default'}`, loaded.ok ? 'success' : 'warning');
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId);
+      toast(res.msg, res.ok ? 'success' : 'warning');
+      await dispatcher.requestUpdate();
+    },
+    onSelectManifest: async (manifestId: string, categoryId: string | null) => {
+      const res = await applyLoadedManifest(manifestId, categoryId);
+      toast(res.msg, res.ok ? 'success' : 'warning');
       await dispatcher.requestUpdate();
     },
     onSafetyOverride: async () => {
@@ -122,7 +152,7 @@ export async function registerInterpreterHost(
     },
     onQuickAction: async (qa: any) => {
       if (qa?.command) {
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await dispatcher.requestUpdate();
@@ -132,7 +162,7 @@ export async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -147,12 +177,7 @@ export async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onScriptsLoaded', async () => {
-    const loaded = await loadManifestFromLorebook(hostApi, registry);
-    if (loaded.ok) {
-      compiled = loaded.compiled;
-      store = createInitialStore(compiled);
-      guard = createAutoStopGuard(compiled);
-    }
+    await applyLoadedManifest();
     await dispatcher.requestUpdate();
   });
 
