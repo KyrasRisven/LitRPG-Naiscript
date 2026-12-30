@@ -272,9 +272,10 @@ test('Maid RPG starting uniform gear auto-equips on maid creation and tracks clo
   const store = createInitialStore(loaded.compiled, { actorName: 'Maid-chan' });
   const actor = store.actors[store.activeActorId];
 
-  // Defaults to maid role with all 6 basic uniform pieces equipped
+  // Defaults to maid role with all 6 basic uniform pieces equipped + Costume Change Kit
   assert.equal(actor.role, 'maid');
-  assert.equal(actor.inventory.length, 6);
+  assert.equal(actor.inventory.length, 7);
+  assert.ok(actor.inventory.some((i) => i.key === 'costume_change_kit'));
   for (const slot of ['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']) {
     assert.ok(actor.inventory.some((i) => i.slot === slot && i.equipped), `Missing starting slot: ${slot}`);
   }

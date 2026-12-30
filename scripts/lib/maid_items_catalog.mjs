@@ -101,7 +101,7 @@ const ITEM_MECHANICS = {
   '211': { activeActions: [{ id: 'negate', label: 'Negate 1 Attack', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Chivalrous Stand: completely ignored 1 attack!'" }] }] },
   '212': { statMods: { Will: 1 }, combat: { checkIds: ['combat'], bonusResultExpr: '0' }, dieMod: 1, dieModWhen: "stage.fields.inCombat == true" },
   '213': { cursed: true, combat: { checkIds: ['combat'], attrSubstitute: { from: 'Athletics', to: 'Affection' } }, activeActions: [{ id: 'soothe', label: 'Heal Seduced Stress', usesPerSession: 1, targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'item_213' }] }] },
-  '214': { activeActions: [{ id: 'transform', label: 'Free Costume Change', actions: [{ op: 'set_flag', target: 'self', key: 'costumeChanged', value: true }, { op: 'prime_cue', textExpr: "'Magical Baton: shout transformation incantation for free costume change!'" }] }] },
+  '214': { activeActions: [{ id: 'transform', label: 'Free Costume Change', turnOnly: true, opensCostumePicker: { freeCost: true }, actions: [{ op: 'set_flag', target: 'self', key: 'costumeChanged', value: true }, { op: 'prime_cue', textExpr: "'Magical Baton: shout transformation incantation for free costume change!'" }] }] },
   '215': { actsAsUniform: true, combat: { checkIds: ['seduction'], bonusResultExpr: '0' }, dieMod: 0 },
   '216': { activeActions: [{ id: 'overcharge', label: 'Take Stress for +Atk', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '2', sourceTag: 'item_216' }, { op: 'prime_cue', textExpr: "'Left Arm Gun: +2 added to attack roll result.'" }] }] },
   '221': {
@@ -151,7 +151,7 @@ const ITEM_MECHANICS = {
   '264': {
     actsAsUniform: true,
     appearance: { prose: 'wearing a frilled lace maid swimsuit with a waterproof headdress', imageTags: 'maid bikini, frilled swimsuit, lace trim, waterproof headdress', slot: 'outfit', priority: 82, replacesSlot: true },
-    activeActions: [{ id: 'swimsuit', label: 'Free Swimsuit Change', actions: [{ op: 'prime_cue', textExpr: "'Maid Swimsuit: changed into swimsuit at 0 Favor cost while keeping uniform status.'" }] }],
+    activeActions: [{ id: 'swimsuit', label: 'Free Swimsuit Change', turnOnly: true, opensCostumePicker: { freeCost: true, tags: ['swimsuit'] }, actions: [{ op: 'prime_cue', textExpr: "'Maid Swimsuit: changed into swimsuit at 0 Favor cost while keeping uniform status.'" }] }],
   },
   '265': {
     actsAsUniform: true,
@@ -220,7 +220,7 @@ const ITEM_MECHANICS = {
   '341': { onEquip: [{ op: 'add_trait', target: 'self', trait: 'Yuppie' }] },
   '342': { activeActions: [{ id: 'apply', label: 'Apply Mascara Bomb', consumable: true, actions: [{ op: 'swap_class', target: 'self', fromClasses: ['Lolita', 'Pure'], toClass: 'Sexy', statMods: { Cunning: 1 } }, { op: 'set_flag', target: 'self', key: 'age', expr: 'actor.flags.age != null && actor.flags.age <= 15 ? 16 : actor.flags.age' }] }] },
   '343': { activeActions: [{ id: 'convert', label: 'Become Maid', actions: [{ op: 'change_role', target: 'self', role: 'maid' }] }] },
-  '344': { activeActions: [{ id: 'beam', label: 'Shrine Maiden Change', actions: [{ op: 'prime_cue', textExpr: "'Shrine Maiden Satellite: beamed free Shrine Maiden costume!'" }] }] },
+  '344': { activeActions: [{ id: 'beam', label: 'Shrine Maiden Change', turnOnly: true, opensCostumePicker: { freeCost: true, tags: ['shrine_maiden'] }, actions: [{ op: 'prime_cue', textExpr: "'Shrine Maiden Satellite: beamed free Shrine Maiden costume!'" }] }] },
   '345': { onEquip: [{ op: 'add_trait', target: 'self', trait: 'Dragon Knight' }] },
   '346': { cursed: true, narrative: { exposeTo: 'memory', proseCue: 'Double Favor from macho activities.', priority: 35 } },
   '351': { dieMod: 1, decayRateMult: { stress: 0.2 }, onEquip: [{ op: 'rename_append', target: 'self', suffix: ' Survive' }] },

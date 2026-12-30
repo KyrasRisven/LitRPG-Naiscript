@@ -1,14 +1,31 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
 import { attemptEscape, setSlotDamaged, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
-import { cycleItemMode, equipCatalogItem, startItemChoicePicker, unequipCatalogItem, useFacilityAction, useItemAction } from '../engine/itemsFacilities.ts';
+import {
+  cycleItemMode,
+  equipCatalogItem,
+  equipCostume,
+  getCatalogCostumes,
+  removeInventoryItem,
+  rollAndGrantItem,
+  startCostumePicker,
+  startItemChoicePicker,
+  unequipCatalogItem,
+  useFacilityAction,
+  useItemAction,
+} from '../engine/itemsFacilities.ts';
+import { getItemDef } from '../manifest/itemEffects.ts';
 import {
   advanceChargenStep,
   cancelChargenWizard,
   finishChargenWizard,
+  getChargenStepOptions,
+  rollSingleChargenPick,
   runChargen,
   setChargenOptionPage,
   startChargenWizard,
+  undoChargenPick,
+  validateChargenManualValues,
 } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
 import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
@@ -99,6 +116,7 @@ export async function registerInterpreterHost(
   let activeCategoryId: string | null = null;
   let cmdDraft = '';
   let nameDraft = '';
+  let chargenManualDraft: Record<string, string> = {};
   let observerRunning = false;
   let plannerRunning = false;
 
@@ -363,6 +381,7 @@ export async function registerInterpreterHost(
     guard = createAutoStopGuard(compiled);
     cmdDraft = '';
     nameDraft = '';
+    chargenManualDraft = {};
     store = createInitialStore(compiled);
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
@@ -599,9 +618,86 @@ export async function registerInterpreterHost(
     onToggleCatalogItem: async (itemKey: string) => {
       pushSnapshot(store);
       const inv = store.actors[store.activeActorId]?.inventory?.find((i) => i.key === itemKey);
+      const def = getItemDef(compiled, itemKey);
       const res = inv?.equipped
         ? unequipCatalogItem(compiled, store, store.activeActorId, itemKey)
-        : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+        : def?.kind === 'costume'
+          ? equipCostume(compiled, store, store.activeActorId, itemKey, { enforceTurn: true })
+          : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onOpenCostumePicker: async () => {
+      const res = startCostumePicker(compiled, store, store.activeActorId, { enforceTurn: true });
+      if (!res.ok) toast(res.message, 'warning');
+      await commitMutation(false);
+    },
+    onCostumeFilter: async (category: 'all' | 'primary' | 'accessory') => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.categoryFilter = category;
+      pd.page = 0;
+      const list = getCatalogCostumes(compiled, { category, tags: pd.tagFilter });
+      pd.selectedKey = list[0]?.key || '';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onCostumePage: async (page: number) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.page = Math.max(0, Math.floor(Number(page) || 0));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onSelectCostume: async (key: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.selectedKey = key;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onConfirmCostume: async (key?: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      const targetKey = key || pd.selectedKey;
+      if (!targetKey) {
+        toast('Select a costume first.', 'warning');
+        return;
+      }
+      pushSnapshot(store);
+      const res = equipCostume(compiled, store, pd.actorId, targetKey, {
+        freeCost: Boolean(pd.freeCost),
+        consumeItemKey: pd.sourceItemKey,
+        enforceTurn: true,
+      });
+      if (!res.ok) {
+        toast(res.message, 'warning');
+        return;
+      }
+      store.ui.pendingDecision = null;
+      appendLog(store, res.message);
+      toast(res.message, 'success');
+      await commitMutation(true);
+    },
+    onCancelCostumePicker: async () => {
+      if (store.ui.pendingDecision?.kind === 'costume_picker') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onDropItem: async (itemKey: string) => {
+      pushSnapshot(store);
+      const res = removeInventoryItem(compiled, store, store.activeActorId, itemKey, 1);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onRollItem: async () => {
+      pushSnapshot(store);
+      const tableId = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const res = await rollAndGrantItem(compiled, store, store.activeActorId, tableId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
@@ -781,6 +877,7 @@ export async function registerInterpreterHost(
         store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
         store.activeActorId = id;
       }
+      chargenManualDraft = {};
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
       await commitMutation(false);
@@ -789,7 +886,51 @@ export async function registerInterpreterHost(
       setChargenOptionPage(store, page);
       await commitMutation(false);
     },
+    onChargenManualInput: (key: string, value: string) => {
+      chargenManualDraft[String(key)] = String(value ?? '');
+    },
+    onSubmitChargenManual: async () => {
+      const pd = store.ui.pendingDecision;
+      const steps = compiled.manifest.chargen || [];
+      if (!pd || pd.kind !== 'chargen' || pd.stepIndex >= steps.length) return;
+      const step = steps[pd.stepIndex];
+      const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
+      const check = validateChargenManualValues(prompt.manualFields, chargenManualDraft, step);
+      if (!check.ok) {
+        toast(check.error || 'Invalid manual value.', 'warning');
+        return;
+      }
+      const payload =
+        step.kind === 'roll_flag' && prompt.manualFields.length === 1
+          ? check.values[prompt.manualFields[0].key]
+          : check.values;
+      chargenManualDraft = {};
+      const res = await advanceChargenStep(compiled, store, payload, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      } else if (res.result) {
+        toast(`${res.result.label}: ${res.result.summary}`, 'info');
+      }
+      await commitMutation(true);
+    },
+    onRollChargenPick: async () => {
+      chargenManualDraft = {};
+      const res = await rollSingleChargenPick(compiled, store, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      } else if (res.rolledValue !== undefined) {
+        toast(`Rolled: ${String(res.rolledValue)}`, 'info');
+      }
+      await commitMutation(true);
+    },
+    onUndoChargenPick: async () => {
+      undoChargenPick(store);
+      await commitMutation(false);
+    },
     onAdvanceChargen: async (choice: any) => {
+      chargenManualDraft = {};
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
       if (res.done) {
         appendLog(store, 'Character creation complete.');
@@ -798,12 +939,14 @@ export async function registerInterpreterHost(
       await commitMutation(true);
     },
     onFinishChargen: async () => {
+      chargenManualDraft = {};
       await finishChargenWizard(compiled, store, { readShard });
       appendLog(store, 'Character creation auto-finished.');
       toast('Character creation complete!', 'success');
       await commitMutation(true);
     },
     onCancelChargen: async () => {
+      chargenManualDraft = {};
       cancelChargenWizard(store);
       await commitMutation(false);
     },

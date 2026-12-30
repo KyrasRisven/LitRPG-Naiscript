@@ -180,6 +180,10 @@ export function buildMemoryBlock(
     const intactSummaries: string[] = [];
     for (const group of getEffectiveSlotGroups(compiled, actor)) {
       if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
+      if (actor.flags?.costumeChanged && group.id === 'uniform') {
+        for (const s of group.slots) suppressedSlots.add(s.key);
+        continue;
+      }
       const allIntact = group.slots.every((s) => {
         const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
         if (!found) return false;

@@ -338,3 +338,235 @@ export function rollDiceChannel(
   const v = Number(evalExpr(ast, ctx, { rng }).value ?? 0);
   return { sum: v, rolls: [v], rawRolls: [v] };
 }
+
+function nodeHasDice(node: AstNode | undefined): boolean {
+  if (!node || typeof node !== 'object') return false;
+  switch (node.type) {
+    case 'dice':
+    case 'dice_special':
+    case 'd100bp':
+    case 'explode_wrap':
+      return true;
+    case 'unary':
+      return nodeHasDice(node.arg);
+    case 'bin':
+      return nodeHasDice(node.left) || nodeHasDice(node.right);
+    case 'ternary':
+      return nodeHasDice(node.cond) || nodeHasDice(node.cons) || nodeHasDice(node.alt);
+    case 'member':
+      return nodeHasDice(node.object);
+    case 'index':
+      return nodeHasDice(node.object) || nodeHasDice(node.index);
+    case 'call':
+      if (node.callee?.type === 'id' && (node.callee.name === 'attrDie' || node.callee.name === 'roll')) {
+        return true;
+      }
+      return nodeHasDice(node.callee) || (Array.isArray(node.args) && node.args.some((a: AstNode) => nodeHasDice(a)));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Computes exact numeric interval bounds [min, max] for an expression / dice AST.
+ */
+export function evalExprBounds(
+  sourceOrAst: string | AstNode,
+  ctx: Record<string, any> = {}
+): { min: number; max: number; hasDice: boolean } {
+  const ast = typeof sourceOrAst === 'string' ? parseExpr(sourceOrAst) : sourceOrAst;
+
+  function toBound(v: any): { min: number; max: number; hasDice: boolean } {
+    const n = typeof v === 'number' ? v : Number(v);
+    if (!Number.isFinite(n)) return { min: 0, max: 0, hasDice: false };
+    return { min: n, max: n, hasDice: false };
+  }
+
+  function normRange(min: number, max: number, hasDice: boolean): { min: number; max: number; hasDice: boolean } {
+    const lo = Number.isFinite(min) ? min : 0;
+    const hi = Number.isFinite(max) ? max : 0;
+    return lo <= hi ? { min: lo, max: hi, hasDice } : { min: hi, max: lo, hasDice };
+  }
+
+  function walk(node: AstNode): { min: number; max: number; hasDice: boolean } {
+    switch (node.type) {
+      case 'num':
+        return toBound(node.value);
+      case 'bool':
+        return toBound(node.value ? 1 : 0);
+      case 'null':
+      case 'str':
+        return { min: 0, max: 0, hasDice: false };
+      case 'id':
+      case 'member':
+      case 'index': {
+        if (!nodeHasDice(node)) {
+          return toBound(evalExpr(node, ctx).value);
+        }
+        return { min: 0, max: 0, hasDice: true };
+      }
+      case 'dice_special': {
+        if (node.kind === 'd66') return { min: 11, max: 66, hasDice: true };
+        if (node.kind === 'd666') return { min: 111, max: 666, hasDice: true };
+        return { min: 1, max: 6, hasDice: true };
+      }
+      case 'd100bp':
+        return { min: 1, max: 100, hasDice: true };
+      case 'explode_wrap': {
+        const inner = walk(node.expr);
+        return normRange(inner.min, inner.max, true);
+      }
+      case 'dice': {
+        const cb = walk(node.count);
+        const sb = walk(node.sides);
+        const cMin = Math.max(1, Math.min(LIMITS.maxDiceCount, Math.floor(cb.min)));
+        const cMax = Math.max(1, Math.min(LIMITS.maxDiceCount, Math.floor(cb.max)));
+        const sMin = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(sb.min)));
+        const sMax = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(sb.max)));
+        const hasKeep = Boolean(node.keepMode && node.keepCount !== null && node.keepCount >= 1);
+        const kMin = hasKeep ? Math.min(cMin, node.keepCount) : cMin;
+        const kMax = hasKeep ? Math.min(cMax, node.keepCount) : cMax;
+        if (node.explode) {
+          const maxRolls = node.explodeThreshold !== null
+            ? cMax * (LIMITS.maxExplosions + 1)
+            : cMax + LIMITS.maxExplosions;
+          const keptMax = hasKeep ? Math.min(maxRolls, node.keepCount) : maxRolls;
+          return normRange(kMin, keptMax * sMax, true);
+        }
+        return normRange(kMin, kMax * sMax, true);
+      }
+      case 'unary': {
+        const a = walk(node.arg);
+        if (node.op === '-') return normRange(-a.max, -a.min, a.hasDice);
+        if (node.op === '+') return a;
+        if (node.op === '!') return { min: 0, max: 1, hasDice: a.hasDice };
+        return a;
+      }
+      case 'bin': {
+        const l = walk(node.left);
+        const r = walk(node.right);
+        const hd = l.hasDice || r.hasDice;
+        switch (node.op) {
+          case '+':
+            return normRange(l.min + r.min, l.max + r.max, hd);
+          case '-':
+            return normRange(l.min - r.max, l.max - r.min, hd);
+          case '*': {
+            const p = [l.min * r.min, l.min * r.max, l.max * r.min, l.max * r.max];
+            return normRange(Math.min(...p), Math.max(...p), hd);
+          }
+          case '/': {
+            if (r.min <= 0 && r.max >= 0) {
+              const vals: number[] = [];
+              if (r.min < 0) vals.push(l.min / r.min, l.max / r.min);
+              if (r.max > 0) vals.push(l.min / r.max, l.max / r.max);
+              if (vals.length === 0) return { min: 0, max: 0, hasDice: hd };
+              return normRange(Math.min(...vals), Math.max(...vals), hd);
+            }
+            const q = [l.min / r.min, l.min / r.max, l.max / r.min, l.max / r.max].filter(Number.isFinite);
+            if (q.length === 0) return { min: 0, max: 0, hasDice: hd };
+            return normRange(Math.min(...q), Math.max(...q), hd);
+          }
+          case '%': {
+            if (r.min === r.max && r.min > 0) {
+              const d = r.min;
+              if (l.min >= 0 && l.max - l.min < d && Math.floor(l.min / d) === Math.floor(l.max / d)) {
+                return normRange(l.min % d, l.max % d, hd);
+              }
+              return normRange(l.min >= 0 ? 0 : -(d - 1), d - 1, hd);
+            }
+            return normRange(0, Math.max(0, Math.abs(r.max) - 1), hd);
+          }
+          case '^': {
+            const pw = [Math.pow(l.min, r.min), Math.pow(l.min, r.max), Math.pow(l.max, r.min), Math.pow(l.max, r.max)].filter(Number.isFinite);
+            if (pw.length === 0) return { min: 0, max: 0, hasDice: hd };
+            return normRange(Math.min(...pw), Math.max(...pw), hd);
+          }
+          case '==':
+          case '!=':
+          case '<':
+          case '<=':
+          case '>':
+          case '>=':
+          case '&&':
+          case '||':
+            return { min: 0, max: 1, hasDice: hd };
+          default:
+            return { min: 0, max: 0, hasDice: hd };
+        }
+      }
+      case 'ternary': {
+        if (!nodeHasDice(node.cond)) {
+          const condVal = Boolean(evalExpr(node.cond, ctx).value);
+          return walk(condVal ? node.cons : node.alt);
+        }
+        const a = walk(node.cons);
+        const b = walk(node.alt);
+        return normRange(Math.min(a.min, b.min), Math.max(a.max, b.max), true);
+      }
+      case 'call': {
+        const name = node.callee?.type === 'id' ? node.callee.name : '';
+        if (name === 'roll' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const sub = evalExprBounds(node.args[0].value, ctx);
+          return normRange(sub.min, sub.max, true);
+        }
+        if (name === 'attrDie' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const key = node.args[0].value;
+          const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
+          const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));
+          return { min: 1, max: sides, hasDice: true };
+        }
+        if (name === 'mod' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const key = node.args[0].value;
+          return toBound(ctx.mod && typeof ctx.mod === 'object' && key in ctx.mod ? ctx.mod[key] : 0);
+        }
+        const argBounds = (node.args || []).map((a: AstNode) => walk(a));
+        const hd = argBounds.some((b: { hasDice: boolean }) => b.hasDice);
+        if (name === 'floor' && argBounds.length === 1) return normRange(Math.floor(argBounds[0].min), Math.floor(argBounds[0].max), hd);
+        if (name === 'ceil' && argBounds.length === 1) return normRange(Math.ceil(argBounds[0].min), Math.ceil(argBounds[0].max), hd);
+        if (name === 'round' && argBounds.length === 1) return normRange(Math.round(argBounds[0].min), Math.round(argBounds[0].max), hd);
+        if (name === 'trunc' && argBounds.length === 1) return normRange(Math.trunc(argBounds[0].min), Math.trunc(argBounds[0].max), hd);
+        if (name === 'abs' && argBounds.length === 1) {
+          const b = argBounds[0];
+          const lo = b.min <= 0 && b.max >= 0 ? 0 : Math.min(Math.abs(b.min), Math.abs(b.max));
+          const hi = Math.max(Math.abs(b.min), Math.abs(b.max));
+          return normRange(lo, hi, hd);
+        }
+        if (name === 'sqrt' && argBounds.length === 1) {
+          const b = argBounds[0];
+          return normRange(b.min < 0 ? 0 : Math.sqrt(b.min), b.max < 0 ? 0 : Math.sqrt(b.max), hd);
+        }
+        if (name === 'min' && argBounds.length > 0) {
+          return normRange(
+            Math.min(...argBounds.map((b: { min: number }) => b.min)),
+            Math.min(...argBounds.map((b: { max: number }) => b.max)),
+            hd
+          );
+        }
+        if (name === 'max' && argBounds.length > 0) {
+          return normRange(
+            Math.max(...argBounds.map((b: { min: number }) => b.min)),
+            Math.max(...argBounds.map((b: { max: number }) => b.max)),
+            hd
+          );
+        }
+        if (name === 'clamp' && argBounds.length === 3) {
+          const [x, lo, hi] = argBounds;
+          return normRange(
+            Math.min(hi.min, Math.max(lo.min, x.min)),
+            Math.min(hi.max, Math.max(lo.max, x.max)),
+            hd
+          );
+        }
+        if (!hd) {
+          return toBound(evalExpr(node, ctx).value);
+        }
+        return { min: 0, max: 0, hasDice: true };
+      }
+      default:
+        return { min: 0, max: 0, hasDice: false };
+    }
+  }
+
+  return walk(ast);
+}

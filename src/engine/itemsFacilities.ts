@@ -1,5 +1,5 @@
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, HookAction, ItemChoiceDef, ItemChoiceOptionDef, Rng, StoreState } from '../core/types.ts';
+import type { ActorRuntimeState, CompiledRuleset, HookAction, ItemChoiceDef, ItemChoiceOptionDef, ItemDef, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { aggregateActorItemMods, getFacilityDef, getItemDef } from '../manifest/itemEffects.ts';
 import { getClassesForRole, getEffectiveAttributes, recalcActorResources } from '../manifest/rolesClasses.ts';
@@ -7,6 +7,434 @@ import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
+
+function buildItemEvalHelpers(store: StoreState) {
+  return {
+    hasArchetype: (targetObj: any, name: string) => {
+      const low = String(name || '').trim().toLowerCase();
+      if (!low || !Array.isArray(targetObj?.archetypes)) return false;
+      return targetObj.archetypes.some((a: any) => String(a || '').trim().toLowerCase() === low);
+    },
+    hasItem: (targetObj: any, keyOrCode: string) => {
+      const q = String(keyOrCode || '').trim().toLowerCase();
+      if (!q || !Array.isArray(targetObj?.inventory)) return false;
+      return targetObj.inventory.some((i: any) => {
+        const k = String(i?.key || '').toLowerCase();
+        const n = String(i?.name || '').toLowerCase();
+        return k === q || k === `item_${q}` || n === q;
+      });
+    },
+    hasWeapon: (targetObj: any, substr: string) => {
+      const q = String(substr || '').trim().toLowerCase();
+      const ws = targetObj?.flags?.weapons;
+      if (!q || !Array.isArray(ws)) return false;
+      return ws.some((w: any) => String(w || '').toLowerCase().includes(q));
+    },
+    includesText: (str: any, substr: string) =>
+      String(str ?? '').toLowerCase().includes(String(substr ?? '').toLowerCase()),
+  };
+}
+
+function isActorTurnBlocked(store: StoreState, actorId: string): { blocked: boolean; currentName: string } {
+  if (!store.turns?.active) return { blocked: false, currentName: '' };
+  const curEntry = store.turns.order?.[store.turns.index];
+  if (!curEntry || curEntry.actorId === actorId) return { blocked: false, currentName: '' };
+  const curActor = store.actors[curEntry.actorId];
+  return { blocked: true, currentName: curActor?.name || curEntry.actorId };
+}
+
+function syncCostumeChangedFlag(actor: ActorRuntimeState): void {
+  const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+  if (activePrimary) {
+    actor.flags.costumeChanged = true;
+    actor.flags.activeCostume = activePrimary.key;
+    actor.flags.activeCostumeName = activePrimary.name || activePrimary.key;
+    if (!actor.conditions.some((c) => c.key === 'costume_changed')) {
+      actor.conditions.push({ key: 'costume_changed', unit: 'permanent' });
+    }
+  } else {
+    actor.flags.costumeChanged = false;
+    delete actor.flags.activeCostume;
+    delete actor.flags.activeCostumeName;
+    actor.conditions = (actor.conditions || []).filter((c) => c.key !== 'costume_changed');
+  }
+}
+
+export function getCatalogCostumes(
+  compiled: CompiledRuleset,
+  opts: { category?: 'all' | 'primary' | 'accessory'; tags?: string[] } = {}
+): ItemDef[] {
+  const cat = opts.category || 'all';
+  const tags = Array.isArray(opts.tags) && opts.tags.length > 0 ? opts.tags.map((t) => t.toLowerCase()) : null;
+  return Object.values(compiled.manifest.items || {}).filter((def) => {
+    if (def.kind !== 'costume') return false;
+    if (cat !== 'all' && def.costumeCategory !== cat) return false;
+    if (tags) {
+      const defTags = (def.tags || []).map((t) => t.toLowerCase());
+      if (!tags.some((t) => defTags.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+export interface CostumeEligibilityResult {
+  ok: boolean;
+  def?: ItemDef;
+  cost: number;
+  costResource: string;
+  canAfford: boolean;
+  meetsRequirements: boolean;
+  requirementsText: string;
+  reason?: string;
+}
+
+export function evaluateCostumeEligibility(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  costumeKeyOrDef: string | ItemDef,
+  opts: { freeCost?: boolean } = {}
+): CostumeEligibilityResult {
+  const actor = store.actors[actorId];
+  const def = typeof costumeKeyOrDef === 'string' ? getItemDef(compiled, costumeKeyOrDef) : costumeKeyOrDef;
+  if (!actor || !def || def.kind !== 'costume') {
+    return {
+      ok: false,
+      def,
+      cost: 0,
+      costResource: 'favor',
+      canAfford: false,
+      meetsRequirements: false,
+      requirementsText: '',
+      reason: 'Unknown costume.',
+    };
+  }
+  const computed = getActorComputed(compiled, store, actor.id);
+  const helpers = buildItemEvalHelpers(store);
+  const evalCtx = {
+    self: actor,
+    actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+
+  const reqParts: string[] = [];
+  if (def.equipRequiresSummary) reqParts.push(def.equipRequiresSummary);
+  else {
+    if (def.allowedRoles?.length) reqParts.push(`Role: ${def.allowedRoles.join('/')}`);
+    if (def.allowedClasses?.length) reqParts.push(`Type: ${def.allowedClasses.join('/')}`);
+  }
+  const requirementsText = reqParts.join('; ') || 'None';
+
+  let meetsRequirements = true;
+  let reqFailReason = '';
+  if (Array.isArray(def.allowedRoles) && def.allowedRoles.length > 0 && !def.allowedRoles.includes(actor.role)) {
+    meetsRequirements = false;
+    reqFailReason = `Requires role: ${def.allowedRoles.join(' / ')}`;
+  }
+  if (meetsRequirements && Array.isArray(def.allowedClasses) && def.allowedClasses.length > 0) {
+    const hasMatch = actor.archetypes.some((a) => def.allowedClasses!.some((ac) => ac.toLowerCase() === a.toLowerCase()));
+    if (!hasMatch) {
+      meetsRequirements = false;
+      reqFailReason = `Requires type: ${def.allowedClasses.join(' / ')}`;
+    }
+  }
+  if (meetsRequirements && def.equipRequiresExpr) {
+    const exprOk = Boolean(evalExpr(def.equipRequiresExpr, evalCtx, { helpers }).value);
+    if (!exprOk) {
+      meetsRequirements = false;
+      reqFailReason = def.equipRequiresSummary || 'Requirements not met.';
+    }
+  }
+
+  const costResource = def.equipCostResource || 'favor';
+  const rawCost = opts.freeCost || !def.equipCostExpr
+    ? 0
+    : Math.max(0, Math.floor(Number(evalExpr(def.equipCostExpr, evalCtx, { helpers }).value ?? 0)));
+  const available = actor.res[costResource] ?? 0;
+  const canAfford = rawCost <= 0 || available >= rawCost;
+  const ok = meetsRequirements && canAfford;
+  const reason = !meetsRequirements
+    ? reqFailReason
+    : !canAfford
+      ? `Need ${rawCost} ${costResource} (have ${available}).`
+      : undefined;
+
+  return {
+    ok,
+    def,
+    cost: rawCost,
+    costResource,
+    canAfford,
+    meetsRequirements,
+    requirementsText,
+    reason,
+  };
+}
+
+export function equipCostume(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  costumeKeyOrNameOrCode: string | number,
+  opts: { freeCost?: boolean; consumeItemKey?: string; enforceTurn?: boolean; rng?: Rng } = {}
+): { ok: boolean; message: string; cost?: number; def?: ItemDef } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const rng = opts.rng ?? createRng();
+
+  if (opts.enforceTurn) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `You can only change costumes on your turn (currently ${gate.currentName}'s turn).` };
+    }
+  }
+
+  const rawQ = String(costumeKeyOrNameOrCode ?? '').trim().toLowerCase();
+  const costumes = getCatalogCostumes(compiled);
+  const def =
+    costumes.find((c) => c.key.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.rollCode && c.rollCode.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.name.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.name.toLowerCase().includes(rawQ));
+  if (!def) return { ok: false, message: `Unknown costume '${costumeKeyOrNameOrCode}'.` };
+
+  if (def.costumeCategory !== 'accessory') {
+    const lockedPrimary = (actor.inventory || []).find((i) => {
+      if (!i?.equipped || i.slot !== 'primary_costume' || i.key === def.key) return false;
+      const d = getItemDef(compiled, i.key);
+      return Boolean(i.locked || d?.locked);
+    });
+    if (lockedPrimary) {
+      return { ok: false, message: `Cannot replace ${lockedPrimary.name || lockedPrimary.key}: locked for this session.` };
+    }
+  }
+
+  const elig = evaluateCostumeEligibility(compiled, store, actor.id, def, { freeCost: opts.freeCost });
+  if (!elig.ok) {
+    return { ok: false, message: `Cannot wear ${def.name}: ${elig.reason}`, cost: elig.cost, def };
+  }
+
+  if (elig.cost > 0) {
+    applyResourceDelta(
+      compiled,
+      store,
+      { targetId: actor.id, resource: elig.costResource, delta: -elig.cost, sourceTag: 'costume_change' },
+      { rng }
+    );
+  }
+
+  if (def.revertsToUniform) {
+    for (const inv of actor.inventory || []) {
+      if (inv?.equipped && inv.slot === 'primary_costume') inv.equipped = false;
+    }
+    syncCostumeChangedFlag(actor);
+  } else if (def.costumeCategory === 'accessory') {
+    let inv = actor.inventory.find((i) => i.key === def.key);
+    if (!inv) {
+      inv = {
+        key: def.key,
+        name: def.name,
+        slot: 'accessory_costume',
+        layerId: def.layerId || 'costume',
+        equipped: true,
+        locked: Boolean(def.locked),
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.slot = 'accessory_costume';
+      inv.layerId = def.layerId || 'costume';
+      inv.equipped = true;
+    }
+  } else {
+    for (const inv of actor.inventory || []) {
+      if (inv?.equipped && inv.slot === 'primary_costume' && inv.key !== def.key) {
+        inv.equipped = false;
+      }
+    }
+    let inv = actor.inventory.find((i) => i.key === def.key);
+    if (!inv) {
+      inv = {
+        key: def.key,
+        name: def.name,
+        slot: 'primary_costume',
+        layerId: def.layerId || 'costume',
+        equipped: true,
+        locked: Boolean(def.locked),
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.slot = 'primary_costume';
+      inv.layerId = def.layerId || 'costume';
+      inv.equipped = true;
+    }
+    syncCostumeChangedFlag(actor);
+  }
+
+  if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
+    const computed = getActorComputed(compiled, store, actor.id);
+    const helpers = buildItemEvalHelpers(store);
+    executeHookActions(
+      compiled,
+      store,
+      def.onEquip,
+      { self: actor, actor, target: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage },
+      { rng, applyResourceDelta, helpers }
+    );
+  }
+
+  if (opts.consumeItemKey) {
+    const kit = actor.inventory.find((i) => i.key === opts.consumeItemKey);
+    if (kit) {
+      const q = typeof kit.qty === 'number' ? kit.qty : 1;
+      if (q > 1) kit.qty = q - 1;
+      else actor.inventory = actor.inventory.filter((i) => i !== kit);
+    }
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: false, rng });
+  const costText = elig.cost > 0 ? ` (-${elig.cost} ${elig.costResource})` : ' (Free)';
+  const msg = def.revertsToUniform
+    ? `${actor.name} reverted to standard Maid Uniform${costText}.`
+    : `${actor.name} changed into ${def.name}${costText}!`;
+  store.ui.primedCue = `${msg} ${def.summary}`;
+  store.stateRev++;
+  return { ok: true, message: msg, cost: elig.cost, def };
+}
+
+export function startCostumePicker(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  opts: {
+    sourceItemKey?: string;
+    sourceActionId?: string;
+    freeCost?: boolean;
+    categoryFilter?: 'all' | 'primary' | 'accessory';
+    tagFilter?: string[];
+    enforceTurn?: boolean;
+  } = {}
+): { ok: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (opts.enforceTurn !== false) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `You can only change costumes on your turn (currently ${gate.currentName}'s turn).` };
+    }
+  }
+  const list = getCatalogCostumes(compiled, { category: opts.categoryFilter || 'all', tags: opts.tagFilter });
+  if (list.length === 0) {
+    return { ok: false, message: 'No costumes available in this ruleset.' };
+  }
+  store.ui.pendingDecision = {
+    kind: 'costume_picker',
+    actorId: actor.id,
+    sourceItemKey: opts.sourceItemKey,
+    sourceActionId: opts.sourceActionId,
+    freeCost: Boolean(opts.freeCost),
+    categoryFilter: opts.categoryFilter || 'all',
+    tagFilter: opts.tagFilter,
+    page: 0,
+    selectedKey: list[0].key,
+  };
+  store.stateRev++;
+  return { ok: true, message: 'Choose a costume to wear.' };
+}
+
+const UNIFORM_SLOT_KEYS = new Set(['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']);
+
+export interface SimpleInventoryEntry {
+  inv: Record<string, any>;
+  def?: ItemDef;
+  key: string;
+  name: string;
+  qty: number;
+  equipped: boolean;
+  usable: boolean;
+  isCostume: boolean;
+  canToggleEquip: boolean;
+  canDrop: boolean;
+}
+
+export function getSimpleInventory(
+  compiled: CompiledRuleset,
+  actor: ActorRuntimeState | undefined
+): SimpleInventoryEntry[] {
+  if (!actor) return [];
+  const out: SimpleInventoryEntry[] = [];
+  for (const inv of actor.inventory || []) {
+    if (!inv) continue;
+    if (inv.layerId === 'uniform' && UNIFORM_SLOT_KEYS.has(String(inv.slot || ''))) continue;
+    if (inv.slot === 'underwear' && inv.key === 'uniform_underwear') continue;
+    const def = getItemDef(compiled, inv.key || inv.name);
+    const key = String(inv.key || def?.key || inv.name || 'item');
+    const name = String(def?.name || inv.name || key);
+    const qty = typeof inv.qty === 'number' ? Math.max(1, Math.floor(inv.qty)) : 1;
+    const equipped = Boolean(inv.equipped);
+    const usable = Boolean(def?.activeActions?.length);
+    const isCostume = def?.kind === 'costume';
+    const lockedOrCursed = Boolean(inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const canToggleEquip = Boolean(
+      !lockedOrCursed &&
+      def?.kind !== 'technique' &&
+      def?.kind !== 'consumable' &&
+      (def ? true : Boolean(inv.slot))
+    );
+    out.push({
+      inv,
+      def,
+      key,
+      name,
+      qty,
+      equipped,
+      usable,
+      isCostume,
+      canToggleEquip,
+      canDrop: !lockedOrCursed,
+    });
+  }
+  return out;
+}
+
+export function removeInventoryItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  keyOrName: string,
+  qty = 1
+): { ok: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const q = String(keyOrName || '').trim().toLowerCase();
+  const idx = (actor.inventory || []).findIndex(
+    (i) => String(i?.key || '').toLowerCase() === q || String(i?.name || '').toLowerCase() === q
+  );
+  if (idx < 0) return { ok: false, message: `Item '${keyOrName}' not found in inventory.` };
+  const inv = actor.inventory[idx];
+  const def = getItemDef(compiled, inv.key || inv.name);
+  if (inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
+    return { ok: false, message: `Cannot drop ${def?.name || inv.name}: cursed or locked.` };
+  }
+  const curQty = typeof inv.qty === 'number' ? inv.qty : 1;
+  const dropCount = Math.max(1, Math.floor(qty));
+  if (curQty > dropCount) {
+    inv.qty = curQty - dropCount;
+    store.stateRev++;
+    return { ok: true, message: `Dropped ${dropCount}x ${def?.name || inv.name} (${inv.qty} left).` };
+  }
+  const wasPrimaryCostume = inv.equipped && inv.slot === 'primary_costume';
+  actor.inventory.splice(idx, 1);
+  if (wasPrimaryCostume) syncCostumeChangedFlag(actor);
+  store.stateRev++;
+  return { ok: true, message: `Dropped ${def?.name || inv.name}.` };
+}
 
 export function addStageFacility(
   compiled: CompiledRuleset,
@@ -43,7 +471,7 @@ export function grantCatalogItem(
   store: StoreState,
   actorId: string,
   keyOrNameOrRoll: string | number,
-  opts: { autoEquip?: boolean; rng?: Rng } = {}
+  opts: { autoEquip?: boolean; qty?: number; rng?: Rng } = {}
 ): { ok: boolean; message: string; isFacility?: boolean; key?: string } {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
@@ -71,7 +499,10 @@ export function grantCatalogItem(
   const shouldEquip =
     opts.autoEquip !== undefined
       ? opts.autoEquip
-      : Boolean(def.autoEquip || def.cursed || def.kind === 'technique' || def.kind === 'uniform' || def.kind === 'equipment');
+      : def.kind === 'costume'
+        ? false
+        : Boolean(def.autoEquip || def.cursed || def.kind === 'technique' || def.kind === 'uniform' || def.kind === 'equipment');
+  const addQty = Math.max(1, Math.floor(opts.qty ?? 1));
 
   let inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) {
@@ -81,12 +512,16 @@ export function grantCatalogItem(
       slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
       layerId: def.layerId || (def.kind === 'uniform' ? 'uniform' : undefined),
       equipped: shouldEquip,
+      ...(def.kind === 'consumable' || addQty > 1 ? { qty: addQty } : {}),
       curse: def.cursed ? { bindOnEquip: true } : undefined,
       locked: Boolean(def.locked),
     };
     actor.inventory.push(inv);
-  } else if (shouldEquip) {
-    inv.equipped = true;
+  } else {
+    if (def.kind === 'consumable' || typeof opts.qty === 'number') {
+      inv.qty = (typeof inv.qty === 'number' ? inv.qty : 1) + addQty;
+    }
+    if (shouldEquip) inv.equipped = true;
   }
 
   if (def.shieldPool) {
@@ -198,6 +633,9 @@ export function unequipCatalogItem(
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
   }
   inv.equipped = false;
+  if (inv.slot === 'primary_costume') {
+    syncCostumeChangedFlag(actor);
+  }
   if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
     const computed = getActorComputed(compiled, store, actor.id);
     executeHookActions(
@@ -353,6 +791,53 @@ export function startItemChoicePicker(
     ? getFacilityDef(compiled, keyOrNameOrRoll)
     : getItemDef(compiled, keyOrNameOrRoll);
   const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
+  if (!opts.isFacility && def && aa?.opensCostumePicker) {
+    const actor = store.actors[actorId];
+    if (!actor) return { needsChoice: false, result: { ok: false, message: 'No active actor.', cues: [] } };
+    if (aa.turnOnly) {
+      const gate = isActorTurnBlocked(store, actor.id);
+      if (gate.blocked) {
+        return {
+          needsChoice: false,
+          result: { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).`, cues: [] },
+        };
+      }
+    }
+    const chargeKey = `${def.key}:${aa.id}`;
+    const maxCharges = aa.charges ?? aa.usesPerSession;
+    if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+      return {
+        needsChoice: false,
+        result: { ok: false, message: `${def.name} (${aa.label}) has no charges left.`, cues: [] },
+      };
+    }
+    const readyAt = actor.itemCooldowns?.[chargeKey] ?? 0;
+    if (aa.cooldownMinutes && store.world.timeMinutes < readyAt) {
+      return {
+        needsChoice: false,
+        result: { ok: false, message: `${def.name} on cooldown (${readyAt - store.world.timeMinutes}m remaining).`, cues: [] },
+      };
+    }
+    if (aa.requiresExpr) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const okReq = Boolean(evalExpr(aa.requiresExpr, { self: actor, actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage }, { rng: opts.rng }).value);
+      if (!okReq) {
+        return { needsChoice: false, result: { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] } };
+      }
+    }
+    const opened = startCostumePicker(compiled, store, actor.id, {
+      sourceItemKey: aa.consumable ? def.key : undefined,
+      sourceActionId: aa.id,
+      freeCost: Boolean(aa.opensCostumePicker.freeCost),
+      categoryFilter: aa.opensCostumePicker.category || 'all',
+      tagFilter: aa.opensCostumePicker.tags,
+      enforceTurn: Boolean(aa.turnOnly),
+    });
+    if (!opened.ok) {
+      return { needsChoice: false, result: { ok: false, message: opened.message, cues: [] } };
+    }
+    return { needsChoice: true };
+  }
   const c0 = aa?.choices?.[0];
   if (def && aa && c0 && !c0.random) {
     const optsList = resolveItemChoiceOptions(compiled, store, actorId, c0);
@@ -399,6 +884,13 @@ export function useItemAction(
     ? def.activeActions.find((a) => a.id.toLowerCase() === actionId.toLowerCase())
     : def.activeActions[0];
   if (!aa) return { ok: false, message: `Unknown action '${actionId}' on ${def.name}.`, cues: [] };
+
+  if (aa.turnOnly) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).`, cues: [] };
+    }
+  }
 
   const chargeKey = `${def.key}:${aa.id}`;
   if (!actor.itemCharges) actor.itemCharges = {};
@@ -468,7 +960,12 @@ export function useItemAction(
   const allActions = [...aa.actions, ...choiceRes.branchActions];
   const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
   if (aa.consumable) {
-    actor.inventory = actor.inventory.filter((i) => i.key !== def.key);
+    const curInv = actor.inventory.find((i) => i.key === def.key);
+    if (curInv && typeof curInv.qty === 'number' && curInv.qty > 1) {
+      curInv.qty--;
+    } else {
+      actor.inventory = actor.inventory.filter((i) => i.key !== def.key);
+    }
   }
   store.stateRev++;
   return {

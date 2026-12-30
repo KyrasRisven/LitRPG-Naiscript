@@ -4,7 +4,11 @@ import { attemptEscape, setSlotDamaged, toggleEquipSlot, unequipItem } from '../
 import {
   addStageFacility,
   equipCatalogItem,
+  equipCostume,
+  getCatalogCostumes,
+  getSimpleInventory,
   grantCatalogItem,
+  removeInventoryItem,
   removeStageFacility,
   rollAndGrantItem,
   setItemMode,
@@ -615,6 +619,9 @@ export async function runSlashCommand(
     if (sub === 'mode' && parts[1] && parts[2]) {
       return setItemMode(compiled, store, actor.id, parts[1], parts[2]);
     }
+    if (sub === 'drop' && parts[1]) {
+      return removeInventoryItem(compiled, store, actor.id, parts.slice(1).join(' '));
+    }
     if (sub === 'use' && parts[1]) {
       const a2 = parts[2];
       const a3 = parts[3];
@@ -623,7 +630,39 @@ export async function runSlashCommand(
       const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
       return useItemAction(compiled, store, actor.id, parts[1], undefined, { choice, targetId, rng: deps.rng });
     }
-    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|mode <key> <mode>|use <key> [targetId]]' };
+    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|drop <key>|mode <key> <mode>|use <key> [targetId]]' };
+  }
+
+  if (low === '/inv' || low === '/inventory') {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const entries = getSimpleInventory(compiled, actor);
+    if (entries.length === 0) return { ok: true, message: 'Inventory is empty.' };
+    const summary = entries.map((e) => `${e.equipped ? '[E] ' : ''}${e.name}${e.qty > 1 ? ` x${e.qty}` : ''}`).join(', ');
+    return { ok: true, message: `Inventory: ${summary}` };
+  }
+
+  if (low === '/costume' || low.startsWith('/costume ')) {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const rest = cmd.slice(8).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    if (!sub || sub === 'list') {
+      const cat = parts[1]?.toLowerCase() === 'primary' ? 'primary' : parts[1]?.toLowerCase() === 'accessory' ? 'accessory' : 'all';
+      const list = getCatalogCostumes(compiled, { category: cat });
+      if (list.length === 0) return { ok: false, message: 'No costumes defined in this ruleset.' };
+      const preview = list.slice(0, 12).map((c) => `${c.rollCode || c.key}: ${c.name}`).join(', ');
+      return { ok: true, message: `Costumes (${list.length}): ${preview}${list.length > 12 ? ', ...' : ''}` };
+    }
+    if (sub === 'remove' || sub === 'off') {
+      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+      if (!activePrimary) return { ok: true, message: 'No primary costume equipped.' };
+      return unequipCatalogItem(compiled, store, actor.id, activePrimary.key, { rng: deps.rng });
+    }
+    const query = sub === 'wear' ? parts.slice(1).join(' ') : rest;
+    if (!query) return { ok: false, message: 'Usage: /costume [list [primary|accessory]|wear <name/code>|remove]' };
+    return equipCostume(compiled, store, actor.id, query, { enforceTurn: true, rng: deps.rng });
   }
 
   if (low === '/facility' || low.startsWith('/facility ')) {

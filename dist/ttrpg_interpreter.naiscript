@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.27
+version: 0.1.30
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798604851732
+updatedAt: 1798606445817
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798604851732
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.27';
+const INTERPRETER_VERSION = '0.1.30';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -780,6 +780,238 @@ function rollDiceChannel(
   return { sum: v, rolls: [v], rawRolls: [v] };
 }
 
+function nodeHasDice(node                     )          {
+  if (!node || typeof node !== 'object') return false;
+  switch (node.type) {
+    case 'dice':
+    case 'dice_special':
+    case 'd100bp':
+    case 'explode_wrap':
+      return true;
+    case 'unary':
+      return nodeHasDice(node.arg);
+    case 'bin':
+      return nodeHasDice(node.left) || nodeHasDice(node.right);
+    case 'ternary':
+      return nodeHasDice(node.cond) || nodeHasDice(node.cons) || nodeHasDice(node.alt);
+    case 'member':
+      return nodeHasDice(node.object);
+    case 'index':
+      return nodeHasDice(node.object) || nodeHasDice(node.index);
+    case 'call':
+      if (node.callee?.type === 'id' && (node.callee.name === 'attrDie' || node.callee.name === 'roll')) {
+        return true;
+      }
+      return nodeHasDice(node.callee) || (Array.isArray(node.args) && node.args.some((a         ) => nodeHasDice(a)));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Computes exact numeric interval bounds [min, max] for an expression / dice AST.
+ */
+function evalExprBounds(
+  sourceOrAst                  ,
+  ctx                      = {}
+)                                                 {
+  const ast = typeof sourceOrAst === 'string' ? parseExpr(sourceOrAst) : sourceOrAst;
+
+  function toBound(v     )                                                 {
+    const n = typeof v === 'number' ? v : Number(v);
+    if (!Number.isFinite(n)) return { min: 0, max: 0, hasDice: false };
+    return { min: n, max: n, hasDice: false };
+  }
+
+  function normRange(min        , max        , hasDice         )                                                 {
+    const lo = Number.isFinite(min) ? min : 0;
+    const hi = Number.isFinite(max) ? max : 0;
+    return lo <= hi ? { min: lo, max: hi, hasDice } : { min: hi, max: lo, hasDice };
+  }
+
+  function walk(node         )                                                 {
+    switch (node.type) {
+      case 'num':
+        return toBound(node.value);
+      case 'bool':
+        return toBound(node.value ? 1 : 0);
+      case 'null':
+      case 'str':
+        return { min: 0, max: 0, hasDice: false };
+      case 'id':
+      case 'member':
+      case 'index': {
+        if (!nodeHasDice(node)) {
+          return toBound(evalExpr(node, ctx).value);
+        }
+        return { min: 0, max: 0, hasDice: true };
+      }
+      case 'dice_special': {
+        if (node.kind === 'd66') return { min: 11, max: 66, hasDice: true };
+        if (node.kind === 'd666') return { min: 111, max: 666, hasDice: true };
+        return { min: 1, max: 6, hasDice: true };
+      }
+      case 'd100bp':
+        return { min: 1, max: 100, hasDice: true };
+      case 'explode_wrap': {
+        const inner = walk(node.expr);
+        return normRange(inner.min, inner.max, true);
+      }
+      case 'dice': {
+        const cb = walk(node.count);
+        const sb = walk(node.sides);
+        const cMin = Math.max(1, Math.min(LIMITS.maxDiceCount, Math.floor(cb.min)));
+        const cMax = Math.max(1, Math.min(LIMITS.maxDiceCount, Math.floor(cb.max)));
+        const sMin = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(sb.min)));
+        const sMax = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(sb.max)));
+        const hasKeep = Boolean(node.keepMode && node.keepCount !== null && node.keepCount >= 1);
+        const kMin = hasKeep ? Math.min(cMin, node.keepCount) : cMin;
+        const kMax = hasKeep ? Math.min(cMax, node.keepCount) : cMax;
+        if (node.explode) {
+          const maxRolls = node.explodeThreshold !== null
+            ? cMax * (LIMITS.maxExplosions + 1)
+            : cMax + LIMITS.maxExplosions;
+          const keptMax = hasKeep ? Math.min(maxRolls, node.keepCount) : maxRolls;
+          return normRange(kMin, keptMax * sMax, true);
+        }
+        return normRange(kMin, kMax * sMax, true);
+      }
+      case 'unary': {
+        const a = walk(node.arg);
+        if (node.op === '-') return normRange(-a.max, -a.min, a.hasDice);
+        if (node.op === '+') return a;
+        if (node.op === '!') return { min: 0, max: 1, hasDice: a.hasDice };
+        return a;
+      }
+      case 'bin': {
+        const l = walk(node.left);
+        const r = walk(node.right);
+        const hd = l.hasDice || r.hasDice;
+        switch (node.op) {
+          case '+':
+            return normRange(l.min + r.min, l.max + r.max, hd);
+          case '-':
+            return normRange(l.min - r.max, l.max - r.min, hd);
+          case '*': {
+            const p = [l.min * r.min, l.min * r.max, l.max * r.min, l.max * r.max];
+            return normRange(Math.min(...p), Math.max(...p), hd);
+          }
+          case '/': {
+            if (r.min <= 0 && r.max >= 0) {
+              const vals           = [];
+              if (r.min < 0) vals.push(l.min / r.min, l.max / r.min);
+              if (r.max > 0) vals.push(l.min / r.max, l.max / r.max);
+              if (vals.length === 0) return { min: 0, max: 0, hasDice: hd };
+              return normRange(Math.min(...vals), Math.max(...vals), hd);
+            }
+            const q = [l.min / r.min, l.min / r.max, l.max / r.min, l.max / r.max].filter(Number.isFinite);
+            if (q.length === 0) return { min: 0, max: 0, hasDice: hd };
+            return normRange(Math.min(...q), Math.max(...q), hd);
+          }
+          case '%': {
+            if (r.min === r.max && r.min > 0) {
+              const d = r.min;
+              if (l.min >= 0 && l.max - l.min < d && Math.floor(l.min / d) === Math.floor(l.max / d)) {
+                return normRange(l.min % d, l.max % d, hd);
+              }
+              return normRange(l.min >= 0 ? 0 : -(d - 1), d - 1, hd);
+            }
+            return normRange(0, Math.max(0, Math.abs(r.max) - 1), hd);
+          }
+          case '^': {
+            const pw = [Math.pow(l.min, r.min), Math.pow(l.min, r.max), Math.pow(l.max, r.min), Math.pow(l.max, r.max)].filter(Number.isFinite);
+            if (pw.length === 0) return { min: 0, max: 0, hasDice: hd };
+            return normRange(Math.min(...pw), Math.max(...pw), hd);
+          }
+          case '==':
+          case '!=':
+          case '<':
+          case '<=':
+          case '>':
+          case '>=':
+          case '&&':
+          case '||':
+            return { min: 0, max: 1, hasDice: hd };
+          default:
+            return { min: 0, max: 0, hasDice: hd };
+        }
+      }
+      case 'ternary': {
+        if (!nodeHasDice(node.cond)) {
+          const condVal = Boolean(evalExpr(node.cond, ctx).value);
+          return walk(condVal ? node.cons : node.alt);
+        }
+        const a = walk(node.cons);
+        const b = walk(node.alt);
+        return normRange(Math.min(a.min, b.min), Math.max(a.max, b.max), true);
+      }
+      case 'call': {
+        const name = node.callee?.type === 'id' ? node.callee.name : '';
+        if (name === 'roll' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const sub = evalExprBounds(node.args[0].value, ctx);
+          return normRange(sub.min, sub.max, true);
+        }
+        if (name === 'attrDie' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const key = node.args[0].value;
+          const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
+          const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));
+          return { min: 1, max: sides, hasDice: true };
+        }
+        if (name === 'mod' && node.args?.length === 1 && node.args[0].type === 'str') {
+          const key = node.args[0].value;
+          return toBound(ctx.mod && typeof ctx.mod === 'object' && key in ctx.mod ? ctx.mod[key] : 0);
+        }
+        const argBounds = (node.args || []).map((a         ) => walk(a));
+        const hd = argBounds.some((b                      ) => b.hasDice);
+        if (name === 'floor' && argBounds.length === 1) return normRange(Math.floor(argBounds[0].min), Math.floor(argBounds[0].max), hd);
+        if (name === 'ceil' && argBounds.length === 1) return normRange(Math.ceil(argBounds[0].min), Math.ceil(argBounds[0].max), hd);
+        if (name === 'round' && argBounds.length === 1) return normRange(Math.round(argBounds[0].min), Math.round(argBounds[0].max), hd);
+        if (name === 'trunc' && argBounds.length === 1) return normRange(Math.trunc(argBounds[0].min), Math.trunc(argBounds[0].max), hd);
+        if (name === 'abs' && argBounds.length === 1) {
+          const b = argBounds[0];
+          const lo = b.min <= 0 && b.max >= 0 ? 0 : Math.min(Math.abs(b.min), Math.abs(b.max));
+          const hi = Math.max(Math.abs(b.min), Math.abs(b.max));
+          return normRange(lo, hi, hd);
+        }
+        if (name === 'sqrt' && argBounds.length === 1) {
+          const b = argBounds[0];
+          return normRange(b.min < 0 ? 0 : Math.sqrt(b.min), b.max < 0 ? 0 : Math.sqrt(b.max), hd);
+        }
+        if (name === 'min' && argBounds.length > 0) {
+          return normRange(
+            Math.min(...argBounds.map((b                 ) => b.min)),
+            Math.min(...argBounds.map((b                 ) => b.max)),
+            hd
+          );
+        }
+        if (name === 'max' && argBounds.length > 0) {
+          return normRange(
+            Math.max(...argBounds.map((b                 ) => b.min)),
+            Math.max(...argBounds.map((b                 ) => b.max)),
+            hd
+          );
+        }
+        if (name === 'clamp' && argBounds.length === 3) {
+          const [x, lo, hi] = argBounds;
+          return normRange(
+            Math.min(hi.min, Math.max(lo.min, x.min)),
+            Math.min(hi.max, Math.max(lo.max, x.max)),
+            hd
+          );
+        }
+        if (!hd) {
+          return toBound(evalExpr(node, ctx).value);
+        }
+        return { min: 0, max: 0, hasDice: true };
+      }
+      default:
+        return { min: 0, max: 0, hasDice: false };
+    }
+  }
+
+  return walk(ast);
+}
+
 // ---- expr/deps.ts ----
 function walk(node                     , out             )       {
   if (!node || typeof node !== 'object') return;
@@ -1240,6 +1472,8 @@ function validateManifest(
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
     checkAst(`item.${iKey}.dieModWhen`, iDef.dieModWhen);
     checkAst(`item.${iKey}.stressCapExpr`, iDef.stressCapExpr);
+    checkAst(`item.${iKey}.equipCostExpr`, iDef.equipCostExpr);
+    checkAst(`item.${iKey}.equipRequiresExpr`, iDef.equipRequiresExpr);
     for (const [dk, ov] of Object.entries(iDef.derivedStatOverrides || {})) {
       checkAst(`item.${iKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
     }
@@ -3253,7 +3487,86 @@ function executeHookActions(
         const rDef = compiled.manifest.restraints?.restraints?.[act.restraintKey];
         if (actor && rDef) {
           const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
-          actor.activeRestraints.push({ key: act.restraintKey, durability: maxWear, tightness: rDef.tightness });
+          const lockType = act.lockType || rDef.lock?.lockType;
+          const lockState = lockType
+            ? {
+                locked: true,
+                lockType,
+                ...(act.keyholder ? { keyholder: act.keyholder } : {}),
+                ...(typeof rDef.lock?.unlockAtMinutes === 'number'
+                  ? { unlockAtMinutes: store.world.timeMinutes + rDef.lock.unlockAtMinutes }
+                  : {}),
+              }
+            : undefined;
+          const existing = actor.activeRestraints.find((r) => r.key === act.restraintKey);
+          if (existing) {
+            existing.tightness = Math.min(rDef.maxTightness ?? 5, (existing.tightness ?? rDef.tightness) + 1);
+            if (!existing.lockState?.locked && lockState) {
+              existing.lockState = lockState;
+            }
+          } else {
+            actor.activeRestraints.push({
+              key: act.restraintKey,
+              durability: maxWear,
+              tightness: rDef.tightness,
+              progress: 0,
+              ...(lockState ? { lockState } : {}),
+            });
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'grant_item': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey || act.key || '', ctx));
+        const def = compiled.manifest.items?.[itemKey];
+        if (actor && def) {
+          const shouldEquip =
+            act.equip !== undefined
+              ? Boolean(act.equip)
+              : Boolean(
+                  def.autoEquip ||
+                    def.cursed ||
+                    def.kind === 'curse' ||
+                    def.kind === 'technique' ||
+                    def.kind === 'uniform' ||
+                    def.kind === 'equipment'
+                );
+          const existing = actor.inventory.find((i) => i.key === def.key);
+          if (existing) {
+            if (shouldEquip) existing.equipped = true;
+          } else {
+            actor.inventory.push({
+              key: def.key,
+              name: def.name,
+              slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+              layerId: def.layerId,
+              equipped: shouldEquip,
+              wear: 100,
+              maxWear: 100,
+              ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
+              ...(def.locked ? { locked: true } : {}),
+            });
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'remove_item': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey || act.key || '', ctx));
+        if (actor) {
+          if (itemKey === '*' && act.kind) {
+            actor.inventory = actor.inventory.filter((i) => {
+              const def = compiled.manifest.items?.[i.key];
+              return def?.kind !== act.kind;
+            });
+          } else {
+            actor.inventory = actor.inventory.filter((i) => i.key !== itemKey && i.slot !== itemKey);
+          }
           store.stateRev++;
         }
         break;
@@ -4290,6 +4603,7 @@ function runCheck(
           res: actor.res,
           world: store.world,
           stage: store.stage,
+          attrKey: effectiveAttrKey,
           choice,
         }, { rng }).value
       );
@@ -4386,6 +4700,9 @@ function runCheck(
       cues.push(...hr.cues);
     }
   };
+  for (const cm of activeCombatMods) {
+    if (typeof cm.dieMod === 'number') baseCtx.dieMod += cm.dieMod;
+  }
   for (const m of matchedMods) {
     if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
     if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;
@@ -5494,6 +5811,342 @@ function finalizeActor(compiled                 , actor                   , rng 
   return `finalized (${Object.entries(actor.res).map(([k, v]) => `${k}=${v}`).join(', ')})`;
 }
 
+function pickInlineTableEntryByRoll(
+  tDef          ,
+  rollVal        ,
+  rng
+)                                                                                           {
+  const entries = tDef.entries || [];
+  if (entries.length === 0) return null;
+  const parsed = entries.map((e) => ({ entry: e, ...parseRangeBounds(e.range) }));
+  parsed.sort((a, b) => a.min - b.min);
+  const hit =
+    parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
+    (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  const res = resolveTableEntrySubOption(hit.entry, rng);
+  return {
+    label: res.label,
+    values: res.values,
+    subtableRef: res.subtableRef,
+  };
+}
+
+function resolveChargenRollFlagExpr(
+  compiled                 ,
+  actor                   ,
+  step
+)                     {
+  const cfg = step.config || {};
+  const flagKey = String(cfg.flagKey || step.id);
+  const exprFromFlag =
+    cfg.exprFromFlag && typeof actor.flags[cfg.exprFromFlag] === 'string'
+      ? String(actor.flags[cfg.exprFromFlag])
+      : undefined;
+  let classExpr                    ;
+  for (const name of actor.archetypes || []) {
+    const cls = findClassDef(compiled, name);
+    if (cls?.flagRolls?.[flagKey]) {
+      classExpr = cls.flagRolls[flagKey];
+      break;
+    }
+  }
+  return (
+    exprFromFlag ||
+    classExpr ||
+    cfg.roleExprMap?.[actor.role] ||
+    (typeof cfg.expr === 'string' ? cfg.expr : undefined)
+  );
+}
+
+function resolveChargenTableId(
+  compiled                 ,
+  actor                   ,
+  step
+)                     {
+  const cfg = step.config || {};
+  let tableId                     = cfg.roleTableMap?.[actor.role];
+  if (!tableId && cfg.highestAttrTableMap) {
+    const bestAttr = getHighestAttrKey(compiled, actor);
+    tableId = cfg.highestAttrTableMap[bestAttr];
+  }
+  if (!tableId) tableId = cfg.tableId;
+  return tableId;
+}
+
+function resolveChargenStepCount(
+  compiled                 ,
+  actor                   ,
+  step                ,
+  rng
+)         {
+  const cfg = step.config || {};
+  const m = compiled.manifest;
+  if (step.kind === 'pick_or_roll_archetypes') {
+    return Math.max(
+      0,
+      Number(
+        cfg.roleCountMap?.[actor.role] ??
+          m.roles?.[actor.role]?.classCount ??
+          cfg.count ??
+          m.collections?.archetypes?.count ??
+          1
+      )
+    );
+  }
+  if (step.kind === 'roll_table') {
+    let count = Math.max(0, Number(cfg.roleCountMap?.[actor.role] ?? cfg.count ?? 1));
+    if (cfg.bonusCountWhenExpr) {
+      const bonusOk = Boolean(
+        evalExpr(cfg.bonusCountWhenExpr, { actor, attr: actor.attr, res: actor.res }, { rng }).value
+      );
+      if (bonusOk) count += Number(cfg.bonusCount ?? 1);
+    }
+    return count;
+  }
+  if (step.kind === 'pick_skills') return Math.max(0, Number(cfg.count ?? 2));
+  if (step.kind === 'pick_spells') return Math.max(0, Number(cfg.count ?? 3));
+  return 1;
+}
+
+function resolveChargenAttrExpr(
+  compiled                 ,
+  actor                   ,
+  step                ,
+  attrKey
+)                     {
+  const cfg = step.config || {};
+  const roleDef = compiled.manifest.roles?.[actor.role];
+  let expr                    ;
+  if (roleDef?.statRollExpr) {
+    expr =
+      typeof roleDef.statRollExpr === 'string'
+        ? roleDef.statRollExpr
+        : roleDef.statRollExpr[attrKey];
+  }
+  if (!expr) expr = cfg.attrExprs?.[attrKey] || cfg.expr;
+  return expr;
+}
+
+function getMatrixRollCell(tDef          , rollVal        , rng     )         {
+  const rows = tDef.rows || [];
+  const cols = tDef.cols || [];
+  const cells = tDef.cells || [];
+  if (!rows.length || !cols.length || !cells.length) return '';
+  const rDigit = Math.floor(rollVal / 10);
+  const cDigit = rollVal % 10;
+  const rIdx = Math.max(0, Math.min(rows.length - 1, rDigit - 1));
+  const cIdx = Math.max(0, Math.min(cols.length - 1, cDigit - 1));
+  const raw = String(cells[Math.min(rIdx, cells.length - 1)]?.[Math.min(cIdx, (cells[rIdx]?.length || 1) - 1)] ?? '');
+  return resolveMatrixCellSubOption(tDef, raw, rng);
+}
+
+/**
+ * Returns manual numeric input fields bounded strictly to each step's min/max possible dice roll.
+ */
+function getChargenManualFields(
+  compiled                 ,
+  actor                               ,
+  step
+)                             {
+  if (!actor) return [];
+  const cfg = step.config || {};
+  const m = compiled.manifest;
+  if (cfg.allowManualInput === false) return [];
+
+  if (step.kind === 'roll_attributes') {
+    const roleDef = m.roles?.[actor.role];
+    const hasRoleObj = Boolean(roleDef?.statRollExpr && typeof roleDef.statRollExpr === 'object');
+    const allowOverflow = Boolean(cfg.allowRoleOverflow || hasRoleObj);
+    const out                             = [];
+    for (const a of m.attributes || []) {
+      const expr = resolveChargenAttrExpr(compiled, actor, step, a.key);
+      if (!expr) continue;
+      const b = evalExprBounds(expr, { actor, attr: actor.attr, res: actor.res });
+      let min = Math.max(a.min, Math.floor(b.min));
+      let max = Math.floor(b.max);
+      if (!allowOverflow) max = Math.min(a.max, max);
+      if (typeof cfg.manualMin === 'number') min = Math.max(min, Math.floor(cfg.manualMin));
+      if (typeof cfg.manualMax === 'number') max = Math.min(max, Math.floor(cfg.manualMax));
+      if (min > max) max = min;
+      out.push({
+        key: a.key,
+        label: a.shortLabel || a.label,
+        expr,
+        min,
+        max,
+        fixed: min === max,
+        placeholder: `${min}-${max}`,
+      });
+    }
+    return out;
+  }
+
+  if (step.kind === 'point_buy') {
+    const base = Number(cfg.base ?? 8);
+    const maxBuy = Number(cfg.maxBuy ?? 15);
+    return (m.attributes || []).map((a) => {
+      const min = Math.max(a.min, Math.floor(base));
+      const max = Math.min(a.max, Math.floor(maxBuy));
+      return {
+        key: a.key,
+        label: a.shortLabel || a.label,
+        min,
+        max: Math.max(min, max),
+        fixed: min === max,
+        placeholder: `${min}-${max}`,
+      };
+    });
+  }
+
+  if (step.kind === 'roll_flag') {
+    const flagKey = String(cfg.flagKey || step.id);
+    const expr = resolveChargenRollFlagExpr(compiled, actor, step);
+    if (!expr) return [];
+    const b = evalExprBounds(expr, { actor, attr: actor.attr, res: actor.res });
+    let min = Math.floor(b.min);
+    let max = Math.floor(b.max);
+    if (typeof cfg.min === 'number') min = Math.max(min, Math.floor(cfg.min));
+    if (typeof cfg.max === 'number') max = Math.min(max, Math.floor(cfg.max));
+    if (typeof cfg.manualMin === 'number') min = Math.max(min, Math.floor(cfg.manualMin));
+    if (typeof cfg.manualMax === 'number') max = Math.min(max, Math.floor(cfg.manualMax));
+    if (min > max) max = min;
+    const label = flagKey.charAt(0).toUpperCase() + flagKey.slice(1);
+    return [{
+      key: flagKey,
+      label,
+      expr,
+      min,
+      max,
+      fixed: min === max,
+      placeholder: `${min}-${max}`,
+    }];
+  }
+
+  if (step.kind === 'roll_biometrics') {
+    const out                             = [];
+    for (const bio of m.anatomy?.biometrics || []) {
+      if (!bio.rollOrFormulaExpr) continue;
+      const b = evalExprBounds(bio.rollOrFormulaExpr, { actor, attr: actor.attr, biometrics: actor.biometrics });
+      if (!b.hasDice) continue;
+      const min = Math.floor(b.min);
+      const max = Math.max(min, Math.floor(b.max));
+      out.push({
+        key: bio.key,
+        label: bio.label || bio.key,
+        expr: bio.rollOrFormulaExpr,
+        min,
+        max,
+        fixed: min === max,
+        placeholder: `${min}-${max}`,
+      });
+    }
+    return out;
+  }
+
+  if (step.kind === 'loop_age_years') {
+    const min = typeof cfg.min === 'number' ? Math.max(0, Math.floor(cfg.min)) : 0;
+    const max = Math.min(
+      LIMITS.maxChargenLoopIterations,
+      typeof cfg.max === 'number' ? Math.floor(cfg.max) : LIMITS.maxChargenLoopIterations
+    );
+    return [{
+      key: 'years',
+      label: 'Years',
+      min,
+      max: Math.max(min, max),
+      fixed: min === max,
+      placeholder: `${min}-${Math.max(min, max)}`,
+    }];
+  }
+
+  if (step.kind === 'roll_table' && cfg.allowManualRoll === true) {
+    const tableId = resolveChargenTableId(compiled, actor, step);
+    const tDef = tableId ? m.tables?.[tableId] : undefined;
+    if (tDef?.dice) {
+      const b = evalExprBounds(tDef.dice, { actor, attr: actor.attr, res: actor.res });
+      const min = Math.floor(b.min);
+      const max = Math.max(min, Math.floor(b.max));
+      return [{
+        key: 'roll',
+        label: `Roll (${tDef.dice})`,
+        expr: tDef.dice,
+        min,
+        max,
+        fixed: min === max,
+        placeholder: `${min}-${max}`,
+      }];
+    }
+  }
+
+  return [];
+}
+function validateChargenManualValues(
+  fields                            ,
+  rawDraft                                 ,
+  step
+)                                                                                         {
+  const draft = rawDraft || {};
+  const values                         = {};
+  let providedCount = 0;
+
+  for (const f of fields) {
+    const raw = draft[f.key];
+    if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+    const s = String(raw).trim();
+    const n = Number(s);
+    if (!Number.isFinite(n) || !Number.isInteger(n)) {
+      return {
+        ok: false,
+        values,
+        providedCount,
+        error: `${f.label} must be a whole number (${f.min}–${f.max}).`,
+      };
+    }
+    if (n < f.min || n > f.max) {
+      return {
+        ok: false,
+        values,
+        providedCount,
+        error: `${f.label} must be between ${f.min} and ${f.max} (got ${n}).`,
+      };
+    }
+    values[f.key] = n;
+    providedCount++;
+  }
+
+  if (providedCount === 0) {
+    return {
+      ok: false,
+      values,
+      providedCount,
+      error: 'Enter at least one number or click Roll / Next.',
+    };
+  }
+
+  if (step?.kind === 'point_buy') {
+    const cfg = step.config || {};
+    const base = Number(cfg.base ?? 8);
+    const budget = Number(cfg.points ?? 27);
+    const costTable                                     = cfg.costTable;
+    const costOf = (val        )         => {
+      if (costTable && String(val) in costTable) return Number(costTable[String(val)]);
+      return Math.max(0, val - base);
+    };
+    let spent = 0;
+    for (const val of Object.values(values)) spent += costOf(val);
+    if (spent > budget) {
+      return {
+        ok: false,
+        values,
+        providedCount,
+        error: `Point Buy exceeded budget (${spent}/${budget} pts).`,
+      };
+    }
+  }
+
+  return { ok: true, values, providedCount };
+}
+
 function shouldSkipStep(step                , actor                   )          {
   const cfg = step.config || {};
   if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
@@ -5553,18 +6206,36 @@ async function applyChargenStep(
         return { stepId: step.id, label: step.label, summary: s };
       }
 
+      const manualMap =
+        opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice)
+          ? (opts.choice                       )
+          : null;
       const roleDef = m.roles?.[actor.role];
       const hasRoleObj = Boolean(roleDef?.statRollExpr && typeof roleDef.statRollExpr === 'object');
       const allowOverflow = Boolean(cfg.allowRoleOverflow || hasRoleObj);
+      const fieldBounds = new Map(
+        getChargenManualFields(compiled, actor, step).map((f) => [f.key, f])
+      );
+
       for (const a of m.attributes || []) {
-        let expr                    ;
-        if (roleDef?.statRollExpr) {
-          expr =
-            typeof roleDef.statRollExpr === 'string'
-              ? roleDef.statRollExpr
-              : roleDef.statRollExpr[a.key];
+        const rawManual = manualMap?.[a.key];
+        const hasManual =
+          rawManual !== undefined && rawManual !== null && String(rawManual).trim() !== '';
+        const manualNum = hasManual ? Number(rawManual) : NaN;
+        if (Number.isFinite(manualNum)) {
+          const fb = fieldBounds.get(a.key);
+          let val = Math.floor(manualNum);
+          if (fb) {
+            val = Math.max(fb.min, Math.min(fb.max, val));
+          } else {
+            val = Math.max(a.min, val);
+            if (!allowOverflow) val = Math.min(a.max, val);
+          }
+          actor.attr[a.key] = val;
+          continue;
         }
-        if (!expr) expr = cfg.attrExprs?.[a.key] || cfg.expr;
+
+        const expr = resolveChargenAttrExpr(compiled, actor, step, a.key);
         let val = expr
           ? Number(evalExpr(expr, { actor, attr: actor.attr }, { rng }).value ?? a.defaultValue)
           : a.defaultValue;
@@ -5702,25 +6373,18 @@ async function applyChargenStep(
     }
 
     case 'roll_table': {
-      let tableId                     = cfg.roleTableMap?.[actor.role];
-      if (!tableId && cfg.highestAttrTableMap) {
-        const bestAttr = getHighestAttrKey(compiled, actor);
-        tableId = cfg.highestAttrTableMap[bestAttr];
-      }
-      if (!tableId) tableId = cfg.tableId;
+      const tableId = resolveChargenTableId(compiled, actor, step);
       if (!tableId || !m.tables?.[tableId]) {
         return { stepId: step.id, label: step.label, summary: 'No table', skipped: true };
       }
 
-      let count = Number(cfg.roleCountMap?.[actor.role] ?? cfg.count ?? 1);
-      if (cfg.bonusCountWhenExpr) {
-        const bonusOk = Boolean(
-          evalExpr(cfg.bonusCountWhenExpr, { actor, attr: actor.attr, res: actor.res }, { rng }).value
-        );
-        if (bonusOk) count += Number(cfg.bonusCount ?? 1);
-      }
+      const count = resolveChargenStepCount(compiled, actor, step, rng);
 
       const tDef = m.tables[tableId];
+      const manualRollObj =
+        opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice) && 'roll' in opts.choice
+          ? (opts.choice                  )
+          : null;
       const choices           = Array.isArray(opts.choice)
         ? opts.choice.map(String)
         : typeof opts.choice === 'string'
@@ -5732,13 +6396,33 @@ async function applyChargenStep(
 
       for (let i = 0; i < count; i++) {
         let label = '';
+        const useManualRoll =
+          i === 0 &&
+          manualRollObj &&
+          manualRollObj.roll !== undefined &&
+          manualRollObj.roll !== null &&
+          String(manualRollObj.roll).trim() !== '' &&
+          Number.isFinite(Number(manualRollObj.roll));
         if (tDef.kind === 'matrix_2d') {
-          label = choices[i] || rollMatrixCell(tDef, rng);
+          if (useManualRoll) {
+            const b = tDef.dice ? evalExprBounds(tDef.dice, { actor, attr: actor.attr, res: actor.res }) : { min: 11, max: 66 };
+            const clampedRoll = Math.max(Math.floor(b.min), Math.min(Math.floor(b.max), Math.floor(Number(manualRollObj .roll))));
+            label = getMatrixRollCell(tDef, clampedRoll, rng);
+          } else {
+            label = choices[i] || rollMatrixCell(tDef, rng);
+          }
         } else if (tDef.kind === 'sharded_table') {
           const rolled = await rollTable(compiled, store, tableId, { actorId }, { rng, readShard: opts.readShard });
           label = rolled.label;
         } else {
-          const entry = pickInlineTableEntry(tDef, rng, choices[i]);
+          let entry                                                                                           = null;
+          if (useManualRoll) {
+            const b = tDef.dice ? evalExprBounds(tDef.dice, { actor, attr: actor.attr, res: actor.res }) : { min: 1, max: Math.max(1, tDef.entries?.length || 1) };
+            const clampedRoll = Math.max(Math.floor(b.min), Math.min(Math.floor(b.max), Math.floor(Number(manualRollObj .roll))));
+            entry = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
+          } else {
+            entry = pickInlineTableEntry(tDef, rng, choices[i]);
+          }
           if (!entry) break;
           label = entry.label;
           if (entry.subtableRef && m.tables?.[entry.subtableRef]) {
@@ -5773,34 +6457,29 @@ async function applyChargenStep(
 
     case 'roll_flag': {
       const flagKey = String(cfg.flagKey || step.id);
-      const min = typeof cfg.min === 'number' ? cfg.min : undefined;
-      const max = typeof cfg.max === 'number' ? cfg.max : undefined;
-      const explicitChoice = opts.choice !== undefined && opts.choice !== null && String(opts.choice).trim() !== '' ? Number(opts.choice) : NaN;
+      const expr = resolveChargenRollFlagExpr(compiled, actor, step);
+      const fields = getChargenManualFields(compiled, actor, step);
+      const fb = fields[0];
+      const min = fb ? fb.min : (typeof cfg.min === 'number' ? cfg.min : undefined);
+      const max = fb ? fb.max : (typeof cfg.max === 'number' ? cfg.max : undefined);
+      const rawChoice =
+        opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice)
+          ? (opts.choice                       )[flagKey]
+          : opts.choice;
+      const explicitChoice =
+        rawChoice !== undefined && rawChoice !== null && String(rawChoice).trim() !== ''
+          ? Number(rawChoice)
+          : NaN;
       if (Number.isFinite(explicitChoice)) {
         let val = Math.floor(explicitChoice);
         if (min !== undefined) val = Math.max(min, val);
         if (max !== undefined) val = Math.min(max, val);
         actor.flags[flagKey] = val;
+        if (expr) actor.flags[`${flagKey}Expr`] = expr;
         store.stateRev++;
         return { stepId: step.id, label: step.label, summary: `${flagKey} = ${val}` };
       }
 
-      const exprFromFlag = cfg.exprFromFlag && typeof actor.flags[cfg.exprFromFlag] === 'string'
-        ? String(actor.flags[cfg.exprFromFlag])
-        : undefined;
-      let classExpr                    ;
-      for (const name of actor.archetypes || []) {
-        const cls = findClassDef(compiled, name);
-        if (cls?.flagRolls?.[flagKey]) {
-          classExpr = cls.flagRolls[flagKey];
-          break;
-        }
-      }
-      const expr =
-        exprFromFlag ||
-        classExpr ||
-        cfg.roleExprMap?.[actor.role] ||
-        (typeof cfg.expr === 'string' ? cfg.expr : undefined);
       if (!expr) {
         return { stepId: step.id, label: step.label, summary: `No expression for ${flagKey}`, skipped: true };
       }
@@ -5885,9 +6564,16 @@ async function applyChargenStep(
     }
 
     case 'loop_age_years': {
+      const rawYears =
+        opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice) && 'years' in opts.choice
+          ? Number((opts.choice                       ).years)
+          : opts.choice !== undefined && opts.choice !== null && String(opts.choice).trim() !== ''
+            ? Number(opts.choice)
+            : NaN;
+      const chosenYears = Number.isFinite(rawYears) ? rawYears : opts.ageYears;
       const years = Math.min(
         LIMITS.maxChargenLoopIterations,
-        Math.max(0, Math.floor(opts.ageYears ?? Number(cfg.years ?? 0)))
+        Math.max(0, Math.floor(chosenYears ?? Number(cfg.years ?? 0)))
       );
       let events = 0;
       for (let y = 0; y < years; y++) {
@@ -5905,10 +6591,25 @@ async function applyChargenStep(
 
     case 'roll_biometrics': {
       if (m.anatomy?.biometrics) {
+        const manualBio =
+          opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice)
+            ? (opts.choice                       )
+            : null;
+        const fieldBounds = new Map(
+          getChargenManualFields(compiled, actor, step).map((f) => [f.key, f])
+        );
         const bioMap = new Map(m.anatomy.biometrics.map((b) => [b.key, b]));
         for (const k of compiled.biometricOrder) {
           const b = bioMap.get(k);
           if (!b) continue;
+          const rawManual = manualBio?.[b.key];
+          if (rawManual !== undefined && rawManual !== null && String(rawManual).trim() !== '' && Number.isFinite(Number(rawManual))) {
+            const fb = fieldBounds.get(b.key);
+            let val = Math.floor(Number(rawManual));
+            if (fb) val = Math.max(fb.min, Math.min(fb.max, val));
+            actor.biometrics[b.key] = val;
+            continue;
+          }
           actor.biometrics[b.key] = Number(
             evalExpr(b.rollOrFormulaExpr, { actor, attr: actor.attr, biometrics: actor.biometrics }, { rng }).value ?? 0
           );
@@ -6062,13 +6763,48 @@ function getChargenStepOptions(
     }
   }
 
-  return { stepId: step.id, label: step.label, kind: step.kind, options };
+  const manualFields = getChargenManualFields(compiled, actor, step);
+  const pickCount = actor ? resolveChargenStepCount(compiled, actor, step) : 1;
+  const pd = store.ui.pendingDecision;
+  const picks        =
+    pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.picks)
+      ? [...pd.picks]
+      : [];
+  const pickLabels           = Array.isArray(cfg.pickLabels) ? cfg.pickLabels.map(String) : [];
+  const pickIndex = Math.min(picks.length, Math.max(0, pickCount - 1));
+  const pickLabel =
+    pickCount > 1
+      ? pickLabels[pickIndex] || `Pick ${pickIndex + 1} of ${pickCount}`
+      : undefined;
+
+  return {
+    stepId: step.id,
+    label: step.label,
+    kind: step.kind,
+    options,
+    manualFields,
+    pickCount,
+    pickIndex,
+    pickLabel,
+    picks,
+    pickLabels,
+  };
 }
 function setChargenOptionPage(store            , page        )       {
   const pd = store.ui.pendingDecision;
   if (!pd || pd.kind !== 'chargen') return;
   pd.optionPage = Math.max(0, Math.floor(Number(page) || 0));
   store.stateRev++;
+}
+function undoChargenPick(store            )          {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'chargen' || !Array.isArray(pd.picks) || pd.picks.length === 0) {
+    return false;
+  }
+  pd.picks.pop();
+  pd.optionPage = 0;
+  store.stateRev++;
+  return true;
 }
 function startChargenWizard(
   compiled                 ,
@@ -6077,7 +6813,7 @@ function startChargenWizard(
 )                           {
   const steps = compiled.manifest.chargen || [];
   if (steps.length === 0 || !store.actors[actorId]) return null;
-  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, log: [] };
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, picks: [], log: [] };
   store.ui.activeTab = 'sheet';
   store.stateRev++;
   return getChargenStepOptions(compiled, store, actorId, steps[0]);
@@ -6100,7 +6836,33 @@ async function advanceChargenStep(
     return { done: true, result: null, nextPrompt: null };
   }
 
-  const res = await applyChargenStep(compiled, store, pd.actorId, steps[pd.stepIndex], {
+  const step = steps[pd.stepIndex];
+  const pickCount = resolveChargenStepCount(compiled, actor, step, deps.rng);
+  const existingPicks        = Array.isArray(pd.picks) ? pd.picks : [];
+  pd.picks = existingPicks;
+
+  if (
+    pickCount > 1 &&
+    choice !== undefined &&
+    !Array.isArray(choice) &&
+    typeof choice !== 'object'
+  ) {
+    existingPicks.push(choice);
+    if (existingPicks.length < pickCount) {
+      pd.optionPage = 0;
+      store.stateRev++;
+      return {
+        done: false,
+        result: null,
+        nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, step),
+      };
+    }
+    choice = [...existingPicks];
+  } else if (choice === undefined && existingPicks.length > 0) {
+    choice = [...existingPicks];
+  }
+
+  const res = await applyChargenStep(compiled, store, pd.actorId, step, {
     choice,
     rng: deps.rng,
     readShard: deps.readShard,
@@ -6108,6 +6870,7 @@ async function advanceChargenStep(
   pd.log.push(`${res.label}: ${res.summary}`);
   pd.stepIndex++;
   pd.optionPage = 0;
+  pd.picks = [];
 
   // Auto-skip subsequent role-guarded steps
   while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {
@@ -6126,6 +6889,41 @@ async function advanceChargenStep(
     result: res,
     nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, steps[pd.stepIndex]),
   };
+}
+async function rollSingleChargenPick(
+  compiled                 ,
+  store            ,
+  deps                                                                 = {}
+)                                                                                                                        {
+  const pd = store.ui.pendingDecision;
+  const steps = compiled.manifest.chargen || [];
+  if (!pd || pd.kind !== 'chargen' || pd.stepIndex >= steps.length) {
+    return { done: true, result: null, nextPrompt: null };
+  }
+  const actor = store.actors[pd.actorId];
+  if (!actor) return { done: true, result: null, nextPrompt: null };
+  const rng = deps.rng ?? createRng();
+  const step = steps[pd.stepIndex];
+  const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
+  let rolledValue      = undefined;
+
+  if (step.kind === 'roll_table' || step.kind === 'pick_or_roll_archetypes') {
+    const tableId = resolveChargenTableId(compiled, actor, step);
+    const tDef = tableId ? compiled.manifest.tables?.[tableId] : undefined;
+    if (tDef?.kind === 'matrix_2d') {
+      rolledValue = rollMatrixCell(tDef, rng);
+    } else if (tDef?.kind === 'list_1d') {
+      const picked = pickInlineTableEntry(tDef, rng);
+      if (picked) rolledValue = picked.label;
+    }
+  }
+  if (rolledValue === undefined && prompt.options.length > 0) {
+    const idx = rng.rollDie(prompt.options.length) - 1;
+    rolledValue = prompt.options[idx]?.value;
+  }
+
+  const out = await advanceChargenStep(compiled, store, rolledValue, { rng, readShard: deps.readShard });
+  return { ...out, rolledValue };
 }
 async function finishChargenWizard(
   compiled                 ,
@@ -6874,6 +7672,398 @@ function formatStageSummary(compiled                 , store            )       
 }
 
 // ---- engine/itemsFacilities.ts ----
+function buildItemEvalHelpers(store            ) {
+  return {
+    hasArchetype: (targetObj     , name        ) => {
+      const low = String(name || '').trim().toLowerCase();
+      if (!low || !Array.isArray(targetObj?.archetypes)) return false;
+      return targetObj.archetypes.some((a     ) => String(a || '').trim().toLowerCase() === low);
+    },
+    hasItem: (targetObj     , keyOrCode        ) => {
+      const q = String(keyOrCode || '').trim().toLowerCase();
+      if (!q || !Array.isArray(targetObj?.inventory)) return false;
+      return targetObj.inventory.some((i     ) => {
+        const k = String(i?.key || '').toLowerCase();
+        const n = String(i?.name || '').toLowerCase();
+        return k === q || k === `item_${q}` || n === q;
+      });
+    },
+    hasWeapon: (targetObj     , substr        ) => {
+      const q = String(substr || '').trim().toLowerCase();
+      const ws = targetObj?.flags?.weapons;
+      if (!q || !Array.isArray(ws)) return false;
+      return ws.some((w     ) => String(w || '').toLowerCase().includes(q));
+    },
+    includesText: (str     , substr        ) =>
+      String(str ?? '').toLowerCase().includes(String(substr ?? '').toLowerCase()),
+  };
+}
+
+function isActorTurnBlocked(store            , actorId        )                                            {
+  if (!store.turns?.active) return { blocked: false, currentName: '' };
+  const curEntry = store.turns.order?.[store.turns.index];
+  if (!curEntry || curEntry.actorId === actorId) return { blocked: false, currentName: '' };
+  const curActor = store.actors[curEntry.actorId];
+  return { blocked: true, currentName: curActor?.name || curEntry.actorId };
+}
+
+function syncCostumeChangedFlag(actor                   )       {
+  const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+  if (activePrimary) {
+    actor.flags.costumeChanged = true;
+    actor.flags.activeCostume = activePrimary.key;
+    actor.flags.activeCostumeName = activePrimary.name || activePrimary.key;
+    if (!actor.conditions.some((c) => c.key === 'costume_changed')) {
+      actor.conditions.push({ key: 'costume_changed', unit: 'permanent' });
+    }
+  } else {
+    actor.flags.costumeChanged = false;
+    delete actor.flags.activeCostume;
+    delete actor.flags.activeCostumeName;
+    actor.conditions = (actor.conditions || []).filter((c) => c.key !== 'costume_changed');
+  }
+}
+function getCatalogCostumes(
+  compiled                 ,
+  opts                                                                  = {}
+)            {
+  const cat = opts.category || 'all';
+  const tags = Array.isArray(opts.tags) && opts.tags.length > 0 ? opts.tags.map((t) => t.toLowerCase()) : null;
+  return Object.values(compiled.manifest.items || {}).filter((def) => {
+    if (def.kind !== 'costume') return false;
+    if (cat !== 'all' && def.costumeCategory !== cat) return false;
+    if (tags) {
+      const defTags = (def.tags || []).map((t) => t.toLowerCase());
+      if (!tags.some((t) => defTags.includes(t))) return false;
+    }
+    return true;
+  });
+}
+function evaluateCostumeEligibility(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  costumeKeyOrDef                  ,
+  opts                         = {}
+)                           {
+  const actor = store.actors[actorId];
+  const def = typeof costumeKeyOrDef === 'string' ? getItemDef(compiled, costumeKeyOrDef) : costumeKeyOrDef;
+  if (!actor || !def || def.kind !== 'costume') {
+    return {
+      ok: false,
+      def,
+      cost: 0,
+      costResource: 'favor',
+      canAfford: false,
+      meetsRequirements: false,
+      requirementsText: '',
+      reason: 'Unknown costume.',
+    };
+  }
+  const computed = getActorComputed(compiled, store, actor.id);
+  const helpers = buildItemEvalHelpers(store);
+  const evalCtx = {
+    self: actor,
+    actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+
+  const reqParts           = [];
+  if (def.equipRequiresSummary) reqParts.push(def.equipRequiresSummary);
+  else {
+    if (def.allowedRoles?.length) reqParts.push(`Role: ${def.allowedRoles.join('/')}`);
+    if (def.allowedClasses?.length) reqParts.push(`Type: ${def.allowedClasses.join('/')}`);
+  }
+  const requirementsText = reqParts.join('; ') || 'None';
+
+  let meetsRequirements = true;
+  let reqFailReason = '';
+  if (Array.isArray(def.allowedRoles) && def.allowedRoles.length > 0 && !def.allowedRoles.includes(actor.role)) {
+    meetsRequirements = false;
+    reqFailReason = `Requires role: ${def.allowedRoles.join(' / ')}`;
+  }
+  if (meetsRequirements && Array.isArray(def.allowedClasses) && def.allowedClasses.length > 0) {
+    const hasMatch = actor.archetypes.some((a) => def.allowedClasses .some((ac) => ac.toLowerCase() === a.toLowerCase()));
+    if (!hasMatch) {
+      meetsRequirements = false;
+      reqFailReason = `Requires type: ${def.allowedClasses.join(' / ')}`;
+    }
+  }
+  if (meetsRequirements && def.equipRequiresExpr) {
+    const exprOk = Boolean(evalExpr(def.equipRequiresExpr, evalCtx, { helpers }).value);
+    if (!exprOk) {
+      meetsRequirements = false;
+      reqFailReason = def.equipRequiresSummary || 'Requirements not met.';
+    }
+  }
+
+  const costResource = def.equipCostResource || 'favor';
+  const rawCost = opts.freeCost || !def.equipCostExpr
+    ? 0
+    : Math.max(0, Math.floor(Number(evalExpr(def.equipCostExpr, evalCtx, { helpers }).value ?? 0)));
+  const available = actor.res[costResource] ?? 0;
+  const canAfford = rawCost <= 0 || available >= rawCost;
+  const ok = meetsRequirements && canAfford;
+  const reason = !meetsRequirements
+    ? reqFailReason
+    : !canAfford
+      ? `Need ${rawCost} ${costResource} (have ${available}).`
+      : undefined;
+
+  return {
+    ok,
+    def,
+    cost: rawCost,
+    costResource,
+    canAfford,
+    meetsRequirements,
+    requirementsText,
+    reason,
+  };
+}
+function equipCostume(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  costumeKeyOrNameOrCode                 ,
+  opts                                                                                    = {}
+)                                                                 {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const rng = opts.rng ?? createRng();
+
+  if (opts.enforceTurn) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `You can only change costumes on your turn (currently ${gate.currentName}'s turn).` };
+    }
+  }
+
+  const rawQ = String(costumeKeyOrNameOrCode ?? '').trim().toLowerCase();
+  const costumes = getCatalogCostumes(compiled);
+  const def =
+    costumes.find((c) => c.key.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.rollCode && c.rollCode.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.name.toLowerCase() === rawQ) ||
+    costumes.find((c) => c.name.toLowerCase().includes(rawQ));
+  if (!def) return { ok: false, message: `Unknown costume '${costumeKeyOrNameOrCode}'.` };
+
+  if (def.costumeCategory !== 'accessory') {
+    const lockedPrimary = (actor.inventory || []).find((i) => {
+      if (!i?.equipped || i.slot !== 'primary_costume' || i.key === def.key) return false;
+      const d = getItemDef(compiled, i.key);
+      return Boolean(i.locked || d?.locked);
+    });
+    if (lockedPrimary) {
+      return { ok: false, message: `Cannot replace ${lockedPrimary.name || lockedPrimary.key}: locked for this session.` };
+    }
+  }
+
+  const elig = evaluateCostumeEligibility(compiled, store, actor.id, def, { freeCost: opts.freeCost });
+  if (!elig.ok) {
+    return { ok: false, message: `Cannot wear ${def.name}: ${elig.reason}`, cost: elig.cost, def };
+  }
+
+  if (elig.cost > 0) {
+    applyResourceDelta(
+      compiled,
+      store,
+      { targetId: actor.id, resource: elig.costResource, delta: -elig.cost, sourceTag: 'costume_change' },
+      { rng }
+    );
+  }
+
+  if (def.revertsToUniform) {
+    for (const inv of actor.inventory || []) {
+      if (inv?.equipped && inv.slot === 'primary_costume') inv.equipped = false;
+    }
+    syncCostumeChangedFlag(actor);
+  } else if (def.costumeCategory === 'accessory') {
+    let inv = actor.inventory.find((i) => i.key === def.key);
+    if (!inv) {
+      inv = {
+        key: def.key,
+        name: def.name,
+        slot: 'accessory_costume',
+        layerId: def.layerId || 'costume',
+        equipped: true,
+        locked: Boolean(def.locked),
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.slot = 'accessory_costume';
+      inv.layerId = def.layerId || 'costume';
+      inv.equipped = true;
+    }
+  } else {
+    for (const inv of actor.inventory || []) {
+      if (inv?.equipped && inv.slot === 'primary_costume' && inv.key !== def.key) {
+        inv.equipped = false;
+      }
+    }
+    let inv = actor.inventory.find((i) => i.key === def.key);
+    if (!inv) {
+      inv = {
+        key: def.key,
+        name: def.name,
+        slot: 'primary_costume',
+        layerId: def.layerId || 'costume',
+        equipped: true,
+        locked: Boolean(def.locked),
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.slot = 'primary_costume';
+      inv.layerId = def.layerId || 'costume';
+      inv.equipped = true;
+    }
+    syncCostumeChangedFlag(actor);
+  }
+
+  if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
+    const computed = getActorComputed(compiled, store, actor.id);
+    const helpers = buildItemEvalHelpers(store);
+    executeHookActions(
+      compiled,
+      store,
+      def.onEquip,
+      { self: actor, actor, target: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage },
+      { rng, applyResourceDelta, helpers }
+    );
+  }
+
+  if (opts.consumeItemKey) {
+    const kit = actor.inventory.find((i) => i.key === opts.consumeItemKey);
+    if (kit) {
+      const q = typeof kit.qty === 'number' ? kit.qty : 1;
+      if (q > 1) kit.qty = q - 1;
+      else actor.inventory = actor.inventory.filter((i) => i !== kit);
+    }
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: false, rng });
+  const costText = elig.cost > 0 ? ` (-${elig.cost} ${elig.costResource})` : ' (Free)';
+  const msg = def.revertsToUniform
+    ? `${actor.name} reverted to standard Maid Uniform${costText}.`
+    : `${actor.name} changed into ${def.name}${costText}!`;
+  store.ui.primedCue = `${msg} ${def.summary}`;
+  store.stateRev++;
+  return { ok: true, message: msg, cost: elig.cost, def };
+}
+function startCostumePicker(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  opts
+
+    = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (opts.enforceTurn !== false) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `You can only change costumes on your turn (currently ${gate.currentName}'s turn).` };
+    }
+  }
+  const list = getCatalogCostumes(compiled, { category: opts.categoryFilter || 'all', tags: opts.tagFilter });
+  if (list.length === 0) {
+    return { ok: false, message: 'No costumes available in this ruleset.' };
+  }
+  store.ui.pendingDecision = {
+    kind: 'costume_picker',
+    actorId: actor.id,
+    sourceItemKey: opts.sourceItemKey,
+    sourceActionId: opts.sourceActionId,
+    freeCost: Boolean(opts.freeCost),
+    categoryFilter: opts.categoryFilter || 'all',
+    tagFilter: opts.tagFilter,
+    page: 0,
+    selectedKey: list[0].key,
+  };
+  store.stateRev++;
+  return { ok: true, message: 'Choose a costume to wear.' };
+}
+
+const UNIFORM_SLOT_KEYS = new Set(['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']);
+function getSimpleInventory(
+  compiled                 ,
+  actor
+)                         {
+  if (!actor) return [];
+  const out                         = [];
+  for (const inv of actor.inventory || []) {
+    if (!inv) continue;
+    if (inv.layerId === 'uniform' && UNIFORM_SLOT_KEYS.has(String(inv.slot || ''))) continue;
+    if (inv.slot === 'underwear' && inv.key === 'uniform_underwear') continue;
+    const def = getItemDef(compiled, inv.key || inv.name);
+    const key = String(inv.key || def?.key || inv.name || 'item');
+    const name = String(def?.name || inv.name || key);
+    const qty = typeof inv.qty === 'number' ? Math.max(1, Math.floor(inv.qty)) : 1;
+    const equipped = Boolean(inv.equipped);
+    const usable = Boolean(def?.activeActions?.length);
+    const isCostume = def?.kind === 'costume';
+    const lockedOrCursed = Boolean(inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const canToggleEquip = Boolean(
+      !lockedOrCursed &&
+      def?.kind !== 'technique' &&
+      def?.kind !== 'consumable' &&
+      (def ? true : Boolean(inv.slot))
+    );
+    out.push({
+      inv,
+      def,
+      key,
+      name,
+      qty,
+      equipped,
+      usable,
+      isCostume,
+      canToggleEquip,
+      canDrop: !lockedOrCursed,
+    });
+  }
+  return out;
+}
+function removeInventoryItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrName        ,
+  qty = 1
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const q = String(keyOrName || '').trim().toLowerCase();
+  const idx = (actor.inventory || []).findIndex(
+    (i) => String(i?.key || '').toLowerCase() === q || String(i?.name || '').toLowerCase() === q
+  );
+  if (idx < 0) return { ok: false, message: `Item '${keyOrName}' not found in inventory.` };
+  const inv = actor.inventory[idx];
+  const def = getItemDef(compiled, inv.key || inv.name);
+  if (inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
+    return { ok: false, message: `Cannot drop ${def?.name || inv.name}: cursed or locked.` };
+  }
+  const curQty = typeof inv.qty === 'number' ? inv.qty : 1;
+  const dropCount = Math.max(1, Math.floor(qty));
+  if (curQty > dropCount) {
+    inv.qty = curQty - dropCount;
+    store.stateRev++;
+    return { ok: true, message: `Dropped ${dropCount}x ${def?.name || inv.name} (${inv.qty} left).` };
+  }
+  const wasPrimaryCostume = inv.equipped && inv.slot === 'primary_costume';
+  actor.inventory.splice(idx, 1);
+  if (wasPrimaryCostume) syncCostumeChangedFlag(actor);
+  store.stateRev++;
+  return { ok: true, message: `Dropped ${def?.name || inv.name}.` };
+}
 function addStageFacility(
   compiled                 ,
   store            ,
@@ -6907,7 +8097,7 @@ function grantCatalogItem(
   store            ,
   actorId        ,
   keyOrNameOrRoll                 ,
-  opts                                     = {}
+  opts                                                   = {}
 )                                                                       {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
@@ -6935,7 +8125,10 @@ function grantCatalogItem(
   const shouldEquip =
     opts.autoEquip !== undefined
       ? opts.autoEquip
-      : Boolean(def.autoEquip || def.cursed || def.kind === 'technique' || def.kind === 'uniform' || def.kind === 'equipment');
+      : def.kind === 'costume'
+        ? false
+        : Boolean(def.autoEquip || def.cursed || def.kind === 'technique' || def.kind === 'uniform' || def.kind === 'equipment');
+  const addQty = Math.max(1, Math.floor(opts.qty ?? 1));
 
   let inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) {
@@ -6945,12 +8138,16 @@ function grantCatalogItem(
       slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
       layerId: def.layerId || (def.kind === 'uniform' ? 'uniform' : undefined),
       equipped: shouldEquip,
+      ...(def.kind === 'consumable' || addQty > 1 ? { qty: addQty } : {}),
       curse: def.cursed ? { bindOnEquip: true } : undefined,
       locked: Boolean(def.locked),
     };
     actor.inventory.push(inv);
-  } else if (shouldEquip) {
-    inv.equipped = true;
+  } else {
+    if (def.kind === 'consumable' || typeof opts.qty === 'number') {
+      inv.qty = (typeof inv.qty === 'number' ? inv.qty : 1) + addQty;
+    }
+    if (shouldEquip) inv.equipped = true;
   }
 
   if (def.shieldPool) {
@@ -7060,6 +8257,9 @@ function unequipCatalogItem(
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
   }
   inv.equipped = false;
+  if (inv.slot === 'primary_costume') {
+    syncCostumeChangedFlag(actor);
+  }
   if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
     const computed = getActorComputed(compiled, store, actor.id);
     executeHookActions(
@@ -7211,6 +8411,53 @@ function startItemChoicePicker(
     ? getFacilityDef(compiled, keyOrNameOrRoll)
     : getItemDef(compiled, keyOrNameOrRoll);
   const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
+  if (!opts.isFacility && def && aa?.opensCostumePicker) {
+    const actor = store.actors[actorId];
+    if (!actor) return { needsChoice: false, result: { ok: false, message: 'No active actor.', cues: [] } };
+    if (aa.turnOnly) {
+      const gate = isActorTurnBlocked(store, actor.id);
+      if (gate.blocked) {
+        return {
+          needsChoice: false,
+          result: { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).`, cues: [] },
+        };
+      }
+    }
+    const chargeKey = `${def.key}:${aa.id}`;
+    const maxCharges = aa.charges ?? aa.usesPerSession;
+    if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+      return {
+        needsChoice: false,
+        result: { ok: false, message: `${def.name} (${aa.label}) has no charges left.`, cues: [] },
+      };
+    }
+    const readyAt = actor.itemCooldowns?.[chargeKey] ?? 0;
+    if (aa.cooldownMinutes && store.world.timeMinutes < readyAt) {
+      return {
+        needsChoice: false,
+        result: { ok: false, message: `${def.name} on cooldown (${readyAt - store.world.timeMinutes}m remaining).`, cues: [] },
+      };
+    }
+    if (aa.requiresExpr) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const okReq = Boolean(evalExpr(aa.requiresExpr, { self: actor, actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage }, { rng: opts.rng }).value);
+      if (!okReq) {
+        return { needsChoice: false, result: { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] } };
+      }
+    }
+    const opened = startCostumePicker(compiled, store, actor.id, {
+      sourceItemKey: aa.consumable ? def.key : undefined,
+      sourceActionId: aa.id,
+      freeCost: Boolean(aa.opensCostumePicker.freeCost),
+      categoryFilter: aa.opensCostumePicker.category || 'all',
+      tagFilter: aa.opensCostumePicker.tags,
+      enforceTurn: Boolean(aa.turnOnly),
+    });
+    if (!opened.ok) {
+      return { needsChoice: false, result: { ok: false, message: opened.message, cues: [] } };
+    }
+    return { needsChoice: true };
+  }
   const c0 = aa?.choices?.[0];
   if (def && aa && c0 && !c0.random) {
     const optsList = resolveItemChoiceOptions(compiled, store, actorId, c0);
@@ -7256,6 +8503,13 @@ function useItemAction(
     ? def.activeActions.find((a) => a.id.toLowerCase() === actionId.toLowerCase())
     : def.activeActions[0];
   if (!aa) return { ok: false, message: `Unknown action '${actionId}' on ${def.name}.`, cues: [] };
+
+  if (aa.turnOnly) {
+    const gate = isActorTurnBlocked(store, actor.id);
+    if (gate.blocked) {
+      return { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).`, cues: [] };
+    }
+  }
 
   const chargeKey = `${def.key}:${aa.id}`;
   if (!actor.itemCharges) actor.itemCharges = {};
@@ -7325,7 +8579,12 @@ function useItemAction(
   const allActions = [...aa.actions, ...choiceRes.branchActions];
   const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
   if (aa.consumable) {
-    actor.inventory = actor.inventory.filter((i) => i.key !== def.key);
+    const curInv = actor.inventory.find((i) => i.key === def.key);
+    if (curInv && typeof curInv.qty === 'number' && curInv.qty > 1) {
+      curInv.qty--;
+    } else {
+      actor.inventory = actor.inventory.filter((i) => i.key !== def.key);
+    }
   }
   store.stateRev++;
   return {
@@ -8634,7 +9893,8 @@ function buildCharacterAppearance(
       let handledPositional = false;
       for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
         const arr = f[flagKey];
-        if (!Array.isArray(arr) || arr.length < posTemplates.length) continue;
+        const minPos = typeof tDef.positionalMinCount === 'number' ? tDef.positionalMinCount : posTemplates.length;
+        if (!Array.isArray(arr) || arr.length < minPos) continue;
         const allMatch =
           tDef.kind === 'matrix_2d'
             ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase(), tDef.cellSubOptions))
@@ -8644,7 +9904,7 @@ function buildCharacterAppearance(
                 return collectTableOptionEntries(tDef.entries ).some((e) => String(e.label || '').trim().toLowerCase() === low);
               });
         if (!allMatch) continue;
-        for (let i = 0; i < posTemplates.length; i++) {
+        for (let i = 0; i < Math.min(arr.length, posTemplates.length); i++) {
           const val = String(arr[i] ?? '').trim();
           if (!val) continue;
           const tmpl = posTemplates[i];
@@ -8696,6 +9956,7 @@ function buildCharacterAppearance(
     if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
     const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
     const itemDef = getItemDef(compiled, inv.key || inv.name);
+    if (actor.flags?.costumeChanged && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
     let app                           ;
     if (isDamaged && inv.damagedAppearance) app = inv.damagedAppearance;
     else if (inv.appearance) app = inv.appearance;
@@ -9212,6 +10473,10 @@ function buildMemoryBlock(
     const intactSummaries           = [];
     for (const group of getEffectiveSlotGroups(compiled, actor)) {
       if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
+      if (actor.flags?.costumeChanged && group.id === 'uniform') {
+        for (const s of group.slots) suppressedSlots.add(s.key);
+        continue;
+      }
       const allIntact = group.slots.every((s) => {
         const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
         if (!found) return false;
@@ -9856,6 +11121,97 @@ function btnStyle(style         )                      {
   if (style === 'danger') return UI_THEME.dangerBtn;
   return UI_THEME.secondaryBtn;
 }
+function renderCostumePicker(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)        {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'costume_picker') return [];
+  const actor = store.actors[pd.actorId];
+  if (!actor) return [];
+
+  const catFilter                                  = pd.categoryFilter || 'all';
+  const tagFilter                       = Array.isArray(pd.tagFilter) ? pd.tagFilter : undefined;
+  const allCostumes = getCatalogCostumes(compiled, { category: catFilter, tags: tagFilter });
+  const pageSize = 4;
+  const totalPages = Math.max(1, Math.ceil(allCostumes.length / pageSize));
+  const curPage = Math.max(0, Math.min(Number(pd.page) || 0, totalPages - 1));
+  const pageItems = allCostumes.slice(curPage * pageSize, (curPage + 1) * pageSize);
+
+  const selectedDef =
+    allCostumes.find((c) => c.key === pd.selectedKey) ||
+    pageItems[0] ||
+    allCostumes[0];
+  const freeLabel = pd.freeCost ? 'FREE' : `Favor: ${actor.res.favor ?? 0}`;
+
+  const filterRow = uiRow(
+    (['all', 'primary', 'accessory']         ).map((cat) =>
+      uiBtn(
+        cat === 'all' ? 'All' : cat === 'primary' ? 'Primary' : 'Accessory',
+        () => actions.onCostumeFilter?.(cat),
+        { ...(catFilter === cat ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '1px 4px' }
+      )
+    ),
+    { marginTop: '2px', marginBottom: '2px' }
+  );
+
+  const itemBtns = pageItems.map((c) => {
+    const elig = evaluateCostumeEligibility(compiled, store, actor.id, c, { freeCost: pd.freeCost });
+    const isSel = selectedDef?.key === c.key;
+    const costBit = pd.freeCost ? '0F' : `${elig.cost}F`;
+    const prefix = elig.ok ? '' : '🔒';
+    return uiBtn(
+      `${prefix}${c.name.slice(0, 13)} (${costBit})`,
+      () => actions.onSelectCostume?.(c.key),
+      { ...(isSel ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }
+    );
+  });
+
+  const pageRow = totalPages > 1
+    ? [
+        uiRow(
+          [
+            uiBtn('◀ Prev', () => actions.onCostumePage?.(Math.max(0, curPage - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+            uiText(`Page ${curPage + 1}/${totalPages} (${allCostumes.length})`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+            uiBtn('Next ▶', () => actions.onCostumePage?.(Math.min(totalPages - 1, curPage + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+          ],
+          { marginTop: '2px', alignItems: 'center' }
+        ),
+      ]
+    : [];
+
+  const detailNodes        = [];
+  if (selectedDef) {
+    const elig = evaluateCostumeEligibility(compiled, store, actor.id, selectedDef, { freeCost: pd.freeCost });
+    const costStr = pd.freeCost ? 'Free (0 Favor)' : `${elig.cost} ${elig.costResource}`;
+    detailNodes.push(
+      uiText(`${selectedDef.name} [${selectedDef.costumeCategory || 'primary'}] · Cost: ${costStr}`, { fontSize: UI_FONT.xs, fontWeight: '600', marginTop: '2px' }),
+      uiText(`Req: ${elig.requirementsText}${elig.ok ? ' ✓' : ` (${elig.reason})`}`, { fontSize: UI_FONT.xxs, opacity: '0.9' }),
+      uiText(`Effect: ${selectedDef.summary}`, { fontSize: UI_FONT.xxs, opacity: '0.9' })
+    );
+  }
+
+  return [
+    uiBox(
+      [
+        uiText(`COSTUME CHANGE · ${freeLabel}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        filterRow,
+        ...chunkRows(itemBtns, 2),
+        ...pageRow,
+        ...detailNodes,
+        uiRow(
+          [
+            uiBtn('Wear Costume', () => actions.onConfirmCostume?.(selectedDef?.key), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 5px' }),
+            uiBtn('Cancel', () => actions.onCancelCostumePicker?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
+}
 function renderPlayTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
   if (!actor) {
@@ -10059,6 +11415,30 @@ function renderPlayTab(compiled                 , store            , actions    
     ];
   };
 
+  const renderTurnInventory = ()        => {
+    const entries = getSimpleInventory(compiled, actor).slice(0, 4);
+    if (entries.length === 0) return [];
+    const tInfo = getCurrentTurnInfo(compiled, store);
+    const turnTag = tInfo.active
+      ? (tInfo.currentActor?.id === actor.id ? ' (Your Turn)' : ' (Wait)')
+      : '';
+    const rows = entries.map((e) => {
+      const qtyTag = e.qty > 1 ? ` x${e.qty}` : '';
+      const eqMark = e.equipped ? '● ' : '○ ';
+      const btns        = [];
+      if (e.usable) {
+        btns.push(uiBtn('Use', () => actions.onUseItem?.(e.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+      } else if (e.canToggleEquip) {
+        btns.push(uiBtn(e.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(e.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+      }
+      return uiRow(
+        [uiText(`${eqMark}${e.name}${qtyTag}`, { fontSize: UI_FONT.xs, flex: '1' }), ...btns],
+        { alignItems: 'center', marginBottom: '2px' }
+      );
+    });
+    return [uiSection(`Inventory${turnTag}`, rows, 'ui.play.inv', false)];
+  };
+
   const renderLog = ()        => {
     const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
     const recent = (store.log || []).slice(-maxLog);
@@ -10066,7 +11446,7 @@ function renderPlayTab(compiled                 , store            , actions    
   };
 
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out        = [];
+  const out        = [...renderCostumePicker(compiled, store, actions)];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
@@ -10078,6 +11458,7 @@ function renderPlayTab(compiled                 , store            , actions    
       else if (sec.kind === 'tracks') out.push(...renderTracks());
       else if (sec.kind === 'log') out.push(...renderLog());
     }
+    out.push(...renderTurnInventory());
     return out;
   }
 
@@ -10086,6 +11467,7 @@ function renderPlayTab(compiled                 , store            , actions    
   out.push(...renderResources());
   out.push(...renderConstraints());
   out.push(...renderActionGroups());
+  out.push(...renderTurnInventory());
   out.push(...renderStageWorld());
   out.push(...renderTracks());
   out.push(...renderLog());
@@ -10352,7 +11734,7 @@ function renderSheetTab(compiled                 , store            , actions   
     ])
   );
 
-  // Active Chargen Wizard Card (paginated when options exceed pageSize)
+  // Active Chargen Wizard Card (paginated options + bounded manual numeric inputs + multi-pick)
   const pd = store.ui.pendingDecision;
   if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {
     const step = chargenSteps[pd.stepIndex];
@@ -10369,6 +11751,87 @@ function renderSheetTab(compiled                 , store            , actions   
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
       )
     );
+    const headerTitle =
+      prompt.pickCount > 1
+        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
+        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`;
+    const pickedSummary =
+      prompt.picks.length > 0
+        ? [
+            uiText(
+              `Picked: ${prompt.picks
+                .map((val, idx) => `${prompt.pickLabels[idx] || `#${idx + 1}`}: ${String(val)}`)
+                .join(' · ')}`,
+              { fontSize: UI_FONT.xs, opacity: '0.9', marginTop: '1px' }
+            ),
+          ]
+        : [];
+    const manualRows        = [];
+    if (prompt.manualFields.length === 1) {
+      const f = prompt.manualFields[0];
+      if (f.expr) {
+        manualRows.push(uiText(`Dice: ${f.expr} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, opacity: '0.85', marginTop: '2px' }));
+      }
+      manualRows.push(
+        uiRow(
+          [
+            uiText(`${f.label} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, marginRight: '4px' }),
+            {
+              type: 'textInput',
+              placeholder: f.placeholder || `${f.min}-${f.max}`,
+              style: { flex: '1', fontSize: UI_FONT.sm },
+              onChange: (v        ) => actions.onChargenManualInput?.(f.key, v),
+            },
+            uiBtn('Set', () => actions.onSubmitChargenManual?.(), {
+              ...UI_THEME.accentBtn,
+              fontSize: UI_FONT.sm,
+              padding: '2px 6px',
+            }),
+          ],
+          { alignItems: 'center', marginTop: '2px' }
+        )
+      );
+    } else if (prompt.manualFields.length > 1) {
+      const fields = prompt.manualFields.slice(0, 8);
+      const minBound = Math.min(...fields.map((f) => f.min));
+      const maxBound = Math.max(...fields.map((f) => f.max));
+      manualRows.push(
+        uiText(`Manual (${minBound}-${maxBound}, blank = roll):`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.85',
+          marginTop: '3px',
+        })
+      );
+      for (let i = 0; i < fields.length; i += 2) {
+        const pair = fields.slice(i, i + 2);
+        const cells        = [];
+        for (const f of pair) {
+          cells.push(
+            uiText(`${f.label} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, width: '58px' }),
+            {
+              type: 'textInput',
+              placeholder: f.placeholder || `${f.min}-${f.max}`,
+              style: { flex: '1', fontSize: UI_FONT.xs, marginRight: '3px' },
+              onChange: (v        ) => actions.onChargenManualInput?.(f.key, v),
+            }
+          );
+        }
+        manualRows.push(uiRow(cells, { alignItems: 'center', marginTop: '2px' }));
+      }
+      manualRows.push(
+        uiRow(
+          [
+            uiBtn('Apply Numbers', () => actions.onSubmitChargenManual?.(), {
+              ...UI_THEME.accentBtn,
+              fontSize: UI_FONT.sm,
+              padding: '2px 6px',
+              flex: '1',
+            }),
+          ],
+          { marginTop: '3px' }
+        )
+      );
+    }
     const pageRow = totalPages > 1
       ? [
           uiRow(
@@ -10393,15 +11856,37 @@ function renderSheetTab(compiled                 , store            , actions   
           ),
         ]
       : [];
+    const pickCtrlBtns        = [];
+    if (prompt.pickCount > 1) {
+      pickCtrlBtns.push(
+        uiBtn('Roll Slot', () => actions.onRollChargenPick?.(), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.sm,
+          padding: '2px 5px',
+        })
+      );
+      if (prompt.picks.length > 0) {
+        pickCtrlBtns.push(
+          uiBtn('Undo Pick', () => actions.onUndoChargenPick?.(), {
+            ...UI_THEME.secondaryBtn,
+            fontSize: UI_FONT.sm,
+            padding: '2px 5px',
+          })
+        );
+      }
+    }
     out.push(
       uiBox(
         [
-          uiText(`Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+          uiText(headerTitle, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+          ...pickedSummary,
           ...chunkRows(optBtns, 3),
           ...pageRow,
+          ...manualRows,
+          ...(pickCtrlBtns.length > 0 ? [uiRow(pickCtrlBtns, { marginTop: '2px' })] : []),
           uiRow(
             [
-              uiBtn('Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
+              uiBtn(prompt.picks.length > 0 ? 'Roll Rest' : 'Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
               uiBtn('Auto-Finish', () => actions.onFinishChargen?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
               uiBtn('Cancel', () => actions.onCancelChargen?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
             ],
@@ -10577,7 +12062,7 @@ function renderBodyTab(compiled                 , store            , actions    
     ];
   }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
-  const out        = [];
+  const out        = [...renderCostumePicker(compiled, store, actions)];
 
   // Active Item / Facility Choice Picker
   const pd = store.ui.pendingDecision;
@@ -10692,34 +12177,44 @@ function renderBodyTab(compiled                 , store            , actions    
     );
   }
 
-  // Catalog Items & Abilities with compact Use / Mode / On-Off buttons
-  const catalogRows        = [];
-  for (const inv of (actor.inventory || []).slice(0, Math.min(maxRows, 6))) {
-    const def = getItemDef(compiled, inv.key || inv.name);
-    if (!def) continue;
-    const isEquipped = Boolean(inv.equipped);
-    const activeMode = def.modes?.length ? (actor.itemModes?.[def.key] || def.modes[0].id) : '';
+  // Simple Inventory (carried non-uniform items, consumables, costumes, gear)
+  const invEntries = getSimpleInventory(compiled, actor).slice(0, Math.min(maxRows, 8));
+  const invRows        = invEntries.map((entry) => {
+    const qtyTag = entry.qty > 1 ? ` x${entry.qty}` : '';
+    const activeMode = entry.def?.modes?.length ? (actor.itemModes?.[entry.def.key] || entry.def.modes[0].id) : '';
     const modeTag = activeMode ? ` [${activeMode}]` : '';
     const btns        = [];
-    if (def.activeActions?.length) {
-      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.usable) {
+      btns.push(uiBtn('Use', () => actions.onUseItem?.(entry.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    if (def.modes?.length) {
-      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.def?.modes?.length) {
+      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    if (!def.cursed && !def.locked && def.kind !== 'technique' && def.kind !== 'consumable') {
-      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.canToggleEquip) {
+      btns.push(uiBtn(entry.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    catalogRows.push(
-      uiRow(
-        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
-        { alignItems: 'center', marginBottom: '2px' }
-      )
+    if (entry.canDrop) {
+      btns.push(uiBtn('Drop', () => actions.onDropItem?.(entry.key), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    }
+    return uiRow(
+      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
+      { alignItems: 'center', marginBottom: '2px' }
     );
+  });
+  if (invRows.length === 0) {
+    invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
-  if (catalogRows.length > 0) {
-    out.push(uiSection('Items & Abilities', catalogRows, 'ui.body.items', true));
+  const footerBtns        = [];
+  if (Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))) {
+    footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
+  if (getCatalogCostumes(compiled).length > 0) {
+    footerBtns.push(uiBtn('Costumes', () => actions.onOpenCostumePicker?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
+  }
+  if (footerBtns.length > 0) {
+    invRows.push(uiRow(footerBtns, { marginTop: '3px' }));
+  }
+  out.push(uiSection('Inventory', invRows, 'ui.body.inventory', false));
 
   // Active Stage Facilities
   const facs = getActiveStageFacilities(compiled, store).slice(0, 6);
@@ -11556,6 +13051,9 @@ async function runSlashCommand(
     if (sub === 'mode' && parts[1] && parts[2]) {
       return setItemMode(compiled, store, actor.id, parts[1], parts[2]);
     }
+    if (sub === 'drop' && parts[1]) {
+      return removeInventoryItem(compiled, store, actor.id, parts.slice(1).join(' '));
+    }
     if (sub === 'use' && parts[1]) {
       const a2 = parts[2];
       const a3 = parts[3];
@@ -11564,7 +13062,39 @@ async function runSlashCommand(
       const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
       return useItemAction(compiled, store, actor.id, parts[1], undefined, { choice, targetId, rng: deps.rng });
     }
-    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|mode <key> <mode>|use <key> [targetId]]' };
+    return { ok: false, message: 'Usage: /item [roll|grant <key>|equip <key>|unequip <key>|drop <key>|mode <key> <mode>|use <key> [targetId]]' };
+  }
+
+  if (low === '/inv' || low === '/inventory') {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const entries = getSimpleInventory(compiled, actor);
+    if (entries.length === 0) return { ok: true, message: 'Inventory is empty.' };
+    const summary = entries.map((e) => `${e.equipped ? '[E] ' : ''}${e.name}${e.qty > 1 ? ` x${e.qty}` : ''}`).join(', ');
+    return { ok: true, message: `Inventory: ${summary}` };
+  }
+
+  if (low === '/costume' || low.startsWith('/costume ')) {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const rest = cmd.slice(8).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    if (!sub || sub === 'list') {
+      const cat = parts[1]?.toLowerCase() === 'primary' ? 'primary' : parts[1]?.toLowerCase() === 'accessory' ? 'accessory' : 'all';
+      const list = getCatalogCostumes(compiled, { category: cat });
+      if (list.length === 0) return { ok: false, message: 'No costumes defined in this ruleset.' };
+      const preview = list.slice(0, 12).map((c) => `${c.rollCode || c.key}: ${c.name}`).join(', ');
+      return { ok: true, message: `Costumes (${list.length}): ${preview}${list.length > 12 ? ', ...' : ''}` };
+    }
+    if (sub === 'remove' || sub === 'off') {
+      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+      if (!activePrimary) return { ok: true, message: 'No primary costume equipped.' };
+      return unequipCatalogItem(compiled, store, actor.id, activePrimary.key, { rng: deps.rng });
+    }
+    const query = sub === 'wear' ? parts.slice(1).join(' ') : rest;
+    if (!query) return { ok: false, message: 'Usage: /costume [list [primary|accessory]|wear <name/code>|remove]' };
+    return equipCostume(compiled, store, actor.id, query, { enforceTurn: true, rng: deps.rng });
   }
 
   if (low === '/facility' || low.startsWith('/facility ')) {
@@ -12846,6 +14376,7 @@ async function registerInterpreterHost(
   let activeCategoryId                = null;
   let cmdDraft = '';
   let nameDraft = '';
+  let chargenManualDraft                         = {};
   let observerRunning = false;
   let plannerRunning = false;
 
@@ -13110,6 +14641,7 @@ async function registerInterpreterHost(
     guard = createAutoStopGuard(compiled);
     cmdDraft = '';
     nameDraft = '';
+    chargenManualDraft = {};
     store = createInitialStore(compiled);
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
@@ -13346,9 +14878,86 @@ async function registerInterpreterHost(
     onToggleCatalogItem: async (itemKey        ) => {
       pushSnapshot(store);
       const inv = store.actors[store.activeActorId]?.inventory?.find((i) => i.key === itemKey);
+      const def = getItemDef(compiled, itemKey);
       const res = inv?.equipped
         ? unequipCatalogItem(compiled, store, store.activeActorId, itemKey)
-        : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+        : def?.kind === 'costume'
+          ? equipCostume(compiled, store, store.activeActorId, itemKey, { enforceTurn: true })
+          : equipCatalogItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onOpenCostumePicker: async () => {
+      const res = startCostumePicker(compiled, store, store.activeActorId, { enforceTurn: true });
+      if (!res.ok) toast(res.message, 'warning');
+      await commitMutation(false);
+    },
+    onCostumeFilter: async (category                                 ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.categoryFilter = category;
+      pd.page = 0;
+      const list = getCatalogCostumes(compiled, { category, tags: pd.tagFilter });
+      pd.selectedKey = list[0]?.key || '';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onCostumePage: async (page        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.page = Math.max(0, Math.floor(Number(page) || 0));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onSelectCostume: async (key        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      pd.selectedKey = key;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onConfirmCostume: async (key         ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'costume_picker') return;
+      const targetKey = key || pd.selectedKey;
+      if (!targetKey) {
+        toast('Select a costume first.', 'warning');
+        return;
+      }
+      pushSnapshot(store);
+      const res = equipCostume(compiled, store, pd.actorId, targetKey, {
+        freeCost: Boolean(pd.freeCost),
+        consumeItemKey: pd.sourceItemKey,
+        enforceTurn: true,
+      });
+      if (!res.ok) {
+        toast(res.message, 'warning');
+        return;
+      }
+      store.ui.pendingDecision = null;
+      appendLog(store, res.message);
+      toast(res.message, 'success');
+      await commitMutation(true);
+    },
+    onCancelCostumePicker: async () => {
+      if (store.ui.pendingDecision?.kind === 'costume_picker') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onDropItem: async (itemKey        ) => {
+      pushSnapshot(store);
+      const res = removeInventoryItem(compiled, store, store.activeActorId, itemKey, 1);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onRollItem: async () => {
+      pushSnapshot(store);
+      const tableId = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const res = await rollAndGrantItem(compiled, store, store.activeActorId, tableId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
@@ -13528,6 +15137,7 @@ async function registerInterpreterHost(
         store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
         store.activeActorId = id;
       }
+      chargenManualDraft = {};
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
       await commitMutation(false);
@@ -13536,7 +15146,51 @@ async function registerInterpreterHost(
       setChargenOptionPage(store, page);
       await commitMutation(false);
     },
+    onChargenManualInput: (key        , value        ) => {
+      chargenManualDraft[String(key)] = String(value ?? '');
+    },
+    onSubmitChargenManual: async () => {
+      const pd = store.ui.pendingDecision;
+      const steps = compiled.manifest.chargen || [];
+      if (!pd || pd.kind !== 'chargen' || pd.stepIndex >= steps.length) return;
+      const step = steps[pd.stepIndex];
+      const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
+      const check = validateChargenManualValues(prompt.manualFields, chargenManualDraft, step);
+      if (!check.ok) {
+        toast(check.error || 'Invalid manual value.', 'warning');
+        return;
+      }
+      const payload =
+        step.kind === 'roll_flag' && prompt.manualFields.length === 1
+          ? check.values[prompt.manualFields[0].key]
+          : check.values;
+      chargenManualDraft = {};
+      const res = await advanceChargenStep(compiled, store, payload, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      } else if (res.result) {
+        toast(`${res.result.label}: ${res.result.summary}`, 'info');
+      }
+      await commitMutation(true);
+    },
+    onRollChargenPick: async () => {
+      chargenManualDraft = {};
+      const res = await rollSingleChargenPick(compiled, store, { readShard });
+      if (res.done) {
+        appendLog(store, 'Character creation complete.');
+        toast('Character creation complete!', 'success');
+      } else if (res.rolledValue !== undefined) {
+        toast(`Rolled: ${String(res.rolledValue)}`, 'info');
+      }
+      await commitMutation(true);
+    },
+    onUndoChargenPick: async () => {
+      undoChargenPick(store);
+      await commitMutation(false);
+    },
     onAdvanceChargen: async (choice     ) => {
+      chargenManualDraft = {};
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
       if (res.done) {
         appendLog(store, 'Character creation complete.');
@@ -13545,12 +15199,14 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onFinishChargen: async () => {
+      chargenManualDraft = {};
       await finishChargenWizard(compiled, store, { readShard });
       appendLog(store, 'Character creation auto-finished.');
       toast('Character creation complete!', 'success');
       await commitMutation(true);
     },
     onCancelChargen: async () => {
+      chargenManualDraft = {};
       cancelChargenWizard(store);
       await commitMutation(false);
     },

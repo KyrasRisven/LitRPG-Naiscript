@@ -1,6 +1,7 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
+import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
 import { getCurrentTurnInfo } from '../../engine/turns.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
@@ -22,6 +23,98 @@ function btnStyle(style?: string): Record<string, any> {
   if (style === 'accent') return UI_THEME.accentBtn;
   if (style === 'danger') return UI_THEME.dangerBtn;
   return UI_THEME.secondaryBtn;
+}
+
+export function renderCostumePicker(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actions: Record<string, any> = {}
+): any[] {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'costume_picker') return [];
+  const actor = store.actors[pd.actorId];
+  if (!actor) return [];
+
+  const catFilter: 'all' | 'primary' | 'accessory' = pd.categoryFilter || 'all';
+  const tagFilter: string[] | undefined = Array.isArray(pd.tagFilter) ? pd.tagFilter : undefined;
+  const allCostumes = getCatalogCostumes(compiled, { category: catFilter, tags: tagFilter });
+  const pageSize = 4;
+  const totalPages = Math.max(1, Math.ceil(allCostumes.length / pageSize));
+  const curPage = Math.max(0, Math.min(Number(pd.page) || 0, totalPages - 1));
+  const pageItems = allCostumes.slice(curPage * pageSize, (curPage + 1) * pageSize);
+
+  const selectedDef =
+    allCostumes.find((c) => c.key === pd.selectedKey) ||
+    pageItems[0] ||
+    allCostumes[0];
+  const freeLabel = pd.freeCost ? 'FREE' : `Favor: ${actor.res.favor ?? 0}`;
+
+  const filterRow = uiRow(
+    (['all', 'primary', 'accessory'] as const).map((cat) =>
+      uiBtn(
+        cat === 'all' ? 'All' : cat === 'primary' ? 'Primary' : 'Accessory',
+        () => actions.onCostumeFilter?.(cat),
+        { ...(catFilter === cat ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '1px 4px' }
+      )
+    ),
+    { marginTop: '2px', marginBottom: '2px' }
+  );
+
+  const itemBtns = pageItems.map((c) => {
+    const elig = evaluateCostumeEligibility(compiled, store, actor.id, c, { freeCost: pd.freeCost });
+    const isSel = selectedDef?.key === c.key;
+    const costBit = pd.freeCost ? '0F' : `${elig.cost}F`;
+    const prefix = elig.ok ? '' : '🔒';
+    return uiBtn(
+      `${prefix}${c.name.slice(0, 13)} (${costBit})`,
+      () => actions.onSelectCostume?.(c.key),
+      { ...(isSel ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }
+    );
+  });
+
+  const pageRow = totalPages > 1
+    ? [
+        uiRow(
+          [
+            uiBtn('◀ Prev', () => actions.onCostumePage?.(Math.max(0, curPage - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+            uiText(`Page ${curPage + 1}/${totalPages} (${allCostumes.length})`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+            uiBtn('Next ▶', () => actions.onCostumePage?.(Math.min(totalPages - 1, curPage + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+          ],
+          { marginTop: '2px', alignItems: 'center' }
+        ),
+      ]
+    : [];
+
+  const detailNodes: any[] = [];
+  if (selectedDef) {
+    const elig = evaluateCostumeEligibility(compiled, store, actor.id, selectedDef, { freeCost: pd.freeCost });
+    const costStr = pd.freeCost ? 'Free (0 Favor)' : `${elig.cost} ${elig.costResource}`;
+    detailNodes.push(
+      uiText(`${selectedDef.name} [${selectedDef.costumeCategory || 'primary'}] · Cost: ${costStr}`, { fontSize: UI_FONT.xs, fontWeight: '600', marginTop: '2px' }),
+      uiText(`Req: ${elig.requirementsText}${elig.ok ? ' ✓' : ` (${elig.reason})`}`, { fontSize: UI_FONT.xxs, opacity: '0.9' }),
+      uiText(`Effect: ${selectedDef.summary}`, { fontSize: UI_FONT.xxs, opacity: '0.9' })
+    );
+  }
+
+  return [
+    uiBox(
+      [
+        uiText(`COSTUME CHANGE · ${freeLabel}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        filterRow,
+        ...chunkRows(itemBtns, 2),
+        ...pageRow,
+        ...detailNodes,
+        uiRow(
+          [
+            uiBtn('Wear Costume', () => actions.onConfirmCostume?.(selectedDef?.key), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 5px' }),
+            uiBtn('Cancel', () => actions.onCancelCostumePicker?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
 }
 
 export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
@@ -227,6 +320,30 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     ];
   };
 
+  const renderTurnInventory = (): any[] => {
+    const entries = getSimpleInventory(compiled, actor).slice(0, 4);
+    if (entries.length === 0) return [];
+    const tInfo = getCurrentTurnInfo(compiled, store);
+    const turnTag = tInfo.active
+      ? (tInfo.currentActor?.id === actor.id ? ' (Your Turn)' : ' (Wait)')
+      : '';
+    const rows = entries.map((e) => {
+      const qtyTag = e.qty > 1 ? ` x${e.qty}` : '';
+      const eqMark = e.equipped ? '● ' : '○ ';
+      const btns: any[] = [];
+      if (e.usable) {
+        btns.push(uiBtn('Use', () => actions.onUseItem?.(e.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+      } else if (e.canToggleEquip) {
+        btns.push(uiBtn(e.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(e.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+      }
+      return uiRow(
+        [uiText(`${eqMark}${e.name}${qtyTag}`, { fontSize: UI_FONT.xs, flex: '1' }), ...btns],
+        { alignItems: 'center', marginBottom: '2px' }
+      );
+    });
+    return [uiSection(`Inventory${turnTag}`, rows, 'ui.play.inv', false)];
+  };
+
   const renderLog = (): any[] => {
     const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
     const recent = (store.log || []).slice(-maxLog);
@@ -234,7 +351,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   };
 
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out: any[] = [];
+  const out: any[] = [...renderCostumePicker(compiled, store, actions)];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
@@ -246,6 +363,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       else if (sec.kind === 'tracks') out.push(...renderTracks());
       else if (sec.kind === 'log') out.push(...renderLog());
     }
+    out.push(...renderTurnInventory());
     return out;
   }
 
@@ -254,6 +372,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   out.push(...renderResources());
   out.push(...renderConstraints());
   out.push(...renderActionGroups());
+  out.push(...renderTurnInventory());
   out.push(...renderStageWorld());
   out.push(...renderTracks());
   out.push(...renderLog());

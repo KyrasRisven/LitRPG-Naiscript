@@ -153,6 +153,8 @@ export function validateManifest(
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
     checkAst(`item.${iKey}.dieModWhen`, iDef.dieModWhen);
     checkAst(`item.${iKey}.stressCapExpr`, iDef.stressCapExpr);
+    checkAst(`item.${iKey}.equipCostExpr`, iDef.equipCostExpr);
+    checkAst(`item.${iKey}.equipRequiresExpr`, iDef.equipRequiresExpr);
     for (const [dk, ov] of Object.entries(iDef.derivedStatOverrides || {})) {
       checkAst(`item.${iKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
     }

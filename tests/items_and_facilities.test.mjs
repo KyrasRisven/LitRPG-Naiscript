@@ -19,7 +19,8 @@ test('Maid RPG registers all 215 in-tabletop d666 items/facilities with real mec
 
   const items = loaded.compiled.manifest.items || {};
   const facs = loaded.compiled.manifest.facilities || {};
-  const totalCount = Object.keys(items).length + Object.keys(facs).length;
+  const d666Items = Object.values(items).filter((def) => def.key.startsWith('item_'));
+  const totalCount = d666Items.length + Object.keys(facs).length;
   assert.equal(totalCount, 215, `Expected 215 in-tabletop items+facilities, got ${totalCount}`);
   assert.equal(items.item_366, undefined, '#366 Master Screen must remain excluded');
   assert.equal(facs.fac_366, undefined, '#366 Master Screen must remain excluded');
@@ -33,14 +34,14 @@ test('Maid RPG registers all 215 in-tabletop d666 items/facilities with real mec
     'onEquip', 'onUnequip', 'hooks', 'actsAsUniform', 'immuneUniformPenalty',
     'autoFailFaces', 'tags',
   ]);
-  const withMechanics = [...Object.values(items), ...Object.values(facs)].filter((def) =>
+  const withMechanics = [...d666Items, ...Object.values(facs)].filter((def) =>
     Object.keys(def).some((k) => mechKeys.has(k))
   );
   assert.ok(withMechanics.length >= 180, `Expected >=180 mechanically wired items/facilities, got ${withMechanics.length}`);
   const withAnyHookOrCue = [...Object.values(items), ...Object.values(facs)].filter((def) =>
     Object.keys(def).some((k) => mechKeys.has(k) || k === 'narrative')
   );
-  assert.equal(withAnyHookOrCue.length, 215, 'All 215 in-tabletop items/facilities must have mechanics or narrative cues');
+  assert.equal(withAnyHookOrCue.length, Object.keys(items).length + Object.keys(facs).length, 'All items/costumes/facilities must have mechanics or narrative cues');
 });
 
 test('Maid RPG executes all 7 generic item/facility primitives accurately', async () => {
@@ -390,4 +391,179 @@ test('Item/facility choices and table references work across Maid RPG and D&D 5.
   const badOpts = structuredClone(DEFAULT_DND55_MANIFEST);
   badOpts.items.wand_of_wonder.activeActions[0].choices = [{ key: 'o', label: 'O', kind: 'options', options: [] }];
   assert.equal(validateManifest(badOpts).ok, false);
+});
+
+test('Maid RPG costumes: all 69 have favor cost, requirements, effects, simple inventory, turn-gated Costume Change Kit, and picker UI <= 120 nodes', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor } = await loadSrc('state/store.ts');
+  const {
+    equipCostume,
+    evaluateCostumeEligibility,
+    getCatalogCostumes,
+    getSimpleInventory,
+    grantCatalogItem,
+    removeInventoryItem,
+    startCostumePicker,
+    startItemChoicePicker,
+  } = await loadSrc('engine/itemsFacilities.ts');
+  const { startTurnTracker, advanceTurn } = await loadSrc('engine/turns.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  assert.equal(loaded.ok, true, `Validation errors: ${loaded.errors.join('; ')}`);
+  const compiled = loaded.compiled;
+
+  const costumes = getCatalogCostumes(compiled);
+  assert.equal(costumes.length, 69, `Expected 69 in-tabletop Maid RPG costumes, got ${costumes.length}`);
+  for (const c of costumes) {
+    assert.equal(c.equipCostResource, 'favor', `${c.key} must use favor cost`);
+    assert.ok(typeof c.equipCostExpr === 'string' && c.equipCostExpr.length > 0, `${c.key} missing equipCostExpr`);
+    assert.ok(c.equipRequiresSummary, `${c.key} missing equipRequiresSummary`);
+    assert.ok(c.summary, `${c.key} missing summary`);
+    assert.ok(c.appearance?.prose && c.appearance?.imageTags, `${c.key} missing appearance`);
+  }
+
+  const store = createInitialStore(compiled, { actorName: 'Akane' });
+  const maidId = store.activeActorId;
+  const maid = store.actors[maidId];
+  maid.role = 'maid';
+  maid.archetypes = ['Lolita'];
+  maid.attr = { Athletics: 2, Affection: 3, Skill: 2, Cunning: 2, Luck: 2, Will: 2 };
+  maid.res.favor = 50;
+  store.stateRev++;
+
+  // Starter inventory contains Costume Change Kit (non-uniform)
+  const inv0 = getSimpleInventory(compiled, maid);
+  assert.ok(inv0.some((e) => e.key === 'costume_change_kit' && e.qty === 1 && e.usable));
+
+  // Discounts
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_21').cost, 5, 'Lolita pays 5F for School Swimsuit');
+  maid.archetypes = ['Pure'];
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_21').cost, 10, 'Non-Lolita pays 10F for School Swimsuit');
+
+  maid.archetypes = ['Sexy'];
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_32').cost, 10, 'Sexy pays 10F for Sexy Dress');
+
+  maid.flags.stressExplosion = 'Racing';
+  maid.attr.Skill = 3;
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_42').cost, 3, 'Racing explosion discounts Riding Suit to 3F');
+
+  grantCatalogItem(compiled, store, maidId, '336'); // Reindeer
+  store.world.month = 12;
+  store.world.day = 24;
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_62').cost, 0, 'Reindeer makes Santa Suit 0F');
+
+  // Wear requirements
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_13').ok, false, '+Bandages requires Stress Explosion');
+  maid.conditions.push({ key: 'stress_explosion', unit: 'permanent' });
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_13').ok, true, '+Bandages allowed during Stress Explosion');
+  maid.conditions = [];
+
+  store.world.month = 6;
+  store.world.day = 1;
+  store.world.weather = 'clear';
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_62').ok, false, 'Santa Suit requires Dec 24');
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_21').ok, false, '+Kotatsu requires cold weather');
+  store.world.weather = 'cold snow';
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_21').ok, true, '+Kotatsu allowed in cold snow');
+
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_36').ok, false, 'Princess Dress requires Princess trait');
+  maid.traits.push('Princess');
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_36').ok, true);
+
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_63').ok, false, 'Combat Tights requires Luck 0');
+  maid.attr.Luck = 0;
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_63').ok, true);
+
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_55').ok, false, 'Samurai requires Japanese blade');
+  maid.flags.weapons = ['Katana'];
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c2_55').ok, true);
+
+  // Insufficient favor
+  maid.res.favor = 2;
+  store.stateRev++;
+  assert.equal(evaluateCostumeEligibility(compiled, store, maidId, 'c1_32').canAfford, false);
+
+  // Turn-gated Costume Change Kit + primary/accessory stacking + revert
+  const second = createInitialActor(compiled, 'maid_2', 'Hina', { role: 'maid', seed: 2 });
+  store.actors[second.id] = second;
+  maid.res.favor = 40;
+  maid.archetypes = ['Pure'];
+  startTurnTracker(compiled, store, { mode: 'role_order', rng: createRng(5) });
+
+  // Advance so it's NOT Akane's turn
+  store.turns.order = [{ actorId: second.id, pass: 1, init: 1 }, { actorId: maidId, pass: 1, init: 2 }];
+  store.turns.index = 0;
+  const blockedUse = startItemChoicePicker(compiled, store, maidId, 'costume_change_kit');
+  assert.equal(blockedUse.needsChoice, false);
+  assert.equal(blockedUse.result.ok, false);
+  assert.ok(blockedUse.result.message.includes('your turn'));
+
+  // Advance to Akane's turn -> opens Costume Picker
+  advanceTurn(compiled, store);
+  assert.equal(store.turns.order[store.turns.index].actorId, maidId);
+  const okOpen = startItemChoicePicker(compiled, store, maidId, 'costume_change_kit');
+  assert.equal(okOpen.needsChoice, true);
+  assert.equal(store.ui.pendingDecision?.kind, 'costume_picker');
+
+  // Verify UI node budget <= 120 on Play and Body tabs with Costume Picker open
+  for (const tab of ['play', 'body']) {
+    store.ui.activeTab = tab;
+    const nodes = collectUiNodes(renderSidebarPanel(compiled, store, {}));
+    assert.ok(nodes.length <= 120, `${tab} tab with costume picker exceeded 120 nodes: ${nodes.length}`);
+    for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  }
+
+  // Equip primary Shrine Maiden (20F) consuming kit, plus accessory +Apron (5F)
+  const w1 = equipCostume(compiled, store, maidId, 'c1_32', { consumeItemKey: 'costume_change_kit', enforceTurn: true });
+  assert.equal(w1.ok, true, w1.message);
+  assert.equal(maid.res.favor, 20);
+  assert.equal(maid.flags.costumeChanged, true);
+  assert.ok(!maid.inventory.some((i) => i.key === 'costume_change_kit'), 'Kit should be consumed');
+
+  const appWorn = buildCharacterAppearance(compiled, store, { actorId: maidId });
+  assert.ok(appWorn.prose.includes('shrine maiden'));
+  assert.ok(!appWorn.imageTags.includes('maid headdress'), 'Base uniform headdress should be hidden when wearing primary costume');
+  const memWorn = buildMemoryBlock(compiled, store, { actorId: maidId });
+  assert.ok(memWorn.includes('Shrine Maiden'), `Memory should list worn costume: ${memWorn}`);
+  assert.ok(!memWorn.includes('standard maid uniform'), `Memory should not say standard maid uniform: ${memWorn}`);
+
+  const w2 = equipCostume(compiled, store, maidId, 'c1_12', { enforceTurn: true });
+  assert.equal(w2.ok, true, w2.message);
+  assert.equal(maid.res.favor, 15);
+  assert.ok(maid.inventory.some((i) => i.key === 'c1_32' && i.equipped));
+  assert.ok(maid.inventory.some((i) => i.key === 'c1_12' && i.equipped));
+
+  // Revert via #11 Maid (Standard)
+  const rev = equipCostume(compiled, store, maidId, 'c1_11', { enforceTurn: true });
+  assert.equal(rev.ok, true, rev.message);
+  assert.equal(maid.flags.costumeChanged, false);
+
+  // Drop & slash commands
+  grantCatalogItem(compiled, store, maidId, 'costume_change_kit', { qty: 2 });
+  assert.equal(maid.inventory.find((i) => i.key === 'costume_change_kit').qty, 2);
+  const invCmd = await runSlashCommand(compiled, store, '/inv');
+  assert.equal(invCmd.ok, true);
+  assert.ok(invCmd.message.includes('Costume Change Kit x2'));
+  const dropRes = removeInventoryItem(compiled, store, maidId, 'costume_change_kit', 1);
+  assert.equal(dropRes.ok, true);
+  assert.equal(maid.inventory.find((i) => i.key === 'costume_change_kit').qty, 1);
+  const cList = await runSlashCommand(compiled, store, '/costume list primary');
+  assert.equal(cList.ok, true);
+  assert.ok(cList.message.includes('Costumes ('));
 });

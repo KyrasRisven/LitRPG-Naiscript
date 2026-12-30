@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildMaidItemsAndFacilitiesFromTsv } from './lib/maid_items_catalog.mjs';
+import { buildMaidCostumesCatalog } from './lib/maid_costumes_catalog.mjs';
 import {
   extractLorebookManifestVersion,
   normalizeLorebookForHash,
@@ -56,6 +57,9 @@ const BASIC_MAID_UNIFORM = [
     appearance: { prose: 'in thigh-high stockings', imageTags: 'thighhighs, white thighhighs', slot: 'stockings', priority: 64 },
     damagedAppearance: { prose: 'in torn, laddered stockings', imageTags: 'torn thighhighs', slot: 'stockings', priority: 64 },
   },
+  {
+    key: 'costume_change_kit', name: 'Costume Change Kit', qty: 1, equipped: false,
+  },
 ];
 
 const BASIC_BUTLER_SUIT = [
@@ -70,7 +74,7 @@ const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.20',
+  version: '1.5.22',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -672,7 +676,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
-        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
         { key: 'powers', label: 'Powers' },
@@ -705,7 +709,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
-        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
         { key: 'powers', label: 'Powers' },
@@ -745,7 +749,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
-        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'powers', label: 'Powers' },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
@@ -776,6 +780,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'favoriteMaidType', label: 'Favorite Maid Type', includeInSummary: true },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
         { key: 'powers', label: 'Power Sources' },
@@ -827,7 +832,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
-        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
@@ -857,7 +862,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
-        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+        { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
       ],
@@ -940,6 +945,7 @@ const MAID_RPG_MANIFEST = {
           apprentice_butler: 'apprentice_butler_types',
         },
         roleCountMap: { maid: 2, head_maid: 2, butler: 2, master: 1, apprentice_maid: 1, apprentice_butler: 1 },
+        pickLabels: ['Archetype 1', 'Archetype 2'],
       },
     },
     {
@@ -973,7 +979,18 @@ const MAID_RPG_MANIFEST = {
         flagKey: 'favoriteMaidType',
       },
     },
-    { id: 'colors', label: 'Roll Colors (d66)', kind: 'roll_table', config: { tableId: 'maid_colors', count: 3, flagKey: 'colors', asArray: true } },
+    {
+      id: 'colors',
+      label: 'Colors (d66)',
+      kind: 'roll_table',
+      config: {
+        tableId: 'maid_colors',
+        count: 4,
+        pickLabels: ['Eye Color', 'Hair Color', 'Primary Color 1', 'Primary Color 2'],
+        flagKey: 'colors',
+        asArray: true,
+      },
+    },
     {
       id: 'special_qualities',
       label: 'Roll Special Qualities',
@@ -988,6 +1005,7 @@ const MAID_RPG_MANIFEST = {
           master: 'master_special_qualities',
         },
         count: 2,
+        pickLabels: ['Special Quality 1', 'Special Quality 2'],
         target: 'traits',
       },
     },
@@ -1037,6 +1055,7 @@ const MAID_RPG_MANIFEST = {
         roleCountMap: { maid: 1, head_maid: 1, butler: 2, master: 2 },
         bonusCountWhenExpr: "(actor.role == 'maid' || actor.role == 'head_maid') && (attr.Athletics + attr.Affection + attr.Skill + attr.Cunning + attr.Luck + attr.Will) <= 9",
         bonusCount: 1,
+        pickLabels: ['Power 1', 'Power 2'],
         flagKey: 'powers',
         asArray: true,
       },
@@ -1055,6 +1074,7 @@ const MAID_RPG_MANIFEST = {
           apprentice_butler: 'butler_weapons',
         },
         roleCountMap: { maid: 1, head_maid: 1, apprentice_maid: 1, butler: 2, apprentice_butler: 1 },
+        pickLabels: ['Weapon 1', 'Weapon 2'],
         flagKey: 'weapons',
         asArray: true,
       },
@@ -1072,6 +1092,7 @@ const MAID_RPG_MANIFEST = {
             { key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true },
             { key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true },
             { key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true },
+            { key: 'costume_change_kit', name: 'Costume Change Kit', qty: 1, equipped: false },
           ],
           head_maid: [
             { key: 'uniform_headdress', name: 'Headdress', slot: 'headdress', layerId: 'uniform', equipped: true },
@@ -1080,6 +1101,7 @@ const MAID_RPG_MANIFEST = {
             { key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true },
             { key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true },
             { key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true },
+            { key: 'costume_change_kit', name: 'Costume Change Kit', qty: 1, equipped: false },
           ],
           apprentice_maid: [
             { key: 'uniform_headdress', name: 'Headdress', slot: 'headdress', layerId: 'uniform', equipped: true },
@@ -1088,6 +1110,7 @@ const MAID_RPG_MANIFEST = {
             { key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true },
             { key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true },
             { key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true },
+            { key: 'costume_change_kit', name: 'Costume Change Kit', qty: 1, equipped: false },
           ],
           butler: [{ key: 'butler_suit', name: 'Tailored Suit', slot: 'primary_costume', layerId: 'costume', equipped: true }],
           apprentice_butler: [{ key: 'butler_suit', name: 'Tailored Suit', slot: 'primary_costume', layerId: 'costume', equipped: true }],
@@ -1451,10 +1474,12 @@ const MAID_RPG_MANIFEST = {
       label: 'Maid Color Table (d66)',
       kind: 'matrix_2d',
       appearanceTemplate: { prose: '{{value}} color accents', imageTags: '{{value_lower}} theme, {{value_lower}} accents', slot: 'color', priority: 75 },
+      positionalMinCount: 3,
       positionalAppearanceTemplates: [
         { prose: '{{value_lower}} eyes', imageTags: '{{value_lower}} eyes', slot: 'eye_color', priority: 77 },
         { prose: '{{value_lower}} hair', imageTags: '{{value_lower}} hair', slot: 'hair_color', priority: 76 },
         { prose: '{{value_lower}}-accented outfit', imageTags: '{{value_lower}} theme, {{value_lower}} accents', slot: 'outfit_color', priority: 75 },
+        { prose: '{{value_lower}} secondary outfit trim', imageTags: '{{value_lower}} trim, {{value_lower}} accents', slot: 'outfit_color_2', priority: 74 },
       ],
       rows: [1, 2, 3, 4, 5, 6],
       cols: [1, 2, 3, 4, 5, 6],
@@ -2014,7 +2039,7 @@ const MAID_RPG_MANIFEST = {
     ],
     profileFields: [
       { key: 'age', label: 'Age' },
-      { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Outfit'] },
+      { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
       { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
       { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
       { key: 'powers', label: 'Powers' },
@@ -2953,7 +2978,8 @@ function makeEntry(id, displayName, text, comment) {
 }
 
 const { items: MAID_CATALOG_ITEMS, facilities: MAID_CATALOG_FACILITIES } = buildMaidItemsAndFacilitiesFromTsv(ITEMS_SHARD_TSV);
-MAID_RPG_MANIFEST.items = MAID_CATALOG_ITEMS;
+const MAID_COSTUMES_CATALOG = buildMaidCostumesCatalog();
+MAID_RPG_MANIFEST.items = { ...MAID_CATALOG_ITEMS, ...MAID_COSTUMES_CATALOG };
 MAID_RPG_MANIFEST.facilities = MAID_CATALOG_FACILITIES;
 
 const manifestEntry = makeEntry(

@@ -170,7 +170,8 @@ export function buildCharacterAppearance(
       let handledPositional = false;
       for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
         const arr = f[flagKey];
-        if (!Array.isArray(arr) || arr.length < posTemplates.length) continue;
+        const minPos = typeof tDef.positionalMinCount === 'number' ? tDef.positionalMinCount : posTemplates.length;
+        if (!Array.isArray(arr) || arr.length < minPos) continue;
         const allMatch =
           tDef.kind === 'matrix_2d'
             ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase(), tDef.cellSubOptions))
@@ -180,7 +181,7 @@ export function buildCharacterAppearance(
                 return collectTableOptionEntries(tDef.entries!).some((e) => String(e.label || '').trim().toLowerCase() === low);
               });
         if (!allMatch) continue;
-        for (let i = 0; i < posTemplates.length; i++) {
+        for (let i = 0; i < Math.min(arr.length, posTemplates.length); i++) {
           const val = String(arr[i] ?? '').trim();
           if (!val) continue;
           const tmpl = posTemplates[i];
@@ -232,6 +233,7 @@ export function buildCharacterAppearance(
     if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
     const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
     const itemDef = getItemDef(compiled, inv.key || inv.name);
+    if (actor.flags?.costumeChanged && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
     let app: AppearanceDef | undefined;
     if (isDamaged && inv.damagedAppearance) app = inv.damagedAppearance;
     else if (inv.appearance) app = inv.appearance;

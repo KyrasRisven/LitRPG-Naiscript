@@ -427,6 +427,7 @@ export interface ItemCombatModDef {
   checkIds?: string[];
   combatKinds?: string[];
   when?: string;
+  dieMod?: number;
   dieRemap?: Record<string, number>;
   favorSpendDieRemap?: Record<string, number>;
   autoFailFaces?: number[];
@@ -483,6 +484,12 @@ export interface ItemActiveActionDef {
   cooldownMinutes?: number;
   consumable?: boolean;
   targetRequired?: boolean;
+  turnOnly?: boolean;
+  opensCostumePicker?: {
+    freeCost?: boolean;
+    category?: 'all' | 'primary' | 'accessory';
+    tags?: string[];
+  };
   choices?: ItemChoiceDef[];
   actions: HookAction[];
 }
@@ -490,7 +497,7 @@ export interface ItemActiveActionDef {
 export interface ItemDef {
   key: string;
   name: string;
-  kind: 'equipment' | 'tool' | 'consumable' | 'technique' | 'curse' | 'pet' | 'uniform' | 'facility';
+  kind: 'equipment' | 'tool' | 'consumable' | 'technique' | 'curse' | 'pet' | 'uniform' | 'facility' | 'costume';
   rollCode?: string;
   slot?: string;
   layerId?: string;
@@ -498,6 +505,12 @@ export interface ItemDef {
   summary: string;
   allowedRoles?: string[];
   allowedClasses?: string[];
+  costumeCategory?: 'primary' | 'accessory';
+  equipCostResource?: string;
+  equipCostExpr?: string;
+  equipRequiresExpr?: string;
+  equipRequiresSummary?: string;
+  revertsToUniform?: boolean;
   cursed?: boolean;
   locked?: boolean;
   autoEquip?: boolean;
@@ -668,6 +681,16 @@ export interface TraitDef {
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
   hooks?: RuleHook[];
+}
+
+export interface ChargenManualFieldPrompt {
+  key: string;
+  label: string;
+  expr?: string;
+  min: number;
+  max: number;
+  fixed?: boolean;
+  placeholder?: string;
 }
 
 export interface ChargenStepDef {
@@ -924,6 +947,7 @@ export interface TableDef {
   memoizeKeyExpr?: string;
   appearanceTemplate?: AppearanceDef;
   positionalAppearanceTemplates?: AppearanceDef[];
+  positionalMinCount?: number;
   columns?: string[];
   entries?: Array<{
     range: string;

@@ -1,9 +1,11 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
-import { getActiveStageFacilities, getItemDef } from '../../manifest/itemEffects.ts';
+import { getActiveStageFacilities } from '../../manifest/itemEffects.ts';
+import { getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
+import { renderCostumePicker } from './playTab.ts';
 
 export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
@@ -25,7 +27,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     ];
   }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
-  const out: any[] = [];
+  const out: any[] = [...renderCostumePicker(compiled, store, actions)];
 
   // Active Item / Facility Choice Picker
   const pd = store.ui.pendingDecision;
@@ -140,34 +142,44 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     );
   }
 
-  // Catalog Items & Abilities with compact Use / Mode / On-Off buttons
-  const catalogRows: any[] = [];
-  for (const inv of (actor.inventory || []).slice(0, Math.min(maxRows, 6))) {
-    const def = getItemDef(compiled, inv.key || inv.name);
-    if (!def) continue;
-    const isEquipped = Boolean(inv.equipped);
-    const activeMode = def.modes?.length ? (actor.itemModes?.[def.key] || def.modes[0].id) : '';
+  // Simple Inventory (carried non-uniform items, consumables, costumes, gear)
+  const invEntries = getSimpleInventory(compiled, actor).slice(0, Math.min(maxRows, 8));
+  const invRows: any[] = invEntries.map((entry) => {
+    const qtyTag = entry.qty > 1 ? ` x${entry.qty}` : '';
+    const activeMode = entry.def?.modes?.length ? (actor.itemModes?.[entry.def.key] || entry.def.modes[0].id) : '';
     const modeTag = activeMode ? ` [${activeMode}]` : '';
     const btns: any[] = [];
-    if (def.activeActions?.length) {
-      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.usable) {
+      btns.push(uiBtn('Use', () => actions.onUseItem?.(entry.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    if (def.modes?.length) {
-      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.def?.modes?.length) {
+      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    if (!def.cursed && !def.locked && def.kind !== 'technique' && def.kind !== 'consumable') {
-      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    if (entry.canToggleEquip) {
+      btns.push(uiBtn(entry.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
-    catalogRows.push(
-      uiRow(
-        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
-        { alignItems: 'center', marginBottom: '2px' }
-      )
+    if (entry.canDrop) {
+      btns.push(uiBtn('Drop', () => actions.onDropItem?.(entry.key), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
+    }
+    return uiRow(
+      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
+      { alignItems: 'center', marginBottom: '2px' }
     );
+  });
+  if (invRows.length === 0) {
+    invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
-  if (catalogRows.length > 0) {
-    out.push(uiSection('Items & Abilities', catalogRows, 'ui.body.items', true));
+  const footerBtns: any[] = [];
+  if (Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))) {
+    footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
+  if (getCatalogCostumes(compiled).length > 0) {
+    footerBtns.push(uiBtn('Costumes', () => actions.onOpenCostumePicker?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
+  }
+  if (footerBtns.length > 0) {
+    invRows.push(uiRow(footerBtns, { marginTop: '3px' }));
+  }
+  out.push(uiSection('Inventory', invRows, 'ui.body.inventory', false));
 
   // Active Stage Facilities
   const facs = getActiveStageFacilities(compiled, store).slice(0, 6);

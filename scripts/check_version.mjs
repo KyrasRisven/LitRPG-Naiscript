@@ -136,6 +136,7 @@ if (CHECK_STAGED) {
   for (const [builderRel, lbRel, label] of [
     ['scripts/build_maid_rpg_lorebook.mjs', 'lorebooks/maid_rpg.lorebook', 'Maid RPG'],
     ['scripts/build_dnd_srd_lorebook.mjs', 'lorebooks/dnd55_srd.lorebook', 'D&D 5.5 SRD'],
+    ['scripts/build_velvet_labyrinth_lorebook.mjs', 'lorebooks/velvet_labyrinth.lorebook', 'Velvet Labyrinth'],
   ]) {
     if (!staged.includes(builderRel) && !staged.includes(lbRel)) continue;
     const lbFull = path.join(ROOT, lbRel);

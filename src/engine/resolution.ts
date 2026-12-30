@@ -128,6 +128,7 @@ export function runCheck(
           res: actor.res,
           world: store.world,
           stage: store.stage,
+          attrKey: effectiveAttrKey,
           choice,
         }, { rng }).value
       );
@@ -224,6 +225,9 @@ export function runCheck(
       cues.push(...hr.cues);
     }
   };
+  for (const cm of activeCombatMods) {
+    if (typeof cm.dieMod === 'number') baseCtx.dieMod += cm.dieMod;
+  }
   for (const m of matchedMods) {
     if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
     if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;

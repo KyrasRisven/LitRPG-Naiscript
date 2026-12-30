@@ -27,14 +27,15 @@ test('chargen: Maid RPG generates Maid, Butler, Master, and Apprentice Maid accu
   const maid = maidStore.actors[maidStore.activeActorId];
   assert.equal(maid.role, 'maid');
   assert.equal(maid.archetypes.length, 2);
-  assert.equal(maid.flags.colors.length, 3);
+  assert.equal(maid.flags.colors.length, 4);
   assert.ok(maid.traits.length >= 1 && maid.traits.length <= 2);
   assert.ok(maid.flags.age >= 16 && maid.flags.age <= 26);
   assert.ok(maid.flags.roots);
   assert.ok(maid.flags.stressExplosion);
   assert.ok(maid.flags.powers.length >= 1 && maid.flags.powers.length <= 2);
   assert.equal(maid.flags.weapons.length, 1);
-  assert.equal(maid.inventory.length, 6);
+  assert.equal(maid.inventory.length, 7);
+  assert.ok(maid.inventory.some((i) => i.key === 'costume_change_kit'));
   assert.equal(maid.res.stress, 0);
   assert.equal(maid.resMax.stress, maid.attr.Will * 10);
   assert.equal(maid.res.favor, maid.attr.Affection * 2);
@@ -329,4 +330,226 @@ test('chargen wizard: paginates steps with >6 options and resets page on step ad
   assert.ok(sqPrompt.options.length > 30, `Expected >30 expanded Maid special qualities, got ${sqPrompt.options.length}`);
   assert.ok(sqPrompt.options.some((o) => o.label === 'Angel'));
   assert.ok(sqPrompt.options.some((o) => o.label === 'Devil'));
+});
+
+test('evalExprBounds computes exact min/max dice bounds for Maid RPG and D&D expressions', async () => {
+  const { evalExprBounds } = await loadSrc('expr/evaluator.ts');
+
+  const cases = [
+    ['floor(2d6 / 3)', 0, 4, true],
+    ['max(0, floor(2d6 / 3) - 1)', 0, 3, true],
+    ['floor(2d6 / 2)', 1, 6, true],
+    ['floor(2d6 / 4)', 0, 3, true],
+    ['2d6', 2, 12, true],
+    ['4d6kh3', 3, 18, true],
+    ['14 + 2d6', 16, 26, true],
+    ['11 + 1d6', 12, 17, true],
+    ['3d6 + 5', 8, 23, true],
+    ['d66', 11, 66, true],
+    ['d66 + 10', 21, 76, true],
+    ['2', 2, 2, false],
+  ];
+  for (const [expr, expMin, expMax, expDice] of cases) {
+    const b = evalExprBounds(expr, {});
+    assert.equal(b.min, expMin, `${expr} min expected ${expMin}, got ${b.min}`);
+    assert.equal(b.max, expMax, `${expr} max expected ${expMax}, got ${b.max}`);
+    assert.equal(b.hasDice, expDice, `${expr} hasDice expected ${expDice}, got ${b.hasDice}`);
+  }
+});
+
+test('chargen wizard: manual typed numbers enforce min/max dice bounds across Maid RPG and D&D 5.5', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const dndLb = JSON.parse(fs.readFileSync(DND_LB_PATH, 'utf8'));
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const {
+    applyChargenStep,
+    getChargenManualFields,
+    getChargenStepOptions,
+    startChargenWizard,
+    validateChargenManualValues,
+  } = await loadSrc('engine/chargen.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // Maid RPG direct bounds + validation
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const maidCompiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  const maidStore = createInitialStore(maidCompiled, { actorName: 'Ren' });
+  const maid = maidStore.actors[maidStore.activeActorId];
+  maid.role = 'maid';
+  const attrStep = maidCompiled.manifest.chargen.find((s) => s.id === 'attrs');
+  const ageStep = maidCompiled.manifest.chargen.find((s) => s.id === 'age');
+
+  const maidAttrFields = getChargenManualFields(maidCompiled, maid, attrStep);
+  assert.equal(maidAttrFields.length, 6);
+  for (const f of maidAttrFields) {
+    assert.equal(f.min, 0);
+    assert.equal(f.max, 4);
+  }
+  const badHigh = validateChargenManualValues(maidAttrFields, { Athletics: '5' }, attrStep);
+  assert.equal(badHigh.ok, false);
+  assert.ok(badHigh.error.includes('0') && badHigh.error.includes('4'));
+
+  const badDec = validateChargenManualValues(maidAttrFields, { Athletics: '2.5' }, attrStep);
+  assert.equal(badDec.ok, false);
+  assert.ok(badDec.error.includes('whole number'));
+
+  const badEmpty = validateChargenManualValues(maidAttrFields, { Athletics: '' }, attrStep);
+  assert.equal(badEmpty.ok, false);
+
+  const okAttr = validateChargenManualValues(maidAttrFields, { Athletics: '4', Cunning: '0' }, attrStep);
+  assert.equal(okAttr.ok, true);
+  await applyChargenStep(maidCompiled, maidStore, maid.id, attrStep, { choice: okAttr.values, rng: createRng(1) });
+  assert.equal(maid.attr.Athletics, 4);
+  assert.equal(maid.attr.Cunning, 0);
+
+  // Direct clamping on applyChargenStep
+  await applyChargenStep(maidCompiled, maidStore, maid.id, attrStep, { choice: { Athletics: 99, Will: -5 }, rng: createRng(2) });
+  assert.equal(maid.attr.Athletics, 4);
+  assert.equal(maid.attr.Will, 0);
+
+  // Butler Will has 2d6 -> 2..12, Luck floor(2d6/3) -> 0..4
+  maid.role = 'butler';
+  const butlerAttrFields = getChargenManualFields(maidCompiled, maid, attrStep);
+  assert.equal(butlerAttrFields.find((f) => f.key === 'Will').min, 2);
+  assert.equal(butlerAttrFields.find((f) => f.key === 'Will').max, 12);
+  assert.equal(butlerAttrFields.find((f) => f.key === 'Luck').max, 4);
+
+  // Master Small Child age -> 2d6 (2..12)
+  maid.role = 'master';
+  maid.flags.ageExpr = '2d6';
+  const masterAgeFields = getChargenManualFields(maidCompiled, maid, ageStep);
+  assert.equal(masterAgeFields[0].min, 2);
+  assert.equal(masterAgeFields[0].max, 12);
+  await applyChargenStep(maidCompiled, maidStore, maid.id, ageStep, { choice: 99, rng: createRng(3) });
+  assert.equal(maid.flags.age, 12);
+  await applyChargenStep(maidCompiled, maidStore, maid.id, ageStep, { choice: 1, rng: createRng(4) });
+  assert.equal(maid.flags.age, 2);
+
+  // Maid age -> 14 + 2d6 (16..26)
+  maid.role = 'maid';
+  delete maid.flags.ageExpr;
+  const maidAgeFields = getChargenManualFields(maidCompiled, maid, ageStep);
+  assert.equal(maidAgeFields[0].min, 16);
+  assert.equal(maidAgeFields[0].max, 26);
+
+  // Host UI flow: out-of-range manual entry warns & stays on step; valid entry advances
+  const hostMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const host = await registerInterpreterHost(hostMock.api, {});
+  await hostMock.triggerHook('onScriptsLoaded');
+  const getActions = () => {
+    const ext = hostMock.state.uiUpdates[hostMock.state.uiUpdates.length - 1];
+    return collectUiNodes(ext);
+  };
+  const { store: hStore } = host.getState();
+  startChargenWizard(host.getState().compiled, hStore, hStore.activeActorId);
+  hStore.ui.pendingDecision.stepIndex = 1; // attrs step
+  const stepNodes = collectUiNodes(renderSidebarPanel(host.getState().compiled, hStore, {}));
+  assert.ok(stepNodes.length <= 120, `Maid attrs wizard exceeded 120 nodes: ${stepNodes.length}`);
+  assert.ok(stepNodes.some((n) => n.type === 'text' && String(n.text || '').includes('Manual (0-4')));
+  assert.ok(stepNodes.some((n) => n.type === 'button' && n.text === 'Apply Numbers'));
+
+  // Test D&D 5.5 ability score bounds (4d6kh3 -> 3..18) and node budget across every step
+  const dndMock = createMockApi({ categories: dndLb.categories, entries: dndLb.entries });
+  const dndCompiled = (await loadManifestFromLorebook(dndMock.api, {})).compiled;
+  const dndStore = createInitialStore(dndCompiled, { actorName: 'Elara' });
+  const dndActor = dndStore.actors[dndStore.activeActorId];
+  const dndAbilStep = dndCompiled.manifest.chargen.find((s) => s.id === 'abilities');
+  const dndFields = getChargenManualFields(dndCompiled, dndActor, dndAbilStep);
+  assert.equal(dndFields.length, 6);
+  for (const f of dndFields) {
+    assert.equal(f.min, 3);
+    assert.equal(f.max, 18);
+  }
+  assert.equal(validateChargenManualValues(dndFields, { STR: '2' }, dndAbilStep).ok, false);
+  assert.equal(validateChargenManualValues(dndFields, { STR: '19' }, dndAbilStep).ok, false);
+  assert.equal(validateChargenManualValues(dndFields, { STR: '18', INT: '3' }, dndAbilStep).ok, true);
+
+  startChargenWizard(dndCompiled, dndStore, dndActor.id);
+  for (let i = 0; i < dndCompiled.manifest.chargen.length; i++) {
+    dndStore.ui.pendingDecision.stepIndex = i;
+    const nodes = collectUiNodes(renderSidebarPanel(dndCompiled, dndStore, {}));
+    assert.ok(nodes.length <= 120, `D&D wizard step ${i} exceeded 120 nodes: ${nodes.length}`);
+    for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  }
+});
+
+test('Maid RPG chargen wizard: picks Eye Color, Hair Color, Primary Color 1, and Primary Color 2 with undo & roll-slot', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const {
+    advanceChargenStep,
+    getChargenStepOptions,
+    rollSingleChargenPick,
+    startChargenWizard,
+    undoChargenPick,
+  } = await loadSrc('engine/chargen.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const compiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  const store = createInitialStore(compiled, { actorName: 'Yuki' });
+  const maid = store.actors[store.activeActorId];
+  maid.role = 'maid';
+  const colorsIdx = compiled.manifest.chargen.findIndex((s) => s.id === 'colors');
+  assert.ok(colorsIdx >= 0);
+
+  startChargenWizard(compiled, store, maid.id);
+  store.ui.pendingDecision.stepIndex = colorsIdx;
+
+  // Check node budget across every Maid RPG wizard step
+  for (let i = 0; i < compiled.manifest.chargen.length; i++) {
+    store.ui.pendingDecision.stepIndex = i;
+    const nodes = collectUiNodes(renderSidebarPanel(compiled, store, {}));
+    assert.ok(nodes.length <= 120, `Maid wizard step ${i} (${compiled.manifest.chargen[i].id}) exceeded 120 nodes: ${nodes.length}`);
+    for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  }
+  store.ui.pendingDecision.stepIndex = colorsIdx;
+
+  // Slot 1: Eye Color -> Blue
+  const p1 = getChargenStepOptions(compiled, store, maid.id, compiled.manifest.chargen[colorsIdx]);
+  assert.equal(p1.pickCount, 4);
+  assert.equal(p1.pickLabel, 'Eye Color');
+  const r1 = await advanceChargenStep(compiled, store, 'Blue', { rng: createRng(10) });
+  assert.equal(r1.done, false);
+  assert.equal(store.ui.pendingDecision.stepIndex, colorsIdx);
+  assert.equal(r1.nextPrompt.pickLabel, 'Hair Color');
+
+  // Slot 2: Hair Color -> Silver, then Undo, then re-pick White
+  await advanceChargenStep(compiled, store, 'Silver', { rng: createRng(11) });
+  assert.equal(store.ui.pendingDecision.picks.length, 2);
+  assert.equal(undoChargenPick(store), true);
+  assert.equal(store.ui.pendingDecision.picks.length, 1);
+  const r2 = await advanceChargenStep(compiled, store, 'White', { rng: createRng(12) });
+  assert.equal(r2.nextPrompt.pickLabel, 'Primary Color 1');
+
+  // Slot 3: Primary Color 1 -> Navy
+  const r3 = await advanceChargenStep(compiled, store, 'Navy', { rng: createRng(13) });
+  assert.equal(r3.nextPrompt.pickLabel, 'Primary Color 2');
+
+  // Slot 4: Roll Slot for Primary Color 2 -> completes step and advances
+  const r4 = await rollSingleChargenPick(compiled, store, { rng: createRng(14) });
+  assert.equal(r4.done, false);
+  assert.equal(store.ui.pendingDecision.stepIndex, colorsIdx + 1);
+  assert.equal(maid.flags.colors.length, 4);
+  assert.equal(maid.flags.colors[0], 'Blue');
+  assert.equal(maid.flags.colors[1], 'White');
+  assert.equal(maid.flags.colors[2], 'Navy');
+  assert.ok(maid.flags.colors[3]);
+
+  const mem = buildMemoryBlock(compiled, store, { actorId: maid.id });
+  assert.ok(mem.includes(`Colors: Eyes Blue, Hair White, Primary 1 Navy, Primary 2 ${maid.flags.colors[3]}`), `Unexpected memory colors: ${mem}`);
+
+  const app = buildCharacterAppearance(compiled, store, { actorId: maid.id });
+  assert.ok(app.prose.includes('blue eyes'), `Missing eye color prose: ${app.prose}`);
+  assert.ok(app.prose.includes('white hair'), `Missing hair color prose: ${app.prose}`);
+  assert.ok(app.prose.includes('navy-accented outfit'), `Missing primary 1 outfit prose: ${app.prose}`);
+  assert.ok(app.prose.includes(`${maid.flags.colors[3].toLowerCase()} secondary outfit trim`), `Missing primary 2 outfit prose: ${app.prose}`);
+  assert.ok(app.imageTags.includes('blue eyes') && app.imageTags.includes('white hair'));
 });

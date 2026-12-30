@@ -158,7 +158,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     ])
   );
 
-  // Active Chargen Wizard Card (paginated when options exceed pageSize)
+  // Active Chargen Wizard Card (paginated options + bounded manual numeric inputs + multi-pick)
   const pd = store.ui.pendingDecision;
   if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {
     const step = chargenSteps[pd.stepIndex];
@@ -175,6 +175,87 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
       )
     );
+    const headerTitle =
+      prompt.pickCount > 1
+        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
+        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`;
+    const pickedSummary =
+      prompt.picks.length > 0
+        ? [
+            uiText(
+              `Picked: ${prompt.picks
+                .map((val, idx) => `${prompt.pickLabels[idx] || `#${idx + 1}`}: ${String(val)}`)
+                .join(' · ')}`,
+              { fontSize: UI_FONT.xs, opacity: '0.9', marginTop: '1px' }
+            ),
+          ]
+        : [];
+    const manualRows: any[] = [];
+    if (prompt.manualFields.length === 1) {
+      const f = prompt.manualFields[0];
+      if (f.expr) {
+        manualRows.push(uiText(`Dice: ${f.expr} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, opacity: '0.85', marginTop: '2px' }));
+      }
+      manualRows.push(
+        uiRow(
+          [
+            uiText(`${f.label} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, marginRight: '4px' }),
+            {
+              type: 'textInput',
+              placeholder: f.placeholder || `${f.min}-${f.max}`,
+              style: { flex: '1', fontSize: UI_FONT.sm },
+              onChange: (v: string) => actions.onChargenManualInput?.(f.key, v),
+            },
+            uiBtn('Set', () => actions.onSubmitChargenManual?.(), {
+              ...UI_THEME.accentBtn,
+              fontSize: UI_FONT.sm,
+              padding: '2px 6px',
+            }),
+          ],
+          { alignItems: 'center', marginTop: '2px' }
+        )
+      );
+    } else if (prompt.manualFields.length > 1) {
+      const fields = prompt.manualFields.slice(0, 8);
+      const minBound = Math.min(...fields.map((f) => f.min));
+      const maxBound = Math.max(...fields.map((f) => f.max));
+      manualRows.push(
+        uiText(`Manual (${minBound}-${maxBound}, blank = roll):`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.85',
+          marginTop: '3px',
+        })
+      );
+      for (let i = 0; i < fields.length; i += 2) {
+        const pair = fields.slice(i, i + 2);
+        const cells: any[] = [];
+        for (const f of pair) {
+          cells.push(
+            uiText(`${f.label} (${f.min}-${f.max})`, { fontSize: UI_FONT.xs, width: '58px' }),
+            {
+              type: 'textInput',
+              placeholder: f.placeholder || `${f.min}-${f.max}`,
+              style: { flex: '1', fontSize: UI_FONT.xs, marginRight: '3px' },
+              onChange: (v: string) => actions.onChargenManualInput?.(f.key, v),
+            }
+          );
+        }
+        manualRows.push(uiRow(cells, { alignItems: 'center', marginTop: '2px' }));
+      }
+      manualRows.push(
+        uiRow(
+          [
+            uiBtn('Apply Numbers', () => actions.onSubmitChargenManual?.(), {
+              ...UI_THEME.accentBtn,
+              fontSize: UI_FONT.sm,
+              padding: '2px 6px',
+              flex: '1',
+            }),
+          ],
+          { marginTop: '3px' }
+        )
+      );
+    }
     const pageRow = totalPages > 1
       ? [
           uiRow(
@@ -199,15 +280,37 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
           ),
         ]
       : [];
+    const pickCtrlBtns: any[] = [];
+    if (prompt.pickCount > 1) {
+      pickCtrlBtns.push(
+        uiBtn('Roll Slot', () => actions.onRollChargenPick?.(), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.sm,
+          padding: '2px 5px',
+        })
+      );
+      if (prompt.picks.length > 0) {
+        pickCtrlBtns.push(
+          uiBtn('Undo Pick', () => actions.onUndoChargenPick?.(), {
+            ...UI_THEME.secondaryBtn,
+            fontSize: UI_FONT.sm,
+            padding: '2px 5px',
+          })
+        );
+      }
+    }
     out.push(
       uiBox(
         [
-          uiText(`Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+          uiText(headerTitle, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+          ...pickedSummary,
           ...chunkRows(optBtns, 3),
           ...pageRow,
+          ...manualRows,
+          ...(pickCtrlBtns.length > 0 ? [uiRow(pickCtrlBtns, { marginTop: '2px' })] : []),
           uiRow(
             [
-              uiBtn('Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
+              uiBtn(prompt.picks.length > 0 ? 'Roll Rest' : 'Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
               uiBtn('Auto-Finish', () => actions.onFinishChargen?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
               uiBtn('Cancel', () => actions.onCancelChargen?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
             ],

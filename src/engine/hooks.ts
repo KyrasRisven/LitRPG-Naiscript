@@ -161,7 +161,86 @@ export function executeHookActions(
         const rDef = compiled.manifest.restraints?.restraints?.[act.restraintKey];
         if (actor && rDef) {
           const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
-          actor.activeRestraints.push({ key: act.restraintKey, durability: maxWear, tightness: rDef.tightness });
+          const lockType = act.lockType || rDef.lock?.lockType;
+          const lockState = lockType
+            ? {
+                locked: true,
+                lockType,
+                ...(act.keyholder ? { keyholder: act.keyholder } : {}),
+                ...(typeof rDef.lock?.unlockAtMinutes === 'number'
+                  ? { unlockAtMinutes: store.world.timeMinutes + rDef.lock.unlockAtMinutes }
+                  : {}),
+              }
+            : undefined;
+          const existing = actor.activeRestraints.find((r) => r.key === act.restraintKey);
+          if (existing) {
+            existing.tightness = Math.min(rDef.maxTightness ?? 5, (existing.tightness ?? rDef.tightness) + 1);
+            if (!existing.lockState?.locked && lockState) {
+              existing.lockState = lockState;
+            }
+          } else {
+            actor.activeRestraints.push({
+              key: act.restraintKey,
+              durability: maxWear,
+              tightness: rDef.tightness,
+              progress: 0,
+              ...(lockState ? { lockState } : {}),
+            });
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'grant_item': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey || act.key || '', ctx));
+        const def = compiled.manifest.items?.[itemKey];
+        if (actor && def) {
+          const shouldEquip =
+            act.equip !== undefined
+              ? Boolean(act.equip)
+              : Boolean(
+                  def.autoEquip ||
+                    def.cursed ||
+                    def.kind === 'curse' ||
+                    def.kind === 'technique' ||
+                    def.kind === 'uniform' ||
+                    def.kind === 'equipment'
+                );
+          const existing = actor.inventory.find((i) => i.key === def.key);
+          if (existing) {
+            if (shouldEquip) existing.equipped = true;
+          } else {
+            actor.inventory.push({
+              key: def.key,
+              name: def.name,
+              slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+              layerId: def.layerId,
+              equipped: shouldEquip,
+              wear: 100,
+              maxWear: 100,
+              ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
+              ...(def.locked ? { locked: true } : {}),
+            });
+          }
+          store.stateRev++;
+        }
+        break;
+      }
+      case 'remove_item': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey || act.key || '', ctx));
+        if (actor) {
+          if (itemKey === '*' && act.kind) {
+            actor.inventory = actor.inventory.filter((i) => {
+              const def = compiled.manifest.items?.[i.key];
+              return def?.kind !== act.kind;
+            });
+          } else {
+            actor.inventory = actor.inventory.filter((i) => i.key !== itemKey && i.slot !== itemKey);
+          }
           store.stateRev++;
         }
         break;
