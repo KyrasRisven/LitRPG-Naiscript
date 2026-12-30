@@ -72,5 +72,37 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
       ])
     );
   }
+
+  const clearStep = store.ui.clearDataConfirmStep || 0;
+  if (clearStep === 1) {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText('⚠ Clear loaded manifest, all characters, world, turns, logs, and LitRPG Memory/AN blocks?', { fontSize: UI_FONT.sm }),
+        uiRow([
+          uiBtn('Confirm Clear (1/2)', () => actions.onClearDataStep?.(2), { ...UI_THEME.dangerBtn, flex: '1' }),
+          uiBtn('Cancel', () => actions.onClearDataCancel?.(), UI_THEME.secondaryBtn),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox)
+    );
+  } else if (clearStep === 2) {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText('🚨 FINAL CONFIRMATION: Permanently erase all current LitRPG data?', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+        uiRow([
+          uiBtn('Yes, Erase All (2/2)', () => actions.onClearAllData?.(), { ...UI_THEME.dangerBtn, flex: '1' }),
+          uiBtn('Cancel', () => actions.onClearDataCancel?.(), UI_THEME.secondaryBtn),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox)
+    );
+  } else {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiBtn('Clear All Data', () => actions.onClearDataStep?.(1), { ...UI_THEME.dangerBtn, width: '100%' }),
+      ])
+    );
+  }
   return out;
 }

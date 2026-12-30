@@ -1095,6 +1095,7 @@ export interface UiConfigDef {
   nodeBudget?: {
     maxVisibleListRows?: number;
     maxLogEntries?: number;
+    wizardPageSize?: number;
   };
 }
 
@@ -1253,6 +1254,7 @@ export interface StoreState {
     observerEnabled?: boolean;
     aiPlannerEnabled?: boolean;
     pendingTurnPlan?: PendingTurnPlan | null;
+    clearDataConfirmStep?: 0 | 1 | 2;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

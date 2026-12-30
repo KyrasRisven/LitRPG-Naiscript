@@ -46,22 +46,35 @@ export function renderSidebarHeader(
 
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, 4);
-    const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
-    const switcherBtns = actors.map((a) =>
-      uiBtn(
-        `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
-        () => actions.onSwitchActor?.(a.id),
-        {
-          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
-          fontSize: UI_FONT.xxs,
-          padding: '1px 4px',
-        }
-      )
-    );
-    switcherBtns.push(
-      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
-    );
-    out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+    if (actors.length === 0) {
+      const emptyBtns: any[] = [
+        uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
+        uiBtn('+ Create', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+      ];
+      if ((compiled.manifest.chargen?.length || 0) > 0) {
+        emptyBtns.push(
+          uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
+        );
+      }
+      out.push(uiRow(emptyBtns, { marginBottom: '4px', alignItems: 'center' }));
+    } else {
+      const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
+      const switcherBtns = actors.map((a) =>
+        uiBtn(
+          `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
+          () => actions.onSwitchActor?.(a.id),
+          {
+            ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }
+        )
+      );
+      switcherBtns.push(
+        uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
+      );
+      out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+    }
   }
 
   if (store.ui.pendingDecision) {
@@ -115,6 +128,8 @@ export function renderBottomBar(
     for (const rDef of getEffectiveResources(compiled, actor).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
+  } else {
+    statusBits.push('No character — create one in the character bar');
   }
   if (store.ui.primedCue) statusBits.push('★ Primed');
 

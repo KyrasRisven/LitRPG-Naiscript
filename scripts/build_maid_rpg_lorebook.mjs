@@ -70,7 +70,7 @@ const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.19',
+  version: '1.5.20',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -2218,6 +2218,7 @@ const MAID_RPG_MANIFEST = {
     },
   },
   aiTurnPlanner: {
+    enabledByDefault: true,
     model: 'glm-4-6',
     temperature: 0.3,
     maxTokens: 180,

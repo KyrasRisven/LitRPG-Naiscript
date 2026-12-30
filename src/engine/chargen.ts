@@ -723,6 +723,28 @@ export async function runChargen(
   return { stepsRun, summary };
 }
 
+function pushExpandedTableEntries(
+  entries: any[],
+  options: ChargenWizardOption[],
+  seen?: Set<string>
+): void {
+  const visit = (item: any) => {
+    if (Array.isArray(item?.subOptions) && item.subOptions.length > 0) {
+      for (const sub of item.subOptions) visit(sub);
+      return;
+    }
+    const lbl = String(item?.label || '').trim();
+    if (!lbl) return;
+    if (seen) {
+      const low = lbl.toLowerCase();
+      if (seen.has(low)) return;
+      seen.add(low);
+    }
+    options.push({ label: lbl, value: lbl });
+  };
+  for (const e of entries) visit(e);
+}
+
 export function getChargenStepOptions(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -754,30 +776,64 @@ export function getChargenStepOptions(
     const tableId = (actor && cfg.roleTableMap?.[actor.role]) || cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
     if (tDef?.entries?.length) {
-      for (const e of tDef.entries.slice(0, 12)) {
-        options.push({ label: e.label, value: e.label });
-      }
+      pushExpandedTableEntries(tDef.entries, options);
     } else if (actor) {
-      for (const c of getClassesForRole(compiled, actor.role).slice(0, 12)) {
+      for (const c of getClassesForRole(compiled, actor.role)) {
         options.push({ label: c.label, value: c.key });
       }
     }
   } else if (step.kind === 'roll_table' && actor) {
-    const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
+    let tableId: string | undefined = cfg.roleTableMap?.[actor.role];
+    if (!tableId && cfg.highestAttrTableMap) {
+      const bestAttr = getHighestAttrKey(compiled, actor);
+      tableId = cfg.highestAttrTableMap[bestAttr];
+    }
+    if (!tableId) tableId = cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
-    if (tDef?.kind === 'list_1d') {
-      for (const e of (tDef.entries || []).slice(0, 6)) {
-        options.push({ label: e.label, value: e.label });
+    if (tDef?.kind === 'list_1d' && Array.isArray(tDef.entries)) {
+      pushExpandedTableEntries(tDef.entries, options);
+    } else if (tDef?.kind === 'matrix_2d' && Array.isArray(tDef.cells)) {
+      const seen = new Set<string>();
+      for (const row of tDef.cells) {
+        if (!Array.isArray(row)) continue;
+        for (const cell of row) {
+          const raw = String(cell ?? '').trim();
+          if (!raw) continue;
+          const subs = tDef.cellSubOptions?.[raw];
+          if (Array.isArray(subs) && subs.length > 0) {
+            pushExpandedTableEntries(subs, options, seen);
+          } else {
+            const low = raw.toLowerCase();
+            if (!seen.has(low)) {
+              seen.add(low);
+              options.push({ label: raw, value: raw });
+            }
+          }
+        }
       }
     }
   } else if (step.kind === 'pick_skills') {
-    const skills = Object.values(m.skills?.skills || {});
-    for (const s of skills.slice(0, 6)) {
-      options.push({ label: s.label, value: s.key });
+    const skillDefs = m.skills?.skills || {};
+    const pool: string[] = Array.isArray(cfg.pool) ? cfg.pool : Object.keys(skillDefs);
+    for (const sk of pool) {
+      options.push({ label: skillDefs[sk]?.label || sk, value: sk });
+    }
+  } else if (step.kind === 'pick_spells' && actor) {
+    const firstArch = actor.archetypes[0] || '';
+    const pool: string[] = cfg.archetypePools?.[firstArch] || (Array.isArray(cfg.pool) ? cfg.pool : []);
+    for (const sp of pool) {
+      options.push({ label: sp, value: sp });
     }
   }
 
   return { stepId: step.id, label: step.label, kind: step.kind, options };
+}
+
+export function setChargenOptionPage(store: StoreState, page: number): void {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'chargen') return;
+  pd.optionPage = Math.max(0, Math.floor(Number(page) || 0));
+  store.stateRev++;
 }
 
 export function startChargenWizard(
@@ -787,7 +843,7 @@ export function startChargenWizard(
 ): ChargenStepPrompt | null {
   const steps = compiled.manifest.chargen || [];
   if (steps.length === 0 || !store.actors[actorId]) return null;
-  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, log: [] };
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, log: [] };
   store.ui.activeTab = 'sheet';
   store.stateRev++;
   return getChargenStepOptions(compiled, store, actorId, steps[0]);
@@ -818,6 +874,7 @@ export async function advanceChargenStep(
   });
   pd.log.push(`${res.label}: ${res.summary}`);
   pd.stepIndex++;
+  pd.optionPage = 0;
 
   // Auto-skip subsequent role-guarded steps
   while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {

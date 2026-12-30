@@ -7,7 +7,23 @@ import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../pr
 
 export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
   const out: any[] = [];
 

@@ -26,7 +26,23 @@ function chunkRows(items: any[], size: number): any[] {
 
 export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const computed = getActorComputed(compiled, store, actor.id);
   const view = projectStorytellerView(compiled, store);
 
@@ -142,23 +158,53 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     ])
   );
 
-  // Active Chargen Wizard Card
+  // Active Chargen Wizard Card (paginated when options exceed pageSize)
   const pd = store.ui.pendingDecision;
   if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {
     const step = chargenSteps[pd.stepIndex];
     const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
-    const optBtns = prompt.options.slice(0, 6).map((opt) =>
+    const pageSize = Math.max(3, Math.min(12, compiled.manifest.ui?.nodeBudget?.wizardPageSize ?? 6));
+    const totalOpts = prompt.options.length;
+    const totalPages = Math.max(1, Math.ceil(totalOpts / pageSize));
+    const curPage = Math.max(0, Math.min(Number(pd.optionPage) || 0, totalPages - 1));
+    const pageOpts = prompt.options.slice(curPage * pageSize, (curPage + 1) * pageSize);
+    const optBtns = pageOpts.map((opt) =>
       uiBtn(
         opt.label.slice(0, 18),
         () => actions.onAdvanceChargen?.(opt.value),
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
       )
     );
+    const pageRow = totalPages > 1
+      ? [
+          uiRow(
+            [
+              uiBtn('◀ Prev', () => actions.onChargenPage?.(Math.max(0, curPage - 1)), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '1px 5px',
+              }),
+              uiText(`Page ${curPage + 1}/${totalPages} (${totalOpts})`, {
+                fontSize: UI_FONT.xs,
+                flex: '1',
+                textAlign: 'center',
+              }),
+              uiBtn('Next ▶', () => actions.onChargenPage?.(Math.min(totalPages - 1, curPage + 1)), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '1px 5px',
+              }),
+            ],
+            { marginTop: '2px', alignItems: 'center' }
+          ),
+        ]
+      : [];
     out.push(
       uiBox(
         [
           uiText(`Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
           ...chunkRows(optBtns, 3),
+          ...pageRow,
           uiRow(
             [
               uiBtn('Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),

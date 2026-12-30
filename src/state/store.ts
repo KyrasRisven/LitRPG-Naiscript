@@ -119,9 +119,10 @@ export function createInitialActor(
 
 export function createInitialStore(
   compiled: CompiledRuleset,
-  opts: { actorName?: string; actorId?: string; seed?: number } = {}
+  opts: { actorName?: string; actorId?: string; seed?: number; emptyActors?: boolean } = {}
 ): StoreState {
-  const actorId = opts.actorId || 'pc_1';
+  const emptyActors = Boolean(opts.emptyActors);
+  const actorId = emptyActors ? '' : (opts.actorId || 'pc_1');
   const actorName = opts.actorName || 'Adventurer';
   const tracks: Record<string, number> = {};
   for (const t of compiled.manifest.tracks || []) tracks[t.key] = 0;
@@ -136,7 +137,7 @@ export function createInitialStore(
     rulesetId: compiled.id,
     stateRev: 1,
     activeActorId: actorId,
-    actors: { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
+    actors: emptyActors ? {} : { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
     turns: { active: false, round: 0, index: 0, order: [], mode: '' },
     tracks,
     relationships: [],
@@ -148,8 +149,11 @@ export function createInitialStore(
       pendingDecision: null,
       primedCue: '',
       observerEnabled: false,
-      aiPlannerEnabled: Boolean(compiled.manifest.aiTurnPlanner?.enabledByDefault),
+      aiPlannerEnabled: Boolean(
+        compiled.manifest.aiTurnPlanner && compiled.manifest.aiTurnPlanner.enabledByDefault !== false
+      ),
       pendingTurnPlan: null,
+      clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
@@ -328,12 +332,15 @@ export function deserializeStoreFromStorage(
   }
 
   const actorIds = Object.keys(actors);
-  if (actorIds.length === 0) return null;
+  const hasExplicitActorsObj = Boolean(parsed.actors && typeof parsed.actors === 'object' && !Array.isArray(parsed.actors));
+  if (actorIds.length === 0 && !hasExplicitActorsObj) return null;
 
   const activeActorId =
-    typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
-      ? parsed.activeActorId
-      : actorIds[0];
+    actorIds.length === 0
+      ? ''
+      : typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
+        ? parsed.activeActorId
+        : actorIds[0];
 
   const snapshots = Array.isArray(parsed.snapshots)
     ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
@@ -371,6 +378,11 @@ export function deserializeStoreFromStorage(
           ...base.ui,
           ...parsed.ui,
           observerEnabled: Boolean(parsed.ui.observerEnabled),
+          aiPlannerEnabled:
+            typeof parsed.ui.aiPlannerEnabled === 'boolean'
+              ? parsed.ui.aiPlannerEnabled
+              : Boolean(base.ui.aiPlannerEnabled),
+          clearDataConfirmStep: 0,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,

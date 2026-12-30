@@ -409,6 +409,30 @@ export function parseAiPlannerJson(
   };
 }
 
+export function getMatchingAiTurnLock(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actor: ActorRuntimeState,
+  rng: Rng = createRng()
+): { locked: boolean; forceActionId?: string; id?: string } {
+  const plannerCfg = compiled.manifest.aiTurnPlanner;
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  for (const lk of plannerCfg?.actionLocks || []) {
+    if (evalExpr(lk.when, evalCtx, { rng }).value) {
+      return {
+        locked: true,
+        id: lk.id,
+        ...(lk.forceActionId ? { forceActionId: lk.forceActionId } : {}),
+      };
+    }
+  }
+  const lockCond = plannerCfg?.explosionLockCondition;
+  if (lockCond && (actor.conditions || []).some((c) => c.key === lockCond)) {
+    return { locked: true, id: lockCond };
+  }
+  return { locked: false };
+}
+
 export async function stageAiTurnPlan(
   compiled: CompiledRuleset,
   store: StoreState,

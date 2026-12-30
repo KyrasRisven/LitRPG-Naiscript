@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.24
+version: 0.1.27
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798604239708
+updatedAt: 1798604851732
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798604239708
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.24';
+const INTERPRETER_VERSION = '0.1.27';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -2403,9 +2403,10 @@ function createInitialActor(
 }
 function createInitialStore(
   compiled                 ,
-  opts                                                          = {}
+  opts                                                                                 = {}
 )             {
-  const actorId = opts.actorId || 'pc_1';
+  const emptyActors = Boolean(opts.emptyActors);
+  const actorId = emptyActors ? '' : (opts.actorId || 'pc_1');
   const actorName = opts.actorName || 'Adventurer';
   const tracks                         = {};
   for (const t of compiled.manifest.tracks || []) tracks[t.key] = 0;
@@ -2420,7 +2421,7 @@ function createInitialStore(
     rulesetId: compiled.id,
     stateRev: 1,
     activeActorId: actorId,
-    actors: { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
+    actors: emptyActors ? {} : { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
     turns: { active: false, round: 0, index: 0, order: [], mode: '' },
     tracks,
     relationships: [],
@@ -2432,8 +2433,11 @@ function createInitialStore(
       pendingDecision: null,
       primedCue: '',
       observerEnabled: false,
-      aiPlannerEnabled: Boolean(compiled.manifest.aiTurnPlanner?.enabledByDefault),
+      aiPlannerEnabled: Boolean(
+        compiled.manifest.aiTurnPlanner && compiled.manifest.aiTurnPlanner.enabledByDefault !== false
+      ),
       pendingTurnPlan: null,
+      clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
@@ -2609,12 +2613,15 @@ function deserializeStoreFromStorage(
   }
 
   const actorIds = Object.keys(actors);
-  if (actorIds.length === 0) return null;
+  const hasExplicitActorsObj = Boolean(parsed.actors && typeof parsed.actors === 'object' && !Array.isArray(parsed.actors));
+  if (actorIds.length === 0 && !hasExplicitActorsObj) return null;
 
   const activeActorId =
-    typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
-      ? parsed.activeActorId
-      : actorIds[0];
+    actorIds.length === 0
+      ? ''
+      : typeof parsed.activeActorId === 'string' && actors[parsed.activeActorId]
+        ? parsed.activeActorId
+        : actorIds[0];
 
   const snapshots = Array.isArray(parsed.snapshots)
     ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
@@ -2652,6 +2659,11 @@ function deserializeStoreFromStorage(
           ...base.ui,
           ...parsed.ui,
           observerEnabled: Boolean(parsed.ui.observerEnabled),
+          aiPlannerEnabled:
+            typeof parsed.ui.aiPlannerEnabled === 'boolean'
+              ? parsed.ui.aiPlannerEnabled
+              : Boolean(base.ui.aiPlannerEnabled),
+          clearDataConfirmStep: 0,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,
@@ -2861,6 +2873,9 @@ function resolveMatrixCellSubOption(tDef          , cellVal        , rng     )  
 }
 
 const shardLru = new Map                      ();
+function clearShardCache()       {
+  shardLru.clear();
+}
 
 function parseRangeBounds(rangeStr        )                               {
   const s = String(rangeStr ?? '').trim();
@@ -5944,6 +5959,28 @@ async function runChargen(
   store.stateRev++;
   return { stepsRun, summary };
 }
+
+function pushExpandedTableEntries(
+  entries       ,
+  options                       ,
+  seen
+)       {
+  const visit = (item     ) => {
+    if (Array.isArray(item?.subOptions) && item.subOptions.length > 0) {
+      for (const sub of item.subOptions) visit(sub);
+      return;
+    }
+    const lbl = String(item?.label || '').trim();
+    if (!lbl) return;
+    if (seen) {
+      const low = lbl.toLowerCase();
+      if (seen.has(low)) return;
+      seen.add(low);
+    }
+    options.push({ label: lbl, value: lbl });
+  };
+  for (const e of entries) visit(e);
+}
 function getChargenStepOptions(
   compiled                 ,
   store            ,
@@ -5975,30 +6012,63 @@ function getChargenStepOptions(
     const tableId = (actor && cfg.roleTableMap?.[actor.role]) || cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
     if (tDef?.entries?.length) {
-      for (const e of tDef.entries.slice(0, 12)) {
-        options.push({ label: e.label, value: e.label });
-      }
+      pushExpandedTableEntries(tDef.entries, options);
     } else if (actor) {
-      for (const c of getClassesForRole(compiled, actor.role).slice(0, 12)) {
+      for (const c of getClassesForRole(compiled, actor.role)) {
         options.push({ label: c.label, value: c.key });
       }
     }
   } else if (step.kind === 'roll_table' && actor) {
-    const tableId = cfg.roleTableMap?.[actor.role] || cfg.tableId;
+    let tableId                     = cfg.roleTableMap?.[actor.role];
+    if (!tableId && cfg.highestAttrTableMap) {
+      const bestAttr = getHighestAttrKey(compiled, actor);
+      tableId = cfg.highestAttrTableMap[bestAttr];
+    }
+    if (!tableId) tableId = cfg.tableId;
     const tDef = tableId ? m.tables?.[tableId] : undefined;
-    if (tDef?.kind === 'list_1d') {
-      for (const e of (tDef.entries || []).slice(0, 6)) {
-        options.push({ label: e.label, value: e.label });
+    if (tDef?.kind === 'list_1d' && Array.isArray(tDef.entries)) {
+      pushExpandedTableEntries(tDef.entries, options);
+    } else if (tDef?.kind === 'matrix_2d' && Array.isArray(tDef.cells)) {
+      const seen = new Set        ();
+      for (const row of tDef.cells) {
+        if (!Array.isArray(row)) continue;
+        for (const cell of row) {
+          const raw = String(cell ?? '').trim();
+          if (!raw) continue;
+          const subs = tDef.cellSubOptions?.[raw];
+          if (Array.isArray(subs) && subs.length > 0) {
+            pushExpandedTableEntries(subs, options, seen);
+          } else {
+            const low = raw.toLowerCase();
+            if (!seen.has(low)) {
+              seen.add(low);
+              options.push({ label: raw, value: raw });
+            }
+          }
+        }
       }
     }
   } else if (step.kind === 'pick_skills') {
-    const skills = Object.values(m.skills?.skills || {});
-    for (const s of skills.slice(0, 6)) {
-      options.push({ label: s.label, value: s.key });
+    const skillDefs = m.skills?.skills || {};
+    const pool           = Array.isArray(cfg.pool) ? cfg.pool : Object.keys(skillDefs);
+    for (const sk of pool) {
+      options.push({ label: skillDefs[sk]?.label || sk, value: sk });
+    }
+  } else if (step.kind === 'pick_spells' && actor) {
+    const firstArch = actor.archetypes[0] || '';
+    const pool           = cfg.archetypePools?.[firstArch] || (Array.isArray(cfg.pool) ? cfg.pool : []);
+    for (const sp of pool) {
+      options.push({ label: sp, value: sp });
     }
   }
 
   return { stepId: step.id, label: step.label, kind: step.kind, options };
+}
+function setChargenOptionPage(store            , page        )       {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'chargen') return;
+  pd.optionPage = Math.max(0, Math.floor(Number(page) || 0));
+  store.stateRev++;
 }
 function startChargenWizard(
   compiled                 ,
@@ -6007,7 +6077,7 @@ function startChargenWizard(
 )                           {
   const steps = compiled.manifest.chargen || [];
   if (steps.length === 0 || !store.actors[actorId]) return null;
-  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, log: [] };
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, log: [] };
   store.ui.activeTab = 'sheet';
   store.stateRev++;
   return getChargenStepOptions(compiled, store, actorId, steps[0]);
@@ -6037,6 +6107,7 @@ async function advanceChargenStep(
   });
   pd.log.push(`${res.label}: ${res.summary}`);
   pd.stepIndex++;
+  pd.optionPage = 0;
 
   // Auto-skip subsequent role-guarded steps
   while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {
@@ -6525,6 +6596,9 @@ function advanceTurn(
   const nextId = order[nextIdx].actorId;
   const nextActor = store.actors[nextId];
   store.activeActorId = nextId;
+  if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== nextId) {
+    store.ui.pendingTurnPlan = null;
+  }
 
   let roundNote = '';
   if (wrappedRound) {
@@ -6567,6 +6641,9 @@ function setTurnActor(
   }
   ts.index = idx;
   store.activeActorId = actorId;
+  if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+    store.ui.pendingTurnPlan = null;
+  }
   const rng = opts.rng ?? createRng();
   dispatchHooks(compiled, store, 'onTurnStart', { ...buildHookCtx(compiled, store, actorId), round: ts.round }, { rng, applyResourceDelta });
   store.stateRev++;
@@ -7707,6 +7784,29 @@ function parseAiPlannerJson(
     ...(attr ? { attr } : {}),
     ...(intent ? { intent } : {}),
   };
+}
+function getMatchingAiTurnLock(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  rng      = createRng()
+)                                                           {
+  const plannerCfg = compiled.manifest.aiTurnPlanner;
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  for (const lk of plannerCfg?.actionLocks || []) {
+    if (evalExpr(lk.when, evalCtx, { rng }).value) {
+      return {
+        locked: true,
+        id: lk.id,
+        ...(lk.forceActionId ? { forceActionId: lk.forceActionId } : {}),
+      };
+    }
+  }
+  const lockCond = plannerCfg?.explosionLockCondition;
+  if (lockCond && (actor.conditions || []).some((c) => c.key === lockCond)) {
+    return { locked: true, id: lockCond };
+  }
+  return { locked: false };
 }
 async function stageAiTurnPlan(
   compiled                 ,
@@ -9758,7 +9858,23 @@ function btnStyle(style         )                      {
 }
 function renderPlayTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const view = projectStorytellerView(compiled, store);
   const computed = getActorComputed(compiled, store, actor.id);
   const slotPen = computeSlotGroupPenalties(compiled, store, actor.id);
@@ -9810,12 +9926,12 @@ function renderPlayTab(compiled                 , store            , actions    
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
-              ? [uiText(`⏳ Planned: ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              ? [uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
               : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
-                  ? [uiBtn('AI Action', () => actions.onAiTurnAction?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
                   : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
@@ -10104,7 +10220,23 @@ function chunkRows(items       , size        )        {
 }
 function renderSheetTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const computed = getActorComputed(compiled, store, actor.id);
   const view = projectStorytellerView(compiled, store);
 
@@ -10220,23 +10352,53 @@ function renderSheetTab(compiled                 , store            , actions   
     ])
   );
 
-  // Active Chargen Wizard Card
+  // Active Chargen Wizard Card (paginated when options exceed pageSize)
   const pd = store.ui.pendingDecision;
   if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {
     const step = chargenSteps[pd.stepIndex];
     const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
-    const optBtns = prompt.options.slice(0, 6).map((opt) =>
+    const pageSize = Math.max(3, Math.min(12, compiled.manifest.ui?.nodeBudget?.wizardPageSize ?? 6));
+    const totalOpts = prompt.options.length;
+    const totalPages = Math.max(1, Math.ceil(totalOpts / pageSize));
+    const curPage = Math.max(0, Math.min(Number(pd.optionPage) || 0, totalPages - 1));
+    const pageOpts = prompt.options.slice(curPage * pageSize, (curPage + 1) * pageSize);
+    const optBtns = pageOpts.map((opt) =>
       uiBtn(
         opt.label.slice(0, 18),
         () => actions.onAdvanceChargen?.(opt.value),
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
       )
     );
+    const pageRow = totalPages > 1
+      ? [
+          uiRow(
+            [
+              uiBtn('◀ Prev', () => actions.onChargenPage?.(Math.max(0, curPage - 1)), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '1px 5px',
+              }),
+              uiText(`Page ${curPage + 1}/${totalPages} (${totalOpts})`, {
+                fontSize: UI_FONT.xs,
+                flex: '1',
+                textAlign: 'center',
+              }),
+              uiBtn('Next ▶', () => actions.onChargenPage?.(Math.min(totalPages - 1, curPage + 1)), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '1px 5px',
+              }),
+            ],
+            { marginTop: '2px', alignItems: 'center' }
+          ),
+        ]
+      : [];
     out.push(
       uiBox(
         [
           uiText(`Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
           ...chunkRows(optBtns, 3),
+          ...pageRow,
           uiRow(
             [
               uiBtn('Roll / Next', () => actions.onAdvanceChargen?.(undefined), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' }),
@@ -10397,7 +10559,23 @@ function renderSheetTab(compiled                 , store            , actions   
 // ---- ui/tabs/bodyTab.ts ----
 function renderBodyTab(compiled                 , store            , actions                      = {})        {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
   const out        = [];
 
@@ -10633,6 +10811,38 @@ function renderSystemTab(compiled                 , store            , actions  
       ])
     );
   }
+
+  const clearStep = store.ui.clearDataConfirmStep || 0;
+  if (clearStep === 1) {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText('⚠ Clear loaded manifest, all characters, world, turns, logs, and LitRPG Memory/AN blocks?', { fontSize: UI_FONT.sm }),
+        uiRow([
+          uiBtn('Confirm Clear (1/2)', () => actions.onClearDataStep?.(2), { ...UI_THEME.dangerBtn, flex: '1' }),
+          uiBtn('Cancel', () => actions.onClearDataCancel?.(), UI_THEME.secondaryBtn),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox)
+    );
+  } else if (clearStep === 2) {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText('🚨 FINAL CONFIRMATION: Permanently erase all current LitRPG data?', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+        uiRow([
+          uiBtn('Yes, Erase All (2/2)', () => actions.onClearAllData?.(), { ...UI_THEME.dangerBtn, flex: '1' }),
+          uiBtn('Cancel', () => actions.onClearDataCancel?.(), UI_THEME.secondaryBtn),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox)
+    );
+  } else {
+    out.push(
+      uiBox([
+        uiText('DATA MANAGEMENT', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiBtn('Clear All Data', () => actions.onClearDataStep?.(1), { ...UI_THEME.dangerBtn, width: '100%' }),
+      ])
+    );
+  }
   return out;
 }
 
@@ -10678,22 +10888,35 @@ function renderSidebarHeader(
 
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, 4);
-    const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
-    const switcherBtns = actors.map((a) =>
-      uiBtn(
-        `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
-        () => actions.onSwitchActor?.(a.id),
-        {
-          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
-          fontSize: UI_FONT.xxs,
-          padding: '1px 4px',
-        }
-      )
-    );
-    switcherBtns.push(
-      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
-    );
-    out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+    if (actors.length === 0) {
+      const emptyBtns        = [
+        uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
+        uiBtn('+ Create', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+      ];
+      if ((compiled.manifest.chargen?.length || 0) > 0) {
+        emptyBtns.push(
+          uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
+        );
+      }
+      out.push(uiRow(emptyBtns, { marginBottom: '4px', alignItems: 'center' }));
+    } else {
+      const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
+      const switcherBtns = actors.map((a) =>
+        uiBtn(
+          `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
+          () => actions.onSwitchActor?.(a.id),
+          {
+            ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }
+        )
+      );
+      switcherBtns.push(
+        uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
+      );
+      out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+    }
   }
 
   if (store.ui.pendingDecision) {
@@ -10746,6 +10969,8 @@ function renderBottomBar(
     for (const rDef of getEffectiveResources(compiled, actor).slice(0, 3)) {
       statusBits.push(`${rDef.label} ${actor.res[rDef.key] ?? 0}`);
     }
+  } else {
+    statusBits.push('No character — create one in the character bar');
   }
   if (store.ui.primedCue) statusBits.push('★ Primed');
 
@@ -11004,6 +11229,19 @@ async function runSlashCommand(
   if (low === '/undo') {
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
+  }
+  if (low === '/reset' || low.startsWith('/reset ') || low === '/clearall' || low.startsWith('/clearall ')) {
+    const arg = (low.startsWith('/reset') ? cmd.slice(6) : cmd.slice(9)).trim().toLowerCase();
+    if (arg !== 'confirm') {
+      return {
+        ok: true,
+        message: 'Use /reset confirm (or the double-confirm Clear All Data button in System) to erase all LitRPG data.',
+      };
+    }
+    if (typeof deps.onClearAllData === 'function') {
+      return await deps.onClearAllData();
+    }
+    return { ok: false, message: 'Clear all data is only available inside the live host.' };
   }
   if (low.startsWith('/equip ')) {
     const slotKey = cmd.slice(7).trim().toLowerCase();
@@ -11425,7 +11663,7 @@ async function runSlashCommand(
     }
     if (arg === 'run') {
       if (typeof deps.onRunAiPlanner === 'function') {
-        return await deps.onRunAiPlanner({ force: true });
+        return await deps.onRunAiPlanner({ replan: true });
       }
       const st = await stageAiTurnPlan(compiled, store, { readShard: deps.readShard, rng: deps.rng });
       return { ok: st.ok, message: st.message };
@@ -12267,6 +12505,7 @@ const DEFAULT_DND55_MANIFEST                  = {
     },
   },
   aiTurnPlanner: {
+    enabledByDefault: true,
     model: 'glm-4-6',
     temperature: 0.3,
     maxTokens: 180,
@@ -12615,14 +12854,26 @@ async function registerInterpreterHost(
     hostApi.v1.ui?.toast?.(msg, { type });
   };
 
-  async function applyLoadedManifest(selectedManifestId         , selectedCategoryId                )                                        {
+  async function applyLoadedManifest(
+    selectedManifestId         ,
+    selectedCategoryId                ,
+    loadOpts                                                                    = {}
+  )                                                                     {
+    const prevManifestId = compiled.id;
+    const prevCategoryId = activeCategoryId;
     const loaded = await loadManifestFromLorebook(hostApi, registry, { selectedManifestId, selectedCategoryId });
     if (loaded.ok) {
+      const lorebookChanged =
+        loaded.compiled.id !== prevManifestId ||
+        (loaded.activeCategoryId ?? null) !== (prevCategoryId ?? null);
+      const emptyActors =
+        Boolean(loadOpts.clearCharacters) ||
+        (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
       compiled = loaded.compiled;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
-      store = createInitialStore(compiled);
+      store = createInitialStore(compiled, { emptyActors });
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
@@ -12632,7 +12883,13 @@ async function registerInterpreterHost(
         categoryId: d.categoryId,
         categoryName: d.categoryName,
       }));
-      return { ok: true, msg: `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]` };
+      return {
+        ok: true,
+        clearedCharacters: emptyActors,
+        msg: emptyActors
+          ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
+          : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
+      };
     }
     store.availableManifests = loaded.discovered.map((d) => ({
       id: d.id,
@@ -12741,17 +12998,28 @@ async function registerInterpreterHost(
     }
   }
 
-  async function runAiPlannerPass(passOpts                                         = {})                                            {
+  async function runAiPlannerPass(passOpts                                                                 = {})                                            {
     if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
-    if (actor.playerControlled && !passOpts.force) {
+    if (actor.playerControlled && !passOpts.forcePlayer) {
       return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
     }
     const curRound = store.turns?.round || 0;
     const existing = store.ui.pendingTurnPlan;
-    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.force) {
+    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.replan) {
       return { ok: true, message: `Reusing staged AI turn plan: ${existing.label}` };
+    }
+    const lockInfo = getMatchingAiTurnLock(compiled, store, actor);
+    if (lockInfo.locked && !lockInfo.forceActionId) {
+      const locked = await stageAiTurnPlan(compiled, store, {
+        actorId: actor.id,
+        plannedBy: 'ai',
+        force: passOpts.forcePlayer,
+        readShard,
+      });
+      if (locked.ok) appendLog(store, `[AI Lock] ${locked.message}`);
+      return { ok: locked.ok, message: locked.message };
     }
     plannerRunning = true;
     try {
@@ -12761,7 +13029,7 @@ async function registerInterpreterHost(
       }
       if (typeof hostApi?.v1?.generate === 'function') {
         const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
-        if (eligible.length > 0 || compiled.manifest.aiTurnPlanner?.explosionLockCondition) {
+        if (eligible.length > 0 || lockInfo.forceActionId) {
           const cfg = compiled.manifest.aiTurnPlanner;
           const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
           try {
@@ -12778,18 +13046,20 @@ async function registerInterpreterHost(
             );
             const rawText = extractGenerateText(resp);
             const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
+            const plannedBy = parsed.valid ? 'ai' : 'fallback';
             const staged = await stageAiTurnPlan(compiled, store, {
               actorId: actor.id,
-              actionId: passOpts.actionId || (parsed.valid ? parsed.actionId : undefined),
+              actionId: passOpts.actionId || lockInfo.forceActionId || (parsed.valid ? parsed.actionId : undefined),
               targetId: parsed.valid ? parsed.targetId : undefined,
               attr: parsed.valid ? parsed.attr : undefined,
               intent: parsed.valid ? parsed.intent : undefined,
-              plannedBy: parsed.valid ? 'ai' : 'fallback',
-              force: passOpts.force,
+              plannedBy,
+              force: passOpts.forcePlayer,
               readShard,
             });
-            if (staged.ok) appendLog(store, staged.message);
-            return { ok: staged.ok, message: staged.message };
+            const tag = plannedBy === 'ai' ? '[AI]' : '[Fallback]';
+            if (staged.ok) appendLog(store, `${tag} ${staged.message}`);
+            return { ok: staged.ok, message: staged.ok ? `${tag} ${staged.message}` : staged.message };
           } catch (e     ) {
             hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
           }
@@ -12797,22 +13067,87 @@ async function registerInterpreterHost(
       }
       const fallback = await stageAiTurnPlan(compiled, store, {
         actorId: actor.id,
-        actionId: passOpts.actionId,
+        actionId: passOpts.actionId || lockInfo.forceActionId,
         plannedBy: 'fallback',
-        force: passOpts.force,
+        force: passOpts.forcePlayer,
         readShard,
       });
-      if (fallback.ok) appendLog(store, fallback.message);
-      return { ok: fallback.ok, message: fallback.message };
+      if (fallback.ok) appendLog(store, `[Fallback] ${fallback.message}`);
+      return { ok: fallback.ok, message: fallback.ok ? `[Fallback] ${fallback.message}` : fallback.message };
     } finally {
       plannerRunning = false;
     }
   }
 
+  async function clearAllData()                                            {
+    try {
+      if (typeof hostApi?.v1?.storyStorage?.remove === 'function') {
+        await hostApi.v1.storyStorage.remove(STORE_STORAGE_KEY);
+      } else if (typeof hostApi?.v1?.storyStorage?.set === 'function') {
+        await hostApi.v1.storyStorage.set(STORE_STORAGE_KEY, null);
+      }
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
+    }
+    clearShardCache();
+    try {
+      if (hostApi?.v1?.memory?.set) {
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const cleanedMem = mergeManagedContextBlock(curMem, '', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
+        if (cleanedMem !== curMem) await hostApi.v1.memory.set(cleanedMem);
+      }
+      if (hostApi?.v1?.an?.set) {
+        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const cleanedAn = mergeManagedContextBlock(curAn, '', AN_BLOCK_START, AN_BLOCK_END);
+        if (cleanedAn !== curAn) await hostApi.v1.an.set(cleanedAn);
+      }
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to clear Memory/AN blocks:', e?.message || e);
+    }
+    compiled = compileRuleset(fallback, { registry });
+    activeCategoryId = null;
+    readShard = createLorebookShardReader(hostApi, null);
+    guard = createAutoStopGuard(compiled);
+    cmdDraft = '';
+    nameDraft = '';
+    store = createInitialStore(compiled);
+    store.ui.activeTab = 'system';
+    store.ui.clearDataConfirmStep = 0;
+    store.activeCategoryId = null;
+    store.activeCategoryName = '';
+    try {
+      const disc = await discoverLorebookManifests(hostApi);
+      store.availableManifests = disc.manifests.map((d) => ({
+        id: d.id,
+        name: d.name,
+        categoryId: d.categoryId,
+        categoryName: d.categoryName,
+      }));
+    } catch {
+      store.availableManifests = [];
+    }
+    const msg = 'Cleared all LitRPG data (manifest, characters, world, and context reset).';
+    toast(msg, 'warning');
+    await dispatcher.requestUpdate();
+    return { ok: true, message: msg };
+  }
+
   const actions                      = {
     onSwitchTab: async (tab                                               ) => {
+      if (tab !== 'system') store.ui.clearDataConfirmStep = 0;
       store.ui.activeTab = tab;
       await commitMutation(false);
+    },
+    onClearDataStep: async (step       ) => {
+      store.ui.clearDataConfirmStep = step;
+      await dispatcher.requestUpdate();
+    },
+    onClearDataCancel: async () => {
+      store.ui.clearDataConfirmStep = 0;
+      await dispatcher.requestUpdate();
+    },
+    onClearAllData: async () => {
+      await clearAllData();
     },
     onRunCheck: async (checkId        ) => {
       const draft = store.ui.rollDraft || {};
@@ -12905,7 +13240,7 @@ async function registerInterpreterHost(
       await commitMutation(false);
     },
     onRunAiPlanner: async () => {
-      const res = await runAiPlannerPass({ force: false });
+      const res = await runAiPlannerPass({ replan: true });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -13047,10 +13382,14 @@ async function registerInterpreterHost(
       }
     },
     onAddActor: async () => {
-      const count = Object.keys(store.actors).length + 1;
+      const existingCount = Object.keys(store.actors).length;
+      const count = existingCount + 1;
       const roles = compiled.manifest.ui?.actorCreateRoles || [];
       const hasMaster = Object.values(store.actors).some((a) => a.role === 'master');
-      const role = roles.includes('master') && !hasMaster ? 'master' : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
+      const role =
+        existingCount > 0 && roles.includes('master') && !hasMaster
+          ? 'master'
+          : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
       const name = role === 'master' ? 'Master' : `Actor${count}`;
       const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
       appendLog(store, res.message);
@@ -13157,16 +13496,23 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onReload: async () => {
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId);
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
     onSelectManifest: async (manifestId        , categoryId               ) => {
-      const res = await applyLoadedManifest(manifestId, categoryId);
+      const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
     onAutoChargen: async () => {
+      if (!store.actors[store.activeActorId]) {
+        const roles = compiled.manifest.ui?.actorCreateRoles || [];
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+        const id = `pc_${Date.now()}`;
+        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        store.activeActorId = id;
+      }
       pushSnapshot(store);
       const res = await runChargen(compiled, store, store.activeActorId, { readShard });
       const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
@@ -13175,8 +13521,19 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onStartChargen: async () => {
+      if (!store.actors[store.activeActorId]) {
+        const roles = compiled.manifest.ui?.actorCreateRoles || [];
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+        const id = `pc_${Date.now()}`;
+        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        store.activeActorId = id;
+      }
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
+      await commitMutation(false);
+    },
+    onChargenPage: async (page        ) => {
+      setChargenOptionPage(store, page);
       await commitMutation(false);
     },
     onAdvanceChargen: async (choice     ) => {
@@ -13217,7 +13574,7 @@ async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -13227,7 +13584,7 @@ async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -13260,6 +13617,10 @@ async function registerInterpreterHost(
         store.availableManifests = avail;
         if (!store.activeCategoryId) store.activeCategoryId = catId;
         if (!store.activeCategoryName) store.activeCategoryName = catName;
+      } else if (peek?.rulesetId && peek.rulesetId !== compiled.id) {
+        store.actors = {};
+        store.activeActorId = '';
+        store.stateRev++;
       }
     }
     await syncMemoryAndAn();
@@ -13278,6 +13639,9 @@ async function registerInterpreterHost(
       hasMixedOrTurns
     ) {
       await runAiPlannerPass();
+      await syncMemoryAndAn();
+      await dispatcher.requestUpdate();
+      return;
     }
     await syncMemoryAndAn();
   });

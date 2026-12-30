@@ -108,3 +108,48 @@ test('multi-manifest: System tab renders switcher buttons cleanly within 120 nod
   for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type));
   assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Maid RPG'));
 });
+
+test('multi-manifest: loading a new lorebook clears existing characters and shows create-character prompt in character bar', async () => {
+  const mock = makeThreeRulesetMock();
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const host = await registerInterpreterHost(mock.api, { defaultManifest: DND55_MANIFEST });
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  const getLastBar = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][1]);
+
+  // Give initial D&D character a custom name
+  const first = host.getState();
+  first.store.actors[first.store.activeActorId].name = 'Eldrin';
+  assert.equal(Object.keys(first.store.actors).length, 1);
+
+  // Switch to System tab and click 'Maid RPG' to load a whole new lorebook
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'System').callback();
+  const sysNodes = getLastPanel();
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Maid RPG').callback();
+
+  const switched = host.getState();
+  assert.equal(switched.compiled.id, 'maid_rpg');
+  assert.equal(Object.keys(switched.store.actors).length, 0, 'Existing characters must be cleared on lorebook switch');
+  assert.equal(switched.store.activeActorId, '');
+
+  // Character bar & bottom bar show create-character prompt and stay within 120 valid nodes
+  const barNodes = getLastBar();
+  assert.ok(barNodes.some((n) => n.type === 'text' && String(n.text || '').includes('No character')));
+  const { renderSidebarHeader } = await loadSrc('ui/headerAndBar.ts');
+  switched.compiled.manifest.ui = { ...(switched.compiled.manifest.ui || {}), actorSwitcher: true };
+  const headerNodes = collectUiNodes(renderSidebarHeader(switched.compiled, switched.store, {}));
+  assert.ok(headerNodes.length <= 120);
+  for (const n of headerNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type));
+  assert.ok(
+    headerNodes.some((n) => n.type === 'text' && String(n.text || '').includes('No characters yet — create one to begin.')),
+    'Character bar must show create-character prompt'
+  );
+
+  // Switch to Play tab and click 'Create Character' from empty state
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Play').callback();
+  const emptyPlayNodes = getLastPanel();
+  await emptyPlayNodes.find((n) => n.type === 'button' && n.text === 'Create Character').callback();
+  const afterCreate = host.getState();
+  assert.equal(Object.keys(afterCreate.store.actors).length, 1, '+ Create button should create a fresh character');
+  assert.ok(afterCreate.store.activeActorId.length > 0);
+});

@@ -289,6 +289,19 @@ export async function runSlashCommand(
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
   }
+  if (low === '/reset' || low.startsWith('/reset ') || low === '/clearall' || low.startsWith('/clearall ')) {
+    const arg = (low.startsWith('/reset') ? cmd.slice(6) : cmd.slice(9)).trim().toLowerCase();
+    if (arg !== 'confirm') {
+      return {
+        ok: true,
+        message: 'Use /reset confirm (or the double-confirm Clear All Data button in System) to erase all LitRPG data.',
+      };
+    }
+    if (typeof deps.onClearAllData === 'function') {
+      return await deps.onClearAllData();
+    }
+    return { ok: false, message: 'Clear all data is only available inside the live host.' };
+  }
   if (low.startsWith('/equip ')) {
     const slotKey = cmd.slice(7).trim().toLowerCase();
     const actor = store.actors[store.activeActorId];
@@ -709,7 +722,7 @@ export async function runSlashCommand(
     }
     if (arg === 'run') {
       if (typeof deps.onRunAiPlanner === 'function') {
-        return await deps.onRunAiPlanner({ force: true });
+        return await deps.onRunAiPlanner({ replan: true });
       }
       const st = await stageAiTurnPlan(compiled, store, { readShard: deps.readShard, rng: deps.rng });
       return { ok: st.ok, message: st.message };

@@ -26,7 +26,23 @@ function btnStyle(style?: string): Record<string, any> {
 
 export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
-  if (!actor) return [uiText('No active actor.')];
+  if (!actor) {
+    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
+    return [
+      uiBox([
+        uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
+        uiRow([
+          uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
+          ...(hasCg
+            ? [
+                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
+              ]
+            : []),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
   const view = projectStorytellerView(compiled, store);
   const computed = getActorComputed(compiled, store, actor.id);
   const slotPen = computeSlotGroupPenalties(compiled, store, actor.id);
@@ -78,12 +94,12 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
-              ? [uiText(`⏳ Planned: ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              ? [uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
               : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
-                  ? [uiBtn('AI Action', () => actions.onAiTurnAction?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
                   : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),

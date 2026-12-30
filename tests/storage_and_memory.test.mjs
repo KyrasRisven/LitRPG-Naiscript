@@ -224,3 +224,85 @@ test('memory cleanup: no duplicate Powers/Weapons, omits Lv.1 and Role: maid, cl
   assert.ok(memHard.includes('Artificial sky: clear'), `Space world should use Artificial sky label: ${memHard}`);
   assert.ok(memHard.length <= (loaded.compiled.manifest.context.maxMemoryChars ?? 1800), `Memory exceeded budget: ${memHard.length}`);
 });
+
+test('System tab: double-confirm Clear All Data wipes manifest, characters, world, storage, and managed Memory/AN while preserving user notes', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { collectUiNodes, VALID_NAISCRIPT_WIDGETS } = await import('./helpers/mockApi.mjs');
+  const mock = createMockApi({
+    categories: maidLb.categories,
+    entries: maidLb.entries,
+    memory: 'My Custom User Memory.',
+    an: 'My Custom User AN.',
+  });
+
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { STORE_STORAGE_KEY } = await loadSrc('state/store.ts');
+  const { MEMORY_BLOCK_START, AN_BLOCK_START } = await loadSrc('narrative/contextBuilder.ts');
+
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastNodes = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  const initial = host.getState();
+  assert.equal(initial.compiled.id, 'maid_rpg');
+  initial.store.actors[initial.store.activeActorId].name = 'Sakuya';
+  initial.store.stage.name = 'Scarlet Manor';
+  initial.store.world.day = 5;
+  initial.store.log.push('Previous action log');
+  await host.persistStore();
+  await host.syncMemoryAndAn();
+  assert.ok(mock.state.storage.has(STORE_STORAGE_KEY));
+  assert.ok(mock.state.memory.includes(MEMORY_BLOCK_START));
+  assert.ok(mock.state.an.includes(AN_BLOCK_START));
+
+  // Open System tab -> step 0 shows Clear All Data
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'System').callback();
+  let sysNodes = getLastNodes();
+  assert.ok(sysNodes.length <= 120, `System tab step 0 exceeded 120 nodes: ${sysNodes.length}`);
+  for (const n of sysNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Clear All Data'));
+
+  // Step 1 -> shows Confirm Clear (1/2) and Cancel
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Clear All Data').callback();
+  sysNodes = getLastNodes();
+  assert.ok(sysNodes.length <= 120, `System tab step 1 exceeded 120 nodes: ${sysNodes.length}`);
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Confirm Clear (1/2)'));
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Cancel'));
+
+  // Cancel resets back to step 0 without wiping data
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Cancel').callback();
+  assert.equal(host.getState().store.ui.clearDataConfirmStep, 0);
+  assert.equal(host.getState().compiled.id, 'maid_rpg');
+  assert.ok(mock.state.storage.has(STORE_STORAGE_KEY));
+
+  // Step 1 -> switching tabs cancels confirmation
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'Clear All Data').callback();
+  assert.equal(host.getState().store.ui.clearDataConfirmStep, 1);
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'Mansion').callback();
+  assert.equal(host.getState().store.ui.clearDataConfirmStep, 0);
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'System').callback();
+
+  // Step 1 -> Step 2 -> Final Erase
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'Clear All Data').callback();
+  await getLastNodes().find((n) => n.type === 'button' && n.text === 'Confirm Clear (1/2)').callback();
+  sysNodes = getLastNodes();
+  assert.ok(sysNodes.length <= 120, `System tab step 2 exceeded 120 nodes: ${sysNodes.length}`);
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Yes, Erase All (2/2)'));
+
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Yes, Erase All (2/2)').callback();
+
+  const after = host.getState();
+  assert.equal(mock.state.storage.has(STORE_STORAGE_KEY), false, 'storyStorage must be cleared');
+  assert.notEqual(after.compiled.id, 'maid_rpg', 'Loaded Maid RPG manifest must be cleared back to default fallback');
+  assert.equal(after.store.activeCategoryId, null);
+  assert.equal(after.store.stage.name, '');
+  assert.equal(after.store.world.day, 1);
+  assert.equal(after.store.log.length, 0);
+  assert.equal(Object.keys(after.store.actors).length, 1);
+  assert.equal(after.store.ui.clearDataConfirmStep, 0);
+  assert.ok(Array.isArray(after.store.availableManifests) && after.store.availableManifests.some((m) => m.id === 'maid_rpg'), 'Available manifests should stay discoverable');
+
+  // Managed LitRPG blocks stripped while user text is preserved
+  assert.equal(mock.state.memory.trim(), 'My Custom User Memory.');
+  assert.equal(mock.state.an.trim(), 'My Custom User AN.');
+});

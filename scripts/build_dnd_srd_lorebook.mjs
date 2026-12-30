@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.10',
+  version: '1.5.11',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -902,6 +902,7 @@ const DND55_FULL_MANIFEST = {
     },
   },
   aiTurnPlanner: {
+    enabledByDefault: true,
     model: 'glm-4-6',
     temperature: 0.3,
     maxTokens: 180,

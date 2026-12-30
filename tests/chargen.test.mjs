@@ -282,3 +282,51 @@ test('Maid RPG Master & Maid age rolling, /age command, /class set recluse, Memo
   assert.ok(Math.floor(base / 10) >= 1 && Math.floor(base / 10) <= 6);
   assert.ok(base % 10 >= 1 && base % 10 <= 6);
 });
+
+test('chargen wizard: paginates steps with >6 options and resets page on step advance', async () => {
+  const dndLb = JSON.parse(fs.readFileSync(DND_LB_PATH, 'utf8'));
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getChargenStepOptions, startChargenWizard, advanceChargenStep, setChargenOptionPage } = await loadSrc('engine/chargen.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // D&D 5.5: 12 classes -> 2 pages of 6
+  const dndMock = createMockApi({ categories: dndLb.categories, entries: dndLb.entries });
+  const dndCompiled = (await loadManifestFromLorebook(dndMock.api, {})).compiled;
+  const dndStore = createInitialStore(dndCompiled, { actorName: 'Hero' });
+  const classStep = dndCompiled.manifest.chargen.find((s) => s.kind === 'pick_or_roll_archetypes');
+  const classPrompt = getChargenStepOptions(dndCompiled, dndStore, dndStore.activeActorId, classStep);
+  assert.equal(classPrompt.options.length, 12, 'Should expose all 12 D&D classes for pagination');
+
+  startChargenWizard(dndCompiled, dndStore, dndStore.activeActorId);
+  dndStore.ui.pendingDecision.stepIndex = dndCompiled.manifest.chargen.indexOf(classStep);
+  const p1Nodes = collectUiNodes(renderSidebarPanel(dndCompiled, dndStore, {}));
+  assert.ok(p1Nodes.length <= 120, `Page 1 exceeded 120 nodes: ${p1Nodes.length}`);
+  for (const n of p1Nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type));
+  assert.ok(p1Nodes.some((n) => n.type === 'text' && String(n.text || '').includes('Page 1/2 (12)')));
+  assert.ok(p1Nodes.some((n) => n.type === 'button' && n.text === 'Barbarian'));
+  assert.ok(!p1Nodes.some((n) => n.type === 'button' && n.text === 'Wizard' && n.style?.marginRight === '2px'));
+
+  setChargenOptionPage(dndStore, 1);
+  const p2Nodes = collectUiNodes(renderSidebarPanel(dndCompiled, dndStore, {}));
+  assert.ok(p2Nodes.length <= 120, `Page 2 exceeded 120 nodes: ${p2Nodes.length}`);
+  assert.ok(p2Nodes.some((n) => n.type === 'text' && String(n.text || '').includes('Page 2/2 (12)')));
+  assert.ok(p2Nodes.some((n) => n.type === 'button' && n.text === 'Rogue' || n.text === 'Sorcerer' || n.text === 'Warlock'));
+
+  // Advancing step resets optionPage back to 0
+  await advanceChargenStep(dndCompiled, dndStore, 'Fighter', { rng: createRng(1) });
+  assert.equal(dndStore.ui.pendingDecision.optionPage, 0);
+
+  // Maid RPG: Special Qualities expands Angel / Devil and exposes all concrete options
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const maidCompiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  const maidStore = createInitialStore(maidCompiled, { actorName: 'Sora' });
+  maidStore.actors[maidStore.activeActorId].role = 'maid';
+  const sqStep = maidCompiled.manifest.chargen.find((s) => s.id === 'special_qualities');
+  const sqPrompt = getChargenStepOptions(maidCompiled, maidStore, maidStore.activeActorId, sqStep);
+  assert.ok(sqPrompt.options.length > 30, `Expected >30 expanded Maid special qualities, got ${sqPrompt.options.length}`);
+  assert.ok(sqPrompt.options.some((o) => o.label === 'Angel'));
+  assert.ok(sqPrompt.options.some((o) => o.label === 'Devil'));
+});

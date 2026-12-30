@@ -7,15 +7,17 @@ import {
   cancelChargenWizard,
   finishChargenWizard,
   runChargen,
+  setChargenOptionPage,
   startChargenWizard,
 } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
 import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
-import { drawCard, rollTable } from '../engine/tablesDecks.ts';
+import { clearShardCache, drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
 import {
   buildAiPlannerPrompt,
   commitPendingTurnPlan,
+  getMatchingAiTurnLock,
   parseAiPlannerJson,
   runAiTurnAction,
   stageAiTurnPlan,
@@ -44,6 +46,7 @@ import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
 import {
+  createInitialActor,
   createInitialStore,
   deserializeStoreFromStorage,
   peekStoredRuleset,
@@ -52,7 +55,7 @@ import {
 } from '../state/store.ts';
 import { createUiDispatcher, runSlashCommand } from '../ui/dispatcher.ts';
 import { handleCompanionMessage } from './companions.ts';
-import { createLorebookShardReader, loadManifestFromLorebook } from './lorebook.ts';
+import { createLorebookShardReader, discoverLorebookManifests, loadManifestFromLorebook } from './lorebook.ts';
 
 declare const api: any;
 
@@ -104,14 +107,26 @@ export async function registerInterpreterHost(
     hostApi.v1.ui?.toast?.(msg, { type });
   };
 
-  async function applyLoadedManifest(selectedManifestId?: string, selectedCategoryId?: string | null): Promise<{ ok: boolean; msg: string }> {
+  async function applyLoadedManifest(
+    selectedManifestId?: string,
+    selectedCategoryId?: string | null,
+    loadOpts: { clearCharacters?: boolean; clearCharactersIfChanged?: boolean } = {}
+  ): Promise<{ ok: boolean; msg: string; clearedCharacters?: boolean }> {
+    const prevManifestId = compiled.id;
+    const prevCategoryId = activeCategoryId;
     const loaded = await loadManifestFromLorebook(hostApi, registry, { selectedManifestId, selectedCategoryId });
     if (loaded.ok) {
+      const lorebookChanged =
+        loaded.compiled.id !== prevManifestId ||
+        (loaded.activeCategoryId ?? null) !== (prevCategoryId ?? null);
+      const emptyActors =
+        Boolean(loadOpts.clearCharacters) ||
+        (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
       compiled = loaded.compiled;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
-      store = createInitialStore(compiled);
+      store = createInitialStore(compiled, { emptyActors });
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
@@ -121,7 +136,13 @@ export async function registerInterpreterHost(
         categoryId: d.categoryId,
         categoryName: d.categoryName,
       }));
-      return { ok: true, msg: `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]` };
+      return {
+        ok: true,
+        clearedCharacters: emptyActors,
+        msg: emptyActors
+          ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
+          : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
+      };
     }
     store.availableManifests = loaded.discovered.map((d) => ({
       id: d.id,
@@ -230,17 +251,28 @@ export async function registerInterpreterHost(
     }
   }
 
-  async function runAiPlannerPass(passOpts: { force?: boolean; actionId?: string } = {}): Promise<{ ok: boolean; message: string }> {
+  async function runAiPlannerPass(passOpts: { replan?: boolean; forcePlayer?: boolean; actionId?: string } = {}): Promise<{ ok: boolean; message: string }> {
     if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
-    if (actor.playerControlled && !passOpts.force) {
+    if (actor.playerControlled && !passOpts.forcePlayer) {
       return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
     }
     const curRound = store.turns?.round || 0;
     const existing = store.ui.pendingTurnPlan;
-    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.force) {
+    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.replan) {
       return { ok: true, message: `Reusing staged AI turn plan: ${existing.label}` };
+    }
+    const lockInfo = getMatchingAiTurnLock(compiled, store, actor);
+    if (lockInfo.locked && !lockInfo.forceActionId) {
+      const locked = await stageAiTurnPlan(compiled, store, {
+        actorId: actor.id,
+        plannedBy: 'ai',
+        force: passOpts.forcePlayer,
+        readShard,
+      });
+      if (locked.ok) appendLog(store, `[AI Lock] ${locked.message}`);
+      return { ok: locked.ok, message: locked.message };
     }
     plannerRunning = true;
     try {
@@ -250,7 +282,7 @@ export async function registerInterpreterHost(
       }
       if (typeof hostApi?.v1?.generate === 'function') {
         const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
-        if (eligible.length > 0 || compiled.manifest.aiTurnPlanner?.explosionLockCondition) {
+        if (eligible.length > 0 || lockInfo.forceActionId) {
           const cfg = compiled.manifest.aiTurnPlanner;
           const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
           try {
@@ -267,18 +299,20 @@ export async function registerInterpreterHost(
             );
             const rawText = extractGenerateText(resp);
             const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
+            const plannedBy = parsed.valid ? 'ai' : 'fallback';
             const staged = await stageAiTurnPlan(compiled, store, {
               actorId: actor.id,
-              actionId: passOpts.actionId || (parsed.valid ? parsed.actionId : undefined),
+              actionId: passOpts.actionId || lockInfo.forceActionId || (parsed.valid ? parsed.actionId : undefined),
               targetId: parsed.valid ? parsed.targetId : undefined,
               attr: parsed.valid ? parsed.attr : undefined,
               intent: parsed.valid ? parsed.intent : undefined,
-              plannedBy: parsed.valid ? 'ai' : 'fallback',
-              force: passOpts.force,
+              plannedBy,
+              force: passOpts.forcePlayer,
               readShard,
             });
-            if (staged.ok) appendLog(store, staged.message);
-            return { ok: staged.ok, message: staged.message };
+            const tag = plannedBy === 'ai' ? '[AI]' : '[Fallback]';
+            if (staged.ok) appendLog(store, `${tag} ${staged.message}`);
+            return { ok: staged.ok, message: staged.ok ? `${tag} ${staged.message}` : staged.message };
           } catch (e: any) {
             hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
           }
@@ -286,22 +320,87 @@ export async function registerInterpreterHost(
       }
       const fallback = await stageAiTurnPlan(compiled, store, {
         actorId: actor.id,
-        actionId: passOpts.actionId,
+        actionId: passOpts.actionId || lockInfo.forceActionId,
         plannedBy: 'fallback',
-        force: passOpts.force,
+        force: passOpts.forcePlayer,
         readShard,
       });
-      if (fallback.ok) appendLog(store, fallback.message);
-      return { ok: fallback.ok, message: fallback.message };
+      if (fallback.ok) appendLog(store, `[Fallback] ${fallback.message}`);
+      return { ok: fallback.ok, message: fallback.ok ? `[Fallback] ${fallback.message}` : fallback.message };
     } finally {
       plannerRunning = false;
     }
   }
 
+  async function clearAllData(): Promise<{ ok: boolean; message: string }> {
+    try {
+      if (typeof hostApi?.v1?.storyStorage?.remove === 'function') {
+        await hostApi.v1.storyStorage.remove(STORE_STORAGE_KEY);
+      } else if (typeof hostApi?.v1?.storyStorage?.set === 'function') {
+        await hostApi.v1.storyStorage.set(STORE_STORAGE_KEY, null);
+      }
+    } catch (e: any) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
+    }
+    clearShardCache();
+    try {
+      if (hostApi?.v1?.memory?.set) {
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const cleanedMem = mergeManagedContextBlock(curMem, '', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
+        if (cleanedMem !== curMem) await hostApi.v1.memory.set(cleanedMem);
+      }
+      if (hostApi?.v1?.an?.set) {
+        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const cleanedAn = mergeManagedContextBlock(curAn, '', AN_BLOCK_START, AN_BLOCK_END);
+        if (cleanedAn !== curAn) await hostApi.v1.an.set(cleanedAn);
+      }
+    } catch (e: any) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to clear Memory/AN blocks:', e?.message || e);
+    }
+    compiled = compileRuleset(fallback, { registry });
+    activeCategoryId = null;
+    readShard = createLorebookShardReader(hostApi, null);
+    guard = createAutoStopGuard(compiled);
+    cmdDraft = '';
+    nameDraft = '';
+    store = createInitialStore(compiled);
+    store.ui.activeTab = 'system';
+    store.ui.clearDataConfirmStep = 0;
+    store.activeCategoryId = null;
+    store.activeCategoryName = '';
+    try {
+      const disc = await discoverLorebookManifests(hostApi);
+      store.availableManifests = disc.manifests.map((d) => ({
+        id: d.id,
+        name: d.name,
+        categoryId: d.categoryId,
+        categoryName: d.categoryName,
+      }));
+    } catch {
+      store.availableManifests = [];
+    }
+    const msg = 'Cleared all LitRPG data (manifest, characters, world, and context reset).';
+    toast(msg, 'warning');
+    await dispatcher.requestUpdate();
+    return { ok: true, message: msg };
+  }
+
   const actions: Record<string, any> = {
     onSwitchTab: async (tab: 'play' | 'roll' | 'sheet' | 'body' | 'system') => {
+      if (tab !== 'system') store.ui.clearDataConfirmStep = 0;
       store.ui.activeTab = tab;
       await commitMutation(false);
+    },
+    onClearDataStep: async (step: 1 | 2) => {
+      store.ui.clearDataConfirmStep = step;
+      await dispatcher.requestUpdate();
+    },
+    onClearDataCancel: async () => {
+      store.ui.clearDataConfirmStep = 0;
+      await dispatcher.requestUpdate();
+    },
+    onClearAllData: async () => {
+      await clearAllData();
     },
     onRunCheck: async (checkId: string) => {
       const draft = store.ui.rollDraft || {};
@@ -394,7 +493,7 @@ export async function registerInterpreterHost(
       await commitMutation(false);
     },
     onRunAiPlanner: async () => {
-      const res = await runAiPlannerPass({ force: false });
+      const res = await runAiPlannerPass({ replan: true });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -536,10 +635,14 @@ export async function registerInterpreterHost(
       }
     },
     onAddActor: async () => {
-      const count = Object.keys(store.actors).length + 1;
+      const existingCount = Object.keys(store.actors).length;
+      const count = existingCount + 1;
       const roles = compiled.manifest.ui?.actorCreateRoles || [];
       const hasMaster = Object.values(store.actors).some((a) => a.role === 'master');
-      const role = roles.includes('master') && !hasMaster ? 'master' : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
+      const role =
+        existingCount > 0 && roles.includes('master') && !hasMaster
+          ? 'master'
+          : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
       const name = role === 'master' ? 'Master' : `Actor${count}`;
       const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
       appendLog(store, res.message);
@@ -646,16 +749,23 @@ export async function registerInterpreterHost(
       await commitMutation(true);
     },
     onReload: async () => {
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId);
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
     onSelectManifest: async (manifestId: string, categoryId: string | null) => {
-      const res = await applyLoadedManifest(manifestId, categoryId);
+      const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
     onAutoChargen: async () => {
+      if (!store.actors[store.activeActorId]) {
+        const roles = compiled.manifest.ui?.actorCreateRoles || [];
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+        const id = `pc_${Date.now()}`;
+        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        store.activeActorId = id;
+      }
       pushSnapshot(store);
       const res = await runChargen(compiled, store, store.activeActorId, { readShard });
       const msg = res.stepsRun.length > 0 ? `Generated ${store.actors[store.activeActorId]?.role || 'character'}` : 'No chargen defined.';
@@ -664,8 +774,19 @@ export async function registerInterpreterHost(
       await commitMutation(true);
     },
     onStartChargen: async () => {
+      if (!store.actors[store.activeActorId]) {
+        const roles = compiled.manifest.ui?.actorCreateRoles || [];
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+        const id = `pc_${Date.now()}`;
+        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        store.activeActorId = id;
+      }
       pushSnapshot(store);
       startChargenWizard(compiled, store, store.activeActorId);
+      await commitMutation(false);
+    },
+    onChargenPage: async (page: number) => {
+      setChargenOptionPage(store, page);
       await commitMutation(false);
     },
     onAdvanceChargen: async (choice: any) => {
@@ -706,7 +827,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -716,7 +837,7 @@ export async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -749,6 +870,10 @@ export async function registerInterpreterHost(
         store.availableManifests = avail;
         if (!store.activeCategoryId) store.activeCategoryId = catId;
         if (!store.activeCategoryName) store.activeCategoryName = catName;
+      } else if (peek?.rulesetId && peek.rulesetId !== compiled.id) {
+        store.actors = {};
+        store.activeActorId = '';
+        store.stateRev++;
       }
     }
     await syncMemoryAndAn();
@@ -767,6 +892,9 @@ export async function registerInterpreterHost(
       hasMixedOrTurns
     ) {
       await runAiPlannerPass();
+      await syncMemoryAndAn();
+      await dispatcher.requestUpdate();
+      return;
     }
     await syncMemoryAndAn();
   });

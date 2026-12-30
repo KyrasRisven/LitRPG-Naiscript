@@ -238,6 +238,9 @@ export function advanceTurn(
   const nextId = order[nextIdx].actorId;
   const nextActor = store.actors[nextId];
   store.activeActorId = nextId;
+  if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== nextId) {
+    store.ui.pendingTurnPlan = null;
+  }
 
   let roundNote = '';
   if (wrappedRound) {
@@ -281,6 +284,9 @@ export function setTurnActor(
   }
   ts.index = idx;
   store.activeActorId = actorId;
+  if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+    store.ui.pendingTurnPlan = null;
+  }
   const rng = opts.rng ?? createRng();
   dispatchHooks(compiled, store, 'onTurnStart', { ...buildHookCtx(compiled, store, actorId), round: ts.round }, { rng, applyResourceDelta });
   store.stateRev++;

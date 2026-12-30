@@ -81,6 +81,10 @@ interface ShardEntry {
 
 const shardLru = new Map<string, ShardEntry[]>();
 
+export function clearShardCache(): void {
+  shardLru.clear();
+}
+
 function parseRangeBounds(rangeStr: string): { min: number; max: number } {
   const s = String(rangeStr ?? '').trim();
   const dash = s.indexOf('-');

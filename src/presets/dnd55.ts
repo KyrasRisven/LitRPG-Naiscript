@@ -593,6 +593,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     },
   },
   aiTurnPlanner: {
+    enabledByDefault: true,
     model: 'glm-4-6',
     temperature: 0.3,
     maxTokens: 180,

@@ -42,10 +42,8 @@ test('3-stage AI Turn Planner: plans combat in Stage 1, defers mutations during 
   reina.res.stress = 0;
   store.actors[reina.id] = reina;
 
-  // Enable AI Turn Planner
-  const onRes = await runSlashCommand(compiled, store, '/aiplan on');
-  assert.equal(onRes.ok, true);
-  assert.equal(store.ui.aiPlannerEnabled, true);
+  // AI Turn Planner is ON by default for manifests defining aiTurnPlanner
+  assert.equal(store.ui.aiPlannerEnabled, true, 'AI Turn Planner should be enabled by default');
 
   // Stage 1: onBeforeContextBuild runs planner, primes AN, does NOT mutate Stress yet
   await mock.triggerHook('onBeforeContextBuild');
@@ -320,3 +318,71 @@ test('non-Maid RPG (D&D 5.5) NPC turns: no auto-crit bug, targeted AC + HP damag
 function hobgoblinOrEldrin(_eldrinId, hobId) {
   return hobId;
 }
+
+test('AI-controlled turns invoke api.v1.generate via Play tab AI Action button, legacy save default, and turn advance', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({
+    categories: lb.categories,
+    entries: lb.entries,
+    document: 'The Master clapped and demanded spotless tea service immediately.',
+    onGenerate: async () => ({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            actionId: 'ai_service_chore',
+            target: null,
+            attr: 'Skill',
+            intent: 'sprints to brew Assam tea with theatrical grace',
+          }),
+        },
+      }],
+    }),
+  });
+
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createInitialActor, serializeStoreForStorage, deserializeStoreFromStorage } = await loadSrc('state/store.ts');
+  const { startTurnTracker, advanceTurn } = await loadSrc('engine/turns.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const { compiled, store } = host.getState();
+
+  assert.equal(store.ui.aiPlannerEnabled, true, 'Fresh Maid RPG store defaults aiPlannerEnabled to true');
+
+  // Legacy save without ui.aiPlannerEnabled defaults back to true
+  const rawObj = JSON.parse(serializeStoreForStorage(store));
+  delete rawObj.ui.aiPlannerEnabled;
+  const restored = deserializeStoreFromStorage(compiled, rawObj);
+  assert.equal(restored.ui.aiPlannerEnabled, true, 'Legacy save should default aiPlannerEnabled to true');
+
+  const makoto = store.actors[store.activeActorId];
+  makoto.name = 'Makoto';
+  makoto.role = 'maid';
+  const akane = createInitialActor(compiled, 'maid_2', 'Akane', { role: 'maid', seed: 77 });
+  store.actors[akane.id] = akane;
+
+  startTurnTracker(compiled, store, { mode: 'role_order', rng: createRng(1) });
+  await mock.triggerHook('onBeforeContextBuild');
+  assert.equal(mock.generateCalls.length, 1, 'First AI turn calls api.v1.generate automatically');
+  assert.equal(store.ui.pendingTurnPlan?.plannedBy, 'ai');
+
+  // Play tab renders '⏳ Planned (AI):' and clicking 'AI Action' re-invokes api.v1.generate
+  const playNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  assert.ok(playNodes.length <= 120, `Play tab exceeded 120 nodes: ${playNodes.length}`);
+  assert.ok(
+    playNodes.some((n) => n.type === 'text' && String(n.text || '').includes('⏳ Planned (AI):')),
+    'Play tab should show Planned (AI) status line'
+  );
+  const aiBtn = playNodes.find((n) => n.type === 'button' && n.text === 'AI Action');
+  assert.ok(aiBtn, 'Play tab missing AI Action button');
+  await aiBtn.callback();
+  assert.equal(mock.generateCalls.length, 2, 'Clicking AI Action must call api.v1.generate');
+
+  // Advancing to the next AI actor clears stale pendingTurnPlan and calls api.v1.generate for the new actor
+  advanceTurn(compiled, store, { rng: createRng(2) });
+  assert.equal(store.ui.pendingTurnPlan, null, 'Advancing turn must clear previous actor pendingTurnPlan');
+  await mock.triggerHook('onBeforeContextBuild');
+  assert.equal(mock.generateCalls.length, 3, 'Next AI actor turn must call api.v1.generate');
+  assert.equal(store.ui.pendingTurnPlan?.actorId, store.activeActorId);
+});
