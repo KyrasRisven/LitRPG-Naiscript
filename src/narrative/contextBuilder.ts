@@ -1,6 +1,7 @@
 import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
+import { getCurrentTurnInfo } from '../engine/turns.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import {
   formatProfileFieldVal,
@@ -322,6 +323,26 @@ export function buildAuthorNoteBlock(
   }
   if (store.ui.primedCue?.trim()) {
     lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
+  }
+  const turnInfo = getCurrentTurnInfo(compiled, store);
+  if (turnInfo.active && turnInfo.currentActor) {
+    const cur = turnInfo.currentActor;
+    const roleLabel = getRoleLabel(compiled, cur.role);
+    const nextPart = turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
+    if (cur.playerControlled) {
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (Player-Controlled ${roleLabel}) — describe the immediate situation and NPC reactions, leaving ${cur.name}'s actions and dialogue to the player.${nextPart}`,
+        priority: 945,
+      });
+    } else {
+      const hint = typeof cur.flags?.aiBehaviorHint === 'string' && cur.flags.aiBehaviorHint.trim()
+        ? ` (${cur.flags.aiBehaviorHint.trim()})`
+        : '';
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${nextPart}`,
+        priority: 945,
+      });
+    }
   }
   const anPrompt = resolveAiPrompt(compiled, store, 'author_note', opts);
   if (anPrompt.found) {

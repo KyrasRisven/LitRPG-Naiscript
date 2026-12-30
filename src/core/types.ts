@@ -198,11 +198,14 @@ export interface ResolutionDef {
   roundScales?: Record<string, { label: string; secondsPerRound: number; narrative?: NarrativeHook }>;
   defaultRoundScale?: string;
   initiativeSource?: {
-    mode: 'roll' | 'deck' | 'fixed';
+    mode: 'roll' | 'deck' | 'fixed' | 'spotlight' | 'role_order';
     checkId?: string;
     deckId?: string;
+    roleOrder?: string[];
     passesPerRoundExpr?: string;
     passSpacingExpr?: string;
+    advanceMinutesOnRound?: number;
+    autoAdvanceOnGeneration?: boolean;
   };
   checks: Record<string, CheckDef>;
   hitLocations?: Array<string | BodyZoneDef>;
@@ -933,6 +936,7 @@ export interface UiConfigDef {
       | 'status_badges'
       | 'action_groups'
       | 'stage_world'
+      | 'turns'
       | 'log'
       | 'constraints';
     widget?: 'bar' | 'pips' | 'boxes' | 'chips' | 'cards' | 'compact_list';
@@ -1101,12 +1105,28 @@ export interface ActorComputedState {
   capabilities: Set<string>;
 }
 
+export interface TurnEntry {
+  actorId: string;
+  pass: number;
+  init: number;
+}
+
+export interface TurnState {
+  active: boolean;
+  round: number;
+  index: number;
+  order: TurnEntry[];
+  mode: string;
+  autoAdvance?: boolean;
+}
+
 export interface StoreState {
   schemaVersion: 1;
   rulesetId: string;
   stateRev: number;
   activeActorId: string;
   actors: Record<string, ActorRuntimeState>;
+  turns?: TurnState;
   tracks: Record<string, number>;
   relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;
   decks: Record<string, { drawPile: string[]; discardPile: string[] }>;

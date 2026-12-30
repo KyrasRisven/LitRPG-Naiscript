@@ -29,6 +29,14 @@ import {
   rollWorldWeather,
   setWorldVar,
 } from '../engine/timeAndSafety.ts';
+import {
+  advanceTurn,
+  endTurnTracker,
+  getCurrentTurnInfo,
+  setTurnActor,
+  startTurnTracker,
+  toggleAutoAdvanceTurns,
+} from '../engine/turns.ts';
 import { applyResourceDelta, executeSpendAction } from '../engine/transactions.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import {
@@ -619,6 +627,48 @@ export async function runSlashCommand(
       buildEncounterTable(compiled, store);
     }
     return res;
+  }
+
+  if (low === '/init') {
+    return startTurnTracker(compiled, store, { mode: 'roll', rng: deps.rng });
+  }
+  if (low === '/next') {
+    return advanceTurn(compiled, store, { rng: deps.rng });
+  }
+  if (low === '/turn' || low.startsWith('/turn ')) {
+    const rest = cmd.slice(5).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      const info = getCurrentTurnInfo(compiled, store);
+      if (!info.active || !info.currentActor) {
+        return { ok: true, message: 'Turn tracker is inactive. Use /turn start or /init.' };
+      }
+      const ctrl = info.currentActor.playerControlled ? 'Player' : 'AI';
+      return { ok: true, message: `Round ${info.round} · Turn: ${info.currentActor.name} (${ctrl})` };
+    }
+    if (restLow === 'start' || restLow.startsWith('start ')) {
+      const modeArg = rest.slice(5).trim() || undefined;
+      return startTurnTracker(compiled, store, { mode: modeArg, rng: deps.rng });
+    }
+    if (restLow === 'next') {
+      return advanceTurn(compiled, store, { rng: deps.rng });
+    }
+    if (restLow === 'end' || restLow === 'stop') {
+      return endTurnTracker(store);
+    }
+    if (restLow === 'auto' || restLow.startsWith('auto ')) {
+      const sub = rest.slice(4).trim().toLowerCase();
+      if (sub === 'on' || sub === 'true') return toggleAutoAdvanceTurns(store, true);
+      if (sub === 'off' || sub === 'false') return toggleAutoAdvanceTurns(store, false);
+      return toggleAutoAdvanceTurns(store);
+    }
+    if (restLow.startsWith('set ')) {
+      const q = rest.slice(4).trim().toLowerCase();
+      const hit = Object.values(store.actors).find((a) => a.id.toLowerCase() === q || a.name.toLowerCase() === q);
+      if (!hit) return { ok: false, message: `Unknown actor '${rest.slice(4).trim()}'.` };
+      return setTurnActor(compiled, store, hit.id, { rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /turn [start [mode]|next|end|auto [on|off|toggle]|set <name|id>]' };
   }
 
   if (low === '/player' || low.startsWith('/player ')) {

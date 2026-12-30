@@ -48,6 +48,7 @@ const MODULE_ORDER = [
   'engine/tracksSocial.ts',
   'engine/chargen.ts',
   'engine/timeAndSafety.ts',
+  'engine/turns.ts',
   'engine/stage.ts',
   'engine/itemsFacilities.ts',
   'narrative/spoilerFirewall.ts',

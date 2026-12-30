@@ -2,6 +2,7 @@ import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
+import { getCurrentTurnInfo } from '../../engine/turns.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
 import { getEffectiveResources } from '../../manifest/rolesClasses.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
@@ -58,6 +59,47 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       active.push(uiText(`${prefix}${label}`, { fontSize: UI_FONT.md, fontWeight: b.tone === 'danger' ? '600' : '400' }));
     }
     return active.length > 0 ? [uiBox(active, UI_THEME.warnBox)] : [];
+  };
+
+  const renderTurnTracker = (): any[] => {
+    const info = getCurrentTurnInfo(compiled, store);
+    if (info.active && info.currentActor) {
+      const cur = info.currentActor;
+      const ctrl = cur.playerControlled ? 'Player' : 'AI';
+      const initBit = info.mode === 'roll' && info.currentEntry ? ` [Init ${info.currentEntry.init}]` : '';
+      const strip = info.order.slice(0, 4).map((entry, idx) => {
+        const a = store.actors[entry.actorId];
+        const label = a ? a.name.slice(0, 10) : entry.actorId;
+        return idx === info.index ? `▶ ${label}` : label;
+      }).join(' · ');
+      return [
+        uiBox(
+          [
+            uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+            uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
+            uiRow(
+              [
+                uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                uiBtn('End', () => actions.onEndTurns?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+              ],
+              { marginTop: '2px' }
+            ),
+          ],
+          UI_THEME.warnBox
+        ),
+      ];
+    }
+    if (Object.keys(store.actors).length > 1) {
+      const startLabel = compiled.manifest.resolution?.initiativeSource?.mode === 'roll' ? 'Roll Initiative' : 'Start Turns';
+      return [
+        uiRow(
+          [uiBtn(startLabel, () => actions.onStartTurns?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 6px' })],
+          { marginBottom: '4px' }
+        ),
+      ];
+    }
+    return [];
   };
 
   const renderResources = (): any[] => {
@@ -144,6 +186,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
+      else if (sec.kind === 'turns') out.push(...renderTurnTracker());
       else if (sec.kind === 'resources') out.push(...renderResources());
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
@@ -155,6 +198,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   }
 
   out.push(...renderBadges());
+  out.push(...renderTurnTracker());
   out.push(...renderResources());
   out.push(...renderConstraints());
   out.push(...renderActionGroups());

@@ -137,6 +137,7 @@ export function createInitialStore(
     stateRev: 1,
     activeActorId: actorId,
     actors: { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
+    turns: { active: false, round: 0, index: 0, order: [], mode: '' },
     tracks,
     relationships: [],
     decks,
@@ -175,6 +176,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     stateRev: store.stateRev,
     activeActorId: store.activeActorId,
     actors: store.actors,
+    turns: store.turns,
     tracks: store.tracks,
     relationships: store.relationships,
     decks: store.decks,
@@ -334,12 +336,28 @@ export function deserializeStoreFromStorage(
     ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
     : [];
 
+  const rawTurns = parsed.turns && typeof parsed.turns === 'object' ? parsed.turns : null;
+  const restoredOrder = Array.isArray(rawTurns?.order)
+    ? rawTurns.order.filter((e: any) => e && typeof e.actorId === 'string' && Boolean(actors[e.actorId]))
+    : [];
+  const restoredTurns = rawTurns
+    ? {
+        active: Boolean(rawTurns.active) && restoredOrder.length > 0,
+        round: typeof rawTurns.round === 'number' && rawTurns.round > 0 ? Math.floor(rawTurns.round) : (restoredOrder.length > 0 ? 1 : 0),
+        index: restoredOrder.length > 0 ? Math.max(0, Math.min(Math.floor(Number(rawTurns.index) || 0), restoredOrder.length - 1)) : 0,
+        order: restoredOrder,
+        mode: typeof rawTurns.mode === 'string' ? rawTurns.mode : '',
+        autoAdvance: Boolean(rawTurns.autoAdvance),
+      }
+    : base.turns;
+
   return {
     schemaVersion: 1,
     rulesetId: compiled.id,
     stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
     activeActorId,
     actors,
+    turns: restoredTurns,
     tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,

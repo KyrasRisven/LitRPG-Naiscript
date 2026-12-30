@@ -46,9 +46,10 @@ export function renderSidebarHeader(
 
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, 4);
+    const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
     const switcherBtns = actors.map((a) =>
       uiBtn(
-        a.name.slice(0, 10),
+        `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
         () => actions.onSwitchActor?.(a.id),
         {
           ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),

@@ -13,6 +13,7 @@ import { runCheck } from '../engine/resolution.ts';
 import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
 import { drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
+import { advanceTurn } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
@@ -221,6 +222,31 @@ export async function registerInterpreterHost(
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
+    },
+    onStartTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn start', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onNextTurn: async () => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onEndTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn end', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleAutoTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn auto toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(false);
     },
     onCopyText: async (text: string, label = 'Text') => {
       const clean = String(text || '').trim();
@@ -551,6 +577,10 @@ export async function registerInterpreterHost(
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
       store.stateRev++;
+    }
+    if (store.turns?.active && store.turns.autoAdvance) {
+      const tRes = advanceTurn(compiled, store);
+      if (tRes.ok) appendLog(store, tRes.message);
     }
     await commitMutation(true);
   });

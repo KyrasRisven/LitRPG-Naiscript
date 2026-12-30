@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.17
+version: 0.1.18
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798597699759
+updatedAt: 1798598017175
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798597699759
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.17';
+const INTERPRETER_VERSION = '0.1.18';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -2308,6 +2308,7 @@ function createInitialStore(
     stateRev: 1,
     activeActorId: actorId,
     actors: { [actorId]: createInitialActor(compiled, actorId, actorName, { seed: opts.seed }) },
+    turns: { active: false, round: 0, index: 0, order: [], mode: '' },
     tracks,
     relationships: [],
     decks,
@@ -2345,6 +2346,7 @@ function serializeStoreForStorage(store            )         {
     stateRev: store.stateRev,
     activeActorId: store.activeActorId,
     actors: store.actors,
+    turns: store.turns,
     tracks: store.tracks,
     relationships: store.relationships,
     decks: store.decks,
@@ -2502,12 +2504,28 @@ function deserializeStoreFromStorage(
     ? parsed.snapshots.slice(-LIMITS.maxSnapshots)
     : [];
 
+  const rawTurns = parsed.turns && typeof parsed.turns === 'object' ? parsed.turns : null;
+  const restoredOrder = Array.isArray(rawTurns?.order)
+    ? rawTurns.order.filter((e     ) => e && typeof e.actorId === 'string' && Boolean(actors[e.actorId]))
+    : [];
+  const restoredTurns = rawTurns
+    ? {
+        active: Boolean(rawTurns.active) && restoredOrder.length > 0,
+        round: typeof rawTurns.round === 'number' && rawTurns.round > 0 ? Math.floor(rawTurns.round) : (restoredOrder.length > 0 ? 1 : 0),
+        index: restoredOrder.length > 0 ? Math.max(0, Math.min(Math.floor(Number(rawTurns.index) || 0), restoredOrder.length - 1)) : 0,
+        order: restoredOrder,
+        mode: typeof rawTurns.mode === 'string' ? rawTurns.mode : '',
+        autoAdvance: Boolean(rawTurns.autoAdvance),
+      }
+    : base.turns;
+
   return {
     schemaVersion: 1,
     rulesetId: compiled.id,
     stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
     activeActorId,
     actors,
+    turns: restoredTurns,
     tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
@@ -5994,6 +6012,256 @@ function invokeSafetyOverride(
   return { ok: true, cues };
 }
 
+// ---- engine/turns.ts ----
+function getLiveTurnOrder(store            )              {
+  const raw = store.turns?.order || [];
+  return raw.filter((entry) => {
+    const a = store.actors[entry.actorId];
+    return Boolean(a && a.inScene);
+  });
+}
+
+function buildHookCtx(compiled                 , store            , actorId        ) {
+  const actor = store.actors[actorId];
+  if (!actor) return { world: store.world, stage: store.stage };
+  const computed = getActorComputed(compiled, store, actorId);
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    world: store.world,
+    stage: store.stage,
+  };
+}
+function getCurrentTurnInfo(_compiled                 , store            )                  {
+  const ts = store.turns;
+  if (!ts?.active) {
+    return { active: false, round: 0, index: 0, total: 0, mode: ts?.mode || '', autoAdvance: Boolean(ts?.autoAdvance), order: [] };
+  }
+  const order = getLiveTurnOrder(store);
+  if (order.length === 0) {
+    return { active: false, round: ts.round || 0, index: 0, total: 0, mode: ts.mode || '', autoAdvance: Boolean(ts.autoAdvance), order: [] };
+  }
+  const idx = Math.max(0, Math.min(ts.index || 0, order.length - 1));
+  const currentEntry = order[idx];
+  const nextEntry = order.length > 1 ? order[(idx + 1) % order.length] : undefined;
+  return {
+    active: true,
+    round: ts.round || 1,
+    index: idx,
+    total: order.length,
+    mode: ts.mode || 'spotlight',
+    autoAdvance: Boolean(ts.autoAdvance),
+    currentEntry,
+    currentActor: store.actors[currentEntry.actorId],
+    nextEntry,
+    nextActor: nextEntry ? store.actors[nextEntry.actorId] : undefined,
+    order,
+  };
+}
+function startTurnTracker(
+  compiled                 ,
+  store            ,
+  opts                                                    = {}
+)                                                       {
+  const rng = opts.rng ?? createRng();
+  const src = compiled.manifest.resolution?.initiativeSource;
+  const mode = String(opts.mode || src?.mode || 'spotlight').toLowerCase();
+
+  let ids = Array.isArray(opts.actorIds) && opts.actorIds.length > 0
+    ? opts.actorIds.filter((id) => Boolean(store.actors[id]))
+    : Object.values(store.actors).filter((a) => a.inScene).map((a) => a.id);
+  if (ids.length === 0) {
+    ids = Object.keys(store.actors);
+  }
+  if (ids.length === 0) {
+    return { ok: false, message: 'No actors available for turns.', order: [] };
+  }
+
+  let order             ;
+  if (mode === 'roll') {
+    order = rollInitiativeOrder(compiled, store, ids, { rng });
+  } else if (mode === 'role_order') {
+    const roleOrder = Array.isArray(src?.roleOrder) ? src .roleOrder : [];
+    const roleRank = (role        )         => {
+      const idx = roleOrder.indexOf(role);
+      return idx >= 0 ? idx : roleOrder.length;
+    };
+    const sorted = [...ids].sort((aId, bId) => {
+      const a = store.actors[aId];
+      const b = store.actors[bId];
+      const ra = roleRank(a.role);
+      const rb = roleRank(b.role);
+      if (ra !== rb) return ra - rb;
+      const pa = a.playerControlled ? 0 : 1;
+      const pb = b.playerControlled ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return 0;
+    });
+    order = sorted.map((actorId, idx) => ({ actorId, pass: 1, init: sorted.length - idx }));
+  } else {
+    const sorted = [...ids].sort((aId, bId) => {
+      const pa = store.actors[aId]?.playerControlled ? 0 : 1;
+      const pb = store.actors[bId]?.playerControlled ? 0 : 1;
+      return pa - pb;
+    });
+    order = sorted.map((actorId, idx) => ({ actorId, pass: 1, init: sorted.length - idx }));
+  }
+
+  if (order.length === 0) {
+    return { ok: false, message: 'Failed to build turn order.', order: [] };
+  }
+
+  store.turns = {
+    active: true,
+    round: 1,
+    index: 0,
+    order,
+    mode,
+    autoAdvance: Boolean(src?.autoAdvanceOnGeneration),
+  };
+  store.activeActorId = order[0].actorId;
+
+  const firstActor = store.actors[order[0].actorId];
+  dispatchHooks(compiled, store, 'onRoundStart', { ...buildHookCtx(compiled, store, order[0].actorId), round: 1 }, { rng, applyResourceDelta });
+  dispatchHooks(compiled, store, 'onTurnStart', { ...buildHookCtx(compiled, store, order[0].actorId), round: 1 }, { rng, applyResourceDelta });
+  store.stateRev++;
+
+  const orderNames = order.map((e) => {
+    const a = store.actors[e.actorId];
+    return mode === 'roll' ? `${a?.name || e.actorId}(${e.init})` : (a?.name || e.actorId);
+  });
+  return {
+    ok: true,
+    message: `Round 1 started (${mode}): ${orderNames.join(' → ')}. Turn: ${firstActor?.name || order[0].actorId}.`,
+    order,
+  };
+}
+function endTurnTracker(store            )                                   {
+  store.turns = {
+    active: false,
+    round: 0,
+    index: 0,
+    order: [],
+    mode: store.turns?.mode || '',
+    autoAdvance: false,
+  };
+  store.stateRev++;
+  return { ok: true, message: 'Turn tracker ended.' };
+}
+function advanceTurn(
+  compiled                 ,
+  store            ,
+  opts                = {}
+)                                                                                          {
+  const rng = opts.rng ?? createRng();
+  if (!store.turns?.active || store.turns.order.length === 0) {
+    const started = startTurnTracker(compiled, store, opts);
+    return {
+      ok: started.ok,
+      message: started.message,
+      round: store.turns?.round || 1,
+      actorId: store.activeActorId,
+      wrappedRound: false,
+    };
+  }
+
+  const order = getLiveTurnOrder(store);
+  if (order.length === 0) {
+    endTurnTracker(store);
+    return { ok: false, message: 'No in-scene actors left; turn tracker ended.', round: 0, actorId: store.activeActorId, wrappedRound: false };
+  }
+  store.turns.order = order;
+
+  const curIdx = Math.max(0, Math.min(store.turns.index, order.length - 1));
+  const endingId = order[curIdx].actorId;
+  const endingActor = store.actors[endingId];
+  if (endingActor) {
+    dispatchHooks(compiled, store, 'onTurnEnd', { ...buildHookCtx(compiled, store, endingId), round: store.turns.round }, { rng, applyResourceDelta });
+    endingActor.conditions = (endingActor.conditions || []).filter((c) => {
+      if (c.unit === 'turns' && typeof c.remaining === 'number') {
+        c.remaining -= 1;
+        return c.remaining > 0;
+      }
+      return true;
+    });
+  }
+
+  let nextIdx = curIdx + 1;
+  let wrappedRound = false;
+  if (nextIdx >= order.length) {
+    nextIdx = 0;
+    store.turns.round = (store.turns.round || 1) + 1;
+    wrappedRound = true;
+  }
+  store.turns.index = nextIdx;
+  const nextId = order[nextIdx].actorId;
+  const nextActor = store.actors[nextId];
+  store.activeActorId = nextId;
+
+  let roundNote = '';
+  if (wrappedRound) {
+    const roundMins = Number(compiled.manifest.resolution?.initiativeSource?.advanceMinutesOnRound ?? 0);
+    if (roundMins > 0) {
+      advanceTimeMinutes(compiled, store, roundMins, { rng });
+      roundNote = ` (+${roundMins}m)`;
+    }
+    dispatchHooks(compiled, store, 'onRoundStart', { ...buildHookCtx(compiled, store, nextId), round: store.turns.round }, { rng, applyResourceDelta });
+  }
+  dispatchHooks(compiled, store, 'onTurnStart', { ...buildHookCtx(compiled, store, nextId), round: store.turns.round }, { rng, applyResourceDelta });
+  store.stateRev++;
+
+  const roleTag = nextActor ? getRoleLabel(compiled, nextActor.role) : '';
+  const ctrlTag = nextActor?.playerControlled ? 'Player' : 'AI';
+  return {
+    ok: true,
+    message: `Round ${store.turns.round}${roundNote} · Turn: ${nextActor?.name || nextId} (${ctrlTag}${roleTag ? ` ${roleTag}` : ''})`,
+    round: store.turns.round,
+    actorId: nextId,
+    wrappedRound,
+  };
+}
+function setTurnActor(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  opts                = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: `Unknown actor '${actorId}'.` };
+  if (!store.turns?.active) {
+    startTurnTracker(compiled, store, { rng: opts.rng });
+  }
+  const ts = store.turns ;
+  let idx = ts.order.findIndex((e) => e.actorId === actorId);
+  if (idx < 0) {
+    ts.order.push({ actorId, pass: 1, init: 0 });
+    idx = ts.order.length - 1;
+  }
+  ts.index = idx;
+  store.activeActorId = actorId;
+  const rng = opts.rng ?? createRng();
+  dispatchHooks(compiled, store, 'onTurnStart', { ...buildHookCtx(compiled, store, actorId), round: ts.round }, { rng, applyResourceDelta });
+  store.stateRev++;
+  return { ok: true, message: `Round ${ts.round} · Turn set to ${actor.name}.` };
+}
+function toggleAutoAdvanceTurns(
+  store            ,
+  value
+)                                                         {
+  if (!store.turns) {
+    store.turns = { active: false, round: 0, index: 0, order: [], mode: '', autoAdvance: false };
+  }
+  const next = typeof value === 'boolean' ? value : !store.turns.autoAdvance;
+  store.turns.autoAdvance = next;
+  store.stateRev++;
+  return { ok: true, autoAdvance: next, message: `Auto-advance turns: ${next ? 'ON' : 'OFF'}.` };
+}
+
 // ---- engine/stage.ts ----
 function initStageDefaults(compiled                 , store            )       {
   const def = compiled.manifest.stage;
@@ -7643,6 +7911,26 @@ function buildAuthorNoteBlock(
   if (store.ui.primedCue?.trim()) {
     lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
   }
+  const turnInfo = getCurrentTurnInfo(compiled, store);
+  if (turnInfo.active && turnInfo.currentActor) {
+    const cur = turnInfo.currentActor;
+    const roleLabel = getRoleLabel(compiled, cur.role);
+    const nextPart = turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
+    if (cur.playerControlled) {
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (Player-Controlled ${roleLabel}) — describe the immediate situation and NPC reactions, leaving ${cur.name}'s actions and dialogue to the player.${nextPart}`,
+        priority: 945,
+      });
+    } else {
+      const hint = typeof cur.flags?.aiBehaviorHint === 'string' && cur.flags.aiBehaviorHint.trim()
+        ? ` (${cur.flags.aiBehaviorHint.trim()})`
+        : '';
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${nextPart}`,
+        priority: 945,
+      });
+    }
+  }
   const anPrompt = resolveAiPrompt(compiled, store, 'author_note', opts);
   if (anPrompt.found) {
     lines.push({ text: anPrompt.systemPrompt, priority: anPrompt.priority });
@@ -7927,6 +8215,47 @@ function renderPlayTab(compiled                 , store            , actions    
     return active.length > 0 ? [uiBox(active, UI_THEME.warnBox)] : [];
   };
 
+  const renderTurnTracker = ()        => {
+    const info = getCurrentTurnInfo(compiled, store);
+    if (info.active && info.currentActor) {
+      const cur = info.currentActor;
+      const ctrl = cur.playerControlled ? 'Player' : 'AI';
+      const initBit = info.mode === 'roll' && info.currentEntry ? ` [Init ${info.currentEntry.init}]` : '';
+      const strip = info.order.slice(0, 4).map((entry, idx) => {
+        const a = store.actors[entry.actorId];
+        const label = a ? a.name.slice(0, 10) : entry.actorId;
+        return idx === info.index ? `▶ ${label}` : label;
+      }).join(' · ');
+      return [
+        uiBox(
+          [
+            uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+            uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
+            uiRow(
+              [
+                uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                uiBtn('End', () => actions.onEndTurns?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+              ],
+              { marginTop: '2px' }
+            ),
+          ],
+          UI_THEME.warnBox
+        ),
+      ];
+    }
+    if (Object.keys(store.actors).length > 1) {
+      const startLabel = compiled.manifest.resolution?.initiativeSource?.mode === 'roll' ? 'Roll Initiative' : 'Start Turns';
+      return [
+        uiRow(
+          [uiBtn(startLabel, () => actions.onStartTurns?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 6px' })],
+          { marginBottom: '4px' }
+        ),
+      ];
+    }
+    return [];
+  };
+
   const renderResources = ()        => {
     const resNodes        = [];
     for (const rDef of getEffectiveResources(compiled, actor).slice(0, 6)) {
@@ -8011,6 +8340,7 @@ function renderPlayTab(compiled                 , store            , actions    
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
+      else if (sec.kind === 'turns') out.push(...renderTurnTracker());
       else if (sec.kind === 'resources') out.push(...renderResources());
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
@@ -8022,6 +8352,7 @@ function renderPlayTab(compiled                 , store            , actions    
   }
 
   out.push(...renderBadges());
+  out.push(...renderTurnTracker());
   out.push(...renderResources());
   out.push(...renderConstraints());
   out.push(...renderActionGroups());
@@ -8717,9 +9048,10 @@ function renderSidebarHeader(
 
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, 4);
+    const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
     const switcherBtns = actors.map((a) =>
       uiBtn(
-        a.name.slice(0, 10),
+        `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
         () => actions.onSwitchActor?.(a.id),
         {
           ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
@@ -9384,6 +9716,48 @@ async function runSlashCommand(
     return res;
   }
 
+  if (low === '/init') {
+    return startTurnTracker(compiled, store, { mode: 'roll', rng: deps.rng });
+  }
+  if (low === '/next') {
+    return advanceTurn(compiled, store, { rng: deps.rng });
+  }
+  if (low === '/turn' || low.startsWith('/turn ')) {
+    const rest = cmd.slice(5).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      const info = getCurrentTurnInfo(compiled, store);
+      if (!info.active || !info.currentActor) {
+        return { ok: true, message: 'Turn tracker is inactive. Use /turn start or /init.' };
+      }
+      const ctrl = info.currentActor.playerControlled ? 'Player' : 'AI';
+      return { ok: true, message: `Round ${info.round} · Turn: ${info.currentActor.name} (${ctrl})` };
+    }
+    if (restLow === 'start' || restLow.startsWith('start ')) {
+      const modeArg = rest.slice(5).trim() || undefined;
+      return startTurnTracker(compiled, store, { mode: modeArg, rng: deps.rng });
+    }
+    if (restLow === 'next') {
+      return advanceTurn(compiled, store, { rng: deps.rng });
+    }
+    if (restLow === 'end' || restLow === 'stop') {
+      return endTurnTracker(store);
+    }
+    if (restLow === 'auto' || restLow.startsWith('auto ')) {
+      const sub = rest.slice(4).trim().toLowerCase();
+      if (sub === 'on' || sub === 'true') return toggleAutoAdvanceTurns(store, true);
+      if (sub === 'off' || sub === 'false') return toggleAutoAdvanceTurns(store, false);
+      return toggleAutoAdvanceTurns(store);
+    }
+    if (restLow.startsWith('set ')) {
+      const q = rest.slice(4).trim().toLowerCase();
+      const hit = Object.values(store.actors).find((a) => a.id.toLowerCase() === q || a.name.toLowerCase() === q);
+      if (!hit) return { ok: false, message: `Unknown actor '${rest.slice(4).trim()}'.` };
+      return setTurnActor(compiled, store, hit.id, { rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /turn [start [mode]|next|end|auto [on|off|toggle]|set <name|id>]' };
+  }
+
   if (low === '/player' || low.startsWith('/player ')) {
     return handleActorPlayerCommand(compiled, store, cmd.slice(7).trim(), deps);
   }
@@ -9597,6 +9971,7 @@ const DEFAULT_DND55_MANIFEST                  = {
   ],
   resolution: {
     defaultCheckId: 'check',
+    initiativeSource: { mode: 'roll', checkId: 'check' },
     checks: {
       check: {
         id: 'check',
@@ -10578,6 +10953,31 @@ async function registerInterpreterHost(
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onStartTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn start', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onNextTurn: async () => {
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onEndTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn end', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleAutoTurns: async () => {
+      const res = await runSlashCommand(compiled, store, '/turn auto toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(false);
+    },
     onCopyText: async (text        , label = 'Text') => {
       const clean = String(text || '').trim();
       if (!clean) {
@@ -10907,6 +11307,10 @@ async function registerInterpreterHost(
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
       store.stateRev++;
+    }
+    if (store.turns?.active && store.turns.autoAdvance) {
+      const tRes = advanceTurn(compiled, store);
+      if (tRes.ok) appendLog(store, tRes.message);
     }
     await commitMutation(true);
   });

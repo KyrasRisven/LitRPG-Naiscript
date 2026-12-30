@@ -27,6 +27,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
   ],
   resolution: {
     defaultCheckId: 'check',
+    initiativeSource: { mode: 'roll', checkId: 'check' },
     checks: {
       check: {
         id: 'check',
