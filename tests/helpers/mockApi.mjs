@@ -36,6 +36,7 @@ export function createMockApi(opts = {}) {
   const errors = [];
   const clipboardWrites = [];
   const permissionRequests = [];
+  const generateCalls = [];
   let clipboardGranted = false;
   let anText = opts.an || '';
   let memoryText = opts.memory || '';
@@ -112,6 +113,14 @@ export function createMockApi(opts = {}) {
           clipboardWrites.push(String(text ?? ''));
         },
       },
+      ...(typeof opts.onGenerate === 'function'
+        ? {
+            generate: async (messages, params, cb) => {
+              generateCalls.push({ messages, params });
+              return await opts.onGenerate(messages, params, cb);
+            },
+          }
+        : {}),
       messaging: {
         send: async (channel, payload) => {
           messages.push({ channel, payload });
@@ -134,6 +143,7 @@ export function createMockApi(opts = {}) {
     api,
     clipboardWrites,
     permissionRequests,
+    generateCalls,
     state: {
       storage,
       categories,

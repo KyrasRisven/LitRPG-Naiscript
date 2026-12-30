@@ -223,6 +223,7 @@ function shouldSkipStep(step: ChargenStepDef, actor: ActorRuntimeState): boolean
   const cfg = step.config || {};
   if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
   if (Array.isArray(cfg.skipRoles) && cfg.skipRoles.includes(actor.role)) return true;
+  if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
   return false;
 }
 

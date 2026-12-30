@@ -178,7 +178,7 @@ export function getEffectiveSlotGroups(
 export function getEffectiveProfileFields(
   compiled: CompiledRuleset,
   actor: ActorOrRoleRef
-): Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }> | undefined {
+): Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string; includeInSummary?: boolean }> | undefined {
   const roleDef = getRoleDef(compiled, actor.role);
   if (Array.isArray(roleDef?.profileFields)) return roleDef!.profileFields;
   return compiled.manifest.ui?.profileFields;

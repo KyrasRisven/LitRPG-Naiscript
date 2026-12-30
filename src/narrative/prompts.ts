@@ -1,7 +1,8 @@
 import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/types.ts';
+import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { formatStageSummary } from '../engine/stage.ts';
 import { evalExpr } from '../expr/evaluator.ts';
-import { getEffectiveProfileFields } from '../manifest/rolesClasses.ts';
+import { formatProfileFieldVal, getEffectiveProfileFields } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { buildCharacterAppearance } from './appearance.ts';
 
@@ -68,6 +69,39 @@ export function summarizeActor(
     details.push(`Behavior: ${actor.flags.aiBehaviorHint.trim()}`);
   }
   if (compiled && store) {
+    const effPfs = getEffectiveProfileFields(compiled, actor) || [];
+    for (const pf of effPfs) {
+      if (!pf.includeInSummary) continue;
+      const val = actor.flags?.[pf.key];
+      if (val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+      details.push(`${pf.label}: ${formatProfileFieldVal(val, pf.itemLabels)}`);
+    }
+    const summaryLines = compiled.manifest.context?.inSceneSummaryLines;
+    if (Array.isArray(summaryLines) && summaryLines.length > 0) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const condMap: Record<string, boolean> = {};
+      for (const c of actor.conditions || []) condMap[c.key] = true;
+      const evalCtx = {
+        actor,
+        self: actor,
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        resMax: actor.resMax,
+        cond: condMap,
+        world: store.world,
+        stage: store.stage,
+        uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+      };
+      for (const sl of summaryLines) {
+        if (sl.when && !evalExpr(sl.when, evalCtx).value) continue;
+        const val = evalExpr(sl.expr, evalCtx).value;
+        const str = val === undefined || val === null ? '' : String(val).trim();
+        if (!str) continue;
+        details.push(sl.label ? `${sl.label}: ${str}` : str);
+      }
+    }
     const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
     if (appProse) details.push(`Look: ${appProse}`);
   }

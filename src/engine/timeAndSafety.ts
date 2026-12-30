@@ -140,8 +140,9 @@ export function advanceTimeMinutes(
             if (rate > 0 && cur > minVal) {
               const next = Math.max(minVal, cur - Math.floor(rate * dt));
               actor.res[rDef.key] = next;
-              if (rDef.key === 'stress' && next === 0) {
+              if (rDef.key === 'stress' && next === 0 && actor.conditions.some((c) => c.key === 'stress_explosion')) {
                 actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
+                dispatchHooks(compiled, store, 'onConditionRemoved', { ...ctx, condition: 'stress_explosion' }, { rng, applyResourceDelta });
               }
             }
           }

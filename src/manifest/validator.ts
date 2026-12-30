@@ -209,6 +209,11 @@ export function validateManifest(
     }
   }
   checkAst('context.weatherLabelExpr', m.context?.weatherLabelExpr);
+  for (let i = 0; i < (m.context?.inSceneSummaryLines || []).length; i++) {
+    const sl = m.context!.inSceneSummaryLines![i];
+    checkAst(`context.inSceneSummaryLines[${i}].when`, sl.when);
+    checkAst(`context.inSceneSummaryLines[${i}].expr`, sl.expr);
+  }
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
     if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
@@ -256,11 +261,16 @@ export function validateManifest(
     if (chk.totalExpr) checkAst(`check.${chk.id}.totalExpr`, chk.totalExpr);
     for (const v of chk.variables || []) checkAst(`check.${chk.id}.var.${v.key}`, v.expr);
     for (const out of chk.outcomes || []) checkAst(`check.${chk.id}.outcome.${out.id}.when`, out.when);
+    for (const mod of chk.modifiers || []) checkAst(`check.${chk.id}.modifier.${mod.id}.when`, mod.when);
     for (const st of chk.steps || []) {
       if (st.checkId && !checkIds.has(st.checkId)) {
         errors.push(`Check '${chk.id}' step '${st.id}' references unknown checkId '${st.checkId}'.`);
       }
     }
+  }
+  for (const sa of m.spendActions || []) {
+    checkAst(`spendAction.${sa.id}.requiresExpr`, sa.requiresExpr);
+    checkAst(`spendAction.${sa.id}.payoutExpr`, sa.payoutExpr);
   }
 
   // Layer cross-refs for restraints

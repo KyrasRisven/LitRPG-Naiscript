@@ -123,20 +123,50 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
 
   const renderActionGroups = (): any[] => {
     const out: any[] = [];
-    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, 3)) {
+    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, 4)) {
       if (ag.when && !evalExpr(ag.when, evalCtx).value) continue;
+      let targetRows: any[] = [];
+      let selectedTargetId = '';
+      if (ag.targetActorPicker) {
+        const eligible = Object.values(store.actors).filter(
+          (a) => a.id !== actor.id && (!ag.targetRoles?.length || ag.targetRoles.includes(a.role))
+        );
+        if (eligible.length === 0) continue;
+        selectedTargetId = eligible.some((a) => a.id === store.ui.actionTargetId)
+          ? store.ui.actionTargetId!
+          : eligible[0].id;
+        targetRows = [
+          uiRow(
+            eligible.slice(0, 4).map((a) =>
+              uiBtn(
+                a.name.slice(0, 10),
+                () => actions.onSetActionTarget?.(a.id),
+                {
+                  ...(a.id === selectedTargetId ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+                  fontSize: UI_FONT.xxs,
+                  padding: '1px 4px',
+                }
+              )
+            ),
+            { marginBottom: '2px' }
+          ),
+        ];
+      }
       const btns = (ag.buttons || [])
         .filter((b) => !b.when || Boolean(evalExpr(b.when, evalCtx).value))
         .slice(0, 6)
-        .map((b) =>
-          uiBtn(
+        .map((b) => {
+          const cmdStr = selectedTargetId
+            ? b.command.replace(/\{\{targetId\}\}/g, selectedTargetId)
+            : b.command;
+          return uiBtn(
             b.label,
-            () => actions.onRunCommandString?.(b.command),
+            () => actions.onRunCommandString?.(cmdStr),
             { ...btnStyle(b.style), flex: '1', fontSize: UI_FONT.xs, padding: '2px 3px' }
-          )
-        );
+          );
+        });
       if (btns.length > 0) {
-        out.push(uiSection(ag.label, chunkRows(btns, 3), `ui.play.ag.${ag.id}`, Boolean(ag.collapsed)));
+        out.push(uiSection(ag.label, [...targetRows, ...chunkRows(btns, 3)], `ui.play.ag.${ag.id}`, Boolean(ag.collapsed)));
       }
     }
     return out;

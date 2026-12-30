@@ -244,6 +244,22 @@ export interface BodyZoneDef {
   narrative?: NarrativeHook;
 }
 
+export interface CheckModifierDef {
+  id: string;
+  when: string;
+  dieMod?: number;
+  resultMod?: number;
+  rollMode?: 'advantage' | 'disadvantage';
+  autoOutcome?: {
+    id: string;
+    label: string;
+    narrativeHint?: string;
+    actions?: HookAction[];
+  };
+  onStartActions?: HookAction[];
+  onFailActions?: HookAction[];
+}
+
 export interface CheckDef {
   id: string;
   label: string;
@@ -260,6 +276,7 @@ export interface CheckDef {
   dieMin?: number;
   rollModeSupport?: Array<'normal' | 'advantage' | 'disadvantage' | '2d6kh1' | 'bonus_penalty'>;
   allowedAttrs?: string[];
+  modifiers?: CheckModifierDef[];
   postRollPick?: {
     sumCount?: number;
     effectDieCount?: number;
@@ -333,6 +350,8 @@ export interface SpendActionDef {
   resource: string;
   costExpr: string;
   requiresExpr?: string;
+  payoutResource?: string;
+  payoutExpr?: string;
   choices?: Array<{ key: string; label: string; kind: 'attribute' | 'enum' | 'actor' | 'table' | 'number'; options?: string[] }>;
   narrative?: NarrativeHook;
   actions: HookAction[];
@@ -540,7 +559,7 @@ export interface RoleDef {
   resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string; label?: string }>;
   checks?: string[];
   slotGroups?: string[];
-  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }>;
+  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string; includeInSummary?: boolean }>;
   canSpendActions?: string[];
   defaultInventory?: Array<Record<string, any>>;
   narrative?: NarrativeHook;
@@ -954,6 +973,8 @@ export interface UiConfigDef {
     label: string;
     when?: string;
     collapsed?: boolean;
+    targetActorPicker?: boolean;
+    targetRoles?: string[];
     buttons: Array<{
       label: string;
       command: string;
@@ -968,7 +989,7 @@ export interface UiConfigDef {
     showBoostToggle?: boolean;
     boostSpendId?: string;
   };
-  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }>;
+  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string; includeInSummary?: boolean }>;
   sheet?: {
     nameInput?: {
       enabled: boolean;
@@ -1011,12 +1032,15 @@ export interface ContextTemplateDef {
   statScaleNote?: string;
   narrativeTermHints?: Record<string, string>;
   weatherLabelExpr?: string;
+  inSceneSummaryLines?: Array<{ label?: string; expr: string; when?: string }>;
   anLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
   memoryLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
 }
 
 export interface ObserverConfigDef {
   trackedResources: string[];
+  model?: string;
+  maxDeltaPerTurn?: number;
   maxExtraJsonFields?: number;
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
   promptRules: string[];
@@ -1143,6 +1167,8 @@ export interface StoreState {
     activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system';
     pendingDecision: any | null;
     primedCue: string;
+    actionTargetId?: string;
+    observerEnabled?: boolean;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

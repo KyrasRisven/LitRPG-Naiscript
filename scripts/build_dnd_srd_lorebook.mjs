@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.6',
+  version: '1.5.7',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -829,6 +829,13 @@ const DND55_FULL_MANIFEST = {
     maxMemoryChars: 1800,
     compactBodyAndRestraints: true,
     anLines: [{ label: 'HP', expr: "res.hp + '/' + res.hp.max", priority: 100 }],
+    inSceneSummaryLines: [
+      {
+        label: 'Status',
+        when: 'resMax.hp > 0 && res.hp < resMax.hp',
+        expr: "res.hp <= 0 ? 'downed/dying' : (res.hp <= resMax.hp / 2 ? 'bloodied (' + res.hp + '/' + resMax.hp + ' HP)' : 'injured (' + res.hp + '/' + resMax.hp + ' HP)')",
+      },
+    ],
     memoryLines: [
       { label: 'AC', expr: 'derived.ac', priority: 85 },
       { label: 'PB', expr: "'+' + derived.pb", priority: 80 },

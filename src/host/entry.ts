@@ -26,7 +26,13 @@ import {
   MEMORY_BLOCK_START,
   mergeManagedContextBlock,
 } from '../narrative/contextBuilder.ts';
-import { createAutoStopGuard } from '../narrative/observer.ts';
+import {
+  applyObserverResult,
+  buildObserverPrompt,
+  createAutoStopGuard,
+  extractGenerateText,
+  parseAndClampObserverJson,
+} from '../narrative/observer.ts';
 import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
@@ -83,6 +89,7 @@ export async function registerInterpreterHost(
   let activeCategoryId: string | null = null;
   let cmdDraft = '';
   let nameDraft = '';
+  let observerRunning = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
@@ -149,6 +156,56 @@ export async function registerInterpreterHost(
     await persistStore();
     if (syncCtx) await syncMemoryAndAn();
     await dispatcher.requestUpdate();
+  }
+
+  async function runObserverPass(passageOverride?: string): Promise<{ ok: boolean; message: string }> {
+    if (observerRunning) return { ok: false, message: 'Observer pass already running.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'Observer unavailable: api.v1.generate is not provided by this host.' };
+    }
+    observerRunning = true;
+    try {
+      let passage = typeof passageOverride === 'string' ? passageOverride.trim() : '';
+      let prevContext = '';
+      if (typeof hostApi?.v1?.document?.get === 'function') {
+        const docText = String((await hostApi.v1.document.get()) || '');
+        if (!passage) {
+          passage = docText.slice(-1200).trim();
+          prevContext = docText.slice(-2400, -1200).trim();
+        } else {
+          prevContext = docText.slice(-1200).trim();
+        }
+      }
+      if (!passage) {
+        return { ok: false, message: 'Observer: no passage text to analyze.' };
+      }
+      const { systemPrompt, userPrompt } = buildObserverPrompt(compiled, store, prevContext, passage);
+      const model = compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: 0.1, max_tokens: 240 }
+      );
+      const rawText = extractGenerateText(resp);
+      const parsed = parseAndClampObserverJson(compiled, store, rawText);
+      const hasChanges = Object.keys(parsed.actorDeltas).length > 0 || Object.keys(parsed.deltas).length > 0;
+      if (!hasChanges) {
+        return { ok: true, message: 'Observer: no state changes detected.' };
+      }
+      pushSnapshot(store);
+      const applied = applyObserverResult(compiled, store, parsed);
+      appendLog(store, applied.summary);
+      toast(applied.summary, applied.applied.length > 0 ? 'info' : 'warning');
+      return { ok: true, message: applied.summary };
+    } catch (e: any) {
+      const msg = `Observer failed: ${e?.message || e}`;
+      hostApi.v1.error?.('[LitRPG-Naiscript]', msg);
+      return { ok: false, message: msg };
+    } finally {
+      observerRunning = false;
+    }
   }
 
   const actions: Record<string, any> = {
@@ -247,6 +304,24 @@ export async function registerInterpreterHost(
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(false);
+    },
+    onToggleObserver: async () => {
+      const res = await runSlashCommand(compiled, store, '/observer toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(false);
+    },
+    onRunObserver: async () => {
+      const res = await runObserverPass();
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onSetActionTarget: async (targetId: string) => {
+      if (store.actors[targetId]) {
+        store.ui.actionTargetId = targetId;
+        store.stateRev++;
+        await commitMutation(false);
+      }
     },
     onCopyText: async (text: string, label = 'Text') => {
       const clean = String(text || '').trim();
@@ -513,7 +588,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -523,7 +598,7 @@ export async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -573,10 +648,13 @@ export async function registerInterpreterHost(
     return undefined;
   });
 
-  hostApi.v1.hooks.register('onGenerationEnd', async () => {
+  hostApi.v1.hooks.register('onGenerationEnd', async (params: any) => {
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
       store.stateRev++;
+    }
+    if (store.ui.observerEnabled && !observerRunning) {
+      await runObserverPass(params?.text);
     }
     if (store.turns?.active && store.turns.autoAdvance) {
       const tRes = advanceTurn(compiled, store);

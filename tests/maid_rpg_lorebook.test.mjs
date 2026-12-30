@@ -366,3 +366,116 @@ test('Maid RPG seduction interpolates relationship names cleanly and avoids self
   assert.ok(memLegacy.includes('Sir James is seduced by Makoto'), `Single-brace template failed:\n${memLegacy}`);
   assert.ok(!memLegacy.includes('{from}') && !memLegacy.includes('{to}'));
 });
+
+test('Maid RPG manifest-driven role rules: NPC defeat, Master explosion/eval, combat/seduction modifiers, demotions, /sacrifice, and Butler ages', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor } = await loadSrc('state/store.ts');
+  const { runChargen } = await loadSrc('engine/chargen.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { applyResourceDelta, executeSpendAction } = await loadSrc('engine/transactions.ts');
+  const { advanceTimeMinutes } = await loadSrc('engine/timeAndSafety.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const compiled = (await loadManifestFromLorebook(mock.api, {})).compiled;
+  const store = createInitialStore(compiled, { actorName: 'Makoto', seed: 1 });
+  const maid = store.actors[store.activeActorId];
+  maid.role = 'maid';
+  maid.attr.Skill = 3;
+  maid.attr.Affection = 2;
+  maid.res.favor = 20;
+
+  // 1. NPC exceeding Spirit triggers npc_defeated, NOT stress_explosion
+  const npc = createInitialActor(compiled, 'npc_1', 'Bandit', { role: 'npc', seed: 2 });
+  store.actors[npc.id] = npc;
+  const npcTx = applyResourceDelta(compiled, store, { targetId: npc.id, resource: 'stress', delta: 99, sourceTag: 'combat' }, { rng: createRng(3) });
+  assert.ok(npcTx.triggeredThresholds.includes('npc_defeated'));
+  assert.ok(!npcTx.triggeredThresholds.includes('explosion'));
+  assert.ok(!npc.conditions.some((c) => c.key === 'stress_explosion'));
+
+  // 2. Master explosion auto-sets/clears world.vars.masterInExplosion & Master Evaluate Staff picker works
+  const master = createInitialActor(compiled, 'master_1', 'Sir James', { role: 'master', seed: 4 });
+  store.actors[master.id] = master;
+  await runChargen(compiled, store, master.id, { role: 'master', rng: createRng(5) });
+  assert.ok(master.flags.favoriteMaidType, 'Master chargen should roll favoriteMaidType');
+  applyResourceDelta(compiled, store, { targetId: master.id, resource: 'stress', delta: 25, sourceTag: 'combat' }, { rng: createRng(6) });
+  assert.equal(store.world.vars.masterInExplosion, true);
+  assert.ok(master.conditions.some((c) => c.key === 'stress_explosion'));
+  advanceTimeMinutes(compiled, store, 30, { rng: createRng(7) });
+  assert.equal(store.world.vars.masterInExplosion, false, 'Clearing master stress_explosion should clear masterInExplosion');
+
+  store.activeActorId = master.id;
+  store.ui.activeTab = 'play';
+  const mNodes = collectUiNodes(renderSidebarPanel(compiled, store, {}));
+  assert.ok(mNodes.length <= 120, `Master Play tab exceeded 120 nodes: ${mNodes.length}`);
+  assert.ok(mNodes.some((n) => n.type === 'collapsibleSection' && n.title === 'Evaluate Staff'));
+
+  const favBefore = maid.res.favor;
+  const evalRes = await runSlashCommand(compiled, store, `/res @${maid.id} favor +1d6`, { rng: createRng(8) });
+  assert.equal(evalRes.ok, true);
+  assert.ok(maid.res.favor > favBefore, '/res @<id> should award Favor to targeted maid');
+
+  // 3. Combat & seduction manifest modifiers
+  const hm = createInitialActor(compiled, 'hm_1', 'Sakuya', { role: 'head_maid', seed: 9 });
+  hm.attr.Skill = 2;
+  hm.res.favor = 10;
+  store.actors[hm.id] = hm;
+  const hmChk = runCheck(compiled, store, 'combat', { actorId: hm.id, defenderId: maid.id, attr: 'Skill', dc: 6, fixedRoll: 3 }, { rng: createRng(10) });
+  assert.equal(hmChk.total, 8, 'Head Maid should get +1 die vs Maid: (3+1)*2 = 8');
+
+  // seduced_by edge -> auto-win for seducer, auto-lose for seduced
+  store.relationships.push({ edgeType: 'seduced_by', from: maid.id, to: hm.id, value: 1 });
+  const sedWin = runCheck(compiled, store, 'combat', { actorId: hm.id, defenderId: maid.id, attr: 'Skill', dc: 99, fixedRoll: 1 }, { rng: createRng(11) });
+  assert.equal(sedWin.outcomeId, 'win');
+  const sedLose = runCheck(compiled, store, 'combat', { actorId: maid.id, defenderId: hm.id, attr: 'Skill', dc: 1, fixedRoll: 6 }, { rng: createRng(12) });
+  assert.equal(sedLose.outcomeId, 'lose');
+  store.relationships = [];
+
+  // Butler auto-loses combat vs Maid unless orderedToFight, and pays Favor on seduction
+  const butler = createInitialActor(compiled, 'butler_1', 'Sebastian', { role: 'butler', seed: 13 });
+  butler.attr.Athletics = 4;
+  butler.res.favor = 30;
+  store.actors[butler.id] = butler;
+  const bLose = runCheck(compiled, store, 'combat', { actorId: butler.id, defenderId: maid.id, attr: 'Athletics', dc: 1, fixedRoll: 6 }, { rng: createRng(14) });
+  assert.equal(bLose.outcomeId, 'lose');
+  butler.flags.orderedToFight = true;
+  const bFight = runCheck(compiled, store, 'combat', { actorId: butler.id, defenderId: maid.id, attr: 'Athletics', dc: 4, fixedRoll: 6 }, { rng: createRng(15) });
+  assert.equal(bFight.outcomeId, 'win');
+
+  const bFavBefore = butler.res.favor;
+  runCheck(compiled, store, 'seduction', { actorId: butler.id, defenderId: maid.id, attr: 'Affection', dc: 99, fixedRoll: 1 }, { rng: createRng(16) });
+  assert.ok(butler.res.favor < bFavBefore, 'Butler seducing a maid should deduct Favor');
+
+  // Failed seduction vs Master deducts 2d6 Favor
+  const mFavBefore = maid.res.favor;
+  runCheck(compiled, store, 'seduction', { actorId: maid.id, defenderId: master.id, attr: 'Affection', dc: 99, fixedRoll: 1 }, { rng: createRng(17) });
+  assert.ok(maid.res.favor < mFavBefore, 'Failed seduction vs Master should deduct 2d6 Favor');
+
+  // 4. Head Maid auto-demotion, Master out-of-Power-Sources, manifest /sacrifice
+  applyResourceDelta(compiled, store, { targetId: hm.id, resource: 'favor', delta: -10, sourceTag: 'penalty' }, { rng: createRng(18) });
+  assert.equal(hm.role, 'maid', 'Head Maid should be demoted to maid at 0 Favor');
+
+  master.res.powerSources = 1;
+  await executeSpendAction(compiled, store, 'session_order', { actorId: master.id, rng: createRng(19) });
+  assert.equal(master.role, 'npc', 'Master spending last Power Source should lose Master role');
+
+  store.activeActorId = butler.id;
+  const bSacStart = butler.res.favor;
+  const bSacRes = await runSlashCommand(compiled, store, '/sacrifice Athletics', { rng: createRng(20) });
+  assert.equal(bSacRes.ok, true);
+  assert.equal(butler.res.favor, bSacStart + 3 * 5, 'Butler /sacrifice should pay nextLevel * 5');
+
+  // 5. Rulebook Butler (1d66) & Apprentice Butler (3d6 + 5) ages
+  const bGen = createInitialActor(compiled, 'b_gen', 'Jeeves', { role: 'butler', seed: 21 });
+  store.actors[bGen.id] = bGen;
+  await runChargen(compiled, store, bGen.id, { role: 'butler', rng: createRng(22) });
+  assert.ok(Math.floor(bGen.flags.age / 10) >= 1 && Math.floor(bGen.flags.age / 10) <= 6, `Butler age not base-6 d66: ${bGen.flags.age}`);
+  assert.ok(bGen.flags.age % 10 >= 1 && bGen.flags.age % 10 <= 6, `Butler age not base-6 d66: ${bGen.flags.age}`);
+
+  const abGen = createInitialActor(compiled, 'ab_gen', 'Tim', { role: 'apprentice_butler', seed: 23 });
+  store.actors[abGen.id] = abGen;
+  await runChargen(compiled, store, abGen.id, { role: 'apprentice_butler', rng: createRng(24) });
+  assert.ok(abGen.flags.age >= 8 && abGen.flags.age <= 23, `Apprentice Butler age out of 8..23: ${abGen.flags.age}`);
+});

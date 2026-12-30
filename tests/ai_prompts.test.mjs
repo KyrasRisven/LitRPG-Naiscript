@@ -130,3 +130,96 @@ test('aiPrompts: D&D 5.5 prompts, overlay merge, replace mode, when guard, and v
   assert.equal(report.ok, false);
   assert.ok(report.errors.some((e) => e.includes('aiPrompts.broken.when')));
 });
+
+test('AI Master upgrades: Favorite Maid Type, no self-addressing AN, staff standing, Master Crisis AN, and post-gen Observer pass', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { collectUiNodes, VALID_NAISCRIPT_WIDGETS } = await import('./helpers/mockApi.mjs');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createInitialActor } = await loadSrc('state/store.ts');
+  const { buildMemoryBlock, buildAuthorNoteBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { unequipItem } = await loadSrc('engine/bodyGear.ts');
+
+  const mock = createMockApi({
+    categories: lb.categories,
+    entries: lb.entries,
+    document: 'Sir James beamed as Makoto served flawless tea, while Akane knocked over a vase in embarrassment.',
+    onGenerate: async () => ({
+      choices: [{
+        message: {
+          content: '```json\n{"actorDeltas":{"Makoto":{"favor":99},"Akane":{"favor":-4,"stress":6}},"intent":null,"extras":{}}\n```',
+        },
+      }],
+    }),
+  });
+
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const { compiled, store } = host.getState();
+
+  const makoto = store.actors[store.activeActorId];
+  makoto.name = 'Makoto';
+  makoto.role = 'maid';
+  makoto.res.favor = 10;
+  makoto.res.stress = 2;
+
+  const master = createInitialActor(compiled, 'master_1', 'Sir James', { role: 'master', seed: 10 });
+  master.flags.favoriteMaidType = 'Pure';
+  master.flags.stressExplosion = 'Mischief';
+  store.actors[master.id] = master;
+
+  const akane = createInitialActor(compiled, 'maid_2', 'Akane', { role: 'maid', seed: 11 });
+  akane.res.favor = 2;
+  akane.res.stress = 16;
+  store.actors[akane.id] = akane;
+  unequipItem(compiled, store, akane.id, 'headdress');
+
+  // 1. On Maid's turn, Memory includes Master's Favorite Maid Type
+  const maidMem = buildMemoryBlock(compiled, store);
+  assert.ok(maidMem.includes('Favorite Maid Type: Pure'), `Missing Favorite Maid Type in Memory:\n${maidMem}`);
+
+  // 2. When Master is exploding, Maid's AN shows Master Crisis
+  store.world.vars.masterInExplosion = true;
+  const maidAn = buildAuthorNoteBlock(compiled, store);
+  assert.ok(maidAn.includes('Sir James') && maidAn.includes('responding directly to Makoto'));
+  assert.ok(maidAn.includes('Master Crisis:'), `Missing Master Crisis in Maid AN:\n${maidAn}`);
+
+  // 3. On Master's turn, AN must NOT self-address Sir James, and In Scene shows staff standing/stress/uniform
+  store.activeActorId = master.id;
+  const masterAn = buildAuthorNoteBlock(compiled, store);
+  assert.ok(!masterAn.includes('responding directly to Sir James'), `AN self-addressed Master:\n${masterAn}`);
+  assert.ok(!masterAn.includes('Master Crisis:'), `Master should not see Maid-only Master Crisis line:\n${masterAn}`);
+  const masterMem = buildMemoryBlock(compiled, store);
+  assert.ok(masterMem.includes('Standing: low standing'), `Missing Akane standing:\n${masterMem}`);
+  assert.ok(masterMem.includes('Stress: frazzled'), `Missing Akane stress status:\n${masterMem}`);
+  assert.ok(masterMem.includes('uniform disheveled (-2d)'), `Missing Akane uniform penalty:\n${masterMem}`);
+
+  // 4. Observer does NOT run when disabled
+  store.activeActorId = makoto.id;
+  await mock.triggerHook('onGenerationEnd');
+  assert.equal(mock.generateCalls.length, 0, 'Observer must not run when disabled');
+
+  // 5. System tab renders Observer toggle & Run Observer within 120 nodes
+  const initNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  await initNodes.find((n) => n.type === 'button' && n.text === 'System').callback();
+  const sysNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  assert.ok(sysNodes.length <= 120, `System tab exceeded 120 nodes: ${sysNodes.length}`);
+  for (const n of sysNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Observer: Off'));
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Run Observer'));
+
+  // 6. Enable Observer via toggle -> onGenerationEnd parses fenced JSON, clamps favor +99 -> +25, updates both actors
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Observer: Off').callback();
+  assert.equal(store.ui.observerEnabled, true);
+  await mock.triggerHook('onGenerationEnd');
+  assert.equal(mock.generateCalls.length, 1);
+  assert.equal(mock.generateCalls[0].params.model, 'glm-4-6');
+  assert.equal(makoto.res.favor, 35, 'Makoto favor delta +99 must be clamped to maxDeltaPerTurn (25)');
+  assert.equal(akane.res.favor, -2, 'Akane favor should drop by 4');
+  assert.equal(akane.res.stress, 22, 'Akane stress should rise by 6');
+
+  // 7. Undo reverts Observer mutation cleanly
+  const undoRes = await runSlashCommand(compiled, store, '/undo');
+  assert.equal(undoRes.ok, true);
+  assert.equal(store.actors[makoto.id].res.favor, 10);
+});

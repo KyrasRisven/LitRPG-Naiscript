@@ -461,24 +461,35 @@ export async function runSlashCommand(
 
   if (low.startsWith('/res ')) {
     const parts = cmd.slice(5).trim().split(/\s+/);
+    let targetActorId = store.activeActorId;
+    if (parts[0]?.startsWith('@')) {
+      const targetQuery = parts.shift()!.slice(1).toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === targetQuery || a.name.toLowerCase() === targetQuery
+      );
+      if (!found) return { ok: false, message: `Unknown actor target: @${targetQuery}` };
+      targetActorId = found.id;
+    }
     const resKey = parts[0];
     const expr = parts[1];
     const sourceTag = parts[2] || '';
-    if (!resKey || !expr) return { ok: false, message: 'Usage: /res <resource> <+expr|-expr> [sourceTag]' };
+    if (!resKey || !expr) return { ok: false, message: 'Usage: /res [@target] <resource> <+expr|-expr> [sourceTag]' };
     const rDef = compiled.manifest.resources.find((r) => r.key.toLowerCase() === resKey.toLowerCase());
     if (!rDef) return { ok: false, message: `Unknown resource: ${resKey}` };
     const rawExpr = expr.startsWith('+') ? expr.slice(1) : expr;
-    const val = Math.round(Number(evalExpr(rawExpr, { res: store.actors[store.activeActorId]?.res || {} }, { rng: deps.rng }).value ?? 0));
+    const val = Math.round(Number(evalExpr(rawExpr, { res: store.actors[targetActorId]?.res || {} }, { rng: deps.rng }).value ?? 0));
     const tx = applyResourceDelta(
       compiled,
       store,
-      { targetId: store.activeActorId, resource: rDef.key, delta: val, sourceTag },
+      { targetId: targetActorId, resource: rDef.key, delta: val, sourceTag },
       { rng: deps.rng }
     );
     const sign = tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : String(tx.appliedDelta);
-    const cur = store.actors[store.activeActorId]?.res[rDef.key] ?? 0;
+    const targetName = store.actors[targetActorId]?.name || targetActorId;
+    const cur = store.actors[targetActorId]?.res[rDef.key] ?? 0;
     const cuePart = tx.cues.length > 0 ? ` — ${tx.cues[0]}` : '';
-    return { ok: true, message: `${rDef.label} ${sign} (now ${cur})${cuePart}` };
+    const who = targetActorId !== store.activeActorId ? `${targetName} ` : '';
+    return { ok: true, message: `${who}${rDef.label} ${sign} (now ${cur})${cuePart}` };
   }
 
   if (low === '/boost' || low.startsWith('/boost ')) {
@@ -521,8 +532,16 @@ export async function runSlashCommand(
   if (low === '/sacrifice' || low.startsWith('/sacrifice ')) {
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
-    if (['master', 'apprentice_maid', 'apprentice_butler'].includes(actor.role)) {
-      return { ok: false, message: `Role '${actor.role}' cannot lower attributes for Favor.` };
+    const sacDef = (compiled.manifest.spendActions || []).find(
+      (sa) => typeof sa.payoutExpr === 'string' && sa.payoutExpr.trim()
+    ) || (compiled.manifest.spendActions || []).find((sa) => sa.id === 'sacrifice_attribute_for_favor');
+    if (sacDef?.requiresExpr) {
+      const allowed = Boolean(
+        evalExpr(sacDef.requiresExpr, { actor, self: actor, attr: actor.attr, res: actor.res, world: store.world, stage: store.stage }, { rng: deps.rng }).value
+      );
+      if (!allowed) {
+        return { ok: false, message: `Role '${actor.role}' cannot lower attributes for payout.` };
+      }
     }
     const reqAttr = cmd.slice(10).trim().toLowerCase();
     const attrs = compiled.manifest.attributes || [];
@@ -533,10 +552,12 @@ export async function runSlashCommand(
     const cur = actor.attr[chosen.key] ?? 0;
     if (cur <= chosen.min) return { ok: false, message: `${chosen.label} cannot go below ${chosen.min}.` };
     const next = cur - 1;
-    const mult = actor.role === 'butler' ? 5 : 10;
-    const gain = next * mult;
+    const payoutRes = sacDef?.payoutResource || sacDef?.resource || 'favor';
+    const gain = sacDef?.payoutExpr
+      ? Math.round(Number(evalExpr(sacDef.payoutExpr, { actor, self: actor, attr: actor.attr, res: actor.res, prevLevel: cur, nextLevel: next }, { rng: deps.rng }).value ?? 0))
+      : next * 10;
     actor.attr[chosen.key] = next;
-    applyResourceDelta(compiled, store, { targetId: actor.id, resource: 'favor', delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
+    applyResourceDelta(compiled, store, { targetId: actor.id, resource: payoutRes, delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
     store.stateRev++;
     return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} Favor).` };
   }
@@ -627,6 +648,35 @@ export async function runSlashCommand(
       buildEncounterTable(compiled, store);
     }
     return res;
+  }
+
+  if (low === '/observer' || low.startsWith('/observer ')) {
+    const arg = cmd.slice(9).trim().toLowerCase();
+    if (arg === 'on' || arg === 'true') {
+      store.ui.observerEnabled = true;
+      store.stateRev++;
+      return { ok: true, message: 'Post-generation Observer: ON.' };
+    }
+    if (arg === 'off' || arg === 'false') {
+      store.ui.observerEnabled = false;
+      store.stateRev++;
+      return { ok: true, message: 'Post-generation Observer: OFF.' };
+    }
+    if (arg === 'toggle') {
+      store.ui.observerEnabled = !store.ui.observerEnabled;
+      store.stateRev++;
+      return { ok: true, message: `Post-generation Observer: ${store.ui.observerEnabled ? 'ON' : 'OFF'}.` };
+    }
+    if (arg === 'run') {
+      if (typeof deps.onRunObserver === 'function') {
+        return await deps.onRunObserver();
+      }
+      return { ok: false, message: 'Observer runner not connected in this context.' };
+    }
+    return {
+      ok: true,
+      message: `Observer: ${store.ui.observerEnabled ? 'ON' : 'OFF'}. Usage: /observer [on|off|toggle|run]`,
+    };
   }
 
   if (low === '/init') {

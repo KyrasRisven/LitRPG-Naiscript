@@ -40,6 +40,14 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
         uiBtn('Reload LB', () => actions.onReload?.(), UI_THEME.accentBtn),
       ]),
+      uiRow([
+        uiBtn(
+          `Observer: ${store.ui.observerEnabled ? 'On' : 'Off'}`,
+          () => actions.onToggleObserver?.(),
+          { ...(store.ui.observerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1' }
+        ),
+        uiBtn('Run Observer', () => actions.onRunObserver?.(), UI_THEME.accentBtn),
+      ], { marginTop: '3px' }),
     ]),
     uiBox([
       uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),

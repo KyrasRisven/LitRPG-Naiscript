@@ -148,6 +148,21 @@ export function runCheck(
     },
     biometric: (key: string) => computed.biometrics[key] ?? 0,
     hasCapability: (cap: string) => computed.capabilities.has(cap),
+    hasEdge: (edgeType: string, fromRef: string, toRef: string) => {
+      const resolveRef = (ref: string) =>
+        ref === 'self' ? actorId : ref === 'target' ? (defender?.id || '') : ref;
+      const fromId = resolveRef(fromRef);
+      const toId = resolveRef(toRef);
+      if (!fromId || !toId) return false;
+      return store.relationships.some(
+        (e) => e.edgeType === edgeType && e.from === fromId && e.to === toId && e.value > 0
+      );
+    },
+    hasArchetype: (targetObj: any, name: string) => {
+      const low = String(name || '').trim().toLowerCase();
+      if (!low || !Array.isArray(targetObj?.archetypes)) return false;
+      return targetObj.archetypes.some((a: any) => String(a || '').trim().toLowerCase() === low);
+    },
   };
 
   const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
@@ -188,6 +203,45 @@ export function runCheck(
       }
     }
     return last;
+  }
+
+  // Handle manifest-defined check modifiers (role/edge/archetype rules, advantage, auto-outcomes)
+  const matchedMods = (cDef.modifiers || []).filter((m) =>
+    Boolean(evalExpr(compiled.astCache.get(m.when) ?? m.when, baseCtx, { rng, helpers }).value)
+  );
+  const cues: string[] = [];
+  for (const m of matchedMods) {
+    if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
+    if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;
+    if (Array.isArray(m.onStartActions) && m.onStartActions.length > 0) {
+      const sr = executeHookActions(compiled, store, m.onStartActions, baseCtx, { rng, applyResourceDelta });
+      cues.push(...sr.cues);
+    }
+  }
+  const autoMod = matchedMods.find((m) => Boolean(m.autoOutcome));
+  if (autoMod?.autoOutcome) {
+    const ao = autoMod.autoOutcome;
+    if (Array.isArray(ao.actions) && ao.actions.length > 0) {
+      const ar = executeHookActions(compiled, store, ao.actions, baseCtx, { rng, applyResourceDelta });
+      cues.push(...ar.cues);
+    }
+    if (ao.narrativeHint) cues.push(ao.narrativeHint);
+    const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId: ao.id, outcomeLabel: ao.label, checkId }, { rng, applyResourceDelta });
+    cues.push(...chkHooks.cues);
+    return {
+      checkId,
+      mode: cDef.mode,
+      total: ao.id === 'win' ? 1 : 0,
+      outcomeId: ao.id,
+      outcomeLabel: ao.label,
+      secondaryOutcomeIds: [],
+      channels: {},
+      axes: {},
+      stepsRun: [],
+      outputs: {},
+      itemMutations: [],
+      cues,
+    };
   }
 
   // Handle simulation intermediate variables
@@ -232,11 +286,19 @@ export function runCheck(
       const dr = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
       rolls = dr.rolls;
       rawRolls = dr.rawRolls;
-      if (activeCombatMods.some((cm) => cm.rollMode === 'advantage')) {
+      if (activeCombatMods.some((cm) => cm.rollMode === 'advantage') || matchedMods.some((m) => m.rollMode === 'advantage')) {
         const dr2 = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
         const s1 = rolls.reduce((a, b) => a + b, 0);
         const s2 = dr2.rolls.reduce((a, b) => a + b, 0);
         if (s2 > s1) {
+          rolls = dr2.rolls;
+          rawRolls = dr2.rawRolls;
+        }
+      } else if (matchedMods.some((m) => m.rollMode === 'disadvantage')) {
+        const dr2 = rollDiceChannel(chDef.diceExpr, baseCtx, rng);
+        const s1 = rolls.reduce((a, b) => a + b, 0);
+        const s2 = dr2.rolls.reduce((a, b) => a + b, 0);
+        if (s2 < s1) {
           rolls = dr2.rolls;
           rawRolls = dr2.rawRolls;
         }
@@ -283,7 +345,6 @@ export function runCheck(
 
   // Two-tier armor hit bands
   let hitBand: 'miss' | 'armor_only' | 'flesh' | undefined;
-  const cues: string[] = [];
   if (cDef.attackHitBands) {
     const baseDef = Number(evalExpr(cDef.attackHitBands.baseDefenseExpr, baseCtx, { rng, helpers }).value ?? 0);
     const totalDef = Number(evalExpr(cDef.attackHitBands.totalDefenseExpr, baseCtx, { rng, helpers }).value ?? baseDef);
@@ -336,6 +397,16 @@ export function runCheck(
   } else if (autoWinHit) {
     outcomeId = 'auto_win';
     outcomeLabel = 'Auto-Win';
+  }
+
+  // Execute modifier onFailActions when check fails/loses/is rejected
+  if (['fail', 'lose', 'rejected', 'auto_fail', 'fumble', 'crit_fail'].includes(outcomeId)) {
+    for (const m of matchedMods) {
+      if (Array.isArray(m.onFailActions) && m.onFailActions.length > 0) {
+        const fr = executeHookActions(compiled, store, m.onFailActions, baseCtx, { rng, applyResourceDelta });
+        cues.push(...fr.cues);
+      }
+    }
   }
 
   // Secondary outcomes

@@ -147,6 +147,7 @@ export function createInitialStore(
       activeTab: 'play',
       pendingDecision: null,
       primedCue: '',
+      observerEnabled: false,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
@@ -367,6 +368,7 @@ export function deserializeStoreFromStorage(
       ? {
           ...base.ui,
           ...parsed.ui,
+          observerEnabled: Boolean(parsed.ui.observerEnabled),
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,

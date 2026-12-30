@@ -538,6 +538,13 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     maxMemoryChars: 1800,
     compactBodyAndRestraints: true,
     anLines: [{ label: 'HP', expr: "res.hp + '/' + res.hp.max", priority: 100 }],
+    inSceneSummaryLines: [
+      {
+        label: 'Status',
+        when: 'resMax.hp > 0 && res.hp < resMax.hp',
+        expr: "res.hp <= 0 ? 'downed/dying' : (res.hp <= resMax.hp / 2 ? 'bloodied (' + res.hp + '/' + resMax.hp + ' HP)' : 'injured (' + res.hp + '/' + resMax.hp + ' HP)')",
+      },
+    ],
     memoryLines: [{ label: 'AC', expr: 'derived.ac', priority: 80 }],
   },
   observer: {

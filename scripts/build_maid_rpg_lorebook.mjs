@@ -70,7 +70,7 @@ const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.13',
+  version: '1.5.16',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -199,18 +199,29 @@ const MAID_RPG_MANIFEST = {
       startExpr: '0',
       decayPerMinuteExpr: '1',
       decayPerTurnExpr: '1',
-      decayBlockedWhen: "actor.role == 'butler' || actor.flags.costumeChanged || world.vars.masterInExplosion",
+      decayBlockedWhen: "actor.role == 'butler' || actor.flags.costumeChanged || (actor.role != 'master' && world.vars.masterInExplosion)",
       thresholds: [
         {
           id: 'tragedy',
           priority: 100,
-          when: "res.stress > derived.spirit && tx.sourceTag == 'romantic_activity'",
+          when: "res.stress > derived.spirit && tx.sourceTag == 'romantic_activity' && actor.role != 'butler' && actor.role != 'npc'",
           actions: [
             { op: 'delta_resource', target: 'self', resource: 'favor', expr: '-4d6', sourceTag: 'tragedy_loss' },
             { op: 'apply_condition', target: 'self', key: 'tragedy' },
             {
               op: 'prime_cue',
               textExpr: "'TRAGEDY! Stress from romantic activity exceeded Spirit. Lose 4d6 Favor and roll Affection or Will (DC 8, no Favor allowed) or suffer a Tragedy event.'",
+            },
+          ],
+        },
+        {
+          id: 'npc_defeated',
+          priority: 95,
+          when: "res.stress > derived.spirit && actor.role == 'npc'",
+          actions: [
+            {
+              op: 'prime_cue',
+              textExpr: "'NPC exceeded Spirit and is defeated, incapacitated, or flees the scene!'",
             },
           ],
         },
@@ -228,7 +239,7 @@ const MAID_RPG_MANIFEST = {
         {
           id: 'explosion',
           priority: 40,
-          when: "res.stress > derived.spirit && tx.sourceTag != 'romantic_activity' && actor.role != 'butler'",
+          when: "res.stress > derived.spirit && tx.sourceTag != 'romantic_activity' && actor.role != 'butler' && actor.role != 'npc'",
           actions: [
             { op: 'apply_condition', target: 'self', key: 'stress_explosion' },
             {
@@ -259,6 +270,7 @@ const MAID_RPG_MANIFEST = {
           priority: 90,
           when: "res.favor <= 0 && actor.role == 'head_maid'",
           actions: [
+            { op: 'change_role', target: 'self', role: 'maid' },
             {
               op: 'prime_cue',
               textExpr: "'Head Maid reached 0 Favor and is automatically demoted to a regular Maid.'",
@@ -292,9 +304,10 @@ const MAID_RPG_MANIFEST = {
           priority: 100,
           when: "actor.role == 'master' && res.powerSources <= 0",
           actions: [
+            { op: 'change_role', target: 'self', role: 'npc' },
             {
               op: 'prime_cue',
-              textExpr: "'Master has exhausted all Power Sources and loses Master status.'",
+              textExpr: "'Master has exhausted all Power Sources and loses Master status (now NPC / may become a Maid).'",
             },
           ],
         },
@@ -393,6 +406,40 @@ const MAID_RPG_MANIFEST = {
         attackerCanSpend: true,
         defenderCanSpend: true,
         tieOutcome: 'stalemate',
+        modifiers: [
+          {
+            id: 'head_maid_vs_maid',
+            when: "actor.role == 'head_maid' && defender && (defender.role == 'maid' || defender.role == 'apprentice_maid')",
+            dieMod: 1,
+          },
+          {
+            id: 'seducer_auto_win',
+            when: "defender && hasEdge('seduced_by', 'target', 'self')",
+            autoOutcome: {
+              id: 'win',
+              label: 'Auto-Win (Target Seduced)',
+              narrativeHint: 'The seduced opponent cannot resist and automatically loses combat.',
+            },
+          },
+          {
+            id: 'seduced_auto_lose',
+            when: "defender && hasEdge('seduced_by', 'self', 'target')",
+            autoOutcome: {
+              id: 'lose',
+              label: 'Auto-Lose (Seduced by Opponent)',
+              narrativeHint: 'Smitten with the opponent and automatically loses combat.',
+            },
+          },
+          {
+            id: 'butler_auto_lose',
+            when: "actor.role == 'butler' && !actor.flags.orderedToFight && defender && (defender.role == 'master' || defender.role == 'maid' || defender.role == 'head_maid' || defender.role == 'apprentice_maid')",
+            autoOutcome: {
+              id: 'lose',
+              label: 'Auto-Lose (Butler Code)',
+              narrativeHint: 'Butlers automatically lose combat against the Master or maids unless ordered by the Master.',
+            },
+          },
+        ],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
           { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', narrativeHint: 'Takes full Attack Power as Stress if defeated.' },
@@ -412,6 +459,33 @@ const MAID_RPG_MANIFEST = {
         defenderCanSpend: true,
         allowVoluntaryConcede: false,
         tieOutcome: 'defender_wins',
+        modifiers: [
+          {
+            id: 'head_maid_vs_maid_seduce',
+            when: "actor.role == 'head_maid' && defender && (defender.role == 'maid' || defender.role == 'apprentice_maid')",
+            dieMod: 1,
+          },
+          {
+            id: 'master_fav_type_adv',
+            when: "defender && defender.role == 'master' && defender.flags.favoriteMaidType && hasArchetype(actor, defender.flags.favoriteMaidType)",
+            rollMode: 'advantage',
+          },
+          {
+            id: 'butler_seduce_master_cost',
+            when: "actor.role == 'butler' && defender && defender.role == 'master'",
+            onStartActions: [{ op: 'delta_resource', target: 'self', resource: 'favor', expr: '-4d6', sourceTag: 'butler_seduction_master' }],
+          },
+          {
+            id: 'butler_seduce_maid_cost',
+            when: "actor.role == 'butler' && defender && (defender.role == 'maid' || defender.role == 'head_maid' || defender.role == 'apprentice_maid')",
+            onStartActions: [{ op: 'delta_resource', target: 'self', resource: 'favor', expr: '-2d6', sourceTag: 'butler_seduction_maid' }],
+          },
+          {
+            id: 'failed_master_seduction_pen',
+            when: "defender && defender.role == 'master' && actor.role != 'master' && actor.role != 'npc'",
+            onFailActions: [{ op: 'delta_resource', target: 'self', resource: 'favor', expr: '-2d6', sourceTag: 'failed_master_seduction' }],
+          },
+        ],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
           { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0' },
@@ -566,6 +640,8 @@ const MAID_RPG_MANIFEST = {
       resource: 'favor',
       costExpr: '0',
       requiresExpr: "actor.role != 'master' && actor.role != 'apprentice_maid' && actor.role != 'apprentice_butler'",
+      payoutResource: 'favor',
+      payoutExpr: "actor.role == 'butler' ? nextLevel * 5 : nextLevel * 10",
       actions: [
         {
           op: 'prime_cue',
@@ -700,6 +776,7 @@ const MAID_RPG_MANIFEST = {
       checks: ['action', 'combat', 'seduction', 'tragedy_resist', 'comforting'],
       profileFields: [
         { key: 'age', label: 'Age' },
+        { key: 'favoriteMaidType', label: 'Favorite Maid Type', includeInSummary: true },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
         { key: 'powers', label: 'Power Sources' },
       ],
@@ -714,7 +791,29 @@ const MAID_RPG_MANIFEST = {
         'feigns indifference to hard work until someone pulls off an absurdly grand gesture',
         'dramatically pouts or threatens household changes whenever their routine is interrupted',
       ],
-      hooks: [],
+      hooks: [
+        {
+          id: 'master_explosion_on',
+          trigger: 'onResourceDelta',
+          priority: 55,
+          when: "actor.role == 'master' && tx.resource == 'stress' && res.stress + tx.delta > derived.spirit",
+          actions: [{ op: 'set_world_var', key: 'masterInExplosion', expr: 'true' }],
+        },
+        {
+          id: 'master_explosion_off_delta',
+          trigger: 'onResourceDelta',
+          priority: 55,
+          when: "actor.role == 'master' && tx.resource == 'stress' && res.stress + tx.delta <= 0",
+          actions: [{ op: 'set_world_var', key: 'masterInExplosion', expr: 'false' }],
+        },
+        {
+          id: 'master_explosion_off_cond',
+          trigger: 'onConditionRemoved',
+          priority: 55,
+          when: "actor.role == 'master' && condition == 'stress_explosion'",
+          actions: [{ op: 'set_world_var', key: 'masterInExplosion', expr: 'false' }],
+        },
+      ],
     },
     apprentice_maid: {
       key: 'apprentice_maid',
@@ -853,14 +952,25 @@ const MAID_RPG_MANIFEST = {
         roleExprMap: {
           maid: '14 + 2d6',
           head_maid: '18 + 2d6',
-          butler: '18 + 3d6',
+          butler: '1d66',
           apprentice_maid: '11 + 1d6',
-          apprentice_butler: '13 + 1d6',
+          apprentice_butler: '3d6 + 5',
           master: 'd66',
         },
         expr: '16 + 2d6',
         min: 2,
         max: 120,
+      },
+    },
+    {
+      id: 'favorite_maid_type',
+      label: 'Roll Favorite Maid Type',
+      kind: 'roll_table',
+      config: {
+        onlyRoles: ['master'],
+        tableId: 'maid_types',
+        count: 1,
+        flagKey: 'favoriteMaidType',
       },
     },
     { id: 'colors', label: 'Roll Colors (d66)', kind: 'roll_table', config: { tableId: 'maid_colors', count: 3, flagKey: 'colors', asArray: true } },
@@ -1838,6 +1948,20 @@ const MAID_RPG_MANIFEST = {
         ],
       },
       {
+        id: 'master_eval_staff',
+        label: 'Evaluate Staff',
+        when: "actor.role == 'master'",
+        targetActorPicker: true,
+        targetRoles: ['maid', 'head_maid', 'butler', 'apprentice_maid', 'apprentice_butler'],
+        buttons: [
+          { label: '+1d6 Fav', command: '/res @{{targetId}} favor +1d6', style: 'accent' },
+          { label: '+2d6 Fav', command: '/res @{{targetId}} favor +2d6', style: 'accent' },
+          { label: '-1d6 Fav', command: '/res @{{targetId}} favor -1d6', style: 'danger' },
+          { label: '+1d6 Str', command: '/res @{{targetId}} stress +1d6', style: 'secondary' },
+          { label: '-1d6 Comf', command: '/res @{{targetId}} stress -1d6 comfort', style: 'secondary' },
+        ],
+      },
+      {
         id: 'master_eval',
         label: "Master's Evaluation",
         when: "actor.role != 'master' && actor.role != 'npc'",
@@ -1930,6 +2054,28 @@ const MAID_RPG_MANIFEST = {
     anLines: [
       { label: 'Stress', expr: "res.stress + '/' + derived.spirit", priority: 100 },
       { label: 'Favor', expr: 'res.favor', priority: 95 },
+      {
+        label: 'Master Crisis',
+        when: "actor.role != 'master' && world.vars.masterInExplosion == true",
+        expr: "'Master is in a Stress Explosion — maid Stress does not decay with time!'",
+        priority: 920,
+      },
+    ],
+    inSceneSummaryLines: [
+      {
+        label: 'Standing',
+        when: "actor.role != 'master' && actor.role != 'npc'",
+        expr: "res.favor < 0 ? 'dismissal risk' : (res.favor < 5 ? 'low standing' : (res.favor < 15 ? 'good graces' : 'beloved favorite'))",
+      },
+      {
+        label: 'Stress',
+        when: 'res.stress > 0 || cond.stress_explosion || cond.tragedy',
+        expr: "cond.tragedy ? 'TRAGEDY' : (cond.stress_explosion ? 'EXPLODING (' + res.stress + '/' + derived.spirit + ')' : (res.stress >= derived.spirit * 0.7 ? 'frazzled (' + res.stress + '/' + derived.spirit + ')' : 'stressed (' + res.stress + '/' + derived.spirit + ')'))",
+      },
+      {
+        when: 'uniformPenalty < 0',
+        expr: "'uniform disheveled (' + uniformPenalty + 'd)'",
+      },
     ],
     memoryLines: [
       { label: 'Power Sources', expr: 'res.powerSources', when: "actor.role == 'master'", priority: 80 },
@@ -1937,9 +2083,16 @@ const MAID_RPG_MANIFEST = {
   },
   observer: {
     trackedResources: ['stress', 'favor', 'powerSources'],
+    model: 'glm-4-6',
+    maxDeltaPerTurn: 25,
     maxExtraJsonFields: 6,
     extraJsonFields: {},
-    promptRules: ['Only emit numeric deltas for stress, favor, or powerSources; never narrate system boxes.'],
+    promptRules: [
+      'Only emit integer deltas for stress, favor, or powerSources; never narrate system boxes.',
+      'Use actorDeltas keyed by exact actor name when multiple characters gain/lose Favor or Stress.',
+      'The Master never receives Favor; emit powerSources: -1 only when the Master explicitly invokes an absolute Session Order.',
+      'Use sourceTag "romantic_activity" when Stress rises from romantic heartbreak or betrayal.',
+    ],
     doIntentCategories: [
       { key: 'action', description: 'Housework, chore, or general mansion action', routeToCheckId: 'action' },
       { key: 'combat', description: 'Opposed conflict (physical, social, or slapstick)', routeToCheckId: 'combat' },
@@ -1957,6 +2110,7 @@ const MAID_RPG_MANIFEST = {
     author_note: {
       systemPrompt:
         'Voice Master {{roles.master.name | Master}} (traits: {{roles.master.traits | eccentric}}; explosion: {{roles.master.flags.stressExplosion | Spoiled Child}}) responding directly to {{actor.name}}.',
+      when: "actor.role != 'master'",
       mode: 'replace',
       priority: 930,
     },
