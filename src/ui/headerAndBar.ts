@@ -3,7 +3,7 @@ import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getEffectiveResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
-import { uiBox, uiBtn, uiCol, uiRow, uiText, UI_THEME } from './primitives.ts';
+import { uiBox, uiBtn, uiCol, uiRow, uiText, UI_FONT, UI_THEME } from './primitives.ts';
 
 export function renderSidebarHeader(
   compiled: CompiledRuleset,
@@ -33,14 +33,14 @@ export function renderSidebarHeader(
       uiBtn(
         t.label,
         () => actions.onSwitchTab?.(t.id),
-        { ...(store.ui.activeTab === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: '0.66em', padding: '2px 2px' }
+        { ...(store.ui.activeTab === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.md, padding: '2px 2px' }
       )
     ),
     { marginBottom: '4px' }
   );
 
   const out: any[] = [
-    uiRow([uiText(title, { fontSize: '0.8em', fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
+    uiRow([uiText(title, { fontSize: UI_FONT.title, fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
     tabRow,
   ];
 
@@ -52,13 +52,13 @@ export function renderSidebarHeader(
         () => actions.onSwitchActor?.(a.id),
         {
           ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
-          fontSize: '0.6em',
+          fontSize: UI_FONT.xxs,
           padding: '1px 4px',
         }
       )
     );
     switcherBtns.push(
-      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 5px' })
+      uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
     );
     out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
   }
@@ -67,7 +67,7 @@ export function renderSidebarHeader(
     out.push(
       uiBox(
         [
-          uiText(`★ ${store.ui.pendingDecision.prompt || 'Decision required'}`, { fontSize: '0.72em', fontWeight: '600' }),
+          uiText(`★ ${store.ui.pendingDecision.prompt || 'Decision required'}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
         ],
         UI_THEME.warnBox
       )
@@ -123,7 +123,7 @@ export function renderBottomBar(
     for (const qa of (compiled.manifest.ui?.quickActions || []).slice(0, maxQa)) {
       if (qa.when && !evalExpr(qa.when, evalCtx).value) continue;
       qaBtns.push(
-        uiBtn(qa.label, () => actions.onQuickAction?.(qa), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 6px' })
+        uiBtn(qa.label, () => actions.onQuickAction?.(qa), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' })
       );
     }
   }
@@ -133,16 +133,16 @@ export function renderBottomBar(
     id: 'ttrpg-bottom-bar',
     content: [
       uiCol([
-        uiRow([uiText(statusBits.join('  ·  '), { fontSize: '0.72em', flex: '1', fontWeight: '600' })]),
+        uiRow([uiText(statusBits.join('  ·  '), { fontSize: UI_FONT.lead, flex: '1', fontWeight: '600' })]),
         uiRow([
           ...qaBtns,
           {
             type: 'textInput',
             placeholder: '/command',
-            style: { flex: '1', fontSize: '0.7em' },
+            style: { flex: '1', fontSize: UI_FONT.body },
             onChange: (v: string) => actions.onCmdInput?.(v),
           },
-          uiBtn('Go', () => actions.onRunCmd?.(), { ...UI_THEME.accentBtn, fontSize: '0.68em', padding: '2px 6px' }),
+          uiBtn('Go', () => actions.onRunCmd?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
         ]),
       ]),
     ],

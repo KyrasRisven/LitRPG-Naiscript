@@ -1,6 +1,6 @@
 {
   "name": "litrpg-naiscript",
-  "version": "0.1.8",
+  "version": "0.1.15",
   "private": true,
   "type": "module",
   "description": "Dynamic Lorebook-loadable tabletop RPG interpreter for NovelAI (naiscript-1.0).",

@@ -38,6 +38,7 @@ import {
   getActorClassFeatures,
   getClassesForRole,
   recalcActorResources,
+  rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
 import { buildCharacterAppearance } from '../narrative/appearance.ts';
 import { listAiPromptTypes, resolveAiPrompt } from '../narrative/prompts.ts';
@@ -157,6 +158,45 @@ function handleActorAgeCommand(
   actor.flags.age = val;
   store.stateRev++;
   return { ok: true, message: `Set ${actor.name}'s age to ${val}.` };
+}
+
+function handleActorBehaviorCommand(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  rawArg: string,
+  deps: Record<string, any>
+): { ok: boolean; message: string } {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const arg = String(rawArg || '').trim();
+  const argLow = arg.toLowerCase();
+  if (!arg) {
+    const cur = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
+    return cur
+      ? { ok: true, message: `${actor.name}'s AI Behavior: ${cur}` }
+      : { ok: true, message: `${actor.name} has no AI Behavior hint set. Use /behavior roll or /behavior set <text>.` };
+  }
+  if (argLow === 'roll') {
+    const rolled = rollActorBehaviorHint(compiled, actor, { rng: deps.rng, avoidCurrent: true });
+    if (!rolled) {
+      return { ok: false, message: `No AI Behavior hints defined for ${actor.name}'s role or class.` };
+    }
+    store.stateRev++;
+    return { ok: true, message: `${actor.name}'s AI Behavior: ${rolled}` };
+  }
+  if (argLow === 'clear') {
+    actor.flags.aiBehaviorHint = '';
+    store.stateRev++;
+    return { ok: true, message: `Cleared ${actor.name}'s AI Behavior hint.` };
+  }
+  if (argLow.startsWith('set ')) {
+    const text = arg.slice(4).trim();
+    if (!text) return { ok: false, message: 'Usage: /behavior set <text>' };
+    actor.flags.aiBehaviorHint = text;
+    store.stateRev++;
+    return { ok: true, message: `Set ${actor.name}'s AI Behavior: ${text}` };
+  }
+  return { ok: false, message: 'Usage: /behavior [roll|set <text>|clear]' };
 }
 
 export async function runSlashCommand(
@@ -547,6 +587,10 @@ export async function runSlashCommand(
     return res;
   }
 
+  if (low === '/behavior' || low.startsWith('/behavior ')) {
+    return handleActorBehaviorCommand(compiled, store, cmd.slice(9).trim(), deps);
+  }
+
   if (low === '/age' || low.startsWith('/age ')) {
     return handleActorAgeCommand(compiled, store, cmd.slice(4).trim(), deps);
   }
@@ -592,6 +636,9 @@ export async function runSlashCommand(
   if (low.startsWith('/actor ')) {
     const rest = cmd.slice(7).trim();
     const restLow = rest.toLowerCase();
+    if (restLow === 'behavior' || restLow.startsWith('behavior ')) {
+      return handleActorBehaviorCommand(compiled, store, rest.slice(8).trim(), deps);
+    }
     if (restLow === 'age' || restLow.startsWith('age ')) {
       return handleActorAgeCommand(compiled, store, rest.slice(3).trim(), deps);
     }
@@ -653,6 +700,7 @@ export async function runSlashCommand(
     let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
     let dc = store.ui.rollDraft?.dc ?? 6;
 
+    const unmatchedTokens: string[] = [];
     for (const tok of parts) {
       if (tok in checks) {
         checkId = tok;
@@ -661,9 +709,19 @@ export async function runSlashCommand(
       } else {
         const aHit = attrs.find((a) => a.key.toLowerCase() === tok.toLowerCase() || (a.shortLabel || '').toLowerCase() === tok.toLowerCase());
         if (aHit) attrKey = aHit.key;
+        else unmatchedTokens.push(tok);
       }
     }
     if (!checkId) return { ok: false, message: 'No default check defined.' };
+
+    let defenderId: string | undefined;
+    if (unmatchedTokens.length > 0) {
+      const targetQuery = unmatchedTokens.join(' ').trim().toLowerCase();
+      const hit = Object.values(store.actors).find(
+        (a) => a.id !== store.activeActorId && (a.id.toLowerCase() === targetQuery || a.name.toLowerCase() === targetQuery)
+      );
+      if (hit) defenderId = hit.id;
+    }
 
     const cDef = checks[checkId];
     const canSpend = cDef?.attackerCanSpend !== false;
@@ -679,7 +737,7 @@ export async function runSlashCommand(
       compiled,
       store,
       checkId,
-      { attr: attrKey, dc, dieMod: boostDie, fixedRoll: deps.fixedRoll },
+      { attr: attrKey, dc, dieMod: boostDie, fixedRoll: deps.fixedRoll, defenderId },
       { rng: deps.rng }
     );
 

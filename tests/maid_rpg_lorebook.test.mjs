@@ -327,3 +327,42 @@ test('Maid RPG starting uniform gear auto-equips on maid creation and tracks clo
   assert.ok(nodes.length <= 120, `Maid Body tab exceeded 120 nodes: ${nodes.length}`);
   for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
 });
+
+test('Maid RPG seduction interpolates relationship names cleanly and avoids self-edges when alone', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor } = await loadSrc('state/store.ts');
+  const { runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  const store = createInitialStore(loaded.compiled, { actorName: 'Makoto' });
+  const maid = store.actors[store.activeActorId];
+  maid.role = 'maid';
+  maid.attr.Affection = 3;
+
+  // Alone in scene: must NOT create a self-edge or apply seduced to self
+  const solo = await runSlashCommand(loaded.compiled, store, '/roll seduction Affection 4', { fixedRoll: 6, rng: createRng(1) });
+  assert.equal(solo.ok, true);
+  assert.equal(store.relationships.length, 0, 'Solo seduction should not create a self-edge');
+  assert.ok(!maid.conditions.some((c) => c.key === 'seduced'), 'Solo seduction should not seduce self');
+
+  // With Sir James in scene: interpolates names cleanly in Memory (no literal {from}/{to})
+  const master = createInitialActor(loaded.compiled, 'master_1', 'Sir James', { role: 'master', seed: 2 });
+  store.actors[master.id] = master;
+  const res = await runSlashCommand(loaded.compiled, store, '/roll seduction Affection 4 Sir James', { fixedRoll: 6, rng: createRng(2) });
+  assert.equal(res.ok, true);
+  const mem = buildMemoryBlock(loaded.compiled, store);
+  assert.ok(mem.includes('Sir James is seduced by Makoto'), `Expected interpolated seduction line, got:\n${mem}`);
+  assert.ok(!mem.includes('{from}') && !mem.includes('{to}'), `Unresolved placeholders in Memory:\n${mem}`);
+  assert.ok(master.conditions.some((c) => c.key === 'seduced'));
+
+  // Legacy single-brace template should also interpolate properly
+  const legacyDef = loaded.compiled.manifest.relationships.edgeTypes.find((e) => e.key === 'seduced_by');
+  legacyDef.proseTemplate = '{from} is seduced by {to}';
+  const memLegacy = buildMemoryBlock(loaded.compiled, store);
+  assert.ok(memLegacy.includes('Sir James is seduced by Makoto'), `Single-brace template failed:\n${memLegacy}`);
+  assert.ok(!memLegacy.includes('{from}') && !memLegacy.includes('{to}'));
+});

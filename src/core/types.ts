@@ -515,6 +515,7 @@ export interface ClassDef {
   subclasses?: Record<string, { key: string; label: string; unlockLevel?: number; features?: ClassFeatureDef[] }>;
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
+  aiBehaviorHints?: string[];
   hooks?: RuleHook[];
 }
 
@@ -536,11 +537,12 @@ export interface RoleDef {
   resourceOverrides?: Record<string, { maxExpr?: string; startExpr?: string; label?: string }>;
   checks?: string[];
   slotGroups?: string[];
-  profileFields?: Array<{ key: string; label: string }>;
+  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }>;
   canSpendActions?: string[];
   defaultInventory?: Array<Record<string, any>>;
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
+  aiBehaviorHints?: string[];
   hooks: RuleHook[];
 }
 
@@ -611,6 +613,7 @@ export interface EquipmentDef {
     slots: Array<{ key: string; label: string; missingPenalty?: number; pairedWith?: string; appearance?: AppearanceDef }>;
     penaltiesApplyTo?: 'dieMod' | 'resultMod' | 'none';
     penaltiesActiveWhen?: string;
+    memorySummaryWhenIntact?: string;
   }>;
   layers?: Array<{
     id: string;
@@ -822,6 +825,7 @@ export interface TableDef {
   memoizeScope?: 'none' | 'actor' | 'world';
   memoizeKeyExpr?: string;
   appearanceTemplate?: AppearanceDef;
+  positionalAppearanceTemplates?: AppearanceDef[];
   columns?: string[];
   entries?: Array<{
     range: string;
@@ -877,6 +881,7 @@ export interface StageDef {
   }>;
   dynamicTables?: Record<string, string>;
   encounterTableSize?: number;
+  memoryTemplate?: string;
 }
 
 export interface SafetyOverrideDef {
@@ -959,7 +964,7 @@ export interface UiConfigDef {
     showBoostToggle?: boolean;
     boostSpendId?: string;
   };
-  profileFields?: Array<{ key: string; label: string }>;
+  profileFields?: Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }>;
   sheet?: {
     nameInput?: {
       enabled: boolean;
@@ -998,6 +1003,10 @@ export interface ContextTemplateDef {
   compactBodyAndRestraints?: boolean;
   includeAppearanceInMemory?: boolean;
   includeImageTagsInMemory?: boolean;
+  includeNumericStatsInMemory?: boolean;
+  statScaleNote?: string;
+  narrativeTermHints?: Record<string, string>;
+  weatherLabelExpr?: string;
   anLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
   memoryLines: Array<{ label: string; expr: string; when?: string; priority?: number }>;
 }

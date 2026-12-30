@@ -54,6 +54,12 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       derivedStats: ['pb', 'ac', 'critThreshold'],
       checks: ['check'],
       description: 'Heroic adventurer controlled by the player.',
+      aiBehaviorHints: [
+        'weighs risk and reward before committing to dangerous rooms',
+        'leans into bold heroic moves when allies are watching',
+        'seeks clues and leverage before resorting to blades',
+        'protects the party flank and watches for ambushes',
+      ],
       hooks: [],
     },
     ally: {
@@ -64,6 +70,12 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       derivedStats: ['pb', 'ac', 'critThreshold'],
       checks: ['check'],
       description: 'Allied party member or sidekick.',
+      aiBehaviorHints: [
+        'follows the leader plan unless an ally is in immediate danger',
+        'prioritizes keeping the party alive over chasing glory',
+        'calls out tactical openings and covers exposed flanks',
+        'reacts loyally in dialogue while keeping their own distinct quirk',
+      ],
       hooks: [],
     },
     npc: {
@@ -74,6 +86,12 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       derivedStats: ['ac'],
       checks: ['check'],
       description: 'Non-player character or creature without PC classes.',
+      aiBehaviorHints: [
+        'protects their own survival and territory before picking a fight to the death',
+        'bargains or bluffs when outmatched rather than charging blindly',
+        'targets the loudest or most visibly threatening intruder first',
+        'remembers favors and insults from the party in future scenes',
+      ],
       hooks: [],
     },
   },
@@ -83,62 +101,134 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.CON', min: 5 } },
       resourceOverrides: { hp: { maxExpr: '12 + mod.CON + (actor.level - 1) * (7 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'rage', label: 'Rage' }, { level: 2, key: 'reckless_attack', label: 'Reckless Attack' }],
+      aiBehaviorHints: [
+        'charges straight at the biggest threat even when allies urge caution',
+        'solves locked doors and tense standoffs with intimidation or brute force',
+        'laughs off pain during combat and refuses to yield the front line',
+        'grows impatient with long plans and pushes the scene into action',
+      ],
     },
     bard: {
       key: 'bard', label: 'Bard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'bardic_inspiration', label: 'Bardic Inspiration' }],
+      aiBehaviorHints: [
+        'tries to talk, flatter, or bluff out of danger before drawing steel',
+        'dramatically boosts allies with quips and stories at clutch moments',
+        'turns every tavern, court, or ambush into a stage for showmanship',
+        'collects rumors and secrets even when they distract from the mission',
+      ],
     },
     cleric: {
       key: 'cleric', label: 'Cleric', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'divine_order', label: 'Divine Order' }],
+      aiBehaviorHints: [
+        'prioritizes healing and shielding wounded allies over chasing finishing blows',
+        'invokes their deity omens and moral code when judging tough choices',
+        'confronts undead and profane threats directly without hesitation',
+        'offers stern mercy to repentant foes but stands firm against cruelty',
+      ],
     },
     druid: {
       key: 'druid', label: 'Druid', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'primal_order', label: 'Primal Order' }],
+      aiBehaviorHints: [
+        'shapes the terrain with vines, weather, or beast forms to control fights',
+        'distrusts wasteful civilization and instinctively defends wild creatures',
+        'scouts quietly in animal form before committing the party',
+        'reacts sharply to fire, blight, or unnatural corruption',
+      ],
     },
     fighter: {
       key: 'fighter', label: 'Fighter', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
       resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'second_wind', label: 'Second Wind' }, { level: 2, key: 'action_surge', label: 'Action Surge' }],
+      aiBehaviorHints: [
+        'holds the chokepoint and trades blows methodically to protect squishier allies',
+        'reads enemy formations quickly and commits decisive strikes at key moments',
+        'treats weapons, armor, and rest discipline with practical veteran care',
+        'challenges worthy martial foes directly instead of hiding behind tricks',
+      ],
     },
     monk: {
       key: 'monk', label: 'Monk', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
       derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.WIS', min: 5 } },
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'martial_arts', label: 'Martial Arts' }],
+      aiBehaviorHints: [
+        'uses mobility to slip past front lines and disrupt casters or archers',
+        'stays calm and understated under provocation, answering only when needed',
+        'favors disabling, disarming, or nonlethal strikes before lethal force',
+        'tests balance, footing, and environment for acrobatic openings',
+      ],
     },
     paladin: {
       key: 'paladin', label: 'Paladin', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
       resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'lay_on_hands', label: 'Lay on Hands' }],
+      aiBehaviorHints: [
+        'steps between innocent bystanders or weakened allies and incoming harm',
+        'holds fast to their oath even when deceit or retreat would be safer',
+        'saves their heaviest smite for fiends, undead, and unrepentant tyrants',
+        'speaks plainly and demands accountability from corrupt authority',
+      ],
     },
     ranger: {
       key: 'ranger', label: 'Ranger', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 10,
       resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'favored_enemy', label: 'Favored Enemy' }],
+      aiBehaviorHints: [
+        'tracks spoor, checks sightlines, and avoids walking into obvious ambushes',
+        'picks off high-value quarry from range or cover before closing in',
+        'distrusts crowded cities and grows alert when the terrain shifts',
+        'keeps rations, arrows, and escape routes ready for sudden retreats',
+      ],
     },
     rogue: {
       key: 'rogue', label: 'Rogue', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'sneak_attack', label: 'Sneak Attack' }],
+      aiBehaviorHints: [
+        'always checks for traps, hidden exits, and valuable loot before engaging',
+        'avoids fair fights—strikes from ambush or flanks distracted foes',
+        'uses misdirection, locks, and stealth to bypass guards entirely',
+        'disengages quickly if cornered and refuses to play the martyr',
+      ],
     },
     sorcerer: {
       key: 'sorcerer', label: 'Sorcerer', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 6,
       resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'innate_sorcery', label: 'Innate Sorcery' }],
+      aiBehaviorHints: [
+        'reacts emotionally with big flashy spell bursts when cornered or insulted',
+        'relies on instinct and raw charisma rather than careful textbook study',
+        'pushes innate magic harder under pressure even at risk of collateral damage',
+        'takes pride in standing out and hates being told to play it safe',
+      ],
     },
     warlock: {
       key: 'warlock', label: 'Warlock', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'eldritch_invocations', label: 'Eldritch Invocations' }],
+      aiBehaviorHints: [
+        'looks for bargains, loopholes, and hidden leverage in every conversation',
+        'keeps a reliable eldritch blast ready while saving pact magic for turning points',
+        'hears whispers of their patron agenda when deciding whom to spare or doom',
+        'stays guarded about the true price of their power around devout allies',
+      ],
     },
     wizard: {
       key: 'wizard', label: 'Wizard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['INT'], hitDie: 6,
       resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'arcane_recovery', label: 'Arcane Recovery' }],
+      aiBehaviorHints: [
+        'stays behind the front line and analyzes weaknesses before casting',
+        'treats strange runes, tomes, and magic items as irresistible puzzles',
+        'prefers clever control spells over wasting power on brute force',
+        'gets irritated when allies trigger traps before a proper ritual check',
+      ],
     },
   },
   items: {
@@ -405,6 +495,8 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
   stage: {
     label: 'Location',
     defaultName: 'Dungeon Chamber',
+    memoryTemplate:
+      '{{stage.head}}: {{stage.fields.biome | Wilderness}} environment, featuring {{stage.fields.features | unremarkable surroundings}}.',
     worldWeatherTableId: 'dnd_weather',
     fields: [
       { key: 'biome', label: 'Biome', kind: 'enum', options: ['Dungeon', 'Wilderness', 'Urban', 'Cavern', 'Underdark', 'Coastal', 'Mountain', 'Planar'], rollTableId: 'dnd_biomes', narrative: { exposeTo: 'memory', priority: 90 } },

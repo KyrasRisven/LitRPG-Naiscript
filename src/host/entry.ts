@@ -210,6 +210,52 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onRerollBehavior: async () => {
+      const res = await runSlashCommand(compiled, store, '/behavior roll', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onCopyText: async (text: string, label = 'Text') => {
+      const clean = String(text || '').trim();
+      if (!clean) {
+        toast(`Nothing to copy for ${label}.`, 'warning');
+        return;
+      }
+      try {
+        if (hostApi?.v1?.clipboard?.writeText) {
+          let allowed = true;
+          if (hostApi?.v1?.permissions?.has) {
+            allowed = Boolean(await hostApi.v1.permissions.has('clipboardWrite'));
+          }
+          if (!allowed && hostApi?.v1?.permissions?.request) {
+            allowed = Boolean(
+              await hostApi.v1.permissions.request(
+                'clipboardWrite',
+                'Copy character appearance prose or NovelAI Diffusion V5 image tags to your clipboard.'
+              )
+            );
+          }
+          if (!allowed) {
+            toast('Clipboard permission denied.', 'warning');
+            return;
+          }
+          await hostApi.v1.clipboard.writeText(clean);
+          toast(`Copied ${label} to clipboard!`, 'success');
+          return;
+        }
+        const navClip = (globalThis as any)?.navigator?.clipboard;
+        if (navClip?.writeText) {
+          await navClip.writeText(clean);
+          toast(`Copied ${label} to clipboard!`, 'success');
+          return;
+        }
+        toast('Clipboard API unavailable in this host.', 'warning');
+      } catch (e: any) {
+        hostApi.v1.error?.('[LitRPG-Naiscript] Failed to copy to clipboard:', e?.message || e);
+        toast(`Failed to copy ${label}.`, 'warning');
+      }
+    },
     onUseItem: async (itemKey: string) => {
       pushSnapshot(store);
       const started = startItemChoicePicker(compiled, store, store.activeActorId, itemKey, { isFacility: false });

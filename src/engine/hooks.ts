@@ -124,6 +124,7 @@ export function executeHookActions(
         break;
       }
       case 'apply_condition': {
+        if (act.target === 'target' && !ctx.target && !ctx.defender) break;
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
         if (actor && !actor.conditions.some((c) => c.key === act.key)) {
@@ -168,6 +169,7 @@ export function executeHookActions(
       case 'delta_edge': {
         const fromId = resolveTargetActorId(store, act.from, ctx);
         const toId = resolveTargetActorId(store, act.to, ctx);
+        if (fromId === toId && act.from !== act.to) break;
         const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
         const ex = store.relationships.find((e) => e.edgeType === act.edgeType && e.from === fromId && e.to === toId);
         if (ex) ex.value += delta;

@@ -79,10 +79,12 @@ test('Stage & World: Maid RPG Mansion generation, encounters, Stress decay guard
   assert.equal(ev.ok, true);
   assert.match(store.ui.primedCue, /^RANDOM EVENT: \[\d+\] /);
 
-  // Memory includes Mansion & World
+  // Memory includes Mansion & World in natural prose
   const mem = buildMemoryBlock(loaded.compiled, store);
   assert.ok(mem.includes('Mansion'));
-  assert.ok(mem.includes('World='));
+  assert.ok(mem.includes(`${store.stage.fields.world} world`), `Expected natural world prose: ${mem}`);
+  assert.ok(mem.includes(`${store.stage.fields.mood} mood`), `Expected natural mood prose: ${mem}`);
+  assert.ok(!mem.includes('World=') && !mem.includes('Mood=') && !mem.includes('Appearance=') && !mem.includes('Special Facilities='), `Raw Key=Value stage syntax leaked: ${mem}`);
   assert.ok(mem.includes('World: Day'));
 
   // Play tab budget
@@ -137,7 +139,8 @@ test('Stage & World: D&D 5.5 Location exposes lighting/terrain to AN, biome/feat
   assert.ok(an.includes('Lighting: Darkness'));
   assert.ok(an.includes('Terrain:'));
   assert.ok(mem.includes('Spider Vault'));
-  assert.ok(mem.includes('Biome=Underdark'));
+  assert.ok(mem.includes('Underdark environment'), `Expected natural biome prose: ${mem}`);
+  assert.ok(!mem.includes('Biome='), `Raw Biome= syntax leaked: ${mem}`);
   assert.ok(mem.includes('World: Day'));
 
   // Play tab budget

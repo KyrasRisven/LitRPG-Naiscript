@@ -19,7 +19,7 @@ export interface StorytellerView {
 }
 
 function interp(template: string, vars: Record<string, any>): string {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => String(vars[k] ?? ''));
+  return template.replace(/\{\{\s*(\w+)\s*\}\}|\{\s*(\w+)\s*\}/g, (_m, k1, k2) => String(vars[k1 || k2] ?? ''));
 }
 
 /**
@@ -139,7 +139,7 @@ export function projectStorytellerView(
   for (const edge of store.relationships || []) {
     const fromActor = store.actors[edge.from];
     const toActor = store.actors[edge.to];
-    if (!fromActor || !toActor || !fromActor.inScene || !toActor.inScene) continue;
+    if (!fromActor || !toActor || fromActor.id === toActor.id || !fromActor.inScene || !toActor.inScene) continue;
     const eDef = compiled.manifest.relationships?.edgeTypes.find((e) => e.key === edge.edgeType);
     if (eDef?.proseTemplate) {
       view.inSceneRelations.push({

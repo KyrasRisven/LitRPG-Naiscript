@@ -178,10 +178,59 @@ export function getEffectiveSlotGroups(
 export function getEffectiveProfileFields(
   compiled: CompiledRuleset,
   actor: ActorOrRoleRef
-): Array<{ key: string; label: string }> | undefined {
+): Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string }> | undefined {
   const roleDef = getRoleDef(compiled, actor.role);
   if (Array.isArray(roleDef?.profileFields)) return roleDef!.profileFields;
   return compiled.manifest.ui?.profileFields;
+}
+
+export function formatProfileFieldVal(val: any, itemLabels?: string[]): string {
+  if (Array.isArray(val)) {
+    if (Array.isArray(itemLabels) && itemLabels.length > 0) {
+      return val
+        .map((item, idx) => (itemLabels[idx] ? `${itemLabels[idx]} ${String(item)}` : String(item)))
+        .join(', ');
+    }
+    return val.join(', ');
+  }
+  return String(val ?? '');
+}
+
+export function getBehaviorHintPool(compiled: CompiledRuleset, actor: ActorOrRoleRef): string[] {
+  const clsHints: string[] = [];
+  for (const cls of resolveActorClasses(compiled, actor)) {
+    for (const h of cls.aiBehaviorHints || []) {
+      const clean = String(h || '').trim();
+      if (clean && !clsHints.includes(clean)) clsHints.push(clean);
+    }
+  }
+  if (clsHints.length > 0) return clsHints;
+  const roleDef = getRoleDef(compiled, actor.role);
+  const roleHints: string[] = [];
+  for (const h of roleDef?.aiBehaviorHints || []) {
+    const clean = String(h || '').trim();
+    if (clean && !roleHints.includes(clean)) roleHints.push(clean);
+  }
+  return roleHints;
+}
+
+export function rollActorBehaviorHint(
+  compiled: CompiledRuleset,
+  actor: ActorRuntimeState,
+  opts: { rng?: Rng; avoidCurrent?: boolean } = {}
+): string | undefined {
+  const pool = getBehaviorHintPool(compiled, actor);
+  if (pool.length === 0) return undefined;
+  const current = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
+  const candidates =
+    opts.avoidCurrent && pool.length > 1 && current
+      ? pool.filter((h) => h !== current)
+      : pool;
+  const src = candidates.length > 0 ? candidates : pool;
+  const rng = opts.rng ?? createRng();
+  const chosen = src[rng.rollDie(src.length) - 1];
+  actor.flags.aiBehaviorHint = chosen;
+  return chosen;
 }
 
 export function getActorClassFeatures(compiled: CompiledRuleset, actor: ActorOrRoleRef): ClassFeatureDef[] {
@@ -321,6 +370,9 @@ export function applyClassToActor(
       }
     }
   }
+  if (Array.isArray(cls.aiBehaviorHints) && cls.aiBehaviorHints.length > 0) {
+    rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
+  }
 
   for (const itm of cls.startingItems || []) {
     const key = String(itm.key || itm.name || 'item');
@@ -370,6 +422,11 @@ export function changeActorRole(
 
   if (opts.resetInventory && roleDef) {
     actor.inventory = (roleDef.defaultInventory || []).map((item) => ({ ...item }));
+  }
+
+  const nextHint = rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
+  if (!nextHint && actor.flags.aiBehaviorHint !== undefined) {
+    delete actor.flags.aiBehaviorHint;
   }
 
   recalcActorResources(compiled, actor, { resetToStart: true, rng: opts.rng });

@@ -1,7 +1,9 @@
 import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { formatStageSummary } from '../engine/stage.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { getEffectiveProfileFields } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
+import { buildCharacterAppearance } from './appearance.ts';
 
 export interface ResolvedAiPrompt {
   found: boolean;
@@ -12,15 +14,47 @@ export interface ResolvedAiPrompt {
   priority: number;
 }
 
-function summarizeActor(actor: ActorRuntimeState): string {
+export function clarifyNarrativeTerm(compiled: CompiledRuleset, raw: string): string {
+  const hints = compiled.manifest.context?.narrativeTermHints;
+  if (!hints || !raw) return raw;
+  const clean = String(raw).trim();
+  if (!clean) return raw;
+  if (hints[clean]) return `${clean} (${hints[clean]})`;
+  const low = clean.toLowerCase();
+  for (const [k, v] of Object.entries(hints)) {
+    if (k.toLowerCase() === low && v) return `${clean} (${v})`;
+  }
+  return clean;
+}
+
+export function summarizeActor(
+  actor: ActorRuntimeState,
+  compiled?: CompiledRuleset,
+  store?: StoreState
+): string {
   const details: string[] = [];
-  if (actor.archetypes?.length) details.push(actor.archetypes.join('/'));
-  if (actor.traits?.length) details.push(`Traits: ${actor.traits.join(', ')}`);
+  const hasAge = actor.flags?.age !== undefined && actor.flags?.age !== null && actor.flags?.age !== '';
+  if (actor.archetypes?.length) {
+    const cleanArchs = actor.archetypes.map((a) => String(a).replace(/\s*\(Age\s+[^)]+\)$/i, '').trim());
+    const archStr = cleanArchs.join('/');
+    details.push(hasAge ? `${archStr}, Age ${actor.flags.age}` : archStr);
+  } else if (hasAge) {
+    details.push(`Age: ${actor.flags.age}`);
+  }
+  if (actor.traits?.length) {
+    const traitList = compiled ? actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)) : actor.traits;
+    details.push(`Traits: ${traitList.join(', ')}`);
+  }
   if (Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
-    details.push(`Powers: ${actor.flags.powers.join(', ')}`);
+    let powersLabel = 'Powers';
+    if (compiled) {
+      const pf = getEffectiveProfileFields(compiled, actor)?.find((x) => x.key === 'powers');
+      if (pf?.label) powersLabel = pf.label;
+    }
+    details.push(`${powersLabel}: ${actor.flags.powers.join(', ')}`);
   }
   if (actor.flags?.stressExplosion) {
-    details.push(`Explosion: ${actor.flags.stressExplosion}`);
+    details.push(`Stress Meltdown: snaps into ${actor.flags.stressExplosion}`);
   }
   if (actor.flags?.background) {
     details.push(`Background: ${actor.flags.background}`);
@@ -28,12 +62,21 @@ function summarizeActor(actor: ActorRuntimeState): string {
   if (actor.flags?.species) {
     details.push(`Species: ${actor.flags.species}`);
   }
+  if (typeof actor.flags?.aiBehaviorHint === 'string' && actor.flags.aiBehaviorHint.trim()) {
+    details.push(`Behavior: ${actor.flags.aiBehaviorHint.trim()}`);
+  }
+  if (compiled && store) {
+    const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
+    if (appProse) details.push(`Look: ${appProse}`);
+  }
   return details.length > 0 ? `${actor.name} (${details.join('; ')})` : actor.name;
 }
 
 function actorView(
   actor: ActorRuntimeState,
-  computed?: { attr: Record<string, number>; mod: Record<string, number>; derived: Record<string, number> }
+  computed?: { attr: Record<string, number>; mod: Record<string, number>; derived: Record<string, number> },
+  compiled?: CompiledRuleset,
+  store?: StoreState
 ): Record<string, any> {
   return {
     name: actor.name,
@@ -47,7 +90,7 @@ function actorView(
     res: actor.res || {},
     resMax: actor.resMax || {},
     derived: computed?.derived || {},
-    summary: summarizeActor(actor),
+    summary: summarizeActor(actor, compiled, store),
   };
 }
 
@@ -93,7 +136,7 @@ export function buildPromptTemplateContext(
   }
   for (const a of Object.values(store.actors)) {
     if (a.role && (!roles[a.role] || !roles[a.role].name)) {
-      roles[a.role] = actorView(a);
+      roles[a.role] = actorView(a, undefined, compiled, store);
     }
   }
 
@@ -105,7 +148,7 @@ export function buildPromptTemplateContext(
       version: compiled.manifest.version,
     },
     actor: activeActor
-      ? actorView(activeActor, computed)
+      ? actorView(activeActor, computed, compiled, store)
       : { name: '', role: '', level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
     roles,
     stage: {

@@ -6,7 +6,7 @@ import { evalExpr } from '../../expr/evaluator.ts';
 import { getEffectiveResources } from '../../manifest/rolesClasses.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../../state/cache.ts';
-import { uiBar, uiBox, uiBtn, uiClockPips, uiCol, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
+import { uiBar, uiBox, uiBtn, uiClockPips, uiCol, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
 
 function chunkRows(items: any[], size: number): any[] {
   const rows: any[] = [];
@@ -55,7 +55,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       if (!evalExpr(b.when, evalCtx).value) continue;
       const label = String(evalExpr(b.labelExpr, evalCtx).value ?? b.id);
       const prefix = b.tone === 'danger' ? '🚨 ' : b.tone === 'warn' ? '⚠ ' : 'ℹ ';
-      active.push(uiText(`${prefix}${label}`, { fontSize: '0.66em', fontWeight: b.tone === 'danger' ? '600' : '400' }));
+      active.push(uiText(`${prefix}${label}`, { fontSize: UI_FONT.md, fontWeight: b.tone === 'danger' ? '600' : '400' }));
     }
     return active.length > 0 ? [uiBox(active, UI_THEME.warnBox)] : [];
   };
@@ -66,17 +66,17 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       const val = actor.res[rDef.key] ?? 0;
       const max = actor.resMax[rDef.key] ?? 0;
       const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
-      resNodes.push(max > 0 ? uiBar(rDef.label, val, max, color) : uiText(`${rDef.label}: ${val}`, { fontSize: '0.72em' }));
+      resNodes.push(max > 0 ? uiBar(rDef.label, val, max, color) : uiText(`${rDef.label}: ${val}`, { fontSize: UI_FONT.lead }));
     }
     for (const sc of view.stateCues.slice(0, 2)) {
-      resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: '0.68em' }));
+      resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: UI_FONT.base }));
     }
     return [uiBox(resNodes)];
   };
 
   const renderConstraints = (): any[] =>
     view.activeConstraints.length > 0
-      ? [uiBox(view.activeConstraints.slice(0, 4).map((c) => uiText(`• ${c.text}`, { fontSize: '0.7em' })), UI_THEME.warnBox)]
+      ? [uiBox(view.activeConstraints.slice(0, 4).map((c) => uiText(`• ${c.text}`, { fontSize: UI_FONT.body })), UI_THEME.warnBox)]
       : [];
 
   const renderActionGroups = (): any[] => {
@@ -90,7 +90,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
           uiBtn(
             b.label,
             () => actions.onRunCommandString?.(b.command),
-            { ...btnStyle(b.style), flex: '1', fontSize: '0.62em', padding: '2px 3px' }
+            { ...btnStyle(b.style), flex: '1', fontSize: UI_FONT.xs, padding: '2px 3px' }
           )
         );
       if (btns.length > 0) {
@@ -103,19 +103,19 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   const renderStageWorld = (): any[] => {
     const stageDef = compiled.manifest.stage;
     const stageLines: any[] = [];
-    if (stageDef) stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: '0.68em' }));
-    stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: '0.66em', opacity: '0.88' }));
+    if (stageDef) stageLines.push(uiText(formatStageSummary(compiled, store), { fontSize: UI_FONT.base }));
+    stageLines.push(uiText(`Day ${store.world.day} · ${store.world.period} · ${store.world.weather}`, { fontSize: UI_FONT.md, opacity: '0.88' }));
     const ctrlBtns: any[] = [];
     if (stageDef) {
-      ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 4px' }));
+      ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
     if (stageDef?.encounterTableSize) {
-      ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }));
+      ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
     ctrlBtns.push(
-      uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
-      uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' }),
-      uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 4px' })
+      uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }),
+      uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }),
+      uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
     );
     stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
     return [uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false)];
@@ -136,7 +136,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   const renderLog = (): any[] => {
     const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
     const recent = (store.log || []).slice(-maxLog);
-    return recent.length > 0 ? [uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: '0.68em', opacity: '0.85' })))] : [];
+    return recent.length > 0 ? [uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: UI_FONT.base, opacity: '0.85' })))] : [];
   };
 
   const sectionOrder = compiled.manifest.ui?.hudSections;

@@ -3,7 +3,7 @@ import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { getActiveStageFacilities, getItemDef } from '../../manifest/itemEffects.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
-import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
+import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
 
 export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
@@ -18,7 +18,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
       uiBtn(
         String(opt.label || opt.value).slice(0, 16),
         () => actions.onPickItemChoice?.(opt.value),
-        { ...UI_THEME.secondaryBtn, fontSize: '0.62em', padding: '2px 4px', marginRight: '2px' }
+        { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px', marginRight: '2px' }
       )
     );
     const rows: any[] = [];
@@ -28,12 +28,12 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     out.push(
       uiBox(
         [
-          uiText(pd.prompt || 'Choose option', { fontSize: '0.7em', fontWeight: '600' }),
+          uiText(pd.prompt || 'Choose option', { fontSize: UI_FONT.body, fontWeight: '600' }),
           ...rows,
           uiRow(
             [
-              uiBtn('Random', () => actions.onPickItemChoice?.(undefined), { ...UI_THEME.accentBtn, fontSize: '0.62em', padding: '2px 5px' }),
-              uiBtn('Cancel', () => actions.onCancelItemChoice?.(), { ...UI_THEME.dangerBtn, fontSize: '0.62em', padding: '2px 5px' }),
+              uiBtn('Random', () => actions.onPickItemChoice?.(undefined), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+              uiBtn('Cancel', () => actions.onCancelItemChoice?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
             ],
             { marginTop: '2px' }
           ),
@@ -66,10 +66,10 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
           : '';
       return uiRow(
         [
-          uiText(`${icon} ${slot.label}${detail}`, { fontSize: '0.68em', flex: '1' }),
-          uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleEquipSlot?.(slot.key), { ...UI_THEME.secondaryBtn, fontSize: '0.62em', padding: '1px 4px' }),
+          uiText(`${icon} ${slot.label}${detail}`, { fontSize: UI_FONT.base, flex: '1' }),
+          uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleEquipSlot?.(slot.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 4px' }),
           ...(isEquipped
-            ? [uiBtn(isDamaged ? 'Fix' : 'Dmg', () => actions.onToggleDamageSlot?.(slot.key), { ...(isDamaged ? UI_THEME.accentBtn : UI_THEME.dangerBtn), fontSize: '0.62em', padding: '1px 4px' })]
+            ? [uiBtn(isDamaged ? 'Fix' : 'Dmg', () => actions.onToggleDamageSlot?.(slot.key), { ...(isDamaged ? UI_THEME.accentBtn : UI_THEME.dangerBtn), fontSize: UI_FONT.xs, padding: '1px 4px' })]
             : []),
         ],
         { alignItems: 'center', marginBottom: '2px' }
@@ -81,19 +81,19 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
     const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
     return uiBox([
-      uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: '0.72em', fontWeight: '600' }),
+      uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
       uiRow([
-        uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: '0.66em', padding: '1px 5px' }),
+        uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' }),
         ...(ar.lockState?.locked
-          ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '1px 5px' })]
+          ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '1px 5px' })]
           : []),
       ]),
     ]);
   });
   out.push(
     restraintRows.length > 0
-      ? uiBox([uiText('RESTRAINTS', { fontSize: '0.68em', fontWeight: '600' }), ...restraintRows])
-      : uiBox([uiText('No active restraints.', { fontSize: '0.7em' })])
+      ? uiBox([uiText('RESTRAINTS', { fontSize: UI_FONT.base, fontWeight: '600' }), ...restraintRows])
+      : uiBox([uiText('No active restraints.', { fontSize: UI_FONT.body })])
   );
 
   const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
@@ -101,7 +101,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     out.push(
       uiSection(
         'Body Zones (damaged)',
-        damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: '0.7em' })),
+        damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.body })),
         'ui.body.zones',
         false
       )
@@ -114,9 +114,9 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     out.push(
       uiBox(
         [
-          uiText('TIMED EFFECTS', { fontSize: '0.68em', fontWeight: '600' }),
+          uiText('TIMED EFFECTS', { fontSize: UI_FONT.base, fontWeight: '600' }),
           ...timed.map((te) =>
-            uiText(`${te.sidelined ? '⏸ ' : '⏱ '}${te.label} (${te.remainingMinutes}m)`, { fontSize: '0.68em' })
+            uiText(`${te.sidelined ? '⏸ ' : '⏱ '}${te.label} (${te.remainingMinutes}m)`, { fontSize: UI_FONT.base })
           ),
         ],
         UI_THEME.warnBox
@@ -134,17 +134,17 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     const modeTag = activeMode ? ` [${activeMode}]` : '';
     const btns: any[] = [];
     if (def.activeActions?.length) {
-      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' }));
+      btns.push(uiBtn('Use', () => actions.onUseItem?.(def.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
     if (def.modes?.length) {
-      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+      btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
     if (!def.cursed && !def.locked && def.kind !== 'technique' && def.kind !== 'consumable') {
-      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: '0.6em', padding: '1px 4px' }));
+      btns.push(uiBtn(isEquipped ? 'Off' : 'On', () => actions.onToggleCatalogItem?.(def.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
     catalogRows.push(
       uiRow(
-        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: '0.66em', flex: '1' }), ...btns],
+        [uiText(`${isEquipped ? '●' : '○'} ${def.name}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
         { alignItems: 'center', marginBottom: '2px' }
       )
     );
@@ -159,9 +159,9 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     const facRows = facs.map((fac) =>
       uiRow(
         [
-          uiText(`🏛 ${fac.name}`, { fontSize: '0.66em', flex: '1' }),
+          uiText(`🏛 ${fac.name}`, { fontSize: UI_FONT.md, flex: '1' }),
           ...(fac.activeActions?.length
-            ? [uiBtn('Use', () => actions.onUseFacility?.(fac.key), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+            ? [uiBtn('Use', () => actions.onUseFacility?.(fac.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
             : []),
         ],
         { alignItems: 'center', marginBottom: '2px' }

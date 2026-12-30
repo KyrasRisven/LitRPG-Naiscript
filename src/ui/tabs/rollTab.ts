@@ -5,7 +5,7 @@ import {
   getEffectiveChecks,
   getEffectiveSpendActions,
 } from '../../manifest/rolesClasses.ts';
-import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_THEME } from '../primitives.ts';
+import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
 
 function tablePriority(id: string): number {
   const low = id.toLowerCase();
@@ -39,7 +39,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
               {
                 ...(activeAttr === a.key ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
                 flex: '1',
-                fontSize: '0.62em',
+                fontSize: UI_FONT.xs,
                 padding: '2px 2px',
               }
             )
@@ -59,7 +59,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
               {
                 ...(activeDc === d ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
                 flex: '1',
-                fontSize: '0.6em',
+                fontSize: UI_FONT.xxs,
                 padding: '2px 2px',
               }
             )
@@ -72,9 +72,9 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     const boostBit = draft.boostDie ? ` · Boost +${draft.boostDie}d` : draft.boostAttr ? ` · Boost +${draft.boostAttr}a` : '';
     builderNodes.push(
       uiRow([
-        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: '0.66em', flex: '1' }),
+        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
         ...(rb.showBoostToggle
-          ? [uiBtn('+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: '0.6em', padding: '1px 4px' })]
+          ? [uiBtn('+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
           : []),
       ])
     );
@@ -83,13 +83,13 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
 
   const checks = (actor ? getEffectiveChecks(compiled, actor) : Object.values(compiled.manifest.resolution?.checks || {})).slice(0, 6);
   const checkBtns = checks.map((c) =>
-    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: '0.66em', padding: '2px 4px' })
+    uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 4px' })
   );
 
   out.push(
     uiBox([
-      uiText('CHECKS', { fontSize: '0.68em', fontWeight: '600' }),
-      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: '0.7em' })]),
+      uiText('CHECKS', { fontSize: UI_FONT.base, fontWeight: '600' }),
+      uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: UI_FONT.body })]),
       uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
     ])
   );
@@ -100,7 +100,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
       uiSection(
         'Spend Actions',
         spendActions.map((sa) =>
-          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: '0.64em', padding: '2px 5px' })
+          uiBtn(sa.label, () => actions.onSpendAction?.(sa.id), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' })
         ),
         'ui.roll.spends',
         true
@@ -114,7 +114,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
   const decks = Object.values(compiled.manifest.decks || {});
   const drawerItems: any[] = [];
   for (const t of tables) {
-    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: '0.64em', padding: '2px 5px' }));
+    drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }));
   }
   if (decks.length > 0) {
     drawerItems.push(uiBtn(`Draw ${decks[0].label}`, () => actions.onDrawCard?.(decks[0].id), UI_THEME.secondaryBtn));

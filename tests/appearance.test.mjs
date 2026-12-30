@@ -135,3 +135,46 @@ test('D&D 5.5 appearance aggregates species, class, magic gear, conditions, and 
   bad.items.cloak_of_protection.appearance.when = 'actor.level === (';
   assert.equal(validateManifest(bad).ok, false);
 });
+
+test('Sheet Appearance & NAI V5 copy buttons request clipboardWrite permission and copy exact text', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+
+  // Granted path
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries, allowClipboard: true });
+  await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const initNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  await initNodes.find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+
+  const lastUpdate = mock.state.uiUpdates[mock.state.uiUpdates.length - 1];
+  const nodes = collectUiNodes(lastUpdate[0]);
+  assert.ok(nodes.length <= 120, `Sheet tab exceeded 120 nodes: ${nodes.length}`);
+  const copyProseBtn = nodes.find((n) => n.type === 'button' && n.text === 'Copy Prose');
+  const copyTagsBtn = nodes.find((n) => n.type === 'button' && n.text === 'Copy NAI V5');
+  assert.ok(copyProseBtn && copyTagsBtn, 'Expected Copy Prose and Copy NAI V5 buttons in Sheet tab');
+
+  await copyProseBtn.callback();
+  assert.equal(mock.permissionRequests.length, 1);
+  assert.equal(mock.permissionRequests[0].perm, 'clipboardWrite');
+  assert.equal(mock.clipboardWrites.length, 1);
+  assert.ok(mock.clipboardWrites[0].includes('maid'));
+
+  await copyTagsBtn.callback();
+  assert.equal(mock.permissionRequests.length, 1, 'Should reuse granted permission without re-prompting');
+  assert.equal(mock.clipboardWrites.length, 2);
+  assert.ok(mock.clipboardWrites[1].includes('1girl'));
+  assert.ok(mock.state.toasts.some((t) => t.type === 'success' && /NAI V5 tags/i.test(t.msg)));
+
+  // Denied path
+  const deniedMock = createMockApi({ categories: lb.categories, entries: lb.entries, allowClipboard: false });
+  await registerInterpreterHost(deniedMock.api);
+  await deniedMock.triggerHook('onScriptsLoaded');
+  const dInitNodes = collectUiNodes(deniedMock.state.uiUpdates[deniedMock.state.uiUpdates.length - 1][0]);
+  await dInitNodes.find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  const dNodes = collectUiNodes(deniedMock.state.uiUpdates[deniedMock.state.uiUpdates.length - 1][0]);
+  const dBtn = dNodes.find((n) => n.type === 'button' && n.text === 'Copy NAI V5');
+  await dBtn.callback();
+  assert.equal(deniedMock.clipboardWrites.length, 0, 'Must not write to clipboard when permission denied');
+  assert.ok(deniedMock.state.toasts.some((t) => t.type === 'warning' && /denied/i.test(t.msg)));
+});

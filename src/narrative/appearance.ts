@@ -140,6 +140,35 @@ export function buildCharacterAppearance(
 
   const matchedTableValues = new Set<string>();
   for (const tDef of Object.values(compiled.manifest.tables || {})) {
+    const posTemplates = tDef.positionalAppearanceTemplates;
+    if (Array.isArray(posTemplates) && posTemplates.length > 0) {
+      let handledPositional = false;
+      for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
+        const arr = f[flagKey];
+        if (!Array.isArray(arr) || arr.length < posTemplates.length) continue;
+        const allMatch =
+          tDef.kind === 'matrix_2d'
+            ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase()))
+            : Array.isArray(tDef.entries) &&
+              arr.every((v) => {
+                const low = String(v ?? '').trim().toLowerCase();
+                return tDef.entries!.some((e) => String(e.label || '').trim().toLowerCase() === low);
+              });
+        if (!allMatch) continue;
+        for (let i = 0; i < posTemplates.length; i++) {
+          const val = String(arr[i] ?? '').trim();
+          if (!val) continue;
+          const tmpl = posTemplates[i];
+          const vars = { value: val, value_lower: val.toLowerCase(), label: val, 'actor.name': actor.name };
+          pushApp(`${tDef.kind === 'matrix_2d' ? 'matrix' : 'table'}:${tDef.id}:${i}:${val}`, tmpl, tmpl.slot || `${tDef.id}_${i}`, 75 - i, vars);
+          matchedTableValues.add(`${tDef.id}:${val.toLowerCase()}`);
+        }
+        handledPositional = true;
+        break;
+      }
+      if (handledPositional) continue;
+    }
+
     if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
       for (const e of tDef.entries) {
         const labelLow = String(e.label || '').trim().toLowerCase();

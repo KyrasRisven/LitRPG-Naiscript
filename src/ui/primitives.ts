@@ -7,6 +7,18 @@ export const UI_THEME = {
   warnBox: { backgroundColor: 'rgba(255,190,85,0.12)', borderLeft: '3px solid warning', borderRadius: '4px', padding: '4px 7px', marginBottom: '5px' },
 };
 
+export const UI_FONT = {
+  xxs: '0.72em',   // was 0.6em
+  xs: '0.74em',    // was 0.62em
+  sm: '0.76em',    // was 0.64em
+  md: '0.78em',    // was 0.66em
+  base: '0.8em',   // was 0.68em
+  body: '0.82em',  // was 0.7em
+  lead: '0.84em',  // was 0.72em
+  sub: '0.9em',    // was 0.78em
+  title: '0.92em', // was 0.8em
+};
+
 export function uiText(text: string, style: Record<string, any> = {}): any {
   return { type: 'text', text, style };
 }
@@ -35,13 +47,13 @@ export function uiBar(label: string, cur: number, max: number, color = 'textHead
   const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
   return uiRow(
     [
-      uiText(label, { fontSize: '0.72em', width: '72px' }),
+      uiText(label, { fontSize: UI_FONT.lead, width: '80px' }),
       {
         type: 'container',
         style: { flex: '1', height: '8px', backgroundColor: 'bg2', borderRadius: '4px', overflow: 'hidden' },
         content: [{ type: 'container', style: { width: `${pct}%`, height: '100%', backgroundColor: color }, content: [] }],
       },
-      uiText(`${cur}/${max}`, { fontSize: '0.7em', marginLeft: '6px' }),
+      uiText(`${cur}/${max}`, { fontSize: UI_FONT.body, marginLeft: '6px' }),
     ],
     { alignItems: 'center', marginBottom: '3px' }
   );
@@ -53,9 +65,9 @@ export function uiClockPips(label: string, cur: number, max: number, onDelta?: (
   const pips = `${'●'.repeat(filled)}${'○'.repeat(safeMax - filled)} ${filled}/${safeMax}`;
   return uiRow(
     [
-      uiText(`${label} ${pips}`, { fontSize: '0.72em', flex: '1' }),
-      uiBtn('+', () => onDelta?.(1), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '1px 6px' }),
-      uiBtn('-', () => onDelta?.(-1), { ...UI_THEME.secondaryBtn, fontSize: '0.68em', padding: '1px 6px' }),
+      uiText(`${label} ${pips}`, { fontSize: UI_FONT.lead, flex: '1' }),
+      uiBtn('+', () => onDelta?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.base, padding: '1px 6px' }),
+      uiBtn('-', () => onDelta?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.base, padding: '1px 6px' }),
     ],
     { alignItems: 'center', marginBottom: '3px' }
   );

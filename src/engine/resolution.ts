@@ -88,7 +88,14 @@ export function runCheck(
     };
   }
   const computed = getActorComputed(compiled, store, actorId);
-  const defender = opts.defenderId ? store.actors[opts.defenderId] : undefined;
+  let resolvedDefenderId = opts.defenderId;
+  if (!resolvedDefenderId && cDef.mode === 'opposed') {
+    const others = Object.values(store.actors).filter((a) => a.id !== actorId && a.inScene);
+    const fillRole = compiled.manifest.stage?.encounterFillRole;
+    const preferred = fillRole ? others.find((a) => a.role === fillRole) : undefined;
+    resolvedDefenderId = preferred?.id || others[0]?.id;
+  }
+  const defender = resolvedDefenderId ? store.actors[resolvedDefenderId] : undefined;
   const defenderComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
 
   const choice: Record<string, any> = {};

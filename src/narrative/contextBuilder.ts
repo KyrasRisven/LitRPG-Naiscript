@@ -3,14 +3,16 @@ import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import {
+  formatProfileFieldVal,
   getActorClassFeatures,
   getEffectiveAttributes,
   getEffectiveProfileFields,
+  getEffectiveSlotGroups,
   getRoleLabel,
 } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { buildCharacterAppearance } from './appearance.ts';
-import { resolveAiPrompt } from './prompts.ts';
+import { clarifyNarrativeTerm, renderPromptTemplate, resolveAiPrompt, summarizeActor } from './prompts.ts';
 import { projectStorytellerView } from './spoilerFirewall.ts';
 
 function packLines(lines: Array<{ text: string; priority: number }>, maxChars: number): string {
@@ -89,42 +91,56 @@ export function buildMemoryBlock(
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
   if (actor) {
-    const roleLabel = actor.role ? `${getRoleLabel(compiled, actor.role)} · ` : '';
-    const archPart = actor.archetypes?.length ? `${actor.archetypes.join(' / ')} · ` : '';
-    lines.push({ text: `Character: ${actor.name} (${roleLabel}${archPart}Lv.${actor.level})`, priority: 950 });
+    const showLevel = compiled.manifest.progression?.mode === 'xp_levels';
+    const lvlLabel = `${compiled.manifest.progression?.levelLabel || 'Lv.'}${actor.level}`;
+    const charDetails: string[] = [];
+    if (actor.role) charDetails.push(getRoleLabel(compiled, actor.role));
+    if (actor.archetypes?.length) charDetails.push(actor.archetypes.join(' / '));
+    if (showLevel) charDetails.push(lvlLabel);
+    const meta = charDetails.length > 0 ? ` (${charDetails.join(' · ')})` : '';
+    lines.push({ text: `Character: ${actor.name}${meta}`, priority: 950 });
 
     const f = actor.flags || {};
     const profileParts: string[] = [];
+    const emittedProfileKeys = new Set<string>();
     const effProfileFields = getEffectiveProfileFields(compiled, actor);
     if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
-      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
+      if (actor.traits?.length) {
+        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
+      }
       for (const pf of effProfileFields) {
         const val = f[pf.key];
         if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
-        profileParts.push(`${pf.label}: ${Array.isArray(val) ? val.join(', ') : String(val)}`);
+        const formatted = formatProfileFieldVal(val, pf.itemLabels);
+        const wrapped = `${pf.memoryPrefix || ''}${formatted}${pf.memorySuffix || ''}`;
+        profileParts.push(`${pf.label}: ${wrapped}`);
+        emittedProfileKeys.add(pf.key);
       }
     } else {
-      if (f.species) profileParts.push(`Species: ${f.species}`);
-      if (f.background) profileParts.push(`Background: ${f.background}`);
-      if (f.age !== undefined && f.age !== '') profileParts.push(`Age: ${f.age}`);
-      if (actor.traits?.length) profileParts.push(`Traits: ${actor.traits.join(', ')}`);
-      if (f.roots) profileParts.push(`Roots: ${f.roots}`);
-      if (Array.isArray(f.colors) && f.colors.length) profileParts.push(`Colors: ${f.colors.join(', ')}`);
-      if (f.stressExplosion) profileParts.push(`Explosion: ${f.stressExplosion}`);
+      if (f.species) { profileParts.push(`Species: ${f.species}`); emittedProfileKeys.add('species'); }
+      if (f.background) { profileParts.push(`Background: ${f.background}`); emittedProfileKeys.add('background'); }
+      if (f.age !== undefined && f.age !== '') { profileParts.push(`Age: ${f.age}`); emittedProfileKeys.add('age'); }
+      if (actor.traits?.length) {
+        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
+      }
+      if (f.roots) { profileParts.push(`Roots: ${f.roots}`); emittedProfileKeys.add('roots'); }
+      if (Array.isArray(f.colors) && f.colors.length) { profileParts.push(`Colors: ${f.colors.join(', ')}`); emittedProfileKeys.add('colors'); }
+      if (f.stressExplosion) { profileParts.push(`Explosion: ${f.stressExplosion}`); emittedProfileKeys.add('stressExplosion'); }
     }
     if (profileParts.length > 0) {
       lines.push({ text: profileParts.join(' · '), priority: 900 });
     }
 
     const effAttrs = getEffectiveAttributes(compiled, actor);
-    if (computed && effAttrs.length > 0) {
+    if (computed && effAttrs.length > 0 && ctxCfg?.includeNumericStatsInMemory !== false) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
         const m = computed.mod[a.key] ?? val;
         const lbl = a.shortLabel || a.label;
         return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
       });
-      lines.push({ text: `Stats: ${statParts.join(', ')}`, priority: 890 });
+      const scaleNote = ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
+      lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: 890 });
     }
 
     const appearance = buildCharacterAppearance(compiled, store, { actorId });
@@ -134,25 +150,51 @@ export function buildMemoryBlock(
     if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
       lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
     }
+    if (typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
+      lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
+    }
 
     const loadoutParts: string[] = [];
     const clsFeatures = getActorClassFeatures(compiled, actor);
     if (clsFeatures.length > 0) {
       loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
     }
-    if (Array.isArray(f.powers) && f.powers.length) loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
-    if (Array.isArray(f.spells) && f.spells.length) loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
-    if (Array.isArray(f.weapons) && f.weapons.length) loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+    if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
+      loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
+    }
+    if (!emittedProfileKeys.has('spells') && Array.isArray(f.spells) && f.spells.length) {
+      loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
+    }
+    if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
+      loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+    }
     const skillDefs = compiled.manifest.skills?.skills || {};
     const skillKeys = Object.keys(actor.skillState || {});
     if (skillKeys.length > 0) {
       const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
       loadoutParts.push(`Skills: ${labels.join(', ')}`);
     }
-    const equipped = (actor.inventory || [])
-      .filter((i) => i?.equipped)
-      .map((i) => String(i.name || i.key || '').trim())
-      .filter(Boolean);
+    const suppressedSlots = new Set<string>();
+    const intactSummaries: string[] = [];
+    for (const group of getEffectiveSlotGroups(compiled, actor)) {
+      if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
+      const allIntact = group.slots.every((s) => {
+        const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
+        if (!found) return false;
+        return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
+      });
+      if (allIntact) {
+        intactSummaries.push(group.memorySummaryWhenIntact);
+        for (const s of group.slots) suppressedSlots.add(s.key);
+      }
+    }
+    const equipped = [
+      ...intactSummaries,
+      ...(actor.inventory || [])
+        .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
+        .map((i) => String(i.name || i.key || '').trim())
+        .filter(Boolean),
+    ];
     if (equipped.length > 0) {
       loadoutParts.push(`Gear: ${equipped.join(', ')}`);
     }
@@ -165,30 +207,73 @@ export function buildMemoryBlock(
   const stageDef = compiled.manifest.stage;
   if (stageDef) {
     const stageParts: string[] = [];
+    const clarifiedFields: Record<string, string> = {};
     for (const f of stageDef.fields || []) {
       const expose = f.narrative?.exposeTo;
       if (expose === 'none' || expose === 'an') continue;
       const val = store.stage.fields[f.key];
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
-      stageParts.push(`${f.label}=${formatStageVal(val)}`);
+      const formattedVal = Array.isArray(val)
+        ? val.map((item) => clarifyNarrativeTerm(compiled, String(item ?? ''))).join(', ')
+        : clarifyNarrativeTerm(compiled, String(val ?? ''));
+      clarifiedFields[f.key] = formattedVal;
+      stageParts.push(`${f.label}: ${formattedVal}`);
     }
     if (stageParts.length > 0 || store.stage.name) {
-      const head = store.stage.name ? `${stageDef.label} (${store.stage.name})` : stageDef.label;
-      const body = stageParts.length > 0 ? `: ${stageParts.join(' · ')}` : '';
-      lines.push({ text: `${head}${body}`, priority: 850 });
+      const sName = String(store.stage.name || '').trim();
+      const sLabel = String(stageDef.label || '').trim();
+      const sNameLow = sName.toLowerCase();
+      const sLabelLow = sLabel.toLowerCase();
+      const head = !sName
+        ? sLabel
+        : sNameLow === sLabelLow || sNameLow === `the ${sLabelLow}`
+          ? sName
+          : `${sLabel} (${sName})`;
+      if (stageDef.memoryTemplate) {
+        const rendered = renderPromptTemplate(stageDef.memoryTemplate, {
+          stage: {
+            label: stageDef.label,
+            name: sName || stageDef.defaultName || stageDef.label,
+            head,
+            fields: clarifiedFields,
+          },
+        }).trim();
+        if (rendered) lines.push({ text: rendered, priority: 850 });
+      } else {
+        const body = stageParts.length > 0 ? `: ${stageParts.join(' · ')}` : '';
+        lines.push({ text: `${head}${body}`, priority: 850 });
+      }
     }
   }
 
   // World -> Memory (macro time/weather when enabled)
   if (compiled.manifest.companionSync?.exposeWthWeatherAndDate && (store.world.weather || store.world.timeMinutes > 0)) {
+    const periodLabel = store.world.period === 'day' ? 'daytime' : store.world.period;
+    let weatherClause = `, Weather: ${store.world.weather}`;
+    if (ctxCfg?.weatherLabelExpr) {
+      const wLbl = String(evalExpr(ctxCfg.weatherLabelExpr, { actor, stage: store.stage, world: store.world }).value ?? '').trim();
+      weatherClause = wLbl && store.world.weather ? `, ${wLbl}: ${store.world.weather}` : '';
+    }
     lines.push({
-      text: `World: Day ${store.world.day}, ${store.world.period}, Weather: ${store.world.weather}`,
+      text: `World: Day ${store.world.day} (${periodLabel})${weatherClause}`,
       priority: 820,
     });
   }
 
-  for (const bm of view.benchmarks) {
-    lines.push({ text: bm, priority: 70 });
+  if (view.benchmarks.length > 0) {
+    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: 70 });
+  }
+
+  // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
+  const otherCast = Object.values(store.actors)
+    .filter((a) => a.id !== actorId && a.inScene)
+    .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
+    .slice(0, 4);
+  for (const a of otherCast) {
+    lines.push({
+      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store)}`,
+      priority: 840,
+    });
   }
   for (const rel of view.inSceneRelations) {
     lines.push({ text: rel.text, priority: rel.priority });

@@ -34,6 +34,9 @@ export function createMockApi(opts = {}) {
   const messages = [];
   const logs = [];
   const errors = [];
+  const clipboardWrites = [];
+  const permissionRequests = [];
+  let clipboardGranted = false;
   let anText = opts.an || '';
   let memoryText = opts.memory || '';
   let docText = opts.document || '';
@@ -93,6 +96,22 @@ export function createMockApi(opts = {}) {
           toasts.push({ msg, type: cfg.type || 'info' });
         },
       },
+      permissions: {
+        has: async (perm) => (perm === 'clipboardWrite' ? clipboardGranted : false),
+        request: async (perm, reason) => {
+          permissionRequests.push({ perm, reason });
+          if (perm === 'clipboardWrite' && opts.allowClipboard !== false) {
+            clipboardGranted = true;
+            return true;
+          }
+          return false;
+        },
+      },
+      clipboard: {
+        writeText: async (text) => {
+          clipboardWrites.push(String(text ?? ''));
+        },
+      },
       messaging: {
         send: async (channel, payload) => {
           messages.push({ channel, payload });
@@ -113,6 +132,8 @@ export function createMockApi(opts = {}) {
 
   return {
     api,
+    clipboardWrites,
+    permissionRequests,
     state: {
       storage,
       categories,
@@ -122,6 +143,8 @@ export function createMockApi(opts = {}) {
       messages,
       logs,
       errors,
+      clipboardWrites,
+      permissionRequests,
       get an() { return anText; },
       get memory() { return memoryText; },
       get document() { return docText; },

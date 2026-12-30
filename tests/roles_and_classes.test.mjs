@@ -181,4 +181,86 @@ test('validator catches invalid role.allowedClasses, class.allowedRoles, and bad
   const badAst = structuredClone(DEFAULT_DND55_MANIFEST);
   badAst.classes.barbarian.derivedStatOverrides.ac.formulaExpr = '10 + (';
   assert.equal(validateManifest(badAst).ok, false);
+
+  const badHintType = structuredClone(DEFAULT_DND55_MANIFEST);
+  badHintType.roles.pc.aiBehaviorHints = 'not an array';
+  assert.equal(validateManifest(badHintType).ok, false);
+
+  const badHintEmpty = structuredClone(DEFAULT_DND55_MANIFEST);
+  badHintEmpty.classes.wizard.aiBehaviorHints = ['valid hint', '   '];
+  assert.equal(validateManifest(badHintEmpty).ok, false);
+});
+
+test('AI behavior hints roll from Maid RPG roles and D&D 5.5 classes, surface for in-scene cast, and persist /behavior commands', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const dndLb = JSON.parse(fs.readFileSync(DND_LB_PATH, 'utf8'));
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor, serializeStoreForStorage, deserializeStoreFromStorage } = await loadSrc('state/store.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // Maid RPG: all 7 roles define hints
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const maidCompiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  for (const rKey of ['maid', 'head_maid', 'butler', 'master', 'apprentice_maid', 'apprentice_butler', 'npc']) {
+    const hints = maidCompiled.manifest.roles[rKey]?.aiBehaviorHints;
+    assert.ok(Array.isArray(hints) && hints.length >= 4, `Maid role '${rKey}' missing aiBehaviorHints`);
+  }
+  assert.ok(
+    maidCompiled.manifest.roles.maid.aiBehaviorHints.some((h) => /fight other maids/i.test(h)),
+    'Expected rival-fighting behavior hint on Maid role'
+  );
+
+  const mStore = createInitialStore(maidCompiled, { actorName: 'Makoto', seed: 11 });
+  const maid1 = mStore.actors[mStore.activeActorId];
+  assert.ok(maidCompiled.manifest.roles.maid.aiBehaviorHints.includes(maid1.flags.aiBehaviorHint));
+
+  // Second maid in scene surfaces via In Scene (Maid): ... Behavior: ...
+  const rival = createInitialActor(maidCompiled, 'maid_2', 'Akane', { role: 'maid', seed: 22 });
+  mStore.actors[rival.id] = rival;
+  const master = createInitialActor(maidCompiled, 'master_1', 'Sir James', { role: 'master', seed: 33 });
+  mStore.actors[master.id] = master;
+  const mem = buildMemoryBlock(maidCompiled, mStore);
+  assert.ok(mem.includes(`In Scene (Maid): Akane`), `Missing rival maid in Memory:\n${mem}`);
+  assert.ok(mem.includes(`Behavior: ${rival.flags.aiBehaviorHint}`), `Missing rival maid hint in Memory:\n${mem}`);
+  assert.ok(mem.includes(`Behavior: ${master.flags.aiBehaviorHint}`), `Missing Master hint in storyteller prompt:\n${mem}`);
+  assert.ok(!mem.includes('In Scene (Master): Sir James'), `Master should not be duplicated in In Scene:\n${mem}`);
+
+  // /behavior roll / set / clear + storage persistence of cleared value
+  const prevHint = maid1.flags.aiBehaviorHint;
+  const rolled = await runSlashCommand(maidCompiled, mStore, '/behavior roll', { rng: createRng(99) });
+  assert.equal(rolled.ok, true);
+  assert.notEqual(maid1.flags.aiBehaviorHint, prevHint);
+
+  const custom = await runSlashCommand(maidCompiled, mStore, '/behavior set fiercely guards the tea cart');
+  assert.equal(custom.ok, true);
+  assert.equal(maid1.flags.aiBehaviorHint, 'fiercely guards the tea cart');
+
+  const cleared = await runSlashCommand(maidCompiled, mStore, '/behavior clear');
+  assert.equal(cleared.ok, true);
+  assert.equal(maid1.flags.aiBehaviorHint, '');
+  const restored = deserializeStoreFromStorage(maidCompiled, serializeStoreForStorage(mStore));
+  assert.equal(restored.actors[restored.activeActorId].flags.aiBehaviorHint, '', 'Cleared hint must stay cleared across reload');
+
+  // D&D 5.5: all 12 classes define hints and class switching rolls from that class pool
+  const dndMock = createMockApi({ categories: dndLb.categories, entries: dndLb.entries });
+  const dndCompiled = (await loadManifestFromLorebook(dndMock.api, {})).compiled;
+  for (const cKey of ['barbarian', 'bard', 'cleric', 'druid', 'fighter', 'monk', 'paladin', 'ranger', 'rogue', 'sorcerer', 'warlock', 'wizard']) {
+    const hints = dndCompiled.manifest.classes[cKey]?.aiBehaviorHints;
+    assert.ok(Array.isArray(hints) && hints.length >= 4, `D&D class '${cKey}' missing aiBehaviorHints`);
+  }
+  const dStore = createInitialStore(dndCompiled, { actorName: 'Eldrin', seed: 44 });
+  await runSlashCommand(dndCompiled, dStore, '/class set wizard', { rng: createRng(45) });
+  const wiz = dStore.actors[dStore.activeActorId];
+  assert.ok(dndCompiled.manifest.classes.wizard.aiBehaviorHints.includes(wiz.flags.aiBehaviorHint));
+  await runSlashCommand(dndCompiled, dStore, '/class set barbarian', { rng: createRng(46) });
+  assert.ok(dndCompiled.manifest.classes.barbarian.aiBehaviorHints.includes(wiz.flags.aiBehaviorHint));
+
+  // Sheet tab renders AI Behavior and Reroll Behavior within 120 nodes
+  dStore.ui.activeTab = 'sheet';
+  const nodes = collectUiNodes(renderSidebarPanel(dndCompiled, dStore, {}));
+  assert.ok(nodes.length <= 120, `Sheet tab exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(nodes.some((n) => n.type === 'text' && String(n.text).startsWith('AI Behavior: ')));
+  assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Reroll Behavior'));
 });

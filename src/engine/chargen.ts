@@ -16,6 +16,7 @@ import {
   getEffectiveDerivedStats,
   getEffectiveResources,
   recalcActorResources,
+  rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
 import { rollTable } from './tablesDecks.ts';
 
@@ -418,6 +419,12 @@ export async function applyChargenStep(
             if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
           }
         }
+      }
+      if (
+        actor.flags.aiBehaviorHint === undefined ||
+        picked.some((lbl) => (findClassDef(compiled, lbl)?.aiBehaviorHints?.length || 0) > 0)
+      ) {
+        rollActorBehaviorHint(compiled, actor, { rng });
       }
       store.stateRev++;
       return { stepId: step.id, label: step.label, summary: picked.join(' / ') };

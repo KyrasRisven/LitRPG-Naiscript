@@ -1,7 +1,7 @@
 import { INTERPRETER_VERSION, LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { buildAuthorNoteBlock, buildMemoryBlock } from '../../narrative/contextBuilder.ts';
-import { uiBar, uiBox, uiBtn, uiRow, uiText, UI_THEME } from '../primitives.ts';
+import { uiBar, uiBox, uiBtn, uiRow, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
 
 export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const anMax = compiled.manifest.context?.maxAnChars ?? LIMITS.maxAnCharsDefault;
@@ -23,7 +23,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
                   ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
                     ? UI_THEME.primaryBtn
                     : UI_THEME.secondaryBtn),
-                  fontSize: '0.64em',
+                  fontSize: UI_FONT.sm,
                   padding: '2px 5px',
                 }
               )
@@ -34,7 +34,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
 
   const out: any[] = [
     uiBox([
-      uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: '0.72em', fontWeight: '600' }),
+      uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
       ...switcherNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
@@ -42,7 +42,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
       ]),
     ]),
     uiBox([
-      uiText('CONTEXT BUDGETS', { fontSize: '0.68em', fontWeight: '600' }),
+      uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),
       uiBar('AN', anLen, anMax),
       uiBar('Memory', memLen, memMax),
     ]),
@@ -51,7 +51,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
   if (compiled.manifest.safetyOverride) {
     out.push(
       uiBox([
-        uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: '0.7em' }),
+        uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: UI_FONT.body }),
         uiBtn(`Invoke ${compiled.manifest.safetyOverride.command || '/safeword'}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
       ])
     );

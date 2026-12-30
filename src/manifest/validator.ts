@@ -83,6 +83,11 @@ export function validateManifest(
         }
       }
     }
+    if (rDef.aiBehaviorHints !== undefined) {
+      if (!Array.isArray(rDef.aiBehaviorHints) || rDef.aiBehaviorHints.some((h) => typeof h !== 'string' || !h.trim())) {
+        errors.push(`Role '${rKey}' aiBehaviorHints must be an array of non-empty strings.`);
+      }
+    }
   }
   for (const [cKey, cDef] of Object.entries(m.classes || {})) {
     for (const [ak, ov] of Object.entries(cDef.attributeOverrides || {})) {
@@ -111,6 +116,11 @@ export function validateManifest(
         if (!roleKeys.has(rk)) {
           errors.push(`Class '${cKey}' allowedRoles references unknown role '${rk}'.`);
         }
+      }
+    }
+    if (cDef.aiBehaviorHints !== undefined) {
+      if (!Array.isArray(cDef.aiBehaviorHints) || cDef.aiBehaviorHints.some((h) => typeof h !== 'string' || !h.trim())) {
+        errors.push(`Class '${cKey}' aiBehaviorHints must be an array of non-empty strings.`);
       }
     }
   }
@@ -191,10 +201,14 @@ export function validateManifest(
   }
   for (const [tKey, tDef] of Object.entries(m.tables || {})) {
     checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
+    for (let i = 0; i < (tDef.positionalAppearanceTemplates || []).length; i++) {
+      checkAst(`table.${tKey}.positionalAppearanceTemplates[${i}].when`, tDef.positionalAppearanceTemplates![i]?.when);
+    }
     for (const e of tDef.entries || []) {
       checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
     }
   }
+  checkAst('context.weatherLabelExpr', m.context?.weatherLabelExpr);
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
     if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);

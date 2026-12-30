@@ -138,3 +138,89 @@ test('storyStorage: full reload restores active ruleset, character sheet, stage,
   assert.ok(anText.startsWith('Style: Lighthearted anime comedy.'));
   assert.ok(anText.includes(AN_BLOCK_START));
 });
+
+test('memory cleanup: no duplicate Powers/Weapons, omits Lv.1 and Role: maid, clean Mansion header, labeled Colors, compact Aptitudes, and legacy age migration', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const mock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor, serializeStoreForStorage, deserializeStoreFromStorage } = await loadSrc('state/store.ts');
+  const { runChargen } = await loadSrc('engine/chargen.ts');
+  const { generateStage, setStageName } = await loadSrc('engine/stage.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  const store = createInitialStore(loaded.compiled, { actorName: 'Makoto' });
+  await runChargen(loaded.compiled, store, store.activeActorId, { role: 'maid', rng: createRng(17) });
+  await generateStage(loaded.compiled, store, { rng: createRng(18) });
+  setStageName(store, 'The Mansion');
+
+  // Inject legacy Master with "(Age d66)" archetype and no rolled age
+  const master = createInitialActor(loaded.compiled, 'master_legacy', 'Sir James', { role: 'master', seed: 19 });
+  master.archetypes = ['Aristocrat (Age d66)'];
+  master.archetypeLevels = { 'Aristocrat (Age d66)': 1 };
+  master.flags.powers = ['Renown', 'Military Might'];
+  master.flags.stressExplosion = 'Mischief';
+  delete master.flags.age;
+  delete store.actors[store.activeActorId].flags.age;
+  store.actors[master.id] = master;
+
+  const raw = serializeStoreForStorage(store);
+  const migrated = deserializeStoreFromStorage(loaded.compiled, raw);
+  assert.ok(migrated);
+
+  const migMaster = migrated.actors.master_legacy;
+  assert.deepEqual(migMaster.archetypes, ['Aristocrat']);
+  assert.equal(migMaster.archetypeLevels.Aristocrat, 1);
+  assert.equal(migMaster.archetypeLevels['Aristocrat (Age d66)'], undefined);
+  assert.ok(typeof migMaster.flags.age === 'number');
+  assert.ok(Math.floor(migMaster.flags.age / 10) >= 1 && Math.floor(migMaster.flags.age / 10) <= 6);
+  assert.ok(migMaster.flags.age % 10 >= 1 && migMaster.flags.age % 10 <= 6);
+
+  const migMaid = migrated.actors[migrated.activeActorId];
+  assert.ok(typeof migMaid.flags.age === 'number' && migMaid.flags.age >= 16 && migMaid.flags.age <= 26);
+
+  const mem = buildMemoryBlock(loaded.compiled, migrated);
+  assert.ok(!mem.includes('(Age d66)'), `Legacy (Age d66) leaked into Memory: ${mem}`);
+  assert.ok(mem.includes(`Aristocrat, Age ${migMaster.flags.age}`), `Master age missing in storyteller prompt: ${mem}`);
+  assert.ok(!mem.includes('Lv.1'), `Maid RPG Memory should omit Lv.1: ${mem}`);
+  assert.ok(!mem.includes('Role: maid'), `Maid RPG Memory should omit redundant Role: maid: ${mem}`);
+  assert.ok(!mem.includes('in-tabletop rules'), `genreCue should omit meta tag: ${mem}`);
+  assert.ok(!mem.includes('[MaidRPG:') && !mem.includes('[System:'), `Pink-elephant box strings leaked into Memory: ${mem}`);
+  assert.ok(!mem.includes('You are the GM'), `Chat-instruct GM framing leaked into Memory: ${mem}`);
+  assert.ok(mem.includes('Narrative Direction:'), `Expected third-person narrative direction in Memory: ${mem}`);
+  assert.ok(mem.includes('Power Sources: Renown, Military Might'), `Master should use Power Sources label: ${mem}`);
+  assert.ok(mem.includes('Stress Meltdown: snaps into Mischief'), `Master stress meltdown should be clarified: ${mem}`);
+  assert.equal((mem.match(/Powers:/g) || []).length, 1, 'Powers: should appear only once for Maid (Master uses Power Sources:)');
+  assert.equal((mem.match(/Weapons:/g) || []).length, 1, 'Weapons: should appear only once');
+  assert.ok(mem.includes('Colors: Eyes '), `Colors should be labeled: ${mem}`);
+  assert.ok(mem.includes('Gear: standard maid uniform'), `Intact uniform should summarize cleanly: ${mem}`);
+  assert.ok(!mem.includes('Underwear'), `Intact uniform should not mention Underwear in Memory: ${mem}`);
+  assert.ok(mem.includes('(0-6 scale)'), `Stats should include explicit 0-6 scale note: ${mem}`);
+  assert.ok(!mem.includes('Spirit:'), `Standalone Spirit line should be omitted from Memory: ${mem}`);
+  assert.ok(!mem.includes('auto-fails'), `Tabletop auto-fail jargon should not appear in Memory: ${mem}`);
+  assert.ok(mem.includes('Day 1 (daytime)'), `World period should read daytime: ${mem}`);
+  assert.ok(mem.includes('The Mansion: '), `Stage header should not duplicate Mansion: ${mem}`);
+  assert.ok(!mem.includes('Mansion (The Mansion)'), `Stage header duplicated Mansion: ${mem}`);
+  assert.ok(!mem.includes('World=') && !mem.includes('Mood=') && !mem.includes('Special Facilities='), `Raw Key=Value stage syntax leaked: ${mem}`);
+  assert.ok(mem.includes('Aptitudes: Athletics: '), `Benchmarks should be compacted onto one Aptitudes line: ${mem}`);
+
+  // Verify positional 3-color appearance, non-glued weapon, Master Look, narrative hints, and Space weather label
+  migMaster.traits = ['Handicapped', 'My Pace'];
+  migMaid.traits = ['Criminal Tendencies: Otaku'];
+  migMaid.flags.colors = ['Purple', 'Vermillion', 'Gold'];
+  migMaid.flags.weapons = ['Wooden Sword/Staff'];
+  migrated.stage.fields.world = 'Space';
+  migrated.stage.fields.facilities = ['Traces of Memories', 'Perfect Shielding'];
+  migrated.stateRev++;
+  const memHard = buildMemoryBlock(loaded.compiled, migrated);
+  assert.ok(memHard.includes('purple eyes, vermillion hair, gold-accented outfit'), `Expected positional colors: ${memHard}`);
+  assert.ok(memHard.includes('favors a Wooden Sword/Staff in a fight') && !memHard.includes('wielding a'), `Weapon should not be glued to hand: ${memHard}`);
+  assert.ok(memHard.includes('Look: ') && memHard.includes('mobility aid'), `Master appearance missing in Look: ${memHard}`);
+  assert.ok(memHard.includes("unhurried, oblivious to others' rush"), `My Pace hint missing: ${memHard}`);
+  assert.ok(memHard.includes('harmlessly obsessive fan'), `Criminal Tendencies: Otaku hint missing: ${memHard}`);
+  assert.ok(memHard.includes('lingering memory-echo halls'), `Traces of Memories hint missing: ${memHard}`);
+  assert.ok(memHard.includes('impenetrable protective shielding'), `Perfect Shielding hint missing: ${memHard}`);
+  assert.ok(memHard.includes('Artificial sky: clear'), `Space world should use Artificial sky label: ${memHard}`);
+  assert.ok(memHard.length <= (loaded.compiled.manifest.context.maxMemoryChars ?? 1800), `Memory exceeded budget: ${memHard.length}`);
+});

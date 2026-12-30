@@ -3,9 +3,11 @@ import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/typ
 import { evalExpr } from '../expr/evaluator.ts';
 import { createRng } from '../core/rng.ts';
 import {
+  findClassDef,
   getEffectiveAttributes,
   getEffectiveDerivedStats,
   getEffectiveResources,
+  rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
 
 export const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
@@ -82,7 +84,7 @@ export function createInitialActor(
 
   const defaultInv = (m.roles?.[role]?.defaultInventory || []).map((item) => ({ ...item }));
 
-  return {
+  const actor: ActorRuntimeState = {
     id,
     name,
     role,
@@ -108,6 +110,8 @@ export function createInitialActor(
     biometrics,
     hands,
   };
+  rollActorBehaviorHint(compiled, actor, { rng });
+  return actor;
 }
 
 export function createInitialStore(
@@ -245,11 +249,73 @@ export function deserializeStoreFromStorage(
       revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
       knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
       inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
-      flags: ra.flags && typeof ra.flags === 'object' ? ra.flags : {},
+      flags: ra.flags && typeof ra.flags === 'object' ? { ...ra.flags } : {},
       memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
       biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
       hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+      ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
+      ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
     };
+  }
+
+  // Auto-migrate legacy "(Age <expr>)" archetype labels and backfill missing age flags
+  const migRng = createRng();
+  const ageStep = (compiled.manifest.chargen || []).find(
+    (st) => st.kind === 'roll_flag' && String(st.config?.flagKey || st.id) === 'age'
+  );
+  for (const actor of Object.values(actors)) {
+    const legacyRe = /^(.+?)\s*\(Age\s+([^)]+)\)$/i;
+    let legacyAgeExpr: string | undefined;
+    const nextArchs: string[] = [];
+    for (const arch of actor.archetypes) {
+      const m = legacyRe.exec(String(arch));
+      if (m) {
+        const cleanName = m[1].trim();
+        legacyAgeExpr = legacyAgeExpr || m[2].trim();
+        nextArchs.push(cleanName);
+        if (actor.archetypeLevels[arch] !== undefined && actor.archetypeLevels[cleanName] === undefined) {
+          actor.archetypeLevels[cleanName] = actor.archetypeLevels[arch];
+          delete actor.archetypeLevels[arch];
+        }
+      } else {
+        nextArchs.push(arch);
+      }
+    }
+    actor.archetypes = nextArchs;
+
+    const hasAge = actor.flags.age !== undefined && actor.flags.age !== null && actor.flags.age !== '';
+    if (!hasAge && legacyAgeExpr) {
+      let val = Math.floor(Number(evalExpr(legacyAgeExpr, { actor, attr: actor.attr, res: actor.res }, { rng: migRng }).value ?? 0));
+      if (typeof ageStep?.config?.min === 'number') val = Math.max(ageStep.config.min, val);
+      if (typeof ageStep?.config?.max === 'number') val = Math.min(ageStep.config.max, val);
+      actor.flags.age = val;
+      actor.flags.ageExpr = legacyAgeExpr;
+    } else if (!hasAge && ageStep && (actor.flags.chargenComplete || actor.archetypes.length > 0)) {
+      let expr: string | undefined;
+      for (const name of actor.archetypes) {
+        const cls = findClassDef(compiled, name);
+        if (cls?.flagRolls?.age) {
+          expr = cls.flagRolls.age;
+          break;
+        }
+      }
+      if (!expr) {
+        expr =
+          (typeof actor.flags.ageExpr === 'string' && actor.flags.ageExpr) ||
+          ageStep.config?.roleExprMap?.[actor.role] ||
+          (typeof ageStep.config?.expr === 'string' ? ageStep.config.expr : undefined);
+      }
+      if (expr) {
+        let val = Math.floor(Number(evalExpr(expr, { actor, attr: actor.attr, res: actor.res }, { rng: migRng }).value ?? 0));
+        if (typeof ageStep.config?.min === 'number') val = Math.max(ageStep.config.min, val);
+        if (typeof ageStep.config?.max === 'number') val = Math.min(ageStep.config.max, val);
+        actor.flags.age = val;
+        actor.flags.ageExpr = expr;
+      }
+    }
+    if (actor.flags.aiBehaviorHint === undefined) {
+      rollActorBehaviorHint(compiled, actor, { rng: migRng });
+    }
   }
 
   const actorIds = Object.keys(actors);
