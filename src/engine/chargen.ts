@@ -18,7 +18,7 @@ import {
   recalcActorResources,
   rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
-import { rollTable } from './tablesDecks.ts';
+import { resolveMatrixCellSubOption, resolveTableEntrySubOption, rollTable } from './tablesDecks.ts';
 
 export interface ChargenStepResult {
   stepId: string;
@@ -59,6 +59,26 @@ function parseRangeBounds(rangeStr: string): { min: number; max: number } {
   return { min: n, max: n };
 }
 
+function findSubOptionMatch(
+  subOptions: any[] | undefined,
+  norm: string,
+  parentValues?: Record<string, number | string>,
+  parentSubtableRef?: string
+): { label: string; values?: Record<string, number | string>; subtableRef?: string; subOptions?: any[] } | null {
+  if (!Array.isArray(subOptions)) return null;
+  for (const sub of subOptions) {
+    const lbl = String(sub?.label || '');
+    const mergedValues = sub.values ? { ...(parentValues || {}), ...sub.values } : parentValues;
+    const subRef = sub.subtableRef ?? parentSubtableRef;
+    if (lbl.toLowerCase() === norm || lbl.toLowerCase().startsWith(norm)) {
+      return { label: lbl, values: mergedValues, subtableRef: subRef, subOptions: sub.subOptions };
+    }
+    const nested = findSubOptionMatch(sub.subOptions, norm, mergedValues, subRef);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 function pickInlineTableEntry(
   tDef: TableDef,
   rng: Rng,
@@ -69,12 +89,22 @@ function pickInlineTableEntry(
 
   if (typeof choiceLabel === 'string' && choiceLabel.trim()) {
     const norm = choiceLabel.trim().toLowerCase();
+    for (const e of entries) {
+      const subHit = findSubOptionMatch(e.subOptions, norm, e.values, e.subtableRef);
+      if (subHit) {
+        const res = resolveTableEntrySubOption(subHit, rng);
+        return { label: res.label, values: res.values, subtableRef: res.subtableRef };
+      }
+    }
     const hit = entries.find(
       (e) =>
         e.label.toLowerCase() === norm ||
         e.label.toLowerCase().startsWith(norm)
     );
-    if (hit) return { label: hit.label, values: hit.values, subtableRef: hit.subtableRef };
+    if (hit) {
+      const res = resolveTableEntrySubOption(hit, rng);
+      return { label: res.label, values: res.values, subtableRef: res.subtableRef };
+    }
   }
 
   let rollVal = 1;
@@ -89,10 +119,11 @@ function pickInlineTableEntry(
   const hit =
     parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
     (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  const res = resolveTableEntrySubOption(hit.entry, rng);
   return {
-    label: hit.entry.label,
-    values: hit.entry.values,
-    subtableRef: hit.entry.subtableRef,
+    label: res.label,
+    values: res.values,
+    subtableRef: res.subtableRef,
   };
 }
 
@@ -103,7 +134,8 @@ function rollMatrixCell(tDef: TableDef, rng: Rng): string {
   if (!rows.length || !cols.length || !cells.length) return '';
   const r = rng.rollDie(rows.length) - 1;
   const c = rng.rollDie(cols.length) - 1;
-  return String(cells[Math.min(r, cells.length - 1)]?.[Math.min(c, (cells[r]?.length || 1) - 1)] ?? '');
+  const raw = String(cells[Math.min(r, cells.length - 1)]?.[Math.min(c, (cells[r]?.length || 1) - 1)] ?? '');
+  return resolveMatrixCellSubOption(tDef, raw, rng);
 }
 
 function getHighestAttrKey(compiled: CompiledRuleset, actor: ActorRuntimeState): string {

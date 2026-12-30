@@ -77,6 +77,9 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
           [
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
+            ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
+              ? [uiText(`⏳ Planned: ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0

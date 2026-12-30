@@ -1,7 +1,75 @@
 import { LIMITS } from '../core/limits.ts';
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, Rng, StoreState, TableDef } from '../core/types.ts';
+import type { AppearanceDef, CompiledRuleset, HookAction, Rng, StoreState, TableDef, TableSubOptionDef } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+
+export interface ResolvedTableEntry {
+  label: string;
+  proseCue?: string;
+  appearance?: AppearanceDef;
+  values?: Record<string, number | string>;
+  subtableRef?: string;
+  effects?: HookAction[];
+  subRoll?: number;
+  subTotal?: number;
+}
+
+export function resolveTableEntrySubOption(
+  entry: {
+    label: string;
+    proseCue?: string;
+    appearance?: AppearanceDef;
+    values?: Record<string, number | string>;
+    subtableRef?: string;
+    effects?: HookAction[];
+    subOptions?: TableSubOptionDef[];
+  },
+  rng: Rng,
+  maxDepth = LIMITS.maxTableChainDepth
+): ResolvedTableEntry {
+  let label = entry.label;
+  let proseCue = entry.proseCue;
+  let appearance = entry.appearance;
+  let values = entry.values ? { ...entry.values } : undefined;
+  let subtableRef = entry.subtableRef;
+  let effects = entry.effects;
+  let subRoll: number | undefined;
+  let subTotal: number | undefined;
+  let curSubs = entry.subOptions;
+  let depth = 0;
+
+  while (Array.isArray(curSubs) && curSubs.length > 0 && depth < maxDepth) {
+    const n = curSubs.length;
+    const r = rng.rollDie(n);
+    const picked = curSubs[r - 1] || curSubs[0];
+    label = picked.label;
+    if (picked.proseCue !== undefined) proseCue = picked.proseCue;
+    if (picked.appearance !== undefined) appearance = picked.appearance;
+    if (picked.values) values = { ...(values || {}), ...picked.values };
+    if (picked.subtableRef !== undefined) subtableRef = picked.subtableRef;
+    if (picked.effects !== undefined) effects = picked.effects;
+    subRoll = r;
+    subTotal = n;
+    curSubs = picked.subOptions;
+    depth++;
+  }
+
+  return {
+    label,
+    ...(proseCue !== undefined ? { proseCue } : {}),
+    ...(appearance !== undefined ? { appearance } : {}),
+    ...(values !== undefined ? { values } : {}),
+    ...(subtableRef !== undefined ? { subtableRef } : {}),
+    ...(effects !== undefined ? { effects } : {}),
+    ...(subRoll !== undefined ? { subRoll, subTotal } : {}),
+  };
+}
+
+export function resolveMatrixCellSubOption(tDef: TableDef, cellVal: string, rng: Rng): string {
+  const subs = tDef.cellSubOptions?.[cellVal];
+  if (!Array.isArray(subs) || subs.length === 0) return cellVal;
+  return resolveTableEntrySubOption({ label: cellVal, subOptions: subs }, rng).label;
+}
 
 interface ShardEntry {
   range: string;
@@ -129,7 +197,7 @@ export async function rollTable(
   tableId: string,
   opts: { fixedRoll?: number; choice?: Record<string, any>; actorId?: string; depth?: number } = {},
   deps: { rng?: Rng; readShard?: (entryName: string) => Promise<any>; shardReadsThisTurn?: { count: number } } = {}
-): Promise<{ roll: number; label: string; effectExpr?: string; tableId: string }> {
+): Promise<{ roll: number; label: string; effectExpr?: string; tableId: string; subRoll?: number; subTotal?: number }> {
   const depth = opts.depth || 0;
   if (depth >= LIMITS.maxTableChainDepth) {
     throw new Error(`Table subtableRef chain exceeded maxTableChainDepth (${LIMITS.maxTableChainDepth}).`);
@@ -156,7 +224,7 @@ export async function rollTable(
       ? opts.fixedRoll
       : Number(evalExpr(tDef.dice || '1d100', { actor, choice: opts.choice || {} }, { rng }).value ?? 1);
 
-  let result: { roll: number; label: string; effectExpr?: string; tableId: string };
+  let result: { roll: number; label: string; effectExpr?: string; tableId: string; subRoll?: number; subTotal?: number };
 
   if (tDef.kind === 'sharded_table') {
     const entryName = resolveShardEntryName(tDef, rollVal);
@@ -180,10 +248,16 @@ export async function rollTable(
   } else {
     const parsed = (tDef.entries || []).map((e) => ({ entry: e, ...parseRangeBounds(e.range) }));
     const hit = parsed.find((p) => rollVal >= p.min && rollVal <= p.max)?.entry;
-    if (hit?.subtableRef) {
-      return rollTable(compiled, store, hit.subtableRef, { ...opts, fixedRoll: undefined, depth: depth + 1 }, deps);
+    const resolved = hit ? resolveTableEntrySubOption(hit, rng) : null;
+    if (resolved?.subtableRef) {
+      return rollTable(compiled, store, resolved.subtableRef, { ...opts, fixedRoll: undefined, depth: depth + 1 }, deps);
     }
-    result = { roll: rollVal, label: hit?.label || String(rollVal), tableId };
+    result = {
+      roll: rollVal,
+      label: resolved?.label || String(rollVal),
+      tableId,
+      ...(resolved?.subRoll !== undefined ? { subRoll: resolved.subRoll, subTotal: resolved.subTotal } : {}),
+    };
   }
 
   if (memoKey) {

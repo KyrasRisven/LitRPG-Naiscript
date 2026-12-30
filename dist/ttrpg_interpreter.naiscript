@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.21
+version: 0.1.24
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798602287911
+updatedAt: 1798604239708
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798602287911
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.21';
+const INTERPRETER_VERSION = '0.1.24';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1286,6 +1286,29 @@ function validateManifest(
   for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
     checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
   }
+  const validateSubOptions = (owner        , subOptions     ) => {
+    if (subOptions === undefined) return;
+    if (!Array.isArray(subOptions) || subOptions.length === 0) {
+      errors.push(`${owner}.subOptions must be a non-empty array.`);
+      return;
+    }
+    for (let i = 0; i < subOptions.length; i++) {
+      const sub = subOptions[i];
+      if (!sub || typeof sub.label !== 'string' || !sub.label.trim()) {
+        errors.push(`${owner}.subOptions[${i}].label must be a non-empty string.`);
+        continue;
+      }
+      if (sub.appearance?.when) {
+        checkAst(`${owner}.subOptions[${i}].appearance.when`, sub.appearance.when);
+      }
+      if (sub.subtableRef && tableIds.size > 0 && !tableIds.has(sub.subtableRef)) {
+        errors.push(`${owner}.subOptions[${i}].subtableRef references unknown table '${sub.subtableRef}'.`);
+      }
+      if (sub.subOptions !== undefined) {
+        validateSubOptions(`${owner}.subOptions[${i}]`, sub.subOptions);
+      }
+    }
+  };
   for (const [tKey, tDef] of Object.entries(m.tables || {})) {
     checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
     for (let i = 0; i < (tDef.positionalAppearanceTemplates || []).length; i++) {
@@ -1293,6 +1316,12 @@ function validateManifest(
     }
     for (const e of tDef.entries || []) {
       checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+      validateSubOptions(`table.${tKey}.entry.${e.range}`, e.subOptions);
+    }
+    if (tDef.cellSubOptions) {
+      for (const [cellKey, subList] of Object.entries(tDef.cellSubOptions)) {
+        validateSubOptions(`table.${tKey}.cellSubOptions.${cellKey}`, subList);
+      }
     }
   }
   checkAst('context.weatherLabelExpr', m.context?.weatherLabelExpr);
@@ -1323,18 +1352,39 @@ function validateManifest(
   }
   const aiCheckIds = new Set(Object.keys(m.resolution?.checks || {}));
   const aiSpendIds = new Set((m.spendActions || []).map((s) => s.id));
+  const aiItemKeys = new Set(Object.keys(m.items || {}));
+  const aiActionIds = new Set((m.aiTurnActions || []).map((a) => a.id));
+  checkAst('resolution.initiativeSource.skipTurnWhen', m.resolution?.initiativeSource?.skipTurnWhen);
+  for (let i = 0; i < (m.aiTurnPlanner?.actionLocks || []).length; i++) {
+    const lk = m.aiTurnPlanner .actionLocks [i];
+    if (!lk || typeof lk.id !== 'string' || !lk.id.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].id is required.`);
+    }
+    if (!lk || typeof lk.when !== 'string' || !lk.when.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].when is required.`);
+    } else {
+      checkAst(`aiTurnPlanner.actionLocks.${lk.id || i}.when`, lk.when);
+    }
+    if (!lk || typeof lk.cueTemplate !== 'string' || !lk.cueTemplate.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].cueTemplate is required.`);
+    }
+    if (lk?.forceActionId && !aiActionIds.has(lk.forceActionId)) {
+      errors.push(`aiTurnPlanner.actionLocks.${lk.id || i}.forceActionId references unknown aiTurnAction '${lk.forceActionId}'.`);
+    }
+  }
   for (let i = 0; i < (m.aiTurnActions || []).length; i++) {
     const act = m.aiTurnActions [i];
     if (!act || !act.id || typeof act.id !== 'string') {
       errors.push(`aiTurnActions[${i}].id is required.`);
       continue;
     }
-    if (!['check', 'spend', 'table'].includes(act.kind)) {
-      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', or 'table'.`);
+    if (!['check', 'spend', 'table', 'item', 'narrative'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', or 'narrative'.`);
     }
     checkAst(`aiTurnActions.${act.id}.when`, act.when);
     checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
     checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
+    checkAst(`aiTurnActions.${act.id}.targetWhen`, act.targetWhen);
     if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
       errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
     }
@@ -1343,6 +1393,22 @@ function validateManifest(
     }
     if (act.kind === 'table' && act.tableId && tableIds.size > 0 && !tableIds.has(act.tableId)) {
       errors.push(`aiTurnActions.${act.id}.tableId references unknown table '${act.tableId}'.`);
+    }
+    if (act.kind === 'item' && act.itemKey && aiItemKeys.size > 0 && !aiItemKeys.has(act.itemKey)) {
+      errors.push(`aiTurnActions.${act.id}.itemKey references unknown item '${act.itemKey}'.`);
+    }
+    if (act.onOutcomeActions && typeof act.onOutcomeActions === 'object') {
+      for (const [outKey, outActs] of Object.entries(act.onOutcomeActions)) {
+        if (!Array.isArray(outActs)) {
+          errors.push(`aiTurnActions.${act.id}.onOutcomeActions.${outKey} must be an array.`);
+          continue;
+        }
+        for (let j = 0; j < outActs.length; j++) {
+          if (!outActs[j] || typeof outActs[j].op !== 'string' || !outActs[j].op.trim()) {
+            errors.push(`aiTurnActions.${act.id}.onOutcomeActions.${outKey}[${j}].op must be a non-empty string.`);
+          }
+        }
+      }
     }
   }
   for (const sb of m.ui?.statusBadges || []) {
@@ -2366,6 +2432,8 @@ function createInitialStore(
       pendingDecision: null,
       primedCue: '',
       observerEnabled: false,
+      aiPlannerEnabled: Boolean(compiled.manifest.aiTurnPlanner?.enabledByDefault),
+      pendingTurnPlan: null,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
@@ -2742,6 +2810,56 @@ function undoSnapshot(store            )          {
 }
 
 // ---- engine/tablesDecks.ts ----
+function resolveTableEntrySubOption(
+  entry
+
+   ,
+  rng     ,
+  maxDepth = LIMITS.maxTableChainDepth
+)                     {
+  let label = entry.label;
+  let proseCue = entry.proseCue;
+  let appearance = entry.appearance;
+  let values = entry.values ? { ...entry.values } : undefined;
+  let subtableRef = entry.subtableRef;
+  let effects = entry.effects;
+  let subRoll                    ;
+  let subTotal                    ;
+  let curSubs = entry.subOptions;
+  let depth = 0;
+
+  while (Array.isArray(curSubs) && curSubs.length > 0 && depth < maxDepth) {
+    const n = curSubs.length;
+    const r = rng.rollDie(n);
+    const picked = curSubs[r - 1] || curSubs[0];
+    label = picked.label;
+    if (picked.proseCue !== undefined) proseCue = picked.proseCue;
+    if (picked.appearance !== undefined) appearance = picked.appearance;
+    if (picked.values) values = { ...(values || {}), ...picked.values };
+    if (picked.subtableRef !== undefined) subtableRef = picked.subtableRef;
+    if (picked.effects !== undefined) effects = picked.effects;
+    subRoll = r;
+    subTotal = n;
+    curSubs = picked.subOptions;
+    depth++;
+  }
+
+  return {
+    label,
+    ...(proseCue !== undefined ? { proseCue } : {}),
+    ...(appearance !== undefined ? { appearance } : {}),
+    ...(values !== undefined ? { values } : {}),
+    ...(subtableRef !== undefined ? { subtableRef } : {}),
+    ...(effects !== undefined ? { effects } : {}),
+    ...(subRoll !== undefined ? { subRoll, subTotal } : {}),
+  };
+}
+function resolveMatrixCellSubOption(tDef          , cellVal        , rng     )         {
+  const subs = tDef.cellSubOptions?.[cellVal];
+  if (!Array.isArray(subs) || subs.length === 0) return cellVal;
+  return resolveTableEntrySubOption({ label: cellVal, subOptions: subs }, rng).label;
+}
+
 const shardLru = new Map                      ();
 
 function parseRangeBounds(rangeStr        )                               {
@@ -2857,7 +2975,7 @@ async function rollTable(
   tableId        ,
   opts                                                                                         = {},
   deps                                                                                                         = {}
-)                                                                                 {
+)                                                                                                                      {
   const depth = opts.depth || 0;
   if (depth >= LIMITS.maxTableChainDepth) {
     throw new Error(`Table subtableRef chain exceeded maxTableChainDepth (${LIMITS.maxTableChainDepth}).`);
@@ -2884,7 +3002,7 @@ async function rollTable(
       ? opts.fixedRoll
       : Number(evalExpr(tDef.dice || '1d100', { actor, choice: opts.choice || {} }, { rng }).value ?? 1);
 
-  let result                                                                       ;
+  let result                                                                                                            ;
 
   if (tDef.kind === 'sharded_table') {
     const entryName = resolveShardEntryName(tDef, rollVal);
@@ -2908,10 +3026,16 @@ async function rollTable(
   } else {
     const parsed = (tDef.entries || []).map((e) => ({ entry: e, ...parseRangeBounds(e.range) }));
     const hit = parsed.find((p) => rollVal >= p.min && rollVal <= p.max)?.entry;
-    if (hit?.subtableRef) {
-      return rollTable(compiled, store, hit.subtableRef, { ...opts, fixedRoll: undefined, depth: depth + 1 }, deps);
+    const resolved = hit ? resolveTableEntrySubOption(hit, rng) : null;
+    if (resolved?.subtableRef) {
+      return rollTable(compiled, store, resolved.subtableRef, { ...opts, fixedRoll: undefined, depth: depth + 1 }, deps);
     }
-    result = { roll: rollVal, label: hit?.label || String(rollVal), tableId };
+    result = {
+      roll: rollVal,
+      label: resolved?.label || String(rollVal),
+      tableId,
+      ...(resolved?.subRoll !== undefined ? { subRoll: resolved.subRoll, subTotal: resolved.subTotal } : {}),
+    };
   }
 
   if (memoKey) {
@@ -3019,7 +3143,18 @@ function rollInlineTableForHook(
   const hit =
     parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
     (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
-  return { roll: rollVal, label: hit.entry.label, values: hit.entry.values };
+  const resolved = resolveTableEntrySubOption(hit.entry, rng);
+  if (resolved.subtableRef && compiled.manifest.tables?.[resolved.subtableRef]) {
+    const sub = rollInlineTableForHook(compiled, resolved.subtableRef, rng);
+    if (sub) {
+      return {
+        roll: rollVal,
+        label: `${resolved.label}: ${sub.label}`,
+        values: { ...(resolved.values || {}), ...(sub.values || {}) },
+      };
+    }
+  }
+  return { roll: rollVal, label: resolved.label, values: resolved.values };
 }
 
 function resolveTargetActorId(store            , ref                    , ctx                     )         {
@@ -4193,6 +4328,7 @@ function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
+    defenderAttr: opts.defenderAttr ?? (defenderComputed && effectiveAttrKey ? (defenderComputed.attr[effectiveAttrKey] ?? 0) : 0),
     dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0),
     resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0),
     dc: opts.dc ?? 10,
@@ -4225,24 +4361,34 @@ function runCheck(
     Boolean(evalExpr(compiled.astCache.get(m.when) ?? m.when, baseCtx, { rng, helpers }).value)
   );
   const cues           = [];
+  const deferredActions               = [];
+  const runOrDefer = (acts              , ctxObj                     ) => {
+    if (!Array.isArray(acts) || acts.length === 0) return;
+    if (opts.deferActions) {
+      deferredActions.push(...acts);
+    } else {
+      const hr = executeHookActions(compiled, store, acts, ctxObj, { rng, applyResourceDelta });
+      cues.push(...hr.cues);
+    }
+  };
   for (const m of matchedMods) {
     if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
     if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;
     if (Array.isArray(m.onStartActions) && m.onStartActions.length > 0) {
-      const sr = executeHookActions(compiled, store, m.onStartActions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...sr.cues);
+      runOrDefer(m.onStartActions, baseCtx);
     }
   }
   const autoMod = matchedMods.find((m) => Boolean(m.autoOutcome));
   if (autoMod?.autoOutcome) {
     const ao = autoMod.autoOutcome;
     if (Array.isArray(ao.actions) && ao.actions.length > 0) {
-      const ar = executeHookActions(compiled, store, ao.actions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...ar.cues);
+      runOrDefer(ao.actions, baseCtx);
     }
     if (ao.narrativeHint) cues.push(ao.narrativeHint);
-    const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId: ao.id, outcomeLabel: ao.label, checkId }, { rng, applyResourceDelta });
-    cues.push(...chkHooks.cues);
+    if (!opts.deferActions) {
+      const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId: ao.id, outcomeLabel: ao.label, checkId }, { rng, applyResourceDelta });
+      cues.push(...chkHooks.cues);
+    }
     return {
       checkId,
       mode: cDef.mode,
@@ -4256,6 +4402,7 @@ function runCheck(
       outputs: {},
       itemMutations: [],
       cues,
+      ...(opts.deferActions ? { deferredActions } : {}),
     };
   }
 
@@ -4366,8 +4513,7 @@ function runCheck(
     if (total < baseDef) hitBand = 'miss';
     else if (total < totalDef) {
       hitBand = 'armor_only';
-      const ar = executeHookActions(compiled, store, cDef.attackHitBands.onArmorOnlyHit, baseCtx, { rng, applyResourceDelta });
-      cues.push(...ar.cues);
+      runOrDefer(cDef.attackHitBands.onArmorOnlyHit, baseCtx);
     } else {
       hitBand = 'flesh';
     }
@@ -4394,8 +4540,7 @@ function runCheck(
           }
         }
         if (o.actions) {
-          const ar = executeHookActions(compiled, store, o.actions, baseCtx, { rng, applyResourceDelta });
-          cues.push(...ar.cues);
+          runOrDefer(o.actions, baseCtx);
         }
         break;
       }
@@ -4418,8 +4563,7 @@ function runCheck(
   if (['fail', 'lose', 'rejected', 'auto_fail', 'fumble', 'crit_fail'].includes(outcomeId)) {
     for (const m of matchedMods) {
       if (Array.isArray(m.onFailActions) && m.onFailActions.length > 0) {
-        const fr = executeHookActions(compiled, store, m.onFailActions, baseCtx, { rng, applyResourceDelta });
-        cues.push(...fr.cues);
+        runOrDefer(m.onFailActions, baseCtx);
       }
     }
   }
@@ -4429,8 +4573,7 @@ function runCheck(
   for (const so of cDef.secondaryOutcomes || []) {
     if (evalExpr(compiled.astCache.get(so.when) ?? so.when, { ...baseCtx, outcome: outcomeId }, { rng, helpers }).value) {
       secondaryOutcomeIds.push(so.id);
-      const sr = executeHookActions(compiled, store, so.actions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...sr.cues);
+      runOrDefer(so.actions, baseCtx);
     }
   }
 
@@ -4443,8 +4586,10 @@ function runCheck(
     if (cm.zeroStressOnFail) combatFlags.zeroStressOnFail = true;
   }
 
-  const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
-  cues.push(...chkHooks.cues);
+  if (!opts.deferActions) {
+    const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
+    cues.push(...chkHooks.cues);
+  }
 
   return {
     checkId,
@@ -4460,6 +4605,7 @@ function runCheck(
     outputs,
     itemMutations,
     cues,
+    ...(opts.deferActions ? { deferredActions } : {}),
     combatFlags,
   };
 }
@@ -5141,6 +5287,26 @@ function parseRangeBounds(rangeStr        )                               {
   return { min: n, max: n };
 }
 
+function findSubOptionMatch(
+  subOptions                   ,
+  norm        ,
+  parentValues                                  ,
+  parentSubtableRef
+)                                                                                                               {
+  if (!Array.isArray(subOptions)) return null;
+  for (const sub of subOptions) {
+    const lbl = String(sub?.label || '');
+    const mergedValues = sub.values ? { ...(parentValues || {}), ...sub.values } : parentValues;
+    const subRef = sub.subtableRef ?? parentSubtableRef;
+    if (lbl.toLowerCase() === norm || lbl.toLowerCase().startsWith(norm)) {
+      return { label: lbl, values: mergedValues, subtableRef: subRef, subOptions: sub.subOptions };
+    }
+    const nested = findSubOptionMatch(sub.subOptions, norm, mergedValues, subRef);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 function pickInlineTableEntry(
   tDef          ,
   rng     ,
@@ -5151,12 +5317,22 @@ function pickInlineTableEntry(
 
   if (typeof choiceLabel === 'string' && choiceLabel.trim()) {
     const norm = choiceLabel.trim().toLowerCase();
+    for (const e of entries) {
+      const subHit = findSubOptionMatch(e.subOptions, norm, e.values, e.subtableRef);
+      if (subHit) {
+        const res = resolveTableEntrySubOption(subHit, rng);
+        return { label: res.label, values: res.values, subtableRef: res.subtableRef };
+      }
+    }
     const hit = entries.find(
       (e) =>
         e.label.toLowerCase() === norm ||
         e.label.toLowerCase().startsWith(norm)
     );
-    if (hit) return { label: hit.label, values: hit.values, subtableRef: hit.subtableRef };
+    if (hit) {
+      const res = resolveTableEntrySubOption(hit, rng);
+      return { label: res.label, values: res.values, subtableRef: res.subtableRef };
+    }
   }
 
   let rollVal = 1;
@@ -5171,10 +5347,11 @@ function pickInlineTableEntry(
   const hit =
     parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
     (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
+  const res = resolveTableEntrySubOption(hit.entry, rng);
   return {
-    label: hit.entry.label,
-    values: hit.entry.values,
-    subtableRef: hit.entry.subtableRef,
+    label: res.label,
+    values: res.values,
+    subtableRef: res.subtableRef,
   };
 }
 
@@ -5185,7 +5362,8 @@ function rollMatrixCell(tDef          , rng     )         {
   if (!rows.length || !cols.length || !cells.length) return '';
   const r = rng.rollDie(rows.length) - 1;
   const c = rng.rollDie(cols.length) - 1;
-  return String(cells[Math.min(r, cells.length - 1)]?.[Math.min(c, (cells[r]?.length || 1) - 1)] ?? '');
+  const raw = String(cells[Math.min(r, cells.length - 1)]?.[Math.min(c, (cells[r]?.length || 1) - 1)] ?? '');
+  return resolveMatrixCellSubOption(tDef, raw, rng);
 }
 
 function getHighestAttrKey(compiled                 , actor                   )         {
@@ -6147,6 +6325,8 @@ function buildHookCtx(compiled                 , store            , actorId     
   const actor = store.actors[actorId];
   if (!actor) return { world: store.world, stage: store.stage };
   const computed = getActorComputed(compiled, store, actorId);
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
   return {
     actor,
     self: actor,
@@ -6155,9 +6335,18 @@ function buildHookCtx(compiled                 , store            , actorId     
     derived: computed.derived,
     res: actor.res,
     resMax: actor.resMax,
+    cond: condMap,
     world: store.world,
     stage: store.stage,
   };
+}
+
+function shouldSkipActorTurn(compiled                 , store            , actorId        )          {
+  const expr = compiled.manifest.resolution?.initiativeSource?.skipTurnWhen;
+  if (!expr) return false;
+  const actor = store.actors[actorId];
+  if (!actor) return true;
+  return Boolean(evalExpr(expr, buildHookCtx(compiled, store, actorId)).value);
 }
 function getCurrentTurnInfo(_compiled                 , store            )                  {
   const ts = store.turns;
@@ -6203,6 +6392,8 @@ function startTurnTracker(
   if (ids.length === 0) {
     return { ok: false, message: 'No actors available for turns.', order: [] };
   }
+  const activeIds = ids.filter((id) => !shouldSkipActorTurn(compiled, store, id));
+  if (activeIds.length > 0) ids = activeIds;
 
   let order             ;
   if (mode === 'roll') {
@@ -6320,6 +6511,16 @@ function advanceTurn(
     store.turns.round = (store.turns.round || 1) + 1;
     wrappedRound = true;
   }
+  let skipSteps = 0;
+  while (skipSteps < order.length && shouldSkipActorTurn(compiled, store, order[nextIdx].actorId)) {
+    nextIdx++;
+    if (nextIdx >= order.length) {
+      nextIdx = 0;
+      store.turns.round = (store.turns.round || 1) + 1;
+      wrappedRound = true;
+    }
+    skipSteps++;
+  }
   store.turns.index = nextIdx;
   const nextId = order[nextIdx].actorId;
   const nextActor = store.actors[nextId];
@@ -6382,242 +6583,6 @@ function toggleAutoAdvanceTurns(
   store.turns.autoAdvance = next;
   store.stateRev++;
   return { ok: true, autoAdvance: next, message: `Auto-advance turns: ${next ? 'ON' : 'OFF'}.` };
-}
-
-// ---- engine/aiTurn.ts ----
-function aiTurnBuildEvalCtx(compiled                 , store            , actor                   )                      {
-  const computed = getActorComputed(compiled, store, actor.id);
-  const condMap                          = {};
-  for (const c of actor.conditions || []) condMap[c.key] = true;
-  return {
-    actor,
-    self: actor,
-    attr: computed.attr,
-    mod: computed.mod,
-    derived: computed.derived,
-    res: actor.res,
-    resMax: actor.resMax,
-    cond: condMap,
-    world: store.world,
-    stage: store.stage,
-    uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
-  };
-}
-
-function aiTurnPickAttrKey(
-  compiled                 ,
-  actor                   ,
-  allowedAttrs                      ,
-  mode                             ,
-  fixedAttr                    ,
-  computedAttr                        ,
-  rng
-)         {
-  const effAttrs = getEffectiveAttributes(compiled, actor).map((a) => a.key);
-  const pool = Array.isArray(allowedAttrs) && allowedAttrs.length > 0
-    ? allowedAttrs.filter((k) => effAttrs.includes(k))
-    : effAttrs;
-  if (fixedAttr && effAttrs.includes(fixedAttr)) return fixedAttr;
-  if (pool.length === 0) return effAttrs[0] || '';
-  if (mode === 'lowest') {
-    return [...pool].sort((a, b) => (computedAttr[a] ?? 0) - (computedAttr[b] ?? 0))[0];
-  }
-  if (mode === 'random') {
-    return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
-  }
-  return [...pool].sort((a, b) => (computedAttr[b] ?? 0) - (computedAttr[a] ?? 0))[0];
-}
-
-function aiTurnPickDefender(
-  store            ,
-  actor                   ,
-  def                 ,
-  rng
-)                                {
-  let pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
-  if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
-    pool = pool.filter((a) => def.targetRoles .includes(a.role));
-  }
-  if (pool.length === 0) return undefined;
-  if (def.preferOppositeControl) {
-    const opp = pool.filter((a) => Boolean(a.playerControlled) !== Boolean(actor.playerControlled));
-    if (opp.length > 0) pool = opp;
-  }
-  return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
-}
-
-function aiTurnRollOpposedTotal(
-  compiled                 ,
-  store            ,
-  defender                   ,
-  checkDef     ,
-  rng
-)         {
-  const defComputed = getActorComputed(compiled, store, defender.id);
-  const attrKey = aiTurnPickAttrKey(compiled, defender, checkDef.allowedAttrs, 'highest', undefined, defComputed.attr, rng);
-  const effAttr = attrKey ? (defComputed.attr[attrKey] ?? 0) : 0;
-  const defPen = computeSlotGroupPenalties(compiled, store, defender.id);
-  const mainCh = checkDef.channels?.main;
-  const chCtx = { actor: defender, attr: defComputed.attr, mod: defComputed.mod, derived: defComputed.derived };
-  const rolls = mainCh ? rollDiceChannel(mainCh.diceExpr || '1d6', chCtx, rng).rolls : [rng.rollDie(6)];
-  const sum = rolls.reduce((a        , b        ) => a + b, 0);
-  const baseCtx = {
-    actor: defender,
-    self: defender,
-    attr: defComputed.attr,
-    mod: defComputed.mod,
-    derived: defComputed.derived,
-    effectiveAttr: effAttr,
-    attrVal: effAttr,
-    ch: { main: { rolls, sum } },
-    dieMod: defPen.dieMod,
-    resultMod: defPen.resultMod,
-    totalMod: defPen.resultMod,
-    modVal: attrKey ? (defComputed.mod[attrKey] ?? 0) : 0,
-    profBonus: defComputed.derived?.pb ?? 0,
-  };
-  if (checkDef.totalExpr) {
-    return Math.round(Number(evalExpr(checkDef.totalExpr, baseCtx, { rng }).value ?? 0));
-  }
-  return sum + (attrKey ? (defComputed.mod[attrKey] ?? 0) : 0) + defPen.resultMod;
-}
-async function runAiTurnAction(
-  compiled                 ,
-  store            ,
-  opts                                                                                       = {}
-)                                                                                             {
-  const rng = opts.rng ?? createRng();
-  const actorId = opts.actorId || store.activeActorId;
-  const actor = store.actors[actorId];
-  if (!actor) return { ok: false, message: 'No active actor.' };
-  if (actor.playerControlled && !opts.force) {
-    return { ok: false, message: `${actor.name} is Player-Controlled; AI turn action skipped.` };
-  }
-
-  const defs = compiled.manifest.aiTurnActions || [];
-  if (defs.length === 0) {
-    return { ok: false, message: 'No aiTurnActions defined in this ruleset.' };
-  }
-
-  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
-  const eligible                                                  = [];
-  for (const def of defs) {
-    if (Array.isArray(def.roles) && def.roles.length > 0 && !def.roles.includes(actor.role)) continue;
-    if (def.when && !evalExpr(def.when, evalCtx, { rng }).value) continue;
-    if (def.kind === 'check') {
-      if (!def.checkId || !compiled.manifest.resolution?.checks?.[def.checkId]) continue;
-      if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
-        const hasTarget = Object.values(store.actors).some(
-          (a) => a.id !== actor.id && a.inScene && def.targetRoles .includes(a.role)
-        );
-        if (!hasTarget) continue;
-      }
-    } else if (def.kind === 'spend') {
-      const spDef = (compiled.manifest.spendActions || []).find((s) => s.id === def.spendId);
-      if (!spDef) continue;
-      if (spDef.requiresExpr && !evalExpr(spDef.requiresExpr, evalCtx, { rng }).value) continue;
-      const rDef = compiled.manifest.resources.find((r) => r.key === spDef.resource);
-      if (rDef && rDef.min !== null) {
-        const minCost = Number(evalExpr(spDef.costExpr || '0', evalCtx, { rng: { nextFloat: () => 0.99, rollDie: (s) => s } }).value ?? 0);
-        if ((actor.res[spDef.resource] ?? 0) - minCost < rDef.min) continue;
-      }
-    } else if (def.kind === 'table') {
-      if (!def.tableId || !compiled.manifest.tables?.[def.tableId]) continue;
-    } else {
-      continue;
-    }
-    const wRaw = def.weightExpr ? Number(evalExpr(def.weightExpr, evalCtx, { rng }).value ?? 1) : 1;
-    const weight = Number.isFinite(wRaw) && wRaw > 0 ? wRaw : 0;
-    if (weight > 0 || (opts.actionId && (def.id === opts.actionId || def.checkId === opts.actionId || def.spendId === opts.actionId))) {
-      eligible.push({ def, weight: Math.max(weight, 0.01) });
-    }
-  }
-
-  let chosen                             ;
-  if (opts.actionId) {
-    const q = opts.actionId.trim().toLowerCase();
-    chosen = eligible.find(
-      (e) => e.def.id.toLowerCase() === q || (e.def.checkId || '').toLowerCase() === q || (e.def.spendId || '').toLowerCase() === q
-    )?.def;
-    if (!chosen) {
-      return { ok: false, message: `AI action '${opts.actionId}' is not eligible for ${actor.name}.` };
-    }
-  } else {
-    if (eligible.length === 0) {
-      return { ok: false, message: `No eligible AI turn actions for ${actor.name}.` };
-    }
-    const totalW = eligible.reduce((sum, e) => sum + e.weight, 0);
-    let pick = rng.nextFloat() * totalW;
-    chosen = eligible[eligible.length - 1].def;
-    for (const e of eligible) {
-      pick -= e.weight;
-      if (pick <= 0) {
-        chosen = e.def;
-        break;
-      }
-    }
-  }
-
-  if (chosen.kind === 'check' && chosen.checkId) {
-    const checkDef = compiled.manifest.resolution.checks[chosen.checkId];
-    const computed = getActorComputed(compiled, store, actor.id);
-    const attrKey = aiTurnPickAttrKey(compiled, actor, checkDef.allowedAttrs, chosen.attrMode, chosen.attr, computed.attr, rng);
-    const defender = checkDef.mode === 'opposed' ? aiTurnPickDefender(store, actor, chosen, rng) : undefined;
-    const dc = defender
-      ? aiTurnRollOpposedTotal(compiled, store, defender, checkDef, rng)
-      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, evalCtx, { rng }).value : 6));
-    const res = runCheck(
-      compiled,
-      store,
-      chosen.checkId,
-      { actorId: actor.id, defenderId: defender?.id, attr: attrKey, dc },
-      { rng }
-    );
-    const cue = chosen.cueTemplate
-      ? renderPromptTemplate(chosen.cueTemplate, {
-          actor: { name: actor.name, role: actor.role },
-          defender: defender ? { name: defender.name, role: defender.role } : { name: '' },
-          action: { id: chosen.id, label: chosen.label },
-          check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
-        }).trim()
-      : `AI Action (${actor.name}): ${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  if (chosen.kind === 'spend' && chosen.spendId) {
-    const prevActive = store.activeActorId;
-    store.activeActorId = actor.id;
-    let sp                                                ;
-    try {
-      sp = await executeSpendAction(compiled, store, chosen.spendId, { readShard: opts.readShard, rng });
-    } finally {
-      store.activeActorId = prevActive;
-    }
-    const cue = store.ui.primedCue && store.ui.primedCue.includes('[')
-      ? store.ui.primedCue
-      : `AI Action (${actor.name}): ${sp.message}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return {
-      ok: sp.ok,
-      actionId: chosen.id,
-      label: chosen.label,
-      message: `AI Action (${actor.name}): ${sp.message}`,
-      cue,
-    };
-  }
-
-  if (chosen.kind === 'table' && chosen.tableId) {
-    const rolled = await rollTable(compiled, store, chosen.tableId, { actorId: actor.id }, { readShard: opts.readShard, rng });
-    const cue = `AI Action (${actor.name}): ${chosen.label} — [${rolled.roll}] ${rolled.label}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
 }
 
 // ---- engine/stage.ts ----
@@ -6694,7 +6659,8 @@ function rollMatrixValue(compiled                 , tableId        , rng     )  
   }
   const r = rng.rollDie(tDef.rows.length) - 1;
   const c = rng.rollDie(tDef.cols.length) - 1;
-  return String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+  const raw = String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+  return resolveMatrixCellSubOption(tDef, raw, rng);
 }
 
 /**
@@ -7094,7 +7060,16 @@ function resolveItemChoiceOptions(
     }
     case 'table': {
       const tDef = choiceDef.tableId ? compiled.manifest.tables?.[choiceDef.tableId] : undefined;
-      return (tDef?.entries || []).map((e) => ({ value: e.label, label: e.label }));
+      const expanded                                          = [];
+      const pushOpt = (entry                                       ) => {
+        if (Array.isArray(entry.subOptions) && entry.subOptions.length > 0) {
+          for (const sub of entry.subOptions) pushOpt(sub);
+        } else {
+          expanded.push({ value: entry.label, label: entry.label });
+        }
+      };
+      for (const e of tDef?.entries || []) pushOpt(e);
+      return expanded;
     }
     case 'actor':
       return Object.values(store.actors).map((a) => ({ value: a.id, label: a.name }));
@@ -7349,6 +7324,929 @@ async function rollAndGrantItem(
   };
 }
 
+// ---- engine/aiTurn.ts ----
+function aiTurnExtractBalancedJson(raw        )                {
+  const s = String(raw || '').trim();
+  const start = s.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (esc) {
+      esc = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      esc = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function aiTurnBuildEvalCtx(compiled                 , store            , actor                   )                      {
+  const computed = getActorComputed(compiled, store, actor.id);
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+    uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+  };
+}
+
+function aiTurnActionIsTargeted(def                 , checkDef      )          {
+  return (
+    checkDef?.mode === 'opposed' ||
+    checkDef?.mode === 'attack_vs_derived' ||
+    (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) ||
+    Boolean(def.targetFaction && def.targetFaction !== 'any')
+  );
+}
+
+function aiTurnPickAttrKey(
+  compiled                 ,
+  actor                   ,
+  allowedAttrs                      ,
+  mode                             ,
+  fixedAttr                    ,
+  computedAttr                        ,
+  rng
+)         {
+  const effAttrs = getEffectiveAttributes(compiled, actor).map((a) => a.key);
+  const pool = Array.isArray(allowedAttrs) && allowedAttrs.length > 0
+    ? allowedAttrs.filter((k) => effAttrs.includes(k))
+    : effAttrs;
+  if (fixedAttr && effAttrs.includes(fixedAttr)) return fixedAttr;
+  if (pool.length === 0) return effAttrs[0] || '';
+  if (mode === 'lowest') {
+    return [...pool].sort((a, b) => (computedAttr[a] ?? 0) - (computedAttr[b] ?? 0))[0];
+  }
+  if (mode === 'random') {
+    return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
+  }
+  return [...pool].sort((a, b) => (computedAttr[b] ?? 0) - (computedAttr[a] ?? 0))[0];
+}
+
+function aiTurnEligibleTargets(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  def                 ,
+  rng      = createRng()
+)                      {
+  let pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
+  if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
+    pool = pool.filter((a) => def.targetRoles .includes(a.role));
+  }
+  if (def.targetFaction === 'enemy' && actor.faction) {
+    pool = pool.filter((a) => !a.faction || a.faction !== actor.faction);
+  } else if (def.targetFaction === 'ally' && actor.faction) {
+    pool = pool.filter((a) => !a.faction || a.faction === actor.faction);
+  }
+  if (def.targetWhen) {
+    pool = pool.filter((a) => Boolean(evalExpr(def.targetWhen , aiTurnBuildEvalCtx(compiled, store, a), { rng }).value));
+  }
+  return pool;
+}
+
+function aiTurnActorHasUsableItem(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  itemKey        ,
+  itemActionId
+)                                     {
+  const def = getItemDef(compiled, itemKey);
+  if (!def || !Array.isArray(def.activeActions) || def.activeActions.length === 0) {
+    return { usable: false, label: itemKey };
+  }
+  const hasInv = (actor.inventory || []).some(
+    (i) => i.key === def.key || String(i.name || '').toLowerCase() === def.name.toLowerCase()
+  );
+  if (!hasInv) return { usable: false, label: def.name };
+  const aa = itemActionId ? def.activeActions.find((a) => a.id === itemActionId) : def.activeActions[0];
+  if (!aa) return { usable: false, label: def.name };
+  const chargeKey = `${def.key}:${aa.id}`;
+  if (typeof aa.charges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= aa.charges) {
+    return { usable: false, label: def.name };
+  }
+  if (aa.cooldownMinutes && (actor.itemCooldowns?.[chargeKey] ?? 0) > store.world.timeMinutes) {
+    return { usable: false, label: def.name };
+  }
+  return { usable: true, label: def.name };
+}
+
+function aiTurnPickDefender(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  def                 ,
+  rng     ,
+  explicitTargetId
+)                                {
+  let pool = aiTurnEligibleTargets(compiled, store, actor, def, rng);
+  if (pool.length === 0) return undefined;
+  if (explicitTargetId) {
+    const exact = pool.find((a) => a.id === explicitTargetId);
+    if (exact) return exact;
+  }
+  if (def.checkId === 'combat') {
+    const rivalIds = new Set(
+      (store.relationships || [])
+        .filter((e) => e.edgeType === 'rival' && e.value > 0 && (e.from === actor.id || e.to === actor.id))
+        .map((e) => (e.from === actor.id ? e.to : e.from))
+    );
+    const rivals = pool.filter((a) => rivalIds.has(a.id));
+    if (rivals.length > 0) pool = rivals;
+  }
+  if (def.preferOppositeControl) {
+    const opp = pool.filter((a) => Boolean(a.playerControlled) !== Boolean(actor.playerControlled));
+    if (opp.length > 0) pool = opp;
+  }
+  return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
+}
+
+function aiTurnRollOpposedTotal(
+  compiled                 ,
+  store            ,
+  defender                   ,
+  checkDef     ,
+  rng
+)                                          {
+  const defComputed = getActorComputed(compiled, store, defender.id);
+  const attrKey = aiTurnPickAttrKey(compiled, defender, checkDef.allowedAttrs, 'highest', undefined, defComputed.attr, rng);
+  const effAttr = attrKey ? (defComputed.attr[attrKey] ?? 0) : 0;
+  const defPen = computeSlotGroupPenalties(compiled, store, defender.id);
+  const mainCh = checkDef.channels?.main;
+  const chCtx = { actor: defender, attr: defComputed.attr, mod: defComputed.mod, derived: defComputed.derived };
+  const rolls = mainCh ? rollDiceChannel(mainCh.diceExpr || '1d6', chCtx, rng).rolls : [rng.rollDie(6)];
+  const sum = rolls.reduce((a        , b        ) => a + b, 0);
+  const baseCtx = {
+    actor: defender,
+    self: defender,
+    attr: defComputed.attr,
+    mod: defComputed.mod,
+    derived: defComputed.derived,
+    effectiveAttr: effAttr,
+    attrVal: effAttr,
+    ch: { main: { rolls, sum } },
+    dieMod: defPen.dieMod,
+    resultMod: defPen.resultMod,
+    totalMod: defPen.resultMod,
+    modVal: attrKey ? (defComputed.mod[attrKey] ?? 0) : 0,
+    profBonus: defComputed.derived?.pb ?? 0,
+  };
+  const total = checkDef.totalExpr
+    ? Math.round(Number(evalExpr(checkDef.totalExpr, baseCtx, { rng }).value ?? 0))
+    : sum + (attrKey ? (defComputed.mod[attrKey] ?? 0) : 0) + defPen.resultMod;
+  return { total, defenderAttr: effAttr };
+}
+function getEligibleAiTurnActions(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  rng      = createRng(),
+  forcedActionId
+)                                                  {
+  const defs = compiled.manifest.aiTurnActions || [];
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  const eligible                                                  = [];
+
+  for (const def of defs) {
+    if (Array.isArray(def.roles) && def.roles.length > 0 && !def.roles.includes(actor.role)) continue;
+    if (def.when && !evalExpr(def.when, evalCtx, { rng }).value) continue;
+    if (def.kind === 'check') {
+      const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
+      if (!checkDef) continue;
+      if (aiTurnActionIsTargeted(def, checkDef) && (def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+        if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
+      }
+    } else if (def.kind === 'spend') {
+      const spDef = (compiled.manifest.spendActions || []).find((s) => s.id === def.spendId);
+      if (!spDef) continue;
+      if (spDef.requiresExpr && !evalExpr(spDef.requiresExpr, evalCtx, { rng }).value) continue;
+      const rDef = compiled.manifest.resources.find((r) => r.key === spDef.resource);
+      if (rDef && rDef.min !== null) {
+        const minCost = Number(evalExpr(spDef.costExpr || '0', evalCtx, { rng: { nextFloat: () => 0.99, rollDie: (s) => s } }).value ?? 0);
+        if ((actor.res[spDef.resource] ?? 0) - minCost < rDef.min) continue;
+      }
+    } else if (def.kind === 'table') {
+      if (!def.tableId || !compiled.manifest.tables?.[def.tableId]) continue;
+    } else if (def.kind === 'item') {
+      if (!def.itemKey) continue;
+      if (!aiTurnActorHasUsableItem(compiled, store, actor, def.itemKey, def.itemActionId).usable) continue;
+    } else if (def.kind === 'narrative') {
+      if ((def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+        if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
+      }
+    } else {
+      continue;
+    }
+    const wRaw = def.weightExpr ? Number(evalExpr(def.weightExpr, evalCtx, { rng }).value ?? 1) : 1;
+    const weight = Number.isFinite(wRaw) && wRaw > 0 ? wRaw : 0;
+    const isForcedMatch = Boolean(
+      forcedActionId &&
+      (def.id === forcedActionId || def.checkId === forcedActionId || def.spendId === forcedActionId)
+    );
+    if (weight > 0 || isForcedMatch) {
+      eligible.push({ def, weight: Math.max(weight, 0.01) });
+    }
+  }
+  return eligible;
+}
+function buildAiPlannerPrompt(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  recentStory
+)
+
+  {
+  const actor = store.actors[actorId];
+  if (!actor) return { systemPrompt: '', userPrompt: '', eligible: [] };
+
+  const eligible = getEligibleAiTurnActions(compiled, store, actor);
+  const effAttrs = getEffectiveAttributes(compiled, actor).map((a) => a.key);
+  const actionLines = eligible.map(({ def }) => {
+    const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
+    const attrs = checkDef?.allowedAttrs?.length ? checkDef.allowedAttrs.filter((k) => effAttrs.includes(k)) : effAttrs;
+    const targets = aiTurnActionIsTargeted(def, checkDef)
+      ? aiTurnEligibleTargets(compiled, store, actor, def).map((a) => a.name)
+      : [];
+    const parts = [`- ${def.id} (${def.label})`];
+    if (def.description) parts.push(def.description);
+    if (def.kind === 'check' && attrs.length) parts.push(`attrs: ${attrs.join('/')}`);
+    if (targets.length) parts.push(`targets: ${targets.join(', ')}`);
+    return parts.join(' — ');
+  });
+
+  const plannerCfg = compiled.manifest.aiTurnPlanner;
+  const resSummary = Object.entries(actor.res || {})
+    .map(([k, v]) => {
+      const mx = actor.resMax?.[k];
+      return mx ? `${k} ${v}/${mx}` : `${k} ${v}`;
+    })
+    .join(', ');
+  const condList = (actor.conditions || []).map((c) => c.key).join(', ');
+  const rules = (plannerCfg?.promptRules || []).map((r) => `- ${r}`).join('\n');
+
+  let systemPrompt = [
+    `You are the tactical turn planner for AI-controlled character '${actor.name}' (${actor.role}) in '${compiled.manifest.name}'.`,
+    actor.archetypes?.length ? `Archetypes: ${actor.archetypes.join(', ')}.` : '',
+    actor.traits?.length ? `Traits: ${actor.traits.join(', ')}.` : '',
+    actor.flags?.aiBehaviorHint ? `Behavior hint: ${actor.flags.aiBehaviorHint}` : '',
+    resSummary ? `Resources: ${resSummary}.` : '',
+    condList ? `Conditions: ${condList}.` : '',
+    actionLines.length ? `Eligible actions:\n${actionLines.join('\n')}` : '',
+    rules ? `Rules:\n${rules}` : '',
+    'Respond with ONLY valid JSON: { "actionId": "<id>", "target": "<ExactActorName or null>", "attr": "<AttrKey or null>", "intent": "<short 1-sentence concrete action>" }.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const customPlanner = resolveAiPrompt(compiled, store, 'turn_planner', {
+    actorId,
+    vars: { recentStory },
+  });
+  if (customPlanner.found) {
+    systemPrompt =
+      customPlanner.mode === 'replace'
+        ? customPlanner.systemPrompt
+        : `${systemPrompt}\n\n${customPlanner.systemPrompt}`;
+  }
+
+  const castList = Object.values(store.actors)
+    .filter((a) => a.inScene)
+    .map((a) => `${a.name} (${a.role}${a.playerControlled ? ', player' : ', AI'})`)
+    .join(', ');
+  const userPrompt = [
+    `Active character: ${actor.name}`,
+    castList ? `Cast in scene: ${castList}` : '',
+    recentStory ? `Recent story:\n${recentStory.slice(-1200)}` : 'Recent story: (scene just started)',
+    `Choose the single most in-character action for ${actor.name}'s turn.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return { systemPrompt, userPrompt, eligible };
+}
+function parseAiPlannerJson(
+  rawText        ,
+  compiled                 ,
+  store            ,
+  actor                   ,
+  eligible
+)                                                                                           {
+  const jsonText = aiTurnExtractBalancedJson(rawText) ?? rawText;
+  let parsed     ;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { valid: false };
+  }
+  if (!parsed || typeof parsed !== 'object') return { valid: false };
+
+  const rawAction = String(parsed.actionId || parsed.action || '').trim().toLowerCase();
+  const hit = eligible.find(
+    (e) =>
+      e.def.id.toLowerCase() === rawAction ||
+      (e.def.checkId || '').toLowerCase() === rawAction ||
+      (e.def.spendId || '').toLowerCase() === rawAction
+  )?.def;
+  if (!hit) return { valid: false };
+
+  let targetId                    ;
+  if (typeof parsed.target === 'string' && parsed.target.trim()) {
+    const q = parsed.target.trim().toLowerCase();
+    const candidates = aiTurnEligibleTargets(compiled, store, actor, hit);
+    const tHit = candidates.find((a) => a.id.toLowerCase() === q || a.name.toLowerCase() === q);
+    if (tHit) targetId = tHit.id;
+  }
+
+  let attr                    ;
+  if (typeof parsed.attr === 'string' && parsed.attr.trim() && hit.checkId) {
+    const q = parsed.attr.trim().toLowerCase();
+    const checkDef = compiled.manifest.resolution?.checks?.[hit.checkId];
+    const effAttrs = getEffectiveAttributes(compiled, actor).map((a) => a.key);
+    const allowed = checkDef?.allowedAttrs?.length
+      ? checkDef.allowedAttrs.filter((k) => effAttrs.includes(k))
+      : effAttrs;
+    const aHit = allowed.find((k) => k.toLowerCase() === q);
+    if (aHit) attr = aHit;
+  }
+
+  const intent = typeof parsed.intent === 'string'
+    ? parsed.intent.replace(/[\r\n]+/g, ' ').trim().slice(0, 160)
+    : undefined;
+
+  return {
+    valid: true,
+    actionId: hit.id,
+    ...(targetId ? { targetId } : {}),
+    ...(attr ? { attr } : {}),
+    ...(intent ? { intent } : {}),
+  };
+}
+async function stageAiTurnPlan(
+  compiled                 ,
+  store            ,
+  opts
+
+    = {}
+)                                                                    {
+  const rng = opts.rng ?? createRng();
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (actor.playerControlled && !opts.force) {
+    return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
+  }
+
+  const plannedBy = opts.plannedBy || 'fallback';
+  const round = store.turns?.round || 0;
+  const plannerCfg = compiled.manifest.aiTurnPlanner;
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  let forcedActionId = opts.actionId;
+
+  // Generic manifest-driven actionLocks (e.g., downed -> death save, stunned/0 HP NPC -> skip/incapacitated)
+  for (const lk of plannerCfg?.actionLocks || []) {
+    if (!evalExpr(lk.when, evalCtx, { rng }).value) continue;
+    if (lk.forceActionId) {
+      forcedActionId = lk.forceActionId;
+      break;
+    }
+    const cue = renderPromptTemplate(lk.cueTemplate, {
+      actor: { name: actor.name, role: actor.role, flags: actor.flags || {} },
+    }).trim();
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: `locked_${lk.id}`,
+      label: lk.id,
+      kind: 'narrative',
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  // Backward-compatible explosionLockCondition (used by Maid RPG)
+  const lockCond = plannerCfg?.explosionLockCondition;
+  if (lockCond && (actor.conditions || []).some((c) => c.key === lockCond)) {
+    const cue = plannerCfg?.explosionCueTemplate
+      ? renderPromptTemplate(plannerCfg.explosionCueTemplate, {
+          actor: { name: actor.name, role: actor.role, flags: actor.flags || {} },
+        }).trim()
+      : `AI Turn (${actor.name}): Locked in ${lockCond} — must act out this crisis instead of normal actions.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: `locked_${lockCond}`,
+      label: lockCond,
+      kind: 'narrative',
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  const eligible = getEligibleAiTurnActions(compiled, store, actor, rng, forcedActionId);
+  if (eligible.length === 0) {
+    return { ok: false, message: `No eligible AI turn actions for ${actor.name}.` };
+  }
+
+  let chosen                             ;
+  if (forcedActionId) {
+    const q = forcedActionId.trim().toLowerCase();
+    chosen = eligible.find(
+      (e) =>
+        e.def.id.toLowerCase() === q ||
+        (e.def.checkId || '').toLowerCase() === q ||
+        (e.def.spendId || '').toLowerCase() === q
+    )?.def;
+    if (!chosen) {
+      return { ok: false, message: `AI action '${forcedActionId}' is not eligible for ${actor.name}.` };
+    }
+  } else {
+    const totalW = eligible.reduce((sum, e) => sum + e.weight, 0);
+    let pick = rng.nextFloat() * totalW;
+    chosen = eligible[eligible.length - 1].def;
+    for (const e of eligible) {
+      pick -= e.weight;
+      if (pick <= 0) {
+        chosen = e.def;
+        break;
+      }
+    }
+  }
+
+  const cleanIntent = opts.intent?.trim() || '';
+
+  if (chosen.kind === 'check' && chosen.checkId) {
+    const checkDef = compiled.manifest.resolution.checks[chosen.checkId];
+    const computed = getActorComputed(compiled, store, actor.id);
+    const attrKey = aiTurnPickAttrKey(
+      compiled,
+      actor,
+      checkDef.allowedAttrs,
+      chosen.attrMode,
+      opts.attr || chosen.attr,
+      computed.attr,
+      rng
+    );
+    const defender = aiTurnActionIsTargeted(chosen, checkDef)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
+      : undefined;
+    const defComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
+    const opposed = checkDef.mode === 'opposed' && defender
+      ? aiTurnRollOpposedTotal(compiled, store, defender, checkDef, rng)
+      : null;
+    const dcCtx = {
+      ...evalCtx,
+      defender: defender
+        ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
+        : undefined,
+    };
+    const dc = opposed
+      ? opposed.total
+      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : 6));
+    const defenderAttr = opposed ? opposed.defenderAttr : (defComputed && attrKey ? (defComputed.attr[attrKey] ?? 0) : 0);
+    const modVal = attrKey ? (computed.mod[attrKey] ?? 0) : 0;
+
+    const res = runCheck(
+      compiled,
+      store,
+      chosen.checkId,
+      {
+        actorId: actor.id,
+        defenderId: defender?.id,
+        attr: attrKey,
+        dc,
+        defenderAttr,
+        deferActions: true,
+      },
+      { rng }
+    );
+    const outcomeActs = [
+      ...(res.deferredActions || []),
+      ...(chosen.onOutcomeActions?.[res.outcomeId] || []),
+      ...(chosen.onOutcomeActions?.['*'] || []),
+    ];
+    const core = `${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact attempt and outcome.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome.`;
+
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'check',
+      ...(defender ? { targetId: defender.id, targetName: defender.name } : {}),
+      attr: attrKey,
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      outcomeId: res.outcomeId,
+      outcomeLabel: res.outcomeLabel,
+      total: res.total,
+      dc,
+      effectiveAttr: attrKey ? (computed.attr[attrKey] ?? 0) : 0,
+      defenderAttr,
+      modVal,
+      stagedActions: outcomeActs,
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  if (chosen.kind === 'item' && chosen.itemKey) {
+    const itemInfo = aiTurnActorHasUsableItem(compiled, store, actor, chosen.itemKey, chosen.itemActionId);
+    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
+      : undefined;
+    const core = `uses ${itemInfo.label}${defender ? ` on ${defender.name}` : ''}`;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact action.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact action.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'item',
+      ...(defender ? { targetId: defender.id, targetName: defender.name } : {}),
+      itemKey: chosen.itemKey,
+      ...(chosen.itemActionId ? { itemActionId: chosen.itemActionId } : {}),
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  if (chosen.kind === 'narrative') {
+    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
+      : undefined;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${chosen.label}${defender ? ` → ${defender.name}` : ''}].`
+      : `AI Turn (${actor.name}): ${chosen.label}${defender ? ` → ${defender.name}` : ''}${chosen.description ? ` — ${chosen.description}` : ''}.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'narrative',
+      ...(defender ? { targetId: defender.id, targetName: defender.name } : {}),
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions: chosen.narrativeActions || [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  if (chosen.kind === 'spend' && chosen.spendId) {
+    const spDef = (compiled.manifest.spendActions || []).find((s) => s.id === chosen.spendId);
+    if (!spDef) return { ok: false, message: `Spend action '${chosen.spendId}' not found.` };
+    const cost = Math.max(0, Math.floor(Number(evalExpr(spDef.costExpr || '0', evalCtx, { rng }).value ?? 0)));
+    const stagedActions               = [];
+    if (cost > 0) {
+      stagedActions.push({
+        op: 'delta_resource',
+        target: 'self',
+        resource: spDef.resource,
+        expr: String(-cost),
+        sourceTag: 'spend_action',
+      });
+    }
+    let rolledText = '';
+    for (const act of spDef.actions || []) {
+      if (act.op === 'roll_table') {
+        let tableId                    ;
+        if (act.stageFieldTableMap) {
+          const val = store.stage?.fields?.[act.stageFieldTableMap.field];
+          tableId = act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
+        } else {
+          tableId = act.tableId;
+        }
+        if (tableId && compiled.manifest.tables?.[tableId]) {
+          const rolled = await rollTable(compiled, store, tableId, { actorId: actor.id }, { rng, readShard: opts.readShard });
+          rolledText = `${String(act.primePrefix || '')}[${rolled.roll}] ${rolled.label}`;
+        }
+      } else {
+        stagedActions.push(act);
+      }
+    }
+    const detail = rolledText || spDef.label;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${detail}]. Narrate this exact event.`
+      : `AI Turn (${actor.name}): ${detail}. Narrate this exact event.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'spend',
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions,
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  if (chosen.kind === 'table' && chosen.tableId) {
+    const rolled = await rollTable(compiled, store, chosen.tableId, { actorId: actor.id }, { readShard: opts.readShard, rng });
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${chosen.label}: [${rolled.roll}] ${rolled.label}].`
+      : `AI Turn (${actor.name}): ${chosen.label} — [${rolled.roll}] ${rolled.label}.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'table',
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
+  return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
+}
+function commitPendingTurnPlan(
+  compiled                 ,
+  store            ,
+  opts                = {}
+)                                                                                                     {
+  const plan = store.ui.pendingTurnPlan;
+  if (!plan) return { committed: false, changes: [], cues: [], summary: '' };
+  store.ui.pendingTurnPlan = null;
+
+  const rng = opts.rng ?? createRng();
+  const actor = store.actors[plan.actorId];
+  const defender = plan.targetId ? store.actors[plan.targetId] : undefined;
+  const changes           = [];
+  const cues           = [];
+
+  if (actor) {
+    const beforeRes                                         = {};
+    const beforeConds                              = {};
+    for (const a of [actor, ...(defender ? [defender] : [])]) {
+      beforeRes[a.id] = { ...(a.res || {}) };
+      beforeConds[a.id] = new Set((a.conditions || []).map((c) => c.key));
+    }
+
+    if (plan.kind === 'item' && plan.itemKey) {
+      const iRes = useItemAction(compiled, store, actor.id, plan.itemKey, plan.itemActionId, {
+        targetId: plan.targetId,
+        rng,
+      });
+      if (iRes.message) cues.push(iRes.message);
+      cues.push(...iRes.cues);
+    }
+
+    if (plan.stagedActions.length > 0) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const ctx                      = {
+        actor,
+        self: actor,
+        ...(defender ? { defender, target: defender } : {}),
+        attr: computed.attr,
+        mod: computed.mod,
+        derived: computed.derived,
+        res: actor.res,
+        effectiveAttr: plan.effectiveAttr ?? 0,
+        defenderAttr: plan.defenderAttr ?? 0,
+        modVal: plan.modVal ?? 0,
+        total: plan.total ?? 0,
+        dc: plan.dc ?? 0,
+        world: store.world,
+        stage: store.stage,
+      };
+      const hr = executeHookActions(compiled, store, plan.stagedActions, ctx, { rng, applyResourceDelta });
+      cues.push(...hr.cues);
+    }
+
+    for (const a of [actor, ...(defender ? [defender] : [])]) {
+      for (const [rk, afterVal] of Object.entries(a.res || {})) {
+        const diff = afterVal - (beforeRes[a.id]?.[rk] ?? 0);
+        if (diff !== 0) changes.push(`${a.name} ${rk} ${diff > 0 ? `+${diff}` : diff}`);
+      }
+      for (const c of a.conditions || []) {
+        if (!beforeConds[a.id]?.has(c.key)) changes.push(`${a.name} +${c.key}`);
+      }
+    }
+  }
+
+  store.stateRev++;
+  const summary = changes.length > 0
+    ? `Applied AI Turn (${plan.actorName}): ${changes.join(', ')}`
+    : `Applied AI Turn (${plan.actorName}): ${plan.label}${plan.outcomeLabel ? ` — ${plan.outcomeLabel}` : ''}`;
+  return { committed: true, plan, changes, cues, summary };
+}
+async function runAiTurnAction(
+  compiled                 ,
+  store            ,
+  opts                                                                                       = {}
+)                                                                                             {
+  const rng = opts.rng ?? createRng();
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (actor.playerControlled && !opts.force) {
+    return { ok: false, message: `${actor.name} is Player-Controlled; AI turn action skipped.` };
+  }
+
+  const defs = compiled.manifest.aiTurnActions || [];
+  if (defs.length === 0) {
+    return { ok: false, message: 'No aiTurnActions defined in this ruleset.' };
+  }
+
+  const eligible = getEligibleAiTurnActions(compiled, store, actor, rng, opts.actionId);
+  let chosen                             ;
+  if (opts.actionId) {
+    const q = opts.actionId.trim().toLowerCase();
+    chosen = eligible.find(
+      (e) =>
+        e.def.id.toLowerCase() === q ||
+        (e.def.checkId || '').toLowerCase() === q ||
+        (e.def.spendId || '').toLowerCase() === q
+    )?.def;
+    if (!chosen) {
+      return { ok: false, message: `AI action '${opts.actionId}' is not eligible for ${actor.name}.` };
+    }
+  } else {
+    if (eligible.length === 0) {
+      return { ok: false, message: `No eligible AI turn actions for ${actor.name}.` };
+    }
+    const totalW = eligible.reduce((sum, e) => sum + e.weight, 0);
+    let pick = rng.nextFloat() * totalW;
+    chosen = eligible[eligible.length - 1].def;
+    for (const e of eligible) {
+      pick -= e.weight;
+      if (pick <= 0) {
+        chosen = e.def;
+        break;
+      }
+    }
+  }
+
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  if (chosen.kind === 'check' && chosen.checkId) {
+    const checkDef = compiled.manifest.resolution.checks[chosen.checkId];
+    const computed = getActorComputed(compiled, store, actor.id);
+    const attrKey = aiTurnPickAttrKey(compiled, actor, checkDef.allowedAttrs, chosen.attrMode, chosen.attr, computed.attr, rng);
+    const defender = aiTurnActionIsTargeted(chosen, checkDef)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
+      : undefined;
+    const defComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
+    const opposed = checkDef.mode === 'opposed' && defender
+      ? aiTurnRollOpposedTotal(compiled, store, defender, checkDef, rng)
+      : null;
+    const dcCtx = {
+      ...evalCtx,
+      defender: defender
+        ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
+        : undefined,
+    };
+    const dc = opposed
+      ? opposed.total
+      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : 6));
+    const res = runCheck(
+      compiled,
+      store,
+      chosen.checkId,
+      { actorId: actor.id, defenderId: defender?.id, attr: attrKey, dc, defenderAttr: opposed?.defenderAttr },
+      { rng }
+    );
+    const cue = chosen.cueTemplate
+      ? renderPromptTemplate(chosen.cueTemplate, {
+          actor: { name: actor.name, role: actor.role },
+          defender: defender ? { name: defender.name, role: defender.role } : { name: '' },
+          action: { id: chosen.id, label: chosen.label },
+          check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
+        }).trim()
+      : `AI Action (${actor.name}): ${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  if (chosen.kind === 'item' && chosen.itemKey) {
+    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
+      : undefined;
+    const iRes = useItemAction(compiled, store, actor.id, chosen.itemKey, chosen.itemActionId, {
+      targetId: defender?.id,
+      rng,
+    });
+    const cue = `AI Action (${actor.name}): ${iRes.message}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: iRes.ok, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  if (chosen.kind === 'narrative') {
+    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
+      : undefined;
+    const cue = `AI Action (${actor.name}): ${chosen.label}${defender ? ` → ${defender.name}` : ''}${chosen.description ? ` — ${chosen.description}` : ''}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  if (chosen.kind === 'spend' && chosen.spendId) {
+    const prevActive = store.activeActorId;
+    store.activeActorId = actor.id;
+    let sp                                                ;
+    try {
+      sp = await executeSpendAction(compiled, store, chosen.spendId, { readShard: opts.readShard, rng });
+    } finally {
+      store.activeActorId = prevActive;
+    }
+    const cue = store.ui.primedCue && store.ui.primedCue.includes('[')
+      ? store.ui.primedCue
+      : `AI Action (${actor.name}): ${sp.message}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return {
+      ok: sp.ok,
+      actionId: chosen.id,
+      label: chosen.label,
+      message: `AI Action (${actor.name}): ${sp.message}`,
+      cue,
+    };
+  }
+
+  if (chosen.kind === 'table' && chosen.tableId) {
+    const rolled = await rollTable(compiled, store, chosen.tableId, { actorId: actor.id }, { readShard: opts.readShard, rng });
+    const cue = `AI Action (${actor.name}): ${chosen.label} — [${rolled.roll}] ${rolled.label}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
+}
+
 // ---- narrative/spoilerFirewall.ts ----
 function interp(template        , vars                     )         {
   return template.replace(/\{\{\s*(\w+)\s*\}\}|\{\s*(\w+)\s*\}/g, (_m, k1, k2) => String(vars[k1 || k2] ?? ''));
@@ -7504,12 +8402,37 @@ function checkAppearanceWhen(app               , evalCtx                     )  
   return Boolean(evalExpr(app.when, evalCtx).value);
 }
 
-function matrixContainsValue(cells                     , valueLow        )          {
+function collectTableOptionEntries(
+  entries
+)                                                       {
+  const out                                                       = [];
+  const visit = (item                                                                   , inherited                ) => {
+    const app = item.appearance ?? inherited;
+    out.push({ label: item.label, appearance: app });
+    if (Array.isArray(item.subOptions)) {
+      for (const sub of item.subOptions) visit(sub, app);
+    }
+  };
+  for (const e of entries) visit(e);
+  return out;
+}
+
+function matrixContainsValue(
+  cells                     ,
+  valueLow        ,
+  cellSubOptions
+)          {
   if (!Array.isArray(cells)) return false;
   for (const row of cells) {
     if (!Array.isArray(row)) continue;
     for (const cell of row) {
-      if (String(cell ?? '').trim().toLowerCase() === valueLow) return true;
+      const raw = String(cell ?? '').trim();
+      if (raw.toLowerCase() === valueLow) return true;
+      const subs = cellSubOptions?.[raw];
+      if (Array.isArray(subs)) {
+        const flat = collectTableOptionEntries(subs);
+        if (flat.some((s) => String(s.label || '').trim().toLowerCase() === valueLow)) return true;
+      }
     }
   }
   return false;
@@ -7614,11 +8537,11 @@ function buildCharacterAppearance(
         if (!Array.isArray(arr) || arr.length < posTemplates.length) continue;
         const allMatch =
           tDef.kind === 'matrix_2d'
-            ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase()))
+            ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase(), tDef.cellSubOptions))
             : Array.isArray(tDef.entries) &&
               arr.every((v) => {
                 const low = String(v ?? '').trim().toLowerCase();
-                return tDef.entries .some((e) => String(e.label || '').trim().toLowerCase() === low);
+                return collectTableOptionEntries(tDef.entries ).some((e) => String(e.label || '').trim().toLowerCase() === low);
               });
         if (!allMatch) continue;
         for (let i = 0; i < posTemplates.length; i++) {
@@ -7636,7 +8559,7 @@ function buildCharacterAppearance(
     }
 
     if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
-      for (const e of tDef.entries) {
+      for (const e of collectTableOptionEntries(tDef.entries)) {
         const labelLow = String(e.label || '').trim().toLowerCase();
         if (!labelLow || !lookupValues.has(labelLow)) continue;
         const val = lookupValues.get(labelLow) ;
@@ -7652,7 +8575,7 @@ function buildCharacterAppearance(
     } else if (tDef.kind === 'matrix_2d' && tDef.appearanceTemplate) {
       for (const [low, orig] of lookupValues.entries()) {
         if (matchedTableValues.has(`${tDef.id}:${low}`)) continue;
-        if (matrixContainsValue(tDef.cells, low)) {
+        if (matrixContainsValue(tDef.cells, low, tDef.cellSubOptions)) {
           const vars = { value: orig, value_lower: orig.toLowerCase(), label: orig, 'actor.name': actor.name };
           pushApp(`matrix:${tDef.id}:${orig}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 75, vars);
           matchedTableValues.add(`${tDef.id}:${low}`);
@@ -8886,6 +9809,9 @@ function renderPlayTab(compiled                 , store            , actions    
           [
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
+            ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
+              ? [uiText(`⏳ Planned: ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
@@ -9683,6 +10609,14 @@ function renderSystemTab(compiled                 , store            , actions  
         ),
         uiBtn('Run Observer', () => actions.onRunObserver?.(), UI_THEME.accentBtn),
       ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn(
+          `AI Planner: ${store.ui.aiPlannerEnabled ? 'On' : 'Off'}`,
+          () => actions.onToggleAiPlanner?.(),
+          { ...(store.ui.aiPlannerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1' }
+        ),
+        uiBtn('Plan AI Turn', () => actions.onRunAiPlanner?.(), UI_THEME.accentBtn),
+      ], { marginTop: '3px' }),
     ]),
     uiBox([
       uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),
@@ -10462,6 +11396,46 @@ async function runSlashCommand(
     };
   }
 
+  if (low === '/aiplan' || low.startsWith('/aiplan ')) {
+    const arg = cmd.slice(7).trim().toLowerCase();
+    if (arg === 'on' || arg === 'true') {
+      store.ui.aiPlannerEnabled = true;
+      store.stateRev++;
+      return { ok: true, message: 'AI Turn Planner: ON.' };
+    }
+    if (arg === 'off' || arg === 'false') {
+      store.ui.aiPlannerEnabled = false;
+      store.stateRev++;
+      return { ok: true, message: 'AI Turn Planner: OFF.' };
+    }
+    if (arg === 'toggle') {
+      store.ui.aiPlannerEnabled = !store.ui.aiPlannerEnabled;
+      store.stateRev++;
+      return { ok: true, message: `AI Turn Planner: ${store.ui.aiPlannerEnabled ? 'ON' : 'OFF'}.` };
+    }
+    if (arg === 'clear') {
+      store.ui.pendingTurnPlan = null;
+      store.ui.primedCue = '';
+      store.stateRev++;
+      return { ok: true, message: 'Cleared staged AI turn plan.' };
+    }
+    if (arg === 'commit') {
+      const cRes = commitPendingTurnPlan(compiled, store, { rng: deps.rng });
+      return { ok: cRes.committed, message: cRes.committed ? cRes.summary : 'No staged AI turn plan to commit.' };
+    }
+    if (arg === 'run') {
+      if (typeof deps.onRunAiPlanner === 'function') {
+        return await deps.onRunAiPlanner({ force: true });
+      }
+      const st = await stageAiTurnPlan(compiled, store, { readShard: deps.readShard, rng: deps.rng });
+      return { ok: st.ok, message: st.message };
+    }
+    return {
+      ok: true,
+      message: `AI Turn Planner: ${store.ui.aiPlannerEnabled ? 'ON' : 'OFF'}. Usage: /aiplan [on|off|toggle|run|clear|commit]`,
+    };
+  }
+
   if (low === '/aiact' || low.startsWith('/aiact ') || low === '/ai act' || low.startsWith('/ai act ')) {
     const actionId = low.startsWith('/aiact') ? cmd.slice(6).trim() : cmd.slice(7).trim();
     const res = await runAiTurnAction(compiled, store, {
@@ -10784,7 +11758,7 @@ const DEFAULT_DND55_MANIFEST                  = {
       label: 'NPC / Monster',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
-      derivedStats: ['ac'],
+      derivedStats: ['pb', 'ac', 'critThreshold'],
       checks: ['check'],
       description: 'Non-player character or creature without PC classes.',
       aiBehaviorHints: [
@@ -11271,20 +12245,64 @@ const DEFAULT_DND55_MANIFEST                  = {
         priority: 980,
       },
     ],
-    author_note: {
-      systemPrompt:
-        'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
-      mode: 'replace',
-      priority: 930,
-    },
+    author_note: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character under {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions; never write actions or dialogue for player-controlled characters.',
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        systemPrompt:
+          'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+        mode: 'replace',
+        priority: 930,
+      },
+    ],
     observer: {
       systemPrompt:
         'D&D 5.5 Rules: Report numeric deltas only for tracked resources.',
       mode: 'append',
     },
   },
+  aiTurnPlanner: {
+    model: 'glm-4-6',
+    temperature: 0.3,
+    maxTokens: 180,
+    actionLocks: [
+      {
+        id: 'incapacitated',
+        when: "cond.unconscious || cond.paralyzed || cond.stunned || (actor.role == 'npc' && res.hp <= 0)",
+        cueTemplate: 'AI Turn ({{actor.name}}): Incapacitated or defeated — cannot act this turn.',
+      },
+    ],
+    promptRules: [
+      'Pick the action that best fits the current scene and character role.',
+      'Keep intent to one concise concrete sentence without declaring success or failure.',
+    ],
+  },
   aiTurnActions: [
-    { id: 'ai_skill_check', label: 'Action Check', kind: 'check', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
+    {
+      id: 'ai_drink_potion',
+      label: 'Drink Healing Potion',
+      description: 'Drink a Potion of Healing to recover 2d4+2 HP when bloodied.',
+      kind: 'item',
+      itemKey: 'potion_of_healing',
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '5',
+    },
+    {
+      id: 'ai_parley_or_retreat',
+      label: 'Parley / Retreat',
+      description: 'Bargain, bluff, take cover, or retreat when bloodied.',
+      kind: 'narrative',
+      roles: ['npc'],
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '2',
+      targetRoles: ['pc', 'ally'],
+    },
+    { id: 'ai_skill_check', label: 'Action Check', description: 'Attempt an ability or action check.', kind: 'check', when: 'res.hp > 0', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
   ],
 };
 
@@ -11590,6 +12608,7 @@ async function registerInterpreterHost(
   let cmdDraft = '';
   let nameDraft = '';
   let observerRunning = false;
+  let plannerRunning = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg        , type = 'info') => {
@@ -11722,6 +12741,74 @@ async function registerInterpreterHost(
     }
   }
 
+  async function runAiPlannerPass(passOpts                                         = {})                                            {
+    if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (actor.playerControlled && !passOpts.force) {
+      return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
+    }
+    const curRound = store.turns?.round || 0;
+    const existing = store.ui.pendingTurnPlan;
+    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.force) {
+      return { ok: true, message: `Reusing staged AI turn plan: ${existing.label}` };
+    }
+    plannerRunning = true;
+    try {
+      let recentStory = '';
+      if (typeof hostApi?.v1?.document?.get === 'function') {
+        recentStory = String((await hostApi.v1.document.get()) || '').slice(-1200).trim();
+      }
+      if (typeof hostApi?.v1?.generate === 'function') {
+        const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
+        if (eligible.length > 0 || compiled.manifest.aiTurnPlanner?.explosionLockCondition) {
+          const cfg = compiled.manifest.aiTurnPlanner;
+          const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
+          try {
+            const resp = await hostApi.v1.generate(
+              [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              {
+                model,
+                temperature: cfg?.temperature ?? 0.3,
+                max_tokens: cfg?.maxTokens ?? 180,
+              }
+            );
+            const rawText = extractGenerateText(resp);
+            const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
+            const staged = await stageAiTurnPlan(compiled, store, {
+              actorId: actor.id,
+              actionId: passOpts.actionId || (parsed.valid ? parsed.actionId : undefined),
+              targetId: parsed.valid ? parsed.targetId : undefined,
+              attr: parsed.valid ? parsed.attr : undefined,
+              intent: parsed.valid ? parsed.intent : undefined,
+              plannedBy: parsed.valid ? 'ai' : 'fallback',
+              force: passOpts.force,
+              readShard,
+            });
+            if (staged.ok) appendLog(store, staged.message);
+            return { ok: staged.ok, message: staged.message };
+          } catch (e     ) {
+            hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
+          }
+        }
+      }
+      const fallback = await stageAiTurnPlan(compiled, store, {
+        actorId: actor.id,
+        actionId: passOpts.actionId,
+        plannedBy: 'fallback',
+        force: passOpts.force,
+        readShard,
+      });
+      if (fallback.ok) appendLog(store, fallback.message);
+      return { ok: fallback.ok, message: fallback.message };
+    } finally {
+      plannerRunning = false;
+    }
+  }
+
   const actions                      = {
     onSwitchTab: async (tab                                               ) => {
       store.ui.activeTab = tab;
@@ -11746,6 +12833,9 @@ async function registerInterpreterHost(
     },
     onSwitchActor: async (actorId        ) => {
       if (store.actors[actorId]) {
+        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+          store.ui.pendingTurnPlan = null;
+        }
         store.activeActorId = actorId;
         nameDraft = '';
         store.stateRev++;
@@ -11802,8 +12892,25 @@ async function registerInterpreterHost(
     },
     onNextTurn: async () => {
       pushSnapshot(store);
+      store.ui.pendingTurnPlan = null;
       const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleAiPlanner: async () => {
+      const res = await runSlashCommand(compiled, store, '/aiplan toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(false);
+    },
+    onRunAiPlanner: async () => {
+      const res = await runAiPlannerPass({ force: false });
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onClearAiPlan: async () => {
+      const res = await runSlashCommand(compiled, store, '/aiplan clear', { readShard, onSelectManifest: actions.onSelectManifest });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -12110,7 +13217,7 @@ async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -12120,7 +13227,7 @@ async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -12160,6 +13267,18 @@ async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
+    const active = store.actors[store.activeActorId];
+    const hasMixedOrTurns = Boolean(store.turns?.active) || Object.values(store.actors).some((a) => a.playerControlled);
+    if (
+      store.ui.aiPlannerEnabled &&
+      !plannerRunning &&
+      !observerRunning &&
+      active &&
+      !active.playerControlled &&
+      hasMixedOrTurns
+    ) {
+      await runAiPlannerPass();
+    }
     await syncMemoryAndAn();
   });
 
@@ -12171,6 +13290,17 @@ async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onGenerationEnd', async (params     ) => {
+    if (store.ui.pendingTurnPlan) {
+      const stagedPlan = store.ui.pendingTurnPlan;
+      store.ui.pendingTurnPlan = null;
+      pushSnapshot(store);
+      store.ui.pendingTurnPlan = stagedPlan;
+      const committed = commitPendingTurnPlan(compiled, store);
+      if (committed.committed) {
+        appendLog(store, committed.summary);
+        toast(committed.summary, 'info');
+      }
+    }
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
       store.stateRev++;

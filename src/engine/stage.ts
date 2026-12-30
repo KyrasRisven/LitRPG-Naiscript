@@ -1,6 +1,6 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
-import { rollTable } from './tablesDecks.ts';
+import { resolveMatrixCellSubOption, rollTable } from './tablesDecks.ts';
 
 export function initStageDefaults(compiled: CompiledRuleset, store: StoreState): void {
   const def = compiled.manifest.stage;
@@ -77,7 +77,8 @@ function rollMatrixValue(compiled: CompiledRuleset, tableId: string, rng: Rng): 
   }
   const r = rng.rollDie(tDef.rows.length) - 1;
   const c = rng.rollDie(tDef.cols.length) - 1;
-  return String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+  const raw = String(tDef.cells[Math.min(r, tDef.cells.length - 1)]?.[Math.min(c, (tDef.cells[r]?.length || 1) - 1)] ?? '');
+  return resolveMatrixCellSubOption(tDef, raw, rng);
 }
 
 /**

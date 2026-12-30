@@ -148,6 +148,8 @@ export function createInitialStore(
       pendingDecision: null,
       primedCue: '',
       observerEnabled: false,
+      aiPlannerEnabled: Boolean(compiled.manifest.aiTurnPlanner?.enabledByDefault),
+      pendingTurnPlan: null,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,

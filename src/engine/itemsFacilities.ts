@@ -278,7 +278,16 @@ export function resolveItemChoiceOptions(
     }
     case 'table': {
       const tDef = choiceDef.tableId ? compiled.manifest.tables?.[choiceDef.tableId] : undefined;
-      return (tDef?.entries || []).map((e) => ({ value: e.label, label: e.label }));
+      const expanded: Array<{ value: string; label: string }> = [];
+      const pushOpt = (entry: { label: string; subOptions?: any[] }) => {
+        if (Array.isArray(entry.subOptions) && entry.subOptions.length > 0) {
+          for (const sub of entry.subOptions) pushOpt(sub);
+        } else {
+          expanded.push({ value: entry.label, label: entry.label });
+        }
+      };
+      for (const e of tDef?.entries || []) pushOpt(e);
+      return expanded;
     }
     case 'actor':
       return Object.values(store.actors).map((a) => ({ value: a.id, label: a.name }));

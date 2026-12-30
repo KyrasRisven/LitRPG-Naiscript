@@ -59,14 +59,52 @@ export interface RulesetManifest {
   observer: ObserverConfigDef;
   aiPrompts?: Record<string, AiPromptEntry>;
   aiTurnActions?: AiTurnActionDef[];
+  aiTurnPlanner?: AiTurnPlannerConfigDef;
 }
 
 export type AiPromptEntry = AiPromptDef | AiPromptDef[];
 
+export interface AiTurnPlannerConfigDef {
+  enabledByDefault?: boolean;
+  model?: string;
+  maxTokens?: number;
+  temperature?: number;
+  promptRules?: string[];
+  actionLocks?: Array<{ id: string; when: string; cueTemplate: string; forceActionId?: string }>;
+  explosionLockCondition?: string;
+  explosionCueTemplate?: string;
+}
+
+export interface PendingTurnPlan {
+  actorId: string;
+  actorName: string;
+  round: number;
+  actionId: string;
+  label: string;
+  kind: 'check' | 'spend' | 'table' | 'item' | 'narrative';
+  targetId?: string;
+  targetName?: string;
+  attr?: string;
+  intent?: string;
+  outcomeId?: string;
+  outcomeLabel?: string;
+  total?: number;
+  dc?: number;
+  effectiveAttr?: number;
+  defenderAttr?: number;
+  modVal?: number;
+  itemKey?: string;
+  itemActionId?: string;
+  stagedActions: HookAction[];
+  cue: string;
+  plannedBy: 'ai' | 'fallback';
+}
+
 export interface AiTurnActionDef {
   id: string;
   label: string;
-  kind: 'check' | 'spend' | 'table';
+  description?: string;
+  kind: 'check' | 'spend' | 'table' | 'item' | 'narrative';
   roles?: string[];
   when?: string;
   weightExpr?: string;
@@ -75,10 +113,16 @@ export interface AiTurnActionDef {
   attr?: string;
   dcExpr?: string;
   targetRoles?: string[];
+  targetFaction?: 'enemy' | 'ally' | 'any';
+  targetWhen?: string;
   preferOppositeControl?: boolean;
   spendId?: string;
   tableId?: string;
+  itemKey?: string;
+  itemActionId?: string;
+  narrativeActions?: HookAction[];
   cueTemplate?: string;
+  onOutcomeActions?: Record<string, HookAction[]>;
 }
 
 export interface AiPromptDef {
@@ -227,6 +271,7 @@ export interface ResolutionDef {
     passSpacingExpr?: string;
     advanceMinutesOnRound?: number;
     autoAdvanceOnGeneration?: boolean;
+    skipTurnWhen?: string;
   };
   checks: Record<string, CheckDef>;
   hitLocations?: Array<string | BodyZoneDef>;
@@ -855,6 +900,16 @@ export interface RelationshipDef {
   }>;
 }
 
+export interface TableSubOptionDef {
+  label: string;
+  proseCue?: string;
+  appearance?: AppearanceDef;
+  values?: Record<string, number | string>;
+  subtableRef?: string;
+  effects?: HookAction[];
+  subOptions?: TableSubOptionDef[];
+}
+
 export interface TableDef {
   id: string;
   label: string;
@@ -878,10 +933,12 @@ export interface TableDef {
     values?: Record<string, number | string>;
     subtableRef?: string;
     effects?: HookAction[];
+    subOptions?: TableSubOptionDef[];
   }>;
   rows?: Array<number | string>;
   cols?: Array<number | string>;
   cells?: Array<Array<number | string>>;
+  cellSubOptions?: Record<string, TableSubOptionDef[]>;
 }
 
 export interface DeckDef {
@@ -1194,6 +1251,8 @@ export interface StoreState {
     primedCue: string;
     actionTargetId?: string;
     observerEnabled?: boolean;
+    aiPlannerEnabled?: boolean;
+    pendingTurnPlan?: PendingTurnPlan | null;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

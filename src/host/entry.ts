@@ -13,7 +13,13 @@ import { runCheck } from '../engine/resolution.ts';
 import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
 import { drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
-import { runAiTurnAction } from '../engine/aiTurn.ts';
+import {
+  buildAiPlannerPrompt,
+  commitPendingTurnPlan,
+  parseAiPlannerJson,
+  runAiTurnAction,
+  stageAiTurnPlan,
+} from '../engine/aiTurn.ts';
 import { advanceTurn } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { executeSpendAction } from '../engine/transactions.ts';
@@ -91,6 +97,7 @@ export async function registerInterpreterHost(
   let cmdDraft = '';
   let nameDraft = '';
   let observerRunning = false;
+  let plannerRunning = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
@@ -223,6 +230,74 @@ export async function registerInterpreterHost(
     }
   }
 
+  async function runAiPlannerPass(passOpts: { force?: boolean; actionId?: string } = {}): Promise<{ ok: boolean; message: string }> {
+    if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (actor.playerControlled && !passOpts.force) {
+      return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
+    }
+    const curRound = store.turns?.round || 0;
+    const existing = store.ui.pendingTurnPlan;
+    if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.force) {
+      return { ok: true, message: `Reusing staged AI turn plan: ${existing.label}` };
+    }
+    plannerRunning = true;
+    try {
+      let recentStory = '';
+      if (typeof hostApi?.v1?.document?.get === 'function') {
+        recentStory = String((await hostApi.v1.document.get()) || '').slice(-1200).trim();
+      }
+      if (typeof hostApi?.v1?.generate === 'function') {
+        const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
+        if (eligible.length > 0 || compiled.manifest.aiTurnPlanner?.explosionLockCondition) {
+          const cfg = compiled.manifest.aiTurnPlanner;
+          const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
+          try {
+            const resp = await hostApi.v1.generate(
+              [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              {
+                model,
+                temperature: cfg?.temperature ?? 0.3,
+                max_tokens: cfg?.maxTokens ?? 180,
+              }
+            );
+            const rawText = extractGenerateText(resp);
+            const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
+            const staged = await stageAiTurnPlan(compiled, store, {
+              actorId: actor.id,
+              actionId: passOpts.actionId || (parsed.valid ? parsed.actionId : undefined),
+              targetId: parsed.valid ? parsed.targetId : undefined,
+              attr: parsed.valid ? parsed.attr : undefined,
+              intent: parsed.valid ? parsed.intent : undefined,
+              plannedBy: parsed.valid ? 'ai' : 'fallback',
+              force: passOpts.force,
+              readShard,
+            });
+            if (staged.ok) appendLog(store, staged.message);
+            return { ok: staged.ok, message: staged.message };
+          } catch (e: any) {
+            hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
+          }
+        }
+      }
+      const fallback = await stageAiTurnPlan(compiled, store, {
+        actorId: actor.id,
+        actionId: passOpts.actionId,
+        plannedBy: 'fallback',
+        force: passOpts.force,
+        readShard,
+      });
+      if (fallback.ok) appendLog(store, fallback.message);
+      return { ok: fallback.ok, message: fallback.message };
+    } finally {
+      plannerRunning = false;
+    }
+  }
+
   const actions: Record<string, any> = {
     onSwitchTab: async (tab: 'play' | 'roll' | 'sheet' | 'body' | 'system') => {
       store.ui.activeTab = tab;
@@ -247,6 +322,9 @@ export async function registerInterpreterHost(
     },
     onSwitchActor: async (actorId: string) => {
       if (store.actors[actorId]) {
+        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+          store.ui.pendingTurnPlan = null;
+        }
         store.activeActorId = actorId;
         nameDraft = '';
         store.stateRev++;
@@ -303,8 +381,25 @@ export async function registerInterpreterHost(
     },
     onNextTurn: async () => {
       pushSnapshot(store);
+      store.ui.pendingTurnPlan = null;
       const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onToggleAiPlanner: async () => {
+      const res = await runSlashCommand(compiled, store, '/aiplan toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(false);
+    },
+    onRunAiPlanner: async () => {
+      const res = await runAiPlannerPass({ force: false });
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onClearAiPlan: async () => {
+      const res = await runSlashCommand(compiled, store, '/aiplan clear', { readShard, onSelectManifest: actions.onSelectManifest });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -611,7 +706,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -621,7 +716,7 @@ export async function registerInterpreterHost(
       cmdDraft = String(v ?? '');
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -661,6 +756,18 @@ export async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
+    const active = store.actors[store.activeActorId];
+    const hasMixedOrTurns = Boolean(store.turns?.active) || Object.values(store.actors).some((a) => a.playerControlled);
+    if (
+      store.ui.aiPlannerEnabled &&
+      !plannerRunning &&
+      !observerRunning &&
+      active &&
+      !active.playerControlled &&
+      hasMixedOrTurns
+    ) {
+      await runAiPlannerPass();
+    }
     await syncMemoryAndAn();
   });
 
@@ -672,6 +779,17 @@ export async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onGenerationEnd', async (params: any) => {
+    if (store.ui.pendingTurnPlan) {
+      const stagedPlan = store.ui.pendingTurnPlan;
+      store.ui.pendingTurnPlan = null;
+      pushSnapshot(store);
+      store.ui.pendingTurnPlan = stagedPlan;
+      const committed = commitPendingTurnPlan(compiled, store);
+      if (committed.committed) {
+        appendLog(store, committed.summary);
+        toast(committed.summary, 'info');
+      }
+    }
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
       store.stateRev++;

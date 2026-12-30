@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.8',
+  version: '1.5.10',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -185,7 +185,7 @@ const DND55_FULL_MANIFEST = {
       exploration: { label: 'Dungeon Turn (10m)', secondsPerRound: 600 },
       travel: { label: 'Travel (1h)', secondsPerRound: 3600 },
     },
-    initiativeSource: { mode: 'roll', checkId: 'initiative' },
+    initiativeSource: { mode: 'roll', checkId: 'initiative', skipTurnWhen: "actor.role == 'npc' && res.hp <= 0" },
     checks: {
       check: {
         id: 'check',
@@ -289,7 +289,7 @@ const DND55_FULL_MANIFEST = {
       label: 'NPC / Monster',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
-      derivedStats: ['ac', 'initiative', 'passivePerception'],
+      derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'passivePerception'],
       checks: ['check', 'attack', 'save', 'initiative'],
       description: 'Non-player character or creature without PC classes.',
       aiBehaviorHints: [
@@ -870,12 +870,21 @@ const DND55_FULL_MANIFEST = {
         priority: 980,
       },
     ],
-    author_note: {
-      systemPrompt:
-        'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
-      mode: 'replace',
-      priority: 930,
-    },
+    author_note: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character under {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions; never write actions or dialogue for player-controlled characters.',
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        systemPrompt:
+          'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+        mode: 'replace',
+        priority: 930,
+      },
+    ],
     observer: {
       systemPrompt:
         'D&D 5.5 Rules: Report numeric deltas only for hp, tempHp, and hitDice. Classify explicit attacks, saving throws, or ability checks under intent.',
@@ -892,10 +901,124 @@ const DND55_FULL_MANIFEST = {
       mode: 'replace',
     },
   },
+  aiTurnPlanner: {
+    model: 'glm-4-6',
+    temperature: 0.3,
+    maxTokens: 180,
+    actionLocks: [
+      {
+        id: 'downed_ally_death_save',
+        when: "actor.role == 'ally' && res.hp <= 0",
+        cueTemplate: 'AI Turn ({{actor.name}}): Downed at 0 HP — must roll a death saving throw.',
+        forceActionId: 'ai_death_save',
+      },
+      {
+        id: 'incapacitated',
+        when: "cond.unconscious || cond.paralyzed || cond.stunned || (actor.role == 'npc' && res.hp <= 0)",
+        cueTemplate: 'AI Turn ({{actor.name}}): Incapacitated or defeated — cannot act this turn.',
+      },
+    ],
+    promptRules: [
+      'Pick the action and target that best fit the current scene, threats, and character class.',
+      'Keep intent to one concise concrete sentence without declaring success or failure.',
+    ],
+  },
   aiTurnActions: [
-    { id: 'ai_attack', label: 'Attack', kind: 'check', weightExpr: '3', checkId: 'attack', attrMode: 'highest', dcExpr: '12' },
-    { id: 'ai_skill_check', label: 'Skill Check', kind: 'check', weightExpr: '2', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
-    { id: 'ai_saving_throw', label: 'Saving Throw', kind: 'check', weightExpr: '1', checkId: 'save', attrMode: 'highest', dcExpr: '12' },
+    {
+      id: 'ai_ally_attack',
+      label: 'Attack',
+      description: 'Make a weapon or spell attack against an enemy.',
+      kind: 'check',
+      roles: ['ally'],
+      when: 'res.hp > 0',
+      weightExpr: '3',
+      checkId: 'attack',
+      attrMode: 'highest',
+      targetRoles: ['npc'],
+      targetFaction: 'enemy',
+      targetWhen: 'res.hp > 0',
+      dcExpr: 'defender ? defender.derived.ac : 12',
+      onOutcomeActions: {
+        crit: [{ op: 'delta_resource', target: 'target', resource: 'hp', expr: '-(2d8 + max(1, modVal))', sourceTag: 'attack_crit' }],
+        hit: [{ op: 'delta_resource', target: 'target', resource: 'hp', expr: '-(1d8 + max(1, modVal))', sourceTag: 'attack_hit' }],
+      },
+    },
+    {
+      id: 'ai_npc_attack',
+      label: 'Attack',
+      description: 'Strike a party member or opposing combatant.',
+      kind: 'check',
+      roles: ['npc'],
+      when: 'res.hp > 0',
+      weightExpr: '3',
+      checkId: 'attack',
+      attrMode: 'highest',
+      targetRoles: ['pc', 'ally'],
+      targetFaction: 'enemy',
+      targetWhen: 'res.hp > 0',
+      dcExpr: 'defender ? defender.derived.ac : 12',
+      onOutcomeActions: {
+        crit: [{ op: 'delta_resource', target: 'target', resource: 'hp', expr: '-(2d6 + max(1, modVal))', sourceTag: 'attack_crit' }],
+        hit: [{ op: 'delta_resource', target: 'target', resource: 'hp', expr: '-(1d6 + max(1, modVal))', sourceTag: 'attack_hit' }],
+      },
+    },
+    {
+      id: 'ai_death_save',
+      label: 'Death Save',
+      description: 'Roll a death saving throw while downed at 0 HP.',
+      kind: 'check',
+      roles: ['ally', 'pc'],
+      when: 'res.hp <= 0',
+      weightExpr: '10',
+      checkId: 'death_save',
+      dcExpr: '10',
+      onOutcomeActions: {
+        nat20: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '1', sourceTag: 'death_save' }],
+      },
+    },
+    {
+      id: 'ai_drink_potion',
+      label: 'Drink Healing Potion',
+      description: 'Drink a Potion of Healing to recover 2d4+2 HP when bloodied.',
+      kind: 'item',
+      itemKey: 'potion_of_healing',
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '5',
+    },
+    {
+      id: 'ai_parley_or_retreat',
+      label: 'Parley / Retreat',
+      description: 'Bargain, bluff, take cover, or retreat when bloodied.',
+      kind: 'narrative',
+      roles: ['npc'],
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '2',
+      targetRoles: ['pc', 'ally'],
+    },
+    {
+      id: 'ai_skill_check',
+      label: 'Skill Check',
+      description: 'Attempt an ability or skill check.',
+      kind: 'check',
+      roles: ['ally', 'npc'],
+      when: 'res.hp > 0',
+      weightExpr: '2',
+      checkId: 'check',
+      attrMode: 'highest',
+      dcExpr: '12',
+    },
+    {
+      id: 'ai_saving_throw',
+      label: 'Saving Throw',
+      description: 'Resist a hazard or spell.',
+      kind: 'check',
+      roles: ['ally', 'npc'],
+      when: 'res.hp > 0',
+      weightExpr: '1',
+      checkId: 'save',
+      attrMode: 'highest',
+      dcExpr: '12',
+    },
   ],
 };
 

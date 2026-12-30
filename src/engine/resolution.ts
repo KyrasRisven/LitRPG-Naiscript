@@ -1,5 +1,5 @@
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import type { CompiledRuleset, HookAction, Rng, StoreState } from '../core/types.ts';
 import { evalExpr, rollDiceChannel } from '../expr/evaluator.ts';
 import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
@@ -22,6 +22,7 @@ export interface CheckResult {
   outputs: Record<string, any>;
   itemMutations: Array<{ prop: string; value: any }>;
   cues: string[];
+  deferredActions?: HookAction[];
   combatFlags?: {
     noDivideStress?: boolean;
     stressDivisorMod?: number;
@@ -60,6 +61,8 @@ export function runCheck(
     resultMod?: number;
     fixedRoll?: number;
     defenderTotal?: number;
+    defenderAttr?: number;
+    deferActions?: boolean;
     inputs?: Record<string, any>;
   } = {},
   deps: { rng?: Rng } = {}
@@ -178,6 +181,7 @@ export function runCheck(
     capabilities: computed.capabilities,
     choice,
     effectiveAttr,
+    defenderAttr: opts.defenderAttr ?? (defenderComputed && effectiveAttrKey ? (defenderComputed.attr[effectiveAttrKey] ?? 0) : 0),
     dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0),
     resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0),
     dc: opts.dc ?? 10,
@@ -210,24 +214,34 @@ export function runCheck(
     Boolean(evalExpr(compiled.astCache.get(m.when) ?? m.when, baseCtx, { rng, helpers }).value)
   );
   const cues: string[] = [];
+  const deferredActions: HookAction[] = [];
+  const runOrDefer = (acts: HookAction[], ctxObj: Record<string, any>) => {
+    if (!Array.isArray(acts) || acts.length === 0) return;
+    if (opts.deferActions) {
+      deferredActions.push(...acts);
+    } else {
+      const hr = executeHookActions(compiled, store, acts, ctxObj, { rng, applyResourceDelta });
+      cues.push(...hr.cues);
+    }
+  };
   for (const m of matchedMods) {
     if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
     if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;
     if (Array.isArray(m.onStartActions) && m.onStartActions.length > 0) {
-      const sr = executeHookActions(compiled, store, m.onStartActions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...sr.cues);
+      runOrDefer(m.onStartActions, baseCtx);
     }
   }
   const autoMod = matchedMods.find((m) => Boolean(m.autoOutcome));
   if (autoMod?.autoOutcome) {
     const ao = autoMod.autoOutcome;
     if (Array.isArray(ao.actions) && ao.actions.length > 0) {
-      const ar = executeHookActions(compiled, store, ao.actions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...ar.cues);
+      runOrDefer(ao.actions, baseCtx);
     }
     if (ao.narrativeHint) cues.push(ao.narrativeHint);
-    const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId: ao.id, outcomeLabel: ao.label, checkId }, { rng, applyResourceDelta });
-    cues.push(...chkHooks.cues);
+    if (!opts.deferActions) {
+      const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId: ao.id, outcomeLabel: ao.label, checkId }, { rng, applyResourceDelta });
+      cues.push(...chkHooks.cues);
+    }
     return {
       checkId,
       mode: cDef.mode,
@@ -241,6 +255,7 @@ export function runCheck(
       outputs: {},
       itemMutations: [],
       cues,
+      ...(opts.deferActions ? { deferredActions } : {}),
     };
   }
 
@@ -351,8 +366,7 @@ export function runCheck(
     if (total < baseDef) hitBand = 'miss';
     else if (total < totalDef) {
       hitBand = 'armor_only';
-      const ar = executeHookActions(compiled, store, cDef.attackHitBands.onArmorOnlyHit, baseCtx, { rng, applyResourceDelta });
-      cues.push(...ar.cues);
+      runOrDefer(cDef.attackHitBands.onArmorOnlyHit, baseCtx);
     } else {
       hitBand = 'flesh';
     }
@@ -379,8 +393,7 @@ export function runCheck(
           }
         }
         if (o.actions) {
-          const ar = executeHookActions(compiled, store, o.actions, baseCtx, { rng, applyResourceDelta });
-          cues.push(...ar.cues);
+          runOrDefer(o.actions, baseCtx);
         }
         break;
       }
@@ -403,8 +416,7 @@ export function runCheck(
   if (['fail', 'lose', 'rejected', 'auto_fail', 'fumble', 'crit_fail'].includes(outcomeId)) {
     for (const m of matchedMods) {
       if (Array.isArray(m.onFailActions) && m.onFailActions.length > 0) {
-        const fr = executeHookActions(compiled, store, m.onFailActions, baseCtx, { rng, applyResourceDelta });
-        cues.push(...fr.cues);
+        runOrDefer(m.onFailActions, baseCtx);
       }
     }
   }
@@ -414,8 +426,7 @@ export function runCheck(
   for (const so of cDef.secondaryOutcomes || []) {
     if (evalExpr(compiled.astCache.get(so.when) ?? so.when, { ...baseCtx, outcome: outcomeId }, { rng, helpers }).value) {
       secondaryOutcomeIds.push(so.id);
-      const sr = executeHookActions(compiled, store, so.actions, baseCtx, { rng, applyResourceDelta });
-      cues.push(...sr.cues);
+      runOrDefer(so.actions, baseCtx);
     }
   }
 
@@ -428,8 +439,10 @@ export function runCheck(
     if (cm.zeroStressOnFail) combatFlags.zeroStressOnFail = true;
   }
 
-  const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
-  cues.push(...chkHooks.cues);
+  if (!opts.deferActions) {
+    const chkHooks = dispatchHooks(compiled, store, 'onCheck', { ...baseCtx, outcomeId, outcomeLabel, checkId }, { rng, applyResourceDelta });
+    cues.push(...chkHooks.cues);
+  }
 
   return {
     checkId,
@@ -445,6 +458,7 @@ export function runCheck(
     outputs,
     itemMutations,
     cues,
+    ...(opts.deferActions ? { deferredActions } : {}),
     combatFlags,
   };
 }

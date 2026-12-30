@@ -1,5 +1,6 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState, TurnEntry } from '../core/types.ts';
+import { evalExpr } from '../expr/evaluator.ts';
 import { getRoleLabel } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks } from './hooks.ts';
@@ -33,6 +34,8 @@ function buildHookCtx(compiled: CompiledRuleset, store: StoreState, actorId: str
   const actor = store.actors[actorId];
   if (!actor) return { world: store.world, stage: store.stage };
   const computed = getActorComputed(compiled, store, actorId);
+  const condMap: Record<string, boolean> = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
   return {
     actor,
     self: actor,
@@ -41,9 +44,18 @@ function buildHookCtx(compiled: CompiledRuleset, store: StoreState, actorId: str
     derived: computed.derived,
     res: actor.res,
     resMax: actor.resMax,
+    cond: condMap,
     world: store.world,
     stage: store.stage,
   };
+}
+
+function shouldSkipActorTurn(compiled: CompiledRuleset, store: StoreState, actorId: string): boolean {
+  const expr = compiled.manifest.resolution?.initiativeSource?.skipTurnWhen;
+  if (!expr) return false;
+  const actor = store.actors[actorId];
+  if (!actor) return true;
+  return Boolean(evalExpr(expr, buildHookCtx(compiled, store, actorId)).value);
 }
 
 export function getCurrentTurnInfo(_compiled: CompiledRuleset, store: StoreState): CurrentTurnInfo {
@@ -91,6 +103,8 @@ export function startTurnTracker(
   if (ids.length === 0) {
     return { ok: false, message: 'No actors available for turns.', order: [] };
   }
+  const activeIds = ids.filter((id) => !shouldSkipActorTurn(compiled, store, id));
+  if (activeIds.length > 0) ids = activeIds;
 
   let order: TurnEntry[];
   if (mode === 'roll') {
@@ -209,6 +223,16 @@ export function advanceTurn(
     nextIdx = 0;
     store.turns.round = (store.turns.round || 1) + 1;
     wrappedRound = true;
+  }
+  let skipSteps = 0;
+  while (skipSteps < order.length && shouldSkipActorTurn(compiled, store, order[nextIdx].actorId)) {
+    nextIdx++;
+    if (nextIdx >= order.length) {
+      nextIdx = 0;
+      store.turns.round = (store.turns.round || 1) + 1;
+      wrappedRound = true;
+    }
+    skipSteps++;
   }
   store.turns.index = nextIdx;
   const nextId = order[nextIdx].actorId;

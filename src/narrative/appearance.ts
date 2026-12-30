@@ -37,12 +37,37 @@ function checkAppearanceWhen(app: AppearanceDef, evalCtx: Record<string, any>): 
   return Boolean(evalExpr(app.when, evalCtx).value);
 }
 
-function matrixContainsValue(cells: any[][] | undefined, valueLow: string): boolean {
+function collectTableOptionEntries(
+  entries: Array<{ label: string; appearance?: AppearanceDef; subOptions?: any[] }>
+): Array<{ label: string; appearance?: AppearanceDef }> {
+  const out: Array<{ label: string; appearance?: AppearanceDef }> = [];
+  const visit = (item: { label: string; appearance?: AppearanceDef; subOptions?: any[] }, inherited?: AppearanceDef) => {
+    const app = item.appearance ?? inherited;
+    out.push({ label: item.label, appearance: app });
+    if (Array.isArray(item.subOptions)) {
+      for (const sub of item.subOptions) visit(sub, app);
+    }
+  };
+  for (const e of entries) visit(e);
+  return out;
+}
+
+function matrixContainsValue(
+  cells: any[][] | undefined,
+  valueLow: string,
+  cellSubOptions?: Record<string, any[]>
+): boolean {
   if (!Array.isArray(cells)) return false;
   for (const row of cells) {
     if (!Array.isArray(row)) continue;
     for (const cell of row) {
-      if (String(cell ?? '').trim().toLowerCase() === valueLow) return true;
+      const raw = String(cell ?? '').trim();
+      if (raw.toLowerCase() === valueLow) return true;
+      const subs = cellSubOptions?.[raw];
+      if (Array.isArray(subs)) {
+        const flat = collectTableOptionEntries(subs);
+        if (flat.some((s) => String(s.label || '').trim().toLowerCase() === valueLow)) return true;
+      }
     }
   }
   return false;
@@ -148,11 +173,11 @@ export function buildCharacterAppearance(
         if (!Array.isArray(arr) || arr.length < posTemplates.length) continue;
         const allMatch =
           tDef.kind === 'matrix_2d'
-            ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase()))
+            ? arr.every((v) => matrixContainsValue(tDef.cells, String(v ?? '').trim().toLowerCase(), tDef.cellSubOptions))
             : Array.isArray(tDef.entries) &&
               arr.every((v) => {
                 const low = String(v ?? '').trim().toLowerCase();
-                return tDef.entries!.some((e) => String(e.label || '').trim().toLowerCase() === low);
+                return collectTableOptionEntries(tDef.entries!).some((e) => String(e.label || '').trim().toLowerCase() === low);
               });
         if (!allMatch) continue;
         for (let i = 0; i < posTemplates.length; i++) {
@@ -170,7 +195,7 @@ export function buildCharacterAppearance(
     }
 
     if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
-      for (const e of tDef.entries) {
+      for (const e of collectTableOptionEntries(tDef.entries)) {
         const labelLow = String(e.label || '').trim().toLowerCase();
         if (!labelLow || !lookupValues.has(labelLow)) continue;
         const val = lookupValues.get(labelLow)!;
@@ -186,7 +211,7 @@ export function buildCharacterAppearance(
     } else if (tDef.kind === 'matrix_2d' && tDef.appearanceTemplate) {
       for (const [low, orig] of lookupValues.entries()) {
         if (matchedTableValues.has(`${tDef.id}:${low}`)) continue;
-        if (matrixContainsValue(tDef.cells, low)) {
+        if (matrixContainsValue(tDef.cells, low, tDef.cellSubOptions)) {
           const vars = { value: orig, value_lower: orig.toLowerCase(), label: orig, 'actor.name': actor.name };
           pushApp(`matrix:${tDef.id}:${orig}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 75, vars);
           matchedTableValues.add(`${tDef.id}:${low}`);

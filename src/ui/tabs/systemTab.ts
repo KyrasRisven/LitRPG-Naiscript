@@ -48,6 +48,14 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
         ),
         uiBtn('Run Observer', () => actions.onRunObserver?.(), UI_THEME.accentBtn),
       ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn(
+          `AI Planner: ${store.ui.aiPlannerEnabled ? 'On' : 'Off'}`,
+          () => actions.onToggleAiPlanner?.(),
+          { ...(store.ui.aiPlannerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1' }
+        ),
+        uiBtn('Plan AI Turn', () => actions.onRunAiPlanner?.(), UI_THEME.accentBtn),
+      ], { marginTop: '3px' }),
     ]),
     uiBox([
       uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),

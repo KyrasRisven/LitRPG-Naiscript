@@ -84,7 +84,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       label: 'NPC / Monster',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
-      derivedStats: ['ac'],
+      derivedStats: ['pb', 'ac', 'critThreshold'],
       checks: ['check'],
       description: 'Non-player character or creature without PC classes.',
       aiBehaviorHints: [
@@ -571,19 +571,63 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
         priority: 980,
       },
     ],
-    author_note: {
-      systemPrompt:
-        'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
-      mode: 'replace',
-      priority: 930,
-    },
+    author_note: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character under {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions; never write actions or dialogue for player-controlled characters.',
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        systemPrompt:
+          'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+        mode: 'replace',
+        priority: 930,
+      },
+    ],
     observer: {
       systemPrompt:
         'D&D 5.5 Rules: Report numeric deltas only for tracked resources.',
       mode: 'append',
     },
   },
+  aiTurnPlanner: {
+    model: 'glm-4-6',
+    temperature: 0.3,
+    maxTokens: 180,
+    actionLocks: [
+      {
+        id: 'incapacitated',
+        when: "cond.unconscious || cond.paralyzed || cond.stunned || (actor.role == 'npc' && res.hp <= 0)",
+        cueTemplate: 'AI Turn ({{actor.name}}): Incapacitated or defeated — cannot act this turn.',
+      },
+    ],
+    promptRules: [
+      'Pick the action that best fits the current scene and character role.',
+      'Keep intent to one concise concrete sentence without declaring success or failure.',
+    ],
+  },
   aiTurnActions: [
-    { id: 'ai_skill_check', label: 'Action Check', kind: 'check', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
+    {
+      id: 'ai_drink_potion',
+      label: 'Drink Healing Potion',
+      description: 'Drink a Potion of Healing to recover 2d4+2 HP when bloodied.',
+      kind: 'item',
+      itemKey: 'potion_of_healing',
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '5',
+    },
+    {
+      id: 'ai_parley_or_retreat',
+      label: 'Parley / Retreat',
+      description: 'Bargain, bluff, take cover, or retreat when bloodied.',
+      kind: 'narrative',
+      roles: ['npc'],
+      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
+      weightExpr: '2',
+      targetRoles: ['pc', 'ally'],
+    },
+    { id: 'ai_skill_check', label: 'Action Check', description: 'Attempt an ability or action check.', kind: 'check', when: 'res.hp > 0', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
   ],
 };

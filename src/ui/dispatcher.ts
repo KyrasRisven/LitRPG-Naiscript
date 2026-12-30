@@ -29,7 +29,7 @@ import {
   rollWorldWeather,
   setWorldVar,
 } from '../engine/timeAndSafety.ts';
-import { runAiTurnAction } from '../engine/aiTurn.ts';
+import { commitPendingTurnPlan, runAiTurnAction, stageAiTurnPlan } from '../engine/aiTurn.ts';
 import {
   advanceTurn,
   endTurnTracker,
@@ -677,6 +677,46 @@ export async function runSlashCommand(
     return {
       ok: true,
       message: `Observer: ${store.ui.observerEnabled ? 'ON' : 'OFF'}. Usage: /observer [on|off|toggle|run]`,
+    };
+  }
+
+  if (low === '/aiplan' || low.startsWith('/aiplan ')) {
+    const arg = cmd.slice(7).trim().toLowerCase();
+    if (arg === 'on' || arg === 'true') {
+      store.ui.aiPlannerEnabled = true;
+      store.stateRev++;
+      return { ok: true, message: 'AI Turn Planner: ON.' };
+    }
+    if (arg === 'off' || arg === 'false') {
+      store.ui.aiPlannerEnabled = false;
+      store.stateRev++;
+      return { ok: true, message: 'AI Turn Planner: OFF.' };
+    }
+    if (arg === 'toggle') {
+      store.ui.aiPlannerEnabled = !store.ui.aiPlannerEnabled;
+      store.stateRev++;
+      return { ok: true, message: `AI Turn Planner: ${store.ui.aiPlannerEnabled ? 'ON' : 'OFF'}.` };
+    }
+    if (arg === 'clear') {
+      store.ui.pendingTurnPlan = null;
+      store.ui.primedCue = '';
+      store.stateRev++;
+      return { ok: true, message: 'Cleared staged AI turn plan.' };
+    }
+    if (arg === 'commit') {
+      const cRes = commitPendingTurnPlan(compiled, store, { rng: deps.rng });
+      return { ok: cRes.committed, message: cRes.committed ? cRes.summary : 'No staged AI turn plan to commit.' };
+    }
+    if (arg === 'run') {
+      if (typeof deps.onRunAiPlanner === 'function') {
+        return await deps.onRunAiPlanner({ force: true });
+      }
+      const st = await stageAiTurnPlan(compiled, store, { readShard: deps.readShard, rng: deps.rng });
+      return { ok: st.ok, message: st.message };
+    }
+    return {
+      ok: true,
+      message: `AI Turn Planner: ${store.ui.aiPlannerEnabled ? 'ON' : 'OFF'}. Usage: /aiplan [on|off|toggle|run|clear|commit]`,
     };
   }
 

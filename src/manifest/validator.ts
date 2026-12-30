@@ -199,6 +199,29 @@ export function validateManifest(
   for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
     checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
   }
+  const validateSubOptions = (owner: string, subOptions: any) => {
+    if (subOptions === undefined) return;
+    if (!Array.isArray(subOptions) || subOptions.length === 0) {
+      errors.push(`${owner}.subOptions must be a non-empty array.`);
+      return;
+    }
+    for (let i = 0; i < subOptions.length; i++) {
+      const sub = subOptions[i];
+      if (!sub || typeof sub.label !== 'string' || !sub.label.trim()) {
+        errors.push(`${owner}.subOptions[${i}].label must be a non-empty string.`);
+        continue;
+      }
+      if (sub.appearance?.when) {
+        checkAst(`${owner}.subOptions[${i}].appearance.when`, sub.appearance.when);
+      }
+      if (sub.subtableRef && tableIds.size > 0 && !tableIds.has(sub.subtableRef)) {
+        errors.push(`${owner}.subOptions[${i}].subtableRef references unknown table '${sub.subtableRef}'.`);
+      }
+      if (sub.subOptions !== undefined) {
+        validateSubOptions(`${owner}.subOptions[${i}]`, sub.subOptions);
+      }
+    }
+  };
   for (const [tKey, tDef] of Object.entries(m.tables || {})) {
     checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
     for (let i = 0; i < (tDef.positionalAppearanceTemplates || []).length; i++) {
@@ -206,6 +229,12 @@ export function validateManifest(
     }
     for (const e of tDef.entries || []) {
       checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+      validateSubOptions(`table.${tKey}.entry.${e.range}`, e.subOptions);
+    }
+    if (tDef.cellSubOptions) {
+      for (const [cellKey, subList] of Object.entries(tDef.cellSubOptions)) {
+        validateSubOptions(`table.${tKey}.cellSubOptions.${cellKey}`, subList);
+      }
     }
   }
   checkAst('context.weatherLabelExpr', m.context?.weatherLabelExpr);
@@ -236,18 +265,39 @@ export function validateManifest(
   }
   const aiCheckIds = new Set(Object.keys(m.resolution?.checks || {}));
   const aiSpendIds = new Set((m.spendActions || []).map((s) => s.id));
+  const aiItemKeys = new Set(Object.keys(m.items || {}));
+  const aiActionIds = new Set((m.aiTurnActions || []).map((a) => a.id));
+  checkAst('resolution.initiativeSource.skipTurnWhen', m.resolution?.initiativeSource?.skipTurnWhen);
+  for (let i = 0; i < (m.aiTurnPlanner?.actionLocks || []).length; i++) {
+    const lk = m.aiTurnPlanner!.actionLocks![i];
+    if (!lk || typeof lk.id !== 'string' || !lk.id.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].id is required.`);
+    }
+    if (!lk || typeof lk.when !== 'string' || !lk.when.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].when is required.`);
+    } else {
+      checkAst(`aiTurnPlanner.actionLocks.${lk.id || i}.when`, lk.when);
+    }
+    if (!lk || typeof lk.cueTemplate !== 'string' || !lk.cueTemplate.trim()) {
+      errors.push(`aiTurnPlanner.actionLocks[${i}].cueTemplate is required.`);
+    }
+    if (lk?.forceActionId && !aiActionIds.has(lk.forceActionId)) {
+      errors.push(`aiTurnPlanner.actionLocks.${lk.id || i}.forceActionId references unknown aiTurnAction '${lk.forceActionId}'.`);
+    }
+  }
   for (let i = 0; i < (m.aiTurnActions || []).length; i++) {
     const act = m.aiTurnActions![i];
     if (!act || !act.id || typeof act.id !== 'string') {
       errors.push(`aiTurnActions[${i}].id is required.`);
       continue;
     }
-    if (!['check', 'spend', 'table'].includes(act.kind)) {
-      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', or 'table'.`);
+    if (!['check', 'spend', 'table', 'item', 'narrative'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', or 'narrative'.`);
     }
     checkAst(`aiTurnActions.${act.id}.when`, act.when);
     checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
     checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
+    checkAst(`aiTurnActions.${act.id}.targetWhen`, act.targetWhen);
     if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
       errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
     }
@@ -256,6 +306,22 @@ export function validateManifest(
     }
     if (act.kind === 'table' && act.tableId && tableIds.size > 0 && !tableIds.has(act.tableId)) {
       errors.push(`aiTurnActions.${act.id}.tableId references unknown table '${act.tableId}'.`);
+    }
+    if (act.kind === 'item' && act.itemKey && aiItemKeys.size > 0 && !aiItemKeys.has(act.itemKey)) {
+      errors.push(`aiTurnActions.${act.id}.itemKey references unknown item '${act.itemKey}'.`);
+    }
+    if (act.onOutcomeActions && typeof act.onOutcomeActions === 'object') {
+      for (const [outKey, outActs] of Object.entries(act.onOutcomeActions)) {
+        if (!Array.isArray(outActs)) {
+          errors.push(`aiTurnActions.${act.id}.onOutcomeActions.${outKey} must be an array.`);
+          continue;
+        }
+        for (let j = 0; j < outActs.length; j++) {
+          if (!outActs[j] || typeof outActs[j].op !== 'string' || !outActs[j].op.trim()) {
+            errors.push(`aiTurnActions.${act.id}.onOutcomeActions.${outKey}[${j}].op must be a non-empty string.`);
+          }
+        }
+      }
     }
   }
   for (const sb of m.ui?.statusBadges || []) {

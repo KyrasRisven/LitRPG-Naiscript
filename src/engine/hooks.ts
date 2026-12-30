@@ -1,4 +1,5 @@
 import { LIMITS } from '../core/limits.ts';
+import { resolveTableEntrySubOption } from './tablesDecks.ts';
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, HookAction, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
@@ -64,7 +65,18 @@ function rollInlineTableForHook(
   const hit =
     parsed.find((p) => rollVal >= p.min && rollVal <= p.max) ||
     (rollVal < parsed[0].min ? parsed[0] : parsed[parsed.length - 1]);
-  return { roll: rollVal, label: hit.entry.label, values: hit.entry.values };
+  const resolved = resolveTableEntrySubOption(hit.entry, rng);
+  if (resolved.subtableRef && compiled.manifest.tables?.[resolved.subtableRef]) {
+    const sub = rollInlineTableForHook(compiled, resolved.subtableRef, rng);
+    if (sub) {
+      return {
+        roll: rollVal,
+        label: `${resolved.label}: ${sub.label}`,
+        values: { ...(resolved.values || {}), ...(sub.values || {}) },
+      };
+    }
+  }
+  return { roll: rollVal, label: resolved.label, values: resolved.values };
 }
 
 function resolveTargetActorId(store: StoreState, ref: string | undefined, ctx: Record<string, any>): string {
