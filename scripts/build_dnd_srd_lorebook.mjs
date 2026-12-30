@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.7',
+  version: '1.5.8',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -845,6 +845,7 @@ const DND55_FULL_MANIFEST = {
   observer: {
     trackedResources: ['hp', 'tempHp', 'hitDice'],
     maxExtraJsonFields: 6,
+    trackConditions: ['prone', 'poisoned', 'restrained', 'frightened', 'unconscious'],
     extraJsonFields: {},
     promptRules: ['Only emit numeric deltas; never narrate system boxes.'],
     doIntentCategories: [
@@ -854,12 +855,21 @@ const DND55_FULL_MANIFEST = {
     ],
   },
   aiPrompts: {
-    storyteller: {
-      systemPrompt:
-        'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
-      mode: 'replace',
-      priority: 980,
-    },
+    storyteller: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+    ],
     author_note: {
       systemPrompt:
         'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
@@ -882,6 +892,11 @@ const DND55_FULL_MANIFEST = {
       mode: 'replace',
     },
   },
+  aiTurnActions: [
+    { id: 'ai_attack', label: 'Attack', kind: 'check', weightExpr: '3', checkId: 'attack', attrMode: 'highest', dcExpr: '12' },
+    { id: 'ai_skill_check', label: 'Skill Check', kind: 'check', weightExpr: '2', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
+    { id: 'ai_saving_throw', label: 'Saving Throw', kind: 'check', weightExpr: '1', checkId: 'save', attrMode: 'highest', dcExpr: '12' },
+  ],
 };
 
 const ref = JSON.parse(fs.readFileSync(REF_LOREBOOK, 'utf8'));

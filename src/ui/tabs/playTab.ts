@@ -79,6 +79,9 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             uiRow(
               [
+                ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
+                  ? [uiBtn('AI Action', () => actions.onAiTurnAction?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn('End', () => actions.onEndTurns?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),

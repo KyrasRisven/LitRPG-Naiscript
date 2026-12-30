@@ -1,6 +1,17 @@
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import { setSlotDamaged } from '../engine/bodyGear.ts';
 import { applyResourceDelta } from '../engine/transactions.ts';
 import { resolveAiPrompt } from './prompts.ts';
+
+function getValidObserverSlots(compiled: CompiledRuleset): Set<string> {
+  const slots = new Set<string>();
+  for (const g of compiled.manifest.equipment?.slotGroups || []) {
+    for (const s of g.slots || []) {
+      if (s.key) slots.add(s.key);
+    }
+  }
+  return slots;
+}
 
 function extractBalancedJson(raw: string): string | null {
   const s = String(raw || '').trim();
@@ -58,13 +69,17 @@ export function buildObserverPrompt(
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
+  const condKeys = (obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k));
+  const slotKeys = obs?.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
     `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
+    condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
+    slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
     extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
-    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "" } }, "deltas": { ... }, "intent": null, "extras": {} }.',
+    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }, "deltas": { ... }, "intent": null, "extras": {} }.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -99,22 +114,33 @@ export function buildObserverPrompt(
   return { systemPrompt, userPrompt };
 }
 
+export interface ParsedActorDeltaEntry {
+  deltas: Record<string, number>;
+  sourceTag?: string;
+  addConditions?: string[];
+  removeConditions?: string[];
+  damageSlots?: string[];
+  repairSlots?: string[];
+}
+
 export function parseAndClampObserverJson(
   compiled: CompiledRuleset,
   _store: StoreState,
   rawJson: string
 ): {
   deltas: Record<string, number>;
-  actorDeltas: Record<string, { deltas: Record<string, number>; sourceTag?: string }>;
+  actorDeltas: Record<string, ParsedActorDeltaEntry>;
   extras: Record<string, any>;
   intentCheckId: string | null;
 } {
   const obs = compiled.manifest.observer;
   const tracked = new Set(obs?.trackedResources || []);
+  const allowedConds = new Set((obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k)));
+  const allowedSlots = obs?.trackSlotDamage ? getValidObserverSlots(compiled) : new Set<string>();
   const maxDelta = typeof obs?.maxDeltaPerTurn === 'number' && obs.maxDeltaPerTurn > 0 ? obs.maxDeltaPerTurn : 999;
   const clamp = (n: number) => Math.max(-maxDelta, Math.min(maxDelta, Math.round(n)));
   const deltas: Record<string, number> = {};
-  const actorDeltas: Record<string, { deltas: Record<string, number>; sourceTag?: string }> = {};
+  const actorDeltas: Record<string, ParsedActorDeltaEntry> = {};
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
 
@@ -137,24 +163,59 @@ export function parseAndClampObserverJson(
     }
   }
 
+  const filterList = (raw: any, allowed: Set<string>): string[] => {
+    if (!Array.isArray(raw) || allowed.size === 0) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+      const k = String(item || '').trim();
+      if (allowed.has(k) && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    return out;
+  };
+
   if (parsed.actorDeltas && typeof parsed.actorDeltas === 'object') {
     for (const [actorKey, rawEntry] of Object.entries(parsed.actorDeltas)) {
       if (!rawEntry || typeof rawEntry !== 'object') continue;
       const entry = rawEntry as Record<string, any>;
       const aDeltas: Record<string, number> = {};
       for (const [rk, rv] of Object.entries(entry)) {
-        if (rk === 'sourceTag' || !tracked.has(rk)) continue;
+        if (
+          rk === 'sourceTag' ||
+          rk === 'addConditions' ||
+          rk === 'removeConditions' ||
+          rk === 'damageSlots' ||
+          rk === 'repairSlots' ||
+          !tracked.has(rk)
+        ) continue;
         const n = Number(rv);
         if (Number.isFinite(n) && Math.round(n) !== 0) {
           aDeltas[rk] = clamp(n);
         }
       }
-      if (Object.keys(aDeltas).length > 0) {
+      const addConditions = filterList(entry.addConditions, allowedConds);
+      const removeConditions = filterList(entry.removeConditions, allowedConds);
+      const damageSlots = filterList(entry.damageSlots, allowedSlots);
+      const repairSlots = filterList(entry.repairSlots, allowedSlots);
+      if (
+        Object.keys(aDeltas).length > 0 ||
+        addConditions.length > 0 ||
+        removeConditions.length > 0 ||
+        damageSlots.length > 0 ||
+        repairSlots.length > 0
+      ) {
         actorDeltas[actorKey] = {
           deltas: aDeltas,
           ...(typeof entry.sourceTag === 'string' && entry.sourceTag.trim()
             ? { sourceTag: entry.sourceTag.trim() }
             : {}),
+          ...(addConditions.length > 0 ? { addConditions } : {}),
+          ...(removeConditions.length > 0 ? { removeConditions } : {}),
+          ...(damageSlots.length > 0 ? { damageSlots } : {}),
+          ...(repairSlots.length > 0 ? { repairSlots } : {}),
         };
       }
     }
@@ -183,10 +244,13 @@ export function applyObserverResult(
   opts: { rng?: Rng } = {}
 ): {
   applied: Array<{ actorId: string; actorName: string; resource: string; delta: number }>;
+  changes: string[];
   cues: string[];
+  suggestedCheckId: string | null;
   summary: string;
 } {
   const applied: Array<{ actorId: string; actorName: string; resource: string; delta: number }> = [];
+  const changes: string[] = [];
   const cues: string[] = [];
 
   const actorKeys = Object.keys(parsed.actorDeltas || {});
@@ -206,7 +270,30 @@ export function applyObserverResult(
           { rng: opts.rng }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
+        changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
+      }
+      for (const ck of entry.addConditions || []) {
+        if (!(target.conditions || []).some((c) => c.key === ck)) {
+          if (!Array.isArray(target.conditions)) target.conditions = [];
+          target.conditions.push({ key: ck });
+          changes.push(`${target.name} +${ck}`);
+        }
+      }
+      for (const ck of entry.removeConditions || []) {
+        const before = (target.conditions || []).length;
+        target.conditions = (target.conditions || []).filter((c) => c.key !== ck);
+        if (target.conditions.length < before) {
+          changes.push(`${target.name} -${ck}`);
+        }
+      }
+      for (const sk of entry.damageSlots || []) {
+        const res = setSlotDamaged(compiled, store, target.id, sk, true);
+        if (res.ok) changes.push(`${target.name} damaged ${sk}`);
+      }
+      for (const sk of entry.repairSlots || []) {
+        const res = setSlotDamaged(compiled, store, target.id, sk, false);
+        if (res.ok) changes.push(`${target.name} repaired ${sk}`);
       }
     }
   } else {
@@ -221,15 +308,26 @@ export function applyObserverResult(
           { rng: opts.rng }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
+        changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
       }
     }
   }
 
-  const summary = applied.length > 0
-    ? `Observer: ${applied.map((x) => `${x.actorName} ${x.resource} ${x.delta >= 0 ? `+${x.delta}` : x.delta}`).join(', ')}`
-    : 'Observer: no state changes detected.';
-  return { applied, cues, summary };
+  const suggestedCheckId = parsed.intentCheckId || null;
+  if (suggestedCheckId) {
+    cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
+  }
+  if (changes.length > 0) {
+    store.stateRev++;
+  }
+
+  const summary = changes.length > 0
+    ? `Observer: ${changes.join(', ')}${suggestedCheckId ? ` (intent: /roll ${suggestedCheckId})` : ''}`
+    : suggestedCheckId
+      ? `Observer: suggested roll /roll ${suggestedCheckId}`
+      : 'Observer: no state changes detected.';
+  return { applied, changes, cues, suggestedCheckId, summary };
 }
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {

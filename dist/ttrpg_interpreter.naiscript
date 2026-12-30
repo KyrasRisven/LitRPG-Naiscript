@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.20
+version: 0.1.21
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798600544496
+updatedAt: 1798602287911
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798600544496
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.20';
+const INTERPRETER_VERSION = '0.1.21';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -943,8 +943,8 @@ function mergeManifestPair(base                 , overlay                       
   for (const [k, v] of Object.entries(overlay)) {
     if (v === undefined) continue;
     if (k === 'extends') continue;
-    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks') {
-      out[k] = mergeKeyedArray(out[k] || [], v         , k === 'hooks' || k === 'spendActions' || k === 'chargen' ? 'id' : 'key');
+    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks' || k === 'aiTurnActions') {
+      out[k] = mergeKeyedArray(out[k] || [], v         , k === 'hooks' || k === 'spendActions' || k === 'chargen' || k === 'aiTurnActions' ? 'id' : 'key');
       continue;
     }
     if (k === 'disabledModules') {
@@ -1302,10 +1302,47 @@ function validateManifest(
     checkAst(`context.inSceneSummaryLines[${i}].expr`, sl.expr);
   }
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
-    if (!pDef || typeof pDef.systemPrompt !== 'string') {
+    if (Array.isArray(pDef)) {
+      if (pDef.length === 0) {
+        errors.push(`aiPrompts.${pKey} array must not be empty.`);
+        continue;
+      }
+      for (let i = 0; i < pDef.length; i++) {
+        const variant = pDef[i];
+        if (!variant || typeof variant.systemPrompt !== 'string') {
+          errors.push(`aiPrompts.${pKey}[${i}].systemPrompt must be a string.`);
+        } else if (variant.when) {
+          checkAst(`aiPrompts.${pKey}[${i}].when`, variant.when);
+        }
+      }
+    } else if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
     } else if (pDef.when) {
       checkAst(`aiPrompts.${pKey}.when`, pDef.when);
+    }
+  }
+  const aiCheckIds = new Set(Object.keys(m.resolution?.checks || {}));
+  const aiSpendIds = new Set((m.spendActions || []).map((s) => s.id));
+  for (let i = 0; i < (m.aiTurnActions || []).length; i++) {
+    const act = m.aiTurnActions [i];
+    if (!act || !act.id || typeof act.id !== 'string') {
+      errors.push(`aiTurnActions[${i}].id is required.`);
+      continue;
+    }
+    if (!['check', 'spend', 'table'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', or 'table'.`);
+    }
+    checkAst(`aiTurnActions.${act.id}.when`, act.when);
+    checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
+    checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
+    if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
+      errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
+    }
+    if (act.kind === 'spend' && act.spendId && !aiSpendIds.has(act.spendId)) {
+      errors.push(`aiTurnActions.${act.id}.spendId references unknown spendAction '${act.spendId}'.`);
+    }
+    if (act.kind === 'table' && act.tableId && tableIds.size > 0 && !tableIds.has(act.tableId)) {
+      errors.push(`aiTurnActions.${act.id}.tableId references unknown table '${act.tableId}'.`);
     }
   }
   for (const sb of m.ui?.statusBadges || []) {
@@ -6347,6 +6384,242 @@ function toggleAutoAdvanceTurns(
   return { ok: true, autoAdvance: next, message: `Auto-advance turns: ${next ? 'ON' : 'OFF'}.` };
 }
 
+// ---- engine/aiTurn.ts ----
+function aiTurnBuildEvalCtx(compiled                 , store            , actor                   )                      {
+  const computed = getActorComputed(compiled, store, actor.id);
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+    uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+  };
+}
+
+function aiTurnPickAttrKey(
+  compiled                 ,
+  actor                   ,
+  allowedAttrs                      ,
+  mode                             ,
+  fixedAttr                    ,
+  computedAttr                        ,
+  rng
+)         {
+  const effAttrs = getEffectiveAttributes(compiled, actor).map((a) => a.key);
+  const pool = Array.isArray(allowedAttrs) && allowedAttrs.length > 0
+    ? allowedAttrs.filter((k) => effAttrs.includes(k))
+    : effAttrs;
+  if (fixedAttr && effAttrs.includes(fixedAttr)) return fixedAttr;
+  if (pool.length === 0) return effAttrs[0] || '';
+  if (mode === 'lowest') {
+    return [...pool].sort((a, b) => (computedAttr[a] ?? 0) - (computedAttr[b] ?? 0))[0];
+  }
+  if (mode === 'random') {
+    return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
+  }
+  return [...pool].sort((a, b) => (computedAttr[b] ?? 0) - (computedAttr[a] ?? 0))[0];
+}
+
+function aiTurnPickDefender(
+  store            ,
+  actor                   ,
+  def                 ,
+  rng
+)                                {
+  let pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
+  if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
+    pool = pool.filter((a) => def.targetRoles .includes(a.role));
+  }
+  if (pool.length === 0) return undefined;
+  if (def.preferOppositeControl) {
+    const opp = pool.filter((a) => Boolean(a.playerControlled) !== Boolean(actor.playerControlled));
+    if (opp.length > 0) pool = opp;
+  }
+  return pool[Math.floor(rng.nextFloat() * pool.length) % pool.length];
+}
+
+function aiTurnRollOpposedTotal(
+  compiled                 ,
+  store            ,
+  defender                   ,
+  checkDef     ,
+  rng
+)         {
+  const defComputed = getActorComputed(compiled, store, defender.id);
+  const attrKey = aiTurnPickAttrKey(compiled, defender, checkDef.allowedAttrs, 'highest', undefined, defComputed.attr, rng);
+  const effAttr = attrKey ? (defComputed.attr[attrKey] ?? 0) : 0;
+  const defPen = computeSlotGroupPenalties(compiled, store, defender.id);
+  const mainCh = checkDef.channels?.main;
+  const chCtx = { actor: defender, attr: defComputed.attr, mod: defComputed.mod, derived: defComputed.derived };
+  const rolls = mainCh ? rollDiceChannel(mainCh.diceExpr || '1d6', chCtx, rng).rolls : [rng.rollDie(6)];
+  const sum = rolls.reduce((a        , b        ) => a + b, 0);
+  const baseCtx = {
+    actor: defender,
+    self: defender,
+    attr: defComputed.attr,
+    mod: defComputed.mod,
+    derived: defComputed.derived,
+    effectiveAttr: effAttr,
+    attrVal: effAttr,
+    ch: { main: { rolls, sum } },
+    dieMod: defPen.dieMod,
+    resultMod: defPen.resultMod,
+    totalMod: defPen.resultMod,
+    modVal: attrKey ? (defComputed.mod[attrKey] ?? 0) : 0,
+    profBonus: defComputed.derived?.pb ?? 0,
+  };
+  if (checkDef.totalExpr) {
+    return Math.round(Number(evalExpr(checkDef.totalExpr, baseCtx, { rng }).value ?? 0));
+  }
+  return sum + (attrKey ? (defComputed.mod[attrKey] ?? 0) : 0) + defPen.resultMod;
+}
+async function runAiTurnAction(
+  compiled                 ,
+  store            ,
+  opts                                                                                       = {}
+)                                                                                             {
+  const rng = opts.rng ?? createRng();
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  if (actor.playerControlled && !opts.force) {
+    return { ok: false, message: `${actor.name} is Player-Controlled; AI turn action skipped.` };
+  }
+
+  const defs = compiled.manifest.aiTurnActions || [];
+  if (defs.length === 0) {
+    return { ok: false, message: 'No aiTurnActions defined in this ruleset.' };
+  }
+
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  const eligible                                                  = [];
+  for (const def of defs) {
+    if (Array.isArray(def.roles) && def.roles.length > 0 && !def.roles.includes(actor.role)) continue;
+    if (def.when && !evalExpr(def.when, evalCtx, { rng }).value) continue;
+    if (def.kind === 'check') {
+      if (!def.checkId || !compiled.manifest.resolution?.checks?.[def.checkId]) continue;
+      if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
+        const hasTarget = Object.values(store.actors).some(
+          (a) => a.id !== actor.id && a.inScene && def.targetRoles .includes(a.role)
+        );
+        if (!hasTarget) continue;
+      }
+    } else if (def.kind === 'spend') {
+      const spDef = (compiled.manifest.spendActions || []).find((s) => s.id === def.spendId);
+      if (!spDef) continue;
+      if (spDef.requiresExpr && !evalExpr(spDef.requiresExpr, evalCtx, { rng }).value) continue;
+      const rDef = compiled.manifest.resources.find((r) => r.key === spDef.resource);
+      if (rDef && rDef.min !== null) {
+        const minCost = Number(evalExpr(spDef.costExpr || '0', evalCtx, { rng: { nextFloat: () => 0.99, rollDie: (s) => s } }).value ?? 0);
+        if ((actor.res[spDef.resource] ?? 0) - minCost < rDef.min) continue;
+      }
+    } else if (def.kind === 'table') {
+      if (!def.tableId || !compiled.manifest.tables?.[def.tableId]) continue;
+    } else {
+      continue;
+    }
+    const wRaw = def.weightExpr ? Number(evalExpr(def.weightExpr, evalCtx, { rng }).value ?? 1) : 1;
+    const weight = Number.isFinite(wRaw) && wRaw > 0 ? wRaw : 0;
+    if (weight > 0 || (opts.actionId && (def.id === opts.actionId || def.checkId === opts.actionId || def.spendId === opts.actionId))) {
+      eligible.push({ def, weight: Math.max(weight, 0.01) });
+    }
+  }
+
+  let chosen                             ;
+  if (opts.actionId) {
+    const q = opts.actionId.trim().toLowerCase();
+    chosen = eligible.find(
+      (e) => e.def.id.toLowerCase() === q || (e.def.checkId || '').toLowerCase() === q || (e.def.spendId || '').toLowerCase() === q
+    )?.def;
+    if (!chosen) {
+      return { ok: false, message: `AI action '${opts.actionId}' is not eligible for ${actor.name}.` };
+    }
+  } else {
+    if (eligible.length === 0) {
+      return { ok: false, message: `No eligible AI turn actions for ${actor.name}.` };
+    }
+    const totalW = eligible.reduce((sum, e) => sum + e.weight, 0);
+    let pick = rng.nextFloat() * totalW;
+    chosen = eligible[eligible.length - 1].def;
+    for (const e of eligible) {
+      pick -= e.weight;
+      if (pick <= 0) {
+        chosen = e.def;
+        break;
+      }
+    }
+  }
+
+  if (chosen.kind === 'check' && chosen.checkId) {
+    const checkDef = compiled.manifest.resolution.checks[chosen.checkId];
+    const computed = getActorComputed(compiled, store, actor.id);
+    const attrKey = aiTurnPickAttrKey(compiled, actor, checkDef.allowedAttrs, chosen.attrMode, chosen.attr, computed.attr, rng);
+    const defender = checkDef.mode === 'opposed' ? aiTurnPickDefender(store, actor, chosen, rng) : undefined;
+    const dc = defender
+      ? aiTurnRollOpposedTotal(compiled, store, defender, checkDef, rng)
+      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, evalCtx, { rng }).value : 6));
+    const res = runCheck(
+      compiled,
+      store,
+      chosen.checkId,
+      { actorId: actor.id, defenderId: defender?.id, attr: attrKey, dc },
+      { rng }
+    );
+    const cue = chosen.cueTemplate
+      ? renderPromptTemplate(chosen.cueTemplate, {
+          actor: { name: actor.name, role: actor.role },
+          defender: defender ? { name: defender.name, role: defender.role } : { name: '' },
+          action: { id: chosen.id, label: chosen.label },
+          check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
+        }).trim()
+      : `AI Action (${actor.name}): ${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  if (chosen.kind === 'spend' && chosen.spendId) {
+    const prevActive = store.activeActorId;
+    store.activeActorId = actor.id;
+    let sp                                                ;
+    try {
+      sp = await executeSpendAction(compiled, store, chosen.spendId, { readShard: opts.readShard, rng });
+    } finally {
+      store.activeActorId = prevActive;
+    }
+    const cue = store.ui.primedCue && store.ui.primedCue.includes('[')
+      ? store.ui.primedCue
+      : `AI Action (${actor.name}): ${sp.message}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return {
+      ok: sp.ok,
+      actionId: chosen.id,
+      label: chosen.label,
+      message: `AI Action (${actor.name}): ${sp.message}`,
+      cue,
+    };
+  }
+
+  if (chosen.kind === 'table' && chosen.tableId) {
+    const rolled = await rollTable(compiled, store, chosen.tableId, { actorId: actor.id }, { readShard: opts.readShard, rng });
+    const cue = `AI Action (${actor.name}): ${chosen.label} — [${rolled.roll}] ${rolled.label}`;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
+  }
+
+  return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
+}
+
 // ---- engine/stage.ts ----
 function initStageDefaults(compiled                 , store            )       {
   const def = compiled.manifest.stage;
@@ -7203,7 +7476,7 @@ function projectStorytellerView(
     if (eDef?.proseTemplate) {
       view.inSceneRelations.push({
         text: interp(eDef.proseTemplate, { from: fromActor.name, to: toActor.name, value: edge.value }),
-        priority: 65,
+        priority: 865,
       });
     }
   }
@@ -7492,8 +7765,10 @@ function clarifyNarrativeTerm(compiled                 , raw        )         {
 function summarizeActor(
   actor                   ,
   compiled                  ,
-  store
+  store             ,
+  opts                        = {}
 )         {
+  const compact = Boolean(opts.compact);
   const details           = [];
   const hasAge = actor.flags?.age !== undefined && actor.flags?.age !== null && actor.flags?.age !== '';
   if (actor.archetypes?.length) {
@@ -7504,10 +7779,11 @@ function summarizeActor(
     details.push(`Age: ${actor.flags.age}`);
   }
   if (actor.traits?.length) {
-    const traitList = compiled ? actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)) : actor.traits;
+    const traitSlice = compact ? actor.traits.slice(0, 2) : actor.traits;
+    const traitList = compiled ? traitSlice.map((t) => clarifyNarrativeTerm(compiled, t)) : traitSlice;
     details.push(`Traits: ${traitList.join(', ')}`);
   }
-  if (Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
+  if (!compact && Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
     let powersLabel = 'Powers';
     if (compiled) {
       const pf = getEffectiveProfileFields(compiled, actor)?.find((x) => x.key === 'powers');
@@ -7563,8 +7839,10 @@ function summarizeActor(
         details.push(sl.label ? `${sl.label}: ${str}` : str);
       }
     }
-    const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
-    if (appProse) details.push(`Look: ${appProse}`);
+    if (!compact) {
+      const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
+      if (appProse) details.push(`Look: ${appProse}`);
+    }
   }
   return details.length > 0 ? `${actor.name} (${details.join('; ')})` : actor.name;
 }
@@ -7629,15 +7907,18 @@ function buildPromptTemplateContext(
 
   const roles                                      = {};
   for (const rKey of Object.keys(compiled.manifest.roles || {})) {
-    roles[rKey] = { name: '', role: rKey, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, summary: '' };
+    roles[rKey] = { exists: false, playerControlled: false, name: '', role: rKey, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, summary: '' };
   }
   for (const a of Object.values(store.actors)) {
-    if (a.role && (!roles[a.role] || !roles[a.role].name)) {
-      roles[a.role] = actorView(a, undefined, compiled, store);
+    if (a.role && (!roles[a.role] || !roles[a.role].exists)) {
+      roles[a.role] = { exists: true, ...actorView(a, undefined, compiled, store) };
     }
   }
 
   const allActors = Object.values(store.actors);
+  const inSceneActors = allActors.filter((a) => a.inScene);
+  const playerActors = inSceneActors.filter((a) => a.playerControlled);
+  const aiActors = inSceneActors.filter((a) => !a.playerControlled);
   return {
     ruleset: {
       id: compiled.id,
@@ -7646,8 +7927,20 @@ function buildPromptTemplateContext(
     },
     actor: activeActor
       ? actorView(activeActor, computed, compiled, store)
-      : { name: '', role: '', level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
+      : { name: '', role: '', playerControlled: false, level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
     roles,
+    cast: {
+      playerNames: playerActors.map((a) => a.name).join(', '),
+      aiNames: aiActors.map((a) => a.name).join(', '),
+      otherPlayerNames: playerActors.filter((a) => a.id !== actorId).map((a) => a.name).join(', '),
+      otherAiNames: aiActors.filter((a) => a.id !== actorId).map((a) => a.name).join(', '),
+      playerCount: playerActors.length,
+      aiCount: aiActors.length,
+    },
+    turns: {
+      active: Boolean(store.turns?.active),
+      round: store.turns?.round || 0,
+    },
     stage: {
       label: compiled.manifest.stage?.label || 'Stage',
       name: store.stage.name || '',
@@ -7666,7 +7959,7 @@ function buildPromptTemplateContext(
       vars: store.world.vars || {},
     },
     party: allActors.map((a) => `${a.name} (${a.role})`).join(', '),
-    inScene: allActors.filter((a) => a.inScene).map((a) => a.name).join(', '),
+    inScene: inSceneActors.map((a) => a.name).join(', '),
     ...(opts.vars || {}),
   };
 }
@@ -7679,49 +7972,59 @@ function resolveAiPrompt(
   callType        ,
   opts                                                   = {}
 )                   {
-  const pDef = compiled.manifest.aiPrompts?.[callType];
-  if (!pDef || typeof pDef.systemPrompt !== 'string') {
+  const rawDef = compiled.manifest.aiPrompts?.[callType];
+  if (!rawDef) {
+    return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
+  }
+  const variants = Array.isArray(rawDef) ? rawDef : [rawDef];
+  if (variants.length === 0) {
     return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
   }
 
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const computed = actor ? getActorComputed(compiled, store, actorId) : undefined;
-  if (pDef.when) {
-    const evalCtx = {
-      actor,
-      self: actor,
-      attr: computed?.attr || {},
-      mod: computed?.mod || {},
-      derived: computed?.derived || {},
-      res: actor?.res || {},
-      resMax: actor?.resMax || {},
-      world: store.world,
-      stage: store.stage,
-    };
-    if (!evalExpr(pDef.when, evalCtx).value) {
-      return { found: false, callType, mode: pDef.mode || 'append', systemPrompt: '', priority: 0 };
-    }
-  }
-
   const tplCtx = buildPromptTemplateContext(compiled, store, opts);
-  let systemPrompt = renderPromptTemplate(pDef.systemPrompt, tplCtx).trim();
-  if (!systemPrompt && pDef.fallback) systemPrompt = pDef.fallback.trim();
-  if (typeof pDef.maxChars === 'number' && pDef.maxChars > 0 && systemPrompt.length > pDef.maxChars) {
-    systemPrompt = systemPrompt.slice(0, pDef.maxChars);
-  }
-  const userPrompt = pDef.userPromptTemplate
-    ? renderPromptTemplate(pDef.userPromptTemplate, tplCtx).trim()
-    : undefined;
-
-  return {
-    found: Boolean(systemPrompt),
-    callType,
-    mode: pDef.mode || (callType === 'observer' ? 'append' : 'replace'),
-    systemPrompt,
-    ...(userPrompt ? { userPrompt } : {}),
-    priority: pDef.priority ?? (callType === 'storyteller' ? 980 : 940),
+  const evalCtx = {
+    actor,
+    self: actor,
+    attr: computed?.attr || {},
+    mod: computed?.mod || {},
+    derived: computed?.derived || {},
+    res: actor?.res || {},
+    resMax: actor?.resMax || {},
+    roles: tplCtx.roles,
+    cast: tplCtx.cast,
+    turns: tplCtx.turns,
+    world: store.world,
+    stage: store.stage,
   };
+
+  for (const pDef of variants) {
+    if (!pDef || typeof pDef.systemPrompt !== 'string') continue;
+    if (pDef.when && !evalExpr(pDef.when, evalCtx).value) continue;
+
+    let systemPrompt = renderPromptTemplate(pDef.systemPrompt, tplCtx).trim();
+    if (!systemPrompt && pDef.fallback) systemPrompt = pDef.fallback.trim();
+    if (!systemPrompt) continue;
+    if (typeof pDef.maxChars === 'number' && pDef.maxChars > 0 && systemPrompt.length > pDef.maxChars) {
+      systemPrompt = systemPrompt.slice(0, pDef.maxChars);
+    }
+    const userPrompt = pDef.userPromptTemplate
+      ? renderPromptTemplate(pDef.userPromptTemplate, tplCtx).trim()
+      : undefined;
+
+    return {
+      found: true,
+      callType,
+      mode: pDef.mode || (callType === 'observer' ? 'append' : 'replace'),
+      systemPrompt,
+      ...(userPrompt ? { userPrompt } : {}),
+      priority: pDef.priority ?? (callType === 'storyteller' ? 980 : 940),
+    };
+  }
+
+  return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
 }
 
 // ---- narrative/contextBuilder.ts ----
@@ -7973,13 +8276,25 @@ function buildMemoryBlock(
   }
 
   // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
+  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
+  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
+  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
   const otherCast = Object.values(store.actors)
     .filter((a) => a.id !== actorId && a.inScene)
     .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
-    .slice(0, 4);
+    .sort((a, b) => {
+      const pa = a.playerControlled ? 0 : 1;
+      const pb = b.playerControlled ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      const na = a.id === nextTurnId ? 0 : 1;
+      const nb = b.id === nextTurnId ? 0 : 1;
+      return na - nb;
+    })
+    .slice(0, maxOther);
+  const compactOther = otherCast.length >= 3;
   for (const a of otherCast) {
     lines.push({
-      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store)}`,
+      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
       priority: 840,
     });
   }
@@ -8049,6 +8364,15 @@ function buildAuthorNoteBlock(
       });
     }
   }
+  const guardedPlayers = Object.values(store.actors).filter(
+    (a) => a.inScene && a.playerControlled && !(turnInfo.active && turnInfo.currentActor?.id === a.id)
+  );
+  if (guardedPlayers.length > 0) {
+    lines.push({
+      text: `Player-Controlled (do NOT write actions, decisions, or dialogue for): ${guardedPlayers.map((a) => a.name).join(', ')}.`,
+      priority: 940,
+    });
+  }
   const anPrompt = resolveAiPrompt(compiled, store, 'author_note', opts);
   if (anPrompt.found) {
     lines.push({ text: anPrompt.systemPrompt, priority: anPrompt.priority });
@@ -8102,6 +8426,16 @@ function buildAuthorNoteBlock(
 }
 
 // ---- narrative/observer.ts ----
+function getValidObserverSlots(compiled                 )              {
+  const slots = new Set        ();
+  for (const g of compiled.manifest.equipment?.slotGroups || []) {
+    for (const s of g.slots || []) {
+      if (s.key) slots.add(s.key);
+    }
+  }
+  return slots;
+}
+
 function extractBalancedJson(raw        )                {
   const s = String(raw || '').trim();
   const start = s.indexOf('{');
@@ -8156,13 +8490,17 @@ function buildObserverPrompt(
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
+  const condKeys = (obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k));
+  const slotKeys = obs?.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
     `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
+    condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
+    slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
     extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
-    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "" } }, "deltas": { ... }, "intent": null, "extras": {} }.',
+    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }, "deltas": { ... }, "intent": null, "extras": {} }.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -8205,10 +8543,12 @@ function parseAndClampObserverJson(
   {
   const obs = compiled.manifest.observer;
   const tracked = new Set(obs?.trackedResources || []);
+  const allowedConds = new Set((obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k)));
+  const allowedSlots = obs?.trackSlotDamage ? getValidObserverSlots(compiled) : new Set        ();
   const maxDelta = typeof obs?.maxDeltaPerTurn === 'number' && obs.maxDeltaPerTurn > 0 ? obs.maxDeltaPerTurn : 999;
   const clamp = (n        ) => Math.max(-maxDelta, Math.min(maxDelta, Math.round(n)));
   const deltas                         = {};
-  const actorDeltas                                                                         = {};
+  const actorDeltas                                        = {};
   const extras                      = {};
   let intentCheckId                = null;
 
@@ -8231,24 +8571,59 @@ function parseAndClampObserverJson(
     }
   }
 
+  const filterList = (raw     , allowed             )           => {
+    if (!Array.isArray(raw) || allowed.size === 0) return [];
+    const seen = new Set        ();
+    const out           = [];
+    for (const item of raw) {
+      const k = String(item || '').trim();
+      if (allowed.has(k) && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    return out;
+  };
+
   if (parsed.actorDeltas && typeof parsed.actorDeltas === 'object') {
     for (const [actorKey, rawEntry] of Object.entries(parsed.actorDeltas)) {
       if (!rawEntry || typeof rawEntry !== 'object') continue;
       const entry = rawEntry                       ;
       const aDeltas                         = {};
       for (const [rk, rv] of Object.entries(entry)) {
-        if (rk === 'sourceTag' || !tracked.has(rk)) continue;
+        if (
+          rk === 'sourceTag' ||
+          rk === 'addConditions' ||
+          rk === 'removeConditions' ||
+          rk === 'damageSlots' ||
+          rk === 'repairSlots' ||
+          !tracked.has(rk)
+        ) continue;
         const n = Number(rv);
         if (Number.isFinite(n) && Math.round(n) !== 0) {
           aDeltas[rk] = clamp(n);
         }
       }
-      if (Object.keys(aDeltas).length > 0) {
+      const addConditions = filterList(entry.addConditions, allowedConds);
+      const removeConditions = filterList(entry.removeConditions, allowedConds);
+      const damageSlots = filterList(entry.damageSlots, allowedSlots);
+      const repairSlots = filterList(entry.repairSlots, allowedSlots);
+      if (
+        Object.keys(aDeltas).length > 0 ||
+        addConditions.length > 0 ||
+        removeConditions.length > 0 ||
+        damageSlots.length > 0 ||
+        repairSlots.length > 0
+      ) {
         actorDeltas[actorKey] = {
           deltas: aDeltas,
           ...(typeof entry.sourceTag === 'string' && entry.sourceTag.trim()
             ? { sourceTag: entry.sourceTag.trim() }
             : {}),
+          ...(addConditions.length > 0 ? { addConditions } : {}),
+          ...(removeConditions.length > 0 ? { removeConditions } : {}),
+          ...(damageSlots.length > 0 ? { damageSlots } : {}),
+          ...(repairSlots.length > 0 ? { repairSlots } : {}),
         };
       }
     }
@@ -8278,6 +8653,7 @@ function applyObserverResult(
 
   {
   const applied                                                                                 = [];
+  const changes           = [];
   const cues           = [];
 
   const actorKeys = Object.keys(parsed.actorDeltas || {});
@@ -8297,7 +8673,30 @@ function applyObserverResult(
           { rng: opts.rng }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
+        changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
+      }
+      for (const ck of entry.addConditions || []) {
+        if (!(target.conditions || []).some((c) => c.key === ck)) {
+          if (!Array.isArray(target.conditions)) target.conditions = [];
+          target.conditions.push({ key: ck });
+          changes.push(`${target.name} +${ck}`);
+        }
+      }
+      for (const ck of entry.removeConditions || []) {
+        const before = (target.conditions || []).length;
+        target.conditions = (target.conditions || []).filter((c) => c.key !== ck);
+        if (target.conditions.length < before) {
+          changes.push(`${target.name} -${ck}`);
+        }
+      }
+      for (const sk of entry.damageSlots || []) {
+        const res = setSlotDamaged(compiled, store, target.id, sk, true);
+        if (res.ok) changes.push(`${target.name} damaged ${sk}`);
+      }
+      for (const sk of entry.repairSlots || []) {
+        const res = setSlotDamaged(compiled, store, target.id, sk, false);
+        if (res.ok) changes.push(`${target.name} repaired ${sk}`);
       }
     }
   } else {
@@ -8312,15 +8711,26 @@ function applyObserverResult(
           { rng: opts.rng }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
+        changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
       }
     }
   }
 
-  const summary = applied.length > 0
-    ? `Observer: ${applied.map((x) => `${x.actorName} ${x.resource} ${x.delta >= 0 ? `+${x.delta}` : x.delta}`).join(', ')}`
-    : 'Observer: no state changes detected.';
-  return { applied, cues, summary };
+  const suggestedCheckId = parsed.intentCheckId || null;
+  if (suggestedCheckId) {
+    cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
+  }
+  if (changes.length > 0) {
+    store.stateRev++;
+  }
+
+  const summary = changes.length > 0
+    ? `Observer: ${changes.join(', ')}${suggestedCheckId ? ` (intent: /roll ${suggestedCheckId})` : ''}`
+    : suggestedCheckId
+      ? `Observer: suggested roll /roll ${suggestedCheckId}`
+      : 'Observer: no state changes detected.';
+  return { applied, changes, cues, suggestedCheckId, summary };
 }
 function createAutoStopGuard(compiled                 )                                         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
@@ -8478,6 +8888,9 @@ function renderPlayTab(compiled                 , store            , actions    
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             uiRow(
               [
+                ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
+                  ? [uiBtn('AI Action', () => actions.onAiTurnAction?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn('End', () => actions.onEndTurns?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
@@ -10049,6 +10462,16 @@ async function runSlashCommand(
     };
   }
 
+  if (low === '/aiact' || low.startsWith('/aiact ') || low === '/ai act' || low.startsWith('/ai act ')) {
+    const actionId = low.startsWith('/aiact') ? cmd.slice(6).trim() : cmd.slice(7).trim();
+    const res = await runAiTurnAction(compiled, store, {
+      actionId: actionId || undefined,
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
+    return { ok: res.ok, message: res.message };
+  }
+
   if (low === '/init') {
     return startTurnTracker(compiled, store, { mode: 'roll', rng: deps.rng });
   }
@@ -10827,17 +11250,27 @@ const DEFAULT_DND55_MANIFEST                  = {
   observer: {
     trackedResources: ['hp'],
     maxExtraJsonFields: 6,
+    trackConditions: ['prone', 'poisoned', 'restrained', 'frightened', 'unconscious'],
     extraJsonFields: {},
     promptRules: ['Only emit numeric deltas.'],
     doIntentCategories: [{ key: 'attack', description: 'Physical attack', routeToCheckId: 'check' }],
   },
   aiPrompts: {
-    storyteller: {
-      systemPrompt:
-        'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
-      mode: 'replace',
-      priority: 980,
-    },
+    storyteller: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+    ],
     author_note: {
       systemPrompt:
         'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
@@ -10850,6 +11283,9 @@ const DEFAULT_DND55_MANIFEST                  = {
       mode: 'append',
     },
   },
+  aiTurnActions: [
+    { id: 'ai_skill_check', label: 'Action Check', kind: 'check', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
+  ],
 };
 
 // ---- host/lorebook.ts ----
@@ -11254,14 +11690,28 @@ async function registerInterpreterHost(
       );
       const rawText = extractGenerateText(resp);
       const parsed = parseAndClampObserverJson(compiled, store, rawText);
-      const hasChanges = Object.keys(parsed.actorDeltas).length > 0 || Object.keys(parsed.deltas).length > 0;
+      const hasChanges =
+        Object.keys(parsed.actorDeltas).length > 0 ||
+        Object.keys(parsed.deltas).length > 0 ||
+        Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
       }
       pushSnapshot(store);
       const applied = applyObserverResult(compiled, store, parsed);
       appendLog(store, applied.summary);
-      toast(applied.summary, applied.applied.length > 0 ? 'info' : 'warning');
+      if (
+        parsed.intentCheckId &&
+        compiled.manifest.observer?.autoRollIntent &&
+        !store.actors[store.activeActorId]?.playerControlled
+      ) {
+        const aiRes = await runAiTurnAction(compiled, store, {
+          actionId: parsed.intentCheckId,
+          readShard,
+        });
+        if (aiRes.ok) appendLog(store, aiRes.message);
+      }
+      toast(applied.summary, applied.changes.length > 0 ? 'info' : 'warning');
       return { ok: true, message: applied.summary };
     } catch (e     ) {
       const msg = `Observer failed: ${e?.message || e}`;
@@ -11353,6 +11803,14 @@ async function registerInterpreterHost(
     onNextTurn: async () => {
       pushSnapshot(store);
       const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onAiTurnAction: async (actionId         ) => {
+      pushSnapshot(store);
+      const cmd = actionId ? `/aiact ${actionId}` : '/aiact';
+      const res = await runSlashCommand(compiled, store, cmd, { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);

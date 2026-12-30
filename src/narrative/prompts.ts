@@ -31,8 +31,10 @@ export function clarifyNarrativeTerm(compiled: CompiledRuleset, raw: string): st
 export function summarizeActor(
   actor: ActorRuntimeState,
   compiled?: CompiledRuleset,
-  store?: StoreState
+  store?: StoreState,
+  opts: { compact?: boolean } = {}
 ): string {
+  const compact = Boolean(opts.compact);
   const details: string[] = [];
   const hasAge = actor.flags?.age !== undefined && actor.flags?.age !== null && actor.flags?.age !== '';
   if (actor.archetypes?.length) {
@@ -43,10 +45,11 @@ export function summarizeActor(
     details.push(`Age: ${actor.flags.age}`);
   }
   if (actor.traits?.length) {
-    const traitList = compiled ? actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)) : actor.traits;
+    const traitSlice = compact ? actor.traits.slice(0, 2) : actor.traits;
+    const traitList = compiled ? traitSlice.map((t) => clarifyNarrativeTerm(compiled, t)) : traitSlice;
     details.push(`Traits: ${traitList.join(', ')}`);
   }
-  if (Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
+  if (!compact && Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
     let powersLabel = 'Powers';
     if (compiled) {
       const pf = getEffectiveProfileFields(compiled, actor)?.find((x) => x.key === 'powers');
@@ -102,8 +105,10 @@ export function summarizeActor(
         details.push(sl.label ? `${sl.label}: ${str}` : str);
       }
     }
-    const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
-    if (appProse) details.push(`Look: ${appProse}`);
+    if (!compact) {
+      const appProse = buildCharacterAppearance(compiled, store, { actorId: actor.id }).prose;
+      if (appProse) details.push(`Look: ${appProse}`);
+    }
   }
   return details.length > 0 ? `${actor.name} (${details.join('; ')})` : actor.name;
 }
@@ -169,15 +174,18 @@ export function buildPromptTemplateContext(
 
   const roles: Record<string, Record<string, any>> = {};
   for (const rKey of Object.keys(compiled.manifest.roles || {})) {
-    roles[rKey] = { name: '', role: rKey, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, summary: '' };
+    roles[rKey] = { exists: false, playerControlled: false, name: '', role: rKey, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, summary: '' };
   }
   for (const a of Object.values(store.actors)) {
-    if (a.role && (!roles[a.role] || !roles[a.role].name)) {
-      roles[a.role] = actorView(a, undefined, compiled, store);
+    if (a.role && (!roles[a.role] || !roles[a.role].exists)) {
+      roles[a.role] = { exists: true, ...actorView(a, undefined, compiled, store) };
     }
   }
 
   const allActors = Object.values(store.actors);
+  const inSceneActors = allActors.filter((a) => a.inScene);
+  const playerActors = inSceneActors.filter((a) => a.playerControlled);
+  const aiActors = inSceneActors.filter((a) => !a.playerControlled);
   return {
     ruleset: {
       id: compiled.id,
@@ -186,8 +194,20 @@ export function buildPromptTemplateContext(
     },
     actor: activeActor
       ? actorView(activeActor, computed, compiled, store)
-      : { name: '', role: '', level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
+      : { name: '', role: '', playerControlled: false, level: 1, archetypes: [], traits: [], conditions: [], flags: {}, attr: {}, res: {}, resMax: {}, derived: {}, summary: '' },
     roles,
+    cast: {
+      playerNames: playerActors.map((a) => a.name).join(', '),
+      aiNames: aiActors.map((a) => a.name).join(', '),
+      otherPlayerNames: playerActors.filter((a) => a.id !== actorId).map((a) => a.name).join(', '),
+      otherAiNames: aiActors.filter((a) => a.id !== actorId).map((a) => a.name).join(', '),
+      playerCount: playerActors.length,
+      aiCount: aiActors.length,
+    },
+    turns: {
+      active: Boolean(store.turns?.active),
+      round: store.turns?.round || 0,
+    },
     stage: {
       label: compiled.manifest.stage?.label || 'Stage',
       name: store.stage.name || '',
@@ -206,7 +226,7 @@ export function buildPromptTemplateContext(
       vars: store.world.vars || {},
     },
     party: allActors.map((a) => `${a.name} (${a.role})`).join(', '),
-    inScene: allActors.filter((a) => a.inScene).map((a) => a.name).join(', '),
+    inScene: inSceneActors.map((a) => a.name).join(', '),
     ...(opts.vars || {}),
   };
 }
@@ -221,47 +241,57 @@ export function resolveAiPrompt(
   callType: string,
   opts: { actorId?: string; vars?: Record<string, any> } = {}
 ): ResolvedAiPrompt {
-  const pDef = compiled.manifest.aiPrompts?.[callType];
-  if (!pDef || typeof pDef.systemPrompt !== 'string') {
+  const rawDef = compiled.manifest.aiPrompts?.[callType];
+  if (!rawDef) {
+    return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
+  }
+  const variants = Array.isArray(rawDef) ? rawDef : [rawDef];
+  if (variants.length === 0) {
     return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
   }
 
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const computed = actor ? getActorComputed(compiled, store, actorId) : undefined;
-  if (pDef.when) {
-    const evalCtx = {
-      actor,
-      self: actor,
-      attr: computed?.attr || {},
-      mod: computed?.mod || {},
-      derived: computed?.derived || {},
-      res: actor?.res || {},
-      resMax: actor?.resMax || {},
-      world: store.world,
-      stage: store.stage,
-    };
-    if (!evalExpr(pDef.when, evalCtx).value) {
-      return { found: false, callType, mode: pDef.mode || 'append', systemPrompt: '', priority: 0 };
-    }
-  }
-
   const tplCtx = buildPromptTemplateContext(compiled, store, opts);
-  let systemPrompt = renderPromptTemplate(pDef.systemPrompt, tplCtx).trim();
-  if (!systemPrompt && pDef.fallback) systemPrompt = pDef.fallback.trim();
-  if (typeof pDef.maxChars === 'number' && pDef.maxChars > 0 && systemPrompt.length > pDef.maxChars) {
-    systemPrompt = systemPrompt.slice(0, pDef.maxChars);
-  }
-  const userPrompt = pDef.userPromptTemplate
-    ? renderPromptTemplate(pDef.userPromptTemplate, tplCtx).trim()
-    : undefined;
-
-  return {
-    found: Boolean(systemPrompt),
-    callType,
-    mode: pDef.mode || (callType === 'observer' ? 'append' : 'replace'),
-    systemPrompt,
-    ...(userPrompt ? { userPrompt } : {}),
-    priority: pDef.priority ?? (callType === 'storyteller' ? 980 : 940),
+  const evalCtx = {
+    actor,
+    self: actor,
+    attr: computed?.attr || {},
+    mod: computed?.mod || {},
+    derived: computed?.derived || {},
+    res: actor?.res || {},
+    resMax: actor?.resMax || {},
+    roles: tplCtx.roles,
+    cast: tplCtx.cast,
+    turns: tplCtx.turns,
+    world: store.world,
+    stage: store.stage,
   };
+
+  for (const pDef of variants) {
+    if (!pDef || typeof pDef.systemPrompt !== 'string') continue;
+    if (pDef.when && !evalExpr(pDef.when, evalCtx).value) continue;
+
+    let systemPrompt = renderPromptTemplate(pDef.systemPrompt, tplCtx).trim();
+    if (!systemPrompt && pDef.fallback) systemPrompt = pDef.fallback.trim();
+    if (!systemPrompt) continue;
+    if (typeof pDef.maxChars === 'number' && pDef.maxChars > 0 && systemPrompt.length > pDef.maxChars) {
+      systemPrompt = systemPrompt.slice(0, pDef.maxChars);
+    }
+    const userPrompt = pDef.userPromptTemplate
+      ? renderPromptTemplate(pDef.userPromptTemplate, tplCtx).trim()
+      : undefined;
+
+    return {
+      found: true,
+      callType,
+      mode: pDef.mode || (callType === 'observer' ? 'append' : 'replace'),
+      systemPrompt,
+      ...(userPrompt ? { userPrompt } : {}),
+      priority: pDef.priority ?? (callType === 'storyteller' ? 980 : 940),
+    };
+  }
+
+  return { found: false, callType, mode: 'append', systemPrompt: '', priority: 0 };
 }

@@ -70,7 +70,7 @@ const MAID_RPG_MANIFEST = {
   schemaVersion: 1,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.16',
+  version: '1.5.17',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -2027,7 +2027,8 @@ const MAID_RPG_MANIFEST = {
     boxPrefix: '[MaidRPG:',
     genreCue: 'Slapstick anime mansion comedy and melodrama following Maid: The Role-Playing Game.',
     maxAnChars: 1200,
-    maxMemoryChars: 2200,
+    maxMemoryChars: 2800,
+    maxInSceneActors: 6,
     compactBodyAndRestraints: true,
     statScaleNote: '0-6 scale',
     weatherLabelExpr: "stage.fields.world == 'Space' ? 'Artificial sky' : 'Weather'",
@@ -2086,12 +2087,15 @@ const MAID_RPG_MANIFEST = {
     model: 'glm-4-6',
     maxDeltaPerTurn: 25,
     maxExtraJsonFields: 6,
+    trackConditions: ['fainted', 'seduced', 'costume_changed'],
+    trackSlotDamage: true,
     extraJsonFields: {},
     promptRules: [
       'Only emit integer deltas for stress, favor, or powerSources; never narrate system boxes.',
       'Use actorDeltas keyed by exact actor name when multiple characters gain/lose Favor or Stress.',
       'The Master never receives Favor; emit powerSources: -1 only when the Master explicitly invokes an absolute Session Order.',
       'Use sourceTag "romantic_activity" when Stress rises from romantic heartbreak or betrayal.',
+      'Include damageSlots when a maid uniform piece is torn/missing, and addConditions only when clearly fainted, seduced, or costume_changed.',
     ],
     doIntentCategories: [
       { key: 'action', description: 'Housework, chore, or general mansion action', routeToCheckId: 'action' },
@@ -2101,19 +2105,72 @@ const MAID_RPG_MANIFEST = {
     ],
   },
   aiPrompts: {
-    storyteller: {
-      systemPrompt:
-        "Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama. Master {{roles.master.summary | an eccentric Mansion Master}} commands, evaluates, teases, and rewards the staff in-character at {{stage.name | the Mansion}}; leave {{actor.name}}'s actions and dialogue to the player.",
-      mode: 'replace',
-      priority: 980,
-    },
-    author_note: {
-      systemPrompt:
-        'Voice Master {{roles.master.name | Master}} (traits: {{roles.master.traits | eccentric}}; explosion: {{roles.master.flags.stressExplosion | Spoiled Child}}) responding directly to {{actor.name}}.',
-      when: "actor.role != 'master'",
-      mode: 'replace',
-      priority: 930,
-    },
+    storyteller: [
+      {
+        when: "actor.role == 'master' && actor.playerControlled",
+        systemPrompt:
+          'Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. The player controls Master {{actor.name}}; portray the AI-controlled staff ({{cast.otherAiNames | the mansion staff}}) reacting, competing, and performing duties in-character, and NEVER write actions, commands, or dialogue for {{actor.name}}.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        when: "roles.master.exists && roles.master.playerControlled && !actor.playerControlled",
+        systemPrompt:
+          "Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. Act proactively in-character as {{actor.name}} ({{actor.flags.aiBehaviorHint | serving eagerly and competing for Favor}}); leave Master {{roles.master.name}}'s actions, commands, and dialogue strictly to the player.",
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        when: "actor.role == 'master' && !actor.playerControlled",
+        systemPrompt:
+          'Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. Act in-character as Master {{actor.name}}, commanding, evaluating, teasing, and rewarding the staff.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        when: "!actor.playerControlled && actor.role != 'master' && (turns.active || cast.playerCount > 0)",
+        systemPrompt:
+          'Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. Act proactively in-character as {{actor.name}} ({{actor.flags.aiBehaviorHint | serving eagerly and competing for Favor}}). Master {{roles.master.summary | an eccentric Mansion Master}} observes and judges the staff in-character.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        systemPrompt:
+          "Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama. Master {{roles.master.summary | an eccentric Mansion Master}} commands, evaluates, teases, and rewards the staff in-character at {{stage.name | the Mansion}}; leave {{actor.name}}'s actions and dialogue to the player.",
+        mode: 'replace',
+        priority: 980,
+      },
+    ],
+    author_note: [
+      {
+        when: "actor.role != 'master' && roles.master.exists && roles.master.playerControlled && !actor.playerControlled",
+        systemPrompt:
+          "Spotlight {{actor.name}}'s actions, rivalry, and service in-character at {{stage.name | the Mansion}}; never speak, command, or decide for player-controlled Master {{roles.master.name}}.",
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        when: "actor.role != 'master' && roles.master.exists && roles.master.playerControlled && actor.playerControlled",
+        systemPrompt:
+          'Describe the immediate mansion situation and AI staff reactions around {{actor.name}}, leaving actions and dialogue for {{actor.name}} and Master {{roles.master.name}} to the player.',
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        when: "actor.role != 'master' && !actor.playerControlled && (turns.active || cast.playerCount > 0)",
+        systemPrompt:
+          "Spotlight {{actor.name}}'s in-character turn first (with Master {{roles.master.name | Master}} watching to judge afterward); keep {{actor.name}} proactive.",
+        mode: 'replace',
+        priority: 930,
+      },
+      {
+        when: "actor.role != 'master'",
+        systemPrompt:
+          'Voice Master {{roles.master.name | Master}} (traits: {{roles.master.traits | eccentric}}; explosion: {{roles.master.flags.stressExplosion | Spoiled Child}}) responding directly to {{actor.name}}.',
+        mode: 'replace',
+        priority: 930,
+      },
+    ],
     observer: {
       systemPrompt:
         'Maid RPG Rules: The Master never receives Favor. Maids gain Favor from service, romance, or rescues; Stress rises from combat, humiliation, or romantic heartbreak (note sourceTag romantic_activity if heartbroken). Only emit integer deltas.',
@@ -2135,6 +2192,68 @@ const MAID_RPG_MANIFEST = {
       mode: 'replace',
     },
   },
+  aiTurnActions: [
+    {
+      id: 'ai_calm_stress',
+      label: 'Spend Favor to Calm Stress',
+      kind: 'spend',
+      roles: ['maid', 'head_maid', 'butler', 'apprentice_maid', 'apprentice_butler'],
+      when: 'res.stress >= derived.spirit * 0.7 && res.favor >= 1',
+      weightExpr: '3',
+      spendId: 'remove_stress',
+    },
+    {
+      id: 'ai_service_chore',
+      label: 'Service / Chore Check',
+      kind: 'check',
+      roles: ['maid', 'head_maid', 'butler', 'apprentice_maid', 'apprentice_butler'],
+      weightExpr: '3',
+      checkId: 'action',
+      attrMode: 'highest',
+      dcExpr: '6',
+    },
+    {
+      id: 'ai_rival_combat',
+      label: 'Rival Clash',
+      kind: 'check',
+      roles: ['maid', 'head_maid', 'apprentice_maid'],
+      weightExpr: '2',
+      checkId: 'combat',
+      attrMode: 'highest',
+      targetRoles: ['maid', 'head_maid', 'apprentice_maid', 'butler'],
+    },
+    {
+      id: 'ai_seduce_master',
+      label: 'Seduce the Master',
+      kind: 'check',
+      roles: ['maid', 'head_maid', 'apprentice_maid'],
+      when: 'res.favor >= 2',
+      weightExpr: '1',
+      checkId: 'seduction',
+      attrMode: 'highest',
+      targetRoles: ['master'],
+    },
+    {
+      id: 'ai_comfort_ally',
+      label: 'Comfort Staff',
+      kind: 'check',
+      roles: ['maid', 'head_maid', 'butler', 'apprentice_maid', 'apprentice_butler'],
+      when: 'res.stress > 0',
+      weightExpr: '1',
+      checkId: 'comforting',
+      attrMode: 'highest',
+      dcExpr: '6',
+    },
+    {
+      id: 'ai_random_event',
+      label: 'Trigger Random Event',
+      kind: 'spend',
+      roles: ['maid', 'apprentice_maid'],
+      when: 'res.favor >= 6',
+      weightExpr: '1',
+      spendId: 'trigger_random_event',
+    },
+  ],
 };
 
 // ---------------- Catalog Entry Contents (In-Tabletop Only) ----------------

@@ -144,7 +144,7 @@ export function projectStorytellerView(
     if (eDef?.proseTemplate) {
       view.inSceneRelations.push({
         text: interp(eDef.proseTemplate, { from: fromActor.name, to: toActor.name, value: edge.value }),
-        priority: 65,
+        priority: 865,
       });
     }
   }

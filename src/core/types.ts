@@ -57,7 +57,28 @@ export interface RulesetManifest {
   ui?: UiConfigDef;
   context: ContextTemplateDef;
   observer: ObserverConfigDef;
-  aiPrompts?: Record<string, AiPromptDef>;
+  aiPrompts?: Record<string, AiPromptEntry>;
+  aiTurnActions?: AiTurnActionDef[];
+}
+
+export type AiPromptEntry = AiPromptDef | AiPromptDef[];
+
+export interface AiTurnActionDef {
+  id: string;
+  label: string;
+  kind: 'check' | 'spend' | 'table';
+  roles?: string[];
+  when?: string;
+  weightExpr?: string;
+  checkId?: string;
+  attrMode?: 'highest' | 'lowest' | 'random' | 'fixed';
+  attr?: string;
+  dcExpr?: string;
+  targetRoles?: string[];
+  preferOppositeControl?: boolean;
+  spendId?: string;
+  tableId?: string;
+  cueTemplate?: string;
 }
 
 export interface AiPromptDef {
@@ -1025,6 +1046,7 @@ export interface ContextTemplateDef {
   genreCue?: string;
   maxAnChars?: number;
   maxMemoryChars?: number;
+  maxInSceneActors?: number;
   compactBodyAndRestraints?: boolean;
   includeAppearanceInMemory?: boolean;
   includeImageTagsInMemory?: boolean;
@@ -1042,6 +1064,9 @@ export interface ObserverConfigDef {
   model?: string;
   maxDeltaPerTurn?: number;
   maxExtraJsonFields?: number;
+  trackConditions?: string[];
+  trackSlotDamage?: boolean;
+  autoRollIntent?: boolean;
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
   promptRules: string[];
   doIntentCategories: Array<{ key: string; description: string; routeToCheckId?: string }>;

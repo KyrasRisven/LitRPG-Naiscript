@@ -267,13 +267,25 @@ export function buildMemoryBlock(
   }
 
   // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
+  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
+  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
+  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
   const otherCast = Object.values(store.actors)
     .filter((a) => a.id !== actorId && a.inScene)
     .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
-    .slice(0, 4);
+    .sort((a, b) => {
+      const pa = a.playerControlled ? 0 : 1;
+      const pb = b.playerControlled ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      const na = a.id === nextTurnId ? 0 : 1;
+      const nb = b.id === nextTurnId ? 0 : 1;
+      return na - nb;
+    })
+    .slice(0, maxOther);
+  const compactOther = otherCast.length >= 3;
   for (const a of otherCast) {
     lines.push({
-      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store)}`,
+      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
       priority: 840,
     });
   }
@@ -343,6 +355,15 @@ export function buildAuthorNoteBlock(
         priority: 945,
       });
     }
+  }
+  const guardedPlayers = Object.values(store.actors).filter(
+    (a) => a.inScene && a.playerControlled && !(turnInfo.active && turnInfo.currentActor?.id === a.id)
+  );
+  if (guardedPlayers.length > 0) {
+    lines.push({
+      text: `Player-Controlled (do NOT write actions, decisions, or dialogue for): ${guardedPlayers.map((a) => a.name).join(', ')}.`,
+      priority: 940,
+    });
   }
   const anPrompt = resolveAiPrompt(compiled, store, 'author_note', opts);
   if (anPrompt.found) {

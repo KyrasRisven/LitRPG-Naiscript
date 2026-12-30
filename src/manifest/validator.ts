@@ -215,10 +215,47 @@ export function validateManifest(
     checkAst(`context.inSceneSummaryLines[${i}].expr`, sl.expr);
   }
   for (const [pKey, pDef] of Object.entries(m.aiPrompts || {})) {
-    if (!pDef || typeof pDef.systemPrompt !== 'string') {
+    if (Array.isArray(pDef)) {
+      if (pDef.length === 0) {
+        errors.push(`aiPrompts.${pKey} array must not be empty.`);
+        continue;
+      }
+      for (let i = 0; i < pDef.length; i++) {
+        const variant = pDef[i];
+        if (!variant || typeof variant.systemPrompt !== 'string') {
+          errors.push(`aiPrompts.${pKey}[${i}].systemPrompt must be a string.`);
+        } else if (variant.when) {
+          checkAst(`aiPrompts.${pKey}[${i}].when`, variant.when);
+        }
+      }
+    } else if (!pDef || typeof pDef.systemPrompt !== 'string') {
       errors.push(`aiPrompts.${pKey}.systemPrompt must be a string.`);
     } else if (pDef.when) {
       checkAst(`aiPrompts.${pKey}.when`, pDef.when);
+    }
+  }
+  const aiCheckIds = new Set(Object.keys(m.resolution?.checks || {}));
+  const aiSpendIds = new Set((m.spendActions || []).map((s) => s.id));
+  for (let i = 0; i < (m.aiTurnActions || []).length; i++) {
+    const act = m.aiTurnActions![i];
+    if (!act || !act.id || typeof act.id !== 'string') {
+      errors.push(`aiTurnActions[${i}].id is required.`);
+      continue;
+    }
+    if (!['check', 'spend', 'table'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', or 'table'.`);
+    }
+    checkAst(`aiTurnActions.${act.id}.when`, act.when);
+    checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
+    checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
+    if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
+      errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
+    }
+    if (act.kind === 'spend' && act.spendId && !aiSpendIds.has(act.spendId)) {
+      errors.push(`aiTurnActions.${act.id}.spendId references unknown spendAction '${act.spendId}'.`);
+    }
+    if (act.kind === 'table' && act.tableId && tableIds.size > 0 && !tableIds.has(act.tableId)) {
+      errors.push(`aiTurnActions.${act.id}.tableId references unknown table '${act.tableId}'.`);
     }
   }
   for (const sb of m.ui?.statusBadges || []) {

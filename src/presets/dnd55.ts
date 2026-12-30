@@ -550,17 +550,27 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
   observer: {
     trackedResources: ['hp'],
     maxExtraJsonFields: 6,
+    trackConditions: ['prone', 'poisoned', 'restrained', 'frightened', 'unconscious'],
     extraJsonFields: {},
     promptRules: ['Only emit numeric deltas.'],
     doIntentCategories: [{ key: 'attack', description: 'Physical attack', routeToCheckId: 'check' }],
   },
   aiPrompts: {
-    storyteller: {
-      systemPrompt:
-        'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
-      mode: 'replace',
-      priority: 980,
-    },
+    storyteller: [
+      {
+        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+      {
+        systemPrompt:
+          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
+        mode: 'replace',
+        priority: 980,
+      },
+    ],
     author_note: {
       systemPrompt:
         'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
@@ -573,4 +583,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
       mode: 'append',
     },
   },
+  aiTurnActions: [
+    { id: 'ai_skill_check', label: 'Action Check', kind: 'check', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
+  ],
 };

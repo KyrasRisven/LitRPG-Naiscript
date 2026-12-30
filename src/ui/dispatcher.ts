@@ -29,6 +29,7 @@ import {
   rollWorldWeather,
   setWorldVar,
 } from '../engine/timeAndSafety.ts';
+import { runAiTurnAction } from '../engine/aiTurn.ts';
 import {
   advanceTurn,
   endTurnTracker,
@@ -677,6 +678,16 @@ export async function runSlashCommand(
       ok: true,
       message: `Observer: ${store.ui.observerEnabled ? 'ON' : 'OFF'}. Usage: /observer [on|off|toggle|run]`,
     };
+  }
+
+  if (low === '/aiact' || low.startsWith('/aiact ') || low === '/ai act' || low.startsWith('/ai act ')) {
+    const actionId = low.startsWith('/aiact') ? cmd.slice(6).trim() : cmd.slice(7).trim();
+    const res = await runAiTurnAction(compiled, store, {
+      actionId: actionId || undefined,
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
+    return { ok: res.ok, message: res.message };
   }
 
   if (low === '/init') {

@@ -223,3 +223,165 @@ test('AI Master upgrades: Favorite Maid Type, no self-addressing AN, staff stand
   assert.equal(undoRes.ok, true);
   assert.equal(store.actors[makoto.id].res.favor, 10);
 });
+
+test('AI Maid Turn upgrades: control-aware prompts, anti-godmoding guard, compact multi-maid memory, /aiact, enhanced Observer, and validator', async () => {
+  const lb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { collectUiNodes, VALID_NAISCRIPT_WIDGETS } = await import('./helpers/mockApi.mjs');
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor } = await loadSrc('state/store.ts');
+  const { buildMemoryBlock, buildAuthorNoteBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { startTurnTracker, setTurnActor } = await loadSrc('engine/turns.ts');
+  const { runSlashCommand, renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { parseAndClampObserverJson, applyObserverResult, buildObserverPrompt } = await loadSrc('narrative/observer.ts');
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const mock = createMockApi({ categories: lb.categories, entries: lb.entries });
+  const loaded = await loadManifestFromLorebook(mock.api, {});
+  assert.equal(loaded.ok, true, `Validation errors: ${loaded.errors.join('; ')}`);
+  const compiled = loaded.compiled;
+
+  // --- Scenario 1: Player = Master, AI = 4 maids ---
+  const store1 = createInitialStore(compiled, { actorName: 'Makoto' });
+  const makoto1 = store1.actors[store1.activeActorId];
+  makoto1.role = 'maid';
+  makoto1.res.favor = 8;
+  makoto1.flags.aiBehaviorHint = 'tries to serve tea first';
+
+  const master1 = createInitialActor(compiled, 'master_1', 'Sir James', { role: 'master', playerControlled: true, seed: 21 });
+  store1.actors[master1.id] = master1;
+  const reina = createInitialActor(compiled, 'maid_2', 'Reina', { role: 'maid', seed: 22 });
+  reina.res.favor = 5;
+  store1.actors[reina.id] = reina;
+  const yuki = createInitialActor(compiled, 'maid_3', 'Yuki', { role: 'maid', seed: 23 });
+  yuki.res.favor = 4;
+  store1.actors[yuki.id] = yuki;
+  const hana = createInitialActor(compiled, 'maid_4', 'Hana', { role: 'maid', seed: 24 });
+  hana.res.favor = 6;
+  store1.actors[hana.id] = hana;
+
+  store1.relationships.push({ edgeType: 'seduced_by', from: reina.id, to: master1.id, value: 1 });
+  store1.stage.name = 'Rose Manor';
+  store1.activeActorId = master1.id;
+  store1.stateRev++;
+
+  // On Master's turn (playerControlled = true)
+  const masterMem1 = buildMemoryBlock(compiled, store1);
+  assert.ok(masterMem1.includes('The player controls Master Sir James'), `Missing Player-Master directive:\n${masterMem1}`);
+  assert.ok(masterMem1.includes('NEVER write actions, commands, or dialogue for Sir James'), `Missing Master hands-off:\n${masterMem1}`);
+  assert.ok(masterMem1.includes('Makoto') && masterMem1.includes('Reina') && masterMem1.includes('Yuki') && masterMem1.includes('Hana'), `Missing one of 4 maids in Memory:\n${masterMem1}`);
+  assert.ok(masterMem1.includes('Reina is seduced by Sir James'), `Missing inScene relation in compact Memory:\n${masterMem1}`);
+  assert.ok(masterMem1.length <= (compiled.manifest.context.maxMemoryChars ?? 2800), `Memory exceeded maxMemoryChars: ${masterMem1.length}`);
+
+  const masterAn1 = buildAuthorNoteBlock(compiled, store1);
+  assert.ok(masterAn1.includes('Player-Controlled (do NOT write actions, decisions, or dialogue for): Sir James.'), `Missing anti-godmoding guard on Master:\n${masterAn1}`);
+  assert.ok(!masterAn1.includes('responding directly to Sir James'));
+
+  // On AI maid's turn when Master is Player-Controlled
+  store1.activeActorId = makoto1.id;
+  const maidMem1 = buildMemoryBlock(compiled, store1);
+  assert.ok(maidMem1.includes('Act proactively in-character as Makoto'), `AI maid should act proactively:\n${maidMem1}`);
+  assert.ok(maidMem1.includes("leave Master Sir James's actions, commands, and dialogue strictly to the player"), `Should leave Player-Master to player:\n${maidMem1}`);
+  assert.ok(!maidMem1.includes("leave Makoto's actions and dialogue to the player"));
+  const maidAn1 = buildAuthorNoteBlock(compiled, store1);
+  assert.ok(maidAn1.includes("Spotlight Makoto's actions"), `AN should spotlight AI maid:\n${maidAn1}`);
+  assert.ok(maidAn1.includes('Player-Controlled (do NOT write actions, decisions, or dialogue for): Sir James.'), `AN must guard Player-Master:\n${maidAn1}`);
+  assert.ok(!maidAn1.includes('Voice Master Sir James'), `AN must NOT tell AI to voice Player-Master:\n${maidAn1}`);
+
+  // --- Scenario 2: Player = 1 Maid, AI = 2 other maids + AI Master ---
+  const store2 = createInitialStore(compiled, { actorName: 'Makoto' });
+  const pMaid = store2.actors[store2.activeActorId];
+  pMaid.role = 'maid';
+  pMaid.playerControlled = true;
+  const aiMaster = createInitialActor(compiled, 'master_1', 'Lord Victor', { role: 'master', seed: 30 });
+  store2.actors[aiMaster.id] = aiMaster;
+  const akane = createInitialActor(compiled, 'maid_2', 'Akane', { role: 'maid', seed: 31 });
+  akane.res.favor = 10;
+  akane.res.stress = 16;
+  store2.actors[akane.id] = akane;
+  const mei = createInitialActor(compiled, 'maid_3', 'Mei', { role: 'maid', seed: 32 });
+  store2.actors[mei.id] = mei;
+
+  startTurnTracker(compiled, store2, { rng: createRng(5) });
+  setTurnActor(compiled, store2, akane.id, { rng: createRng(6) });
+
+  const akaneMem = buildMemoryBlock(compiled, store2);
+  assert.ok(akaneMem.includes('Act proactively in-character as Akane'), `Mixed-cast AI maid should act proactively:\n${akaneMem}`);
+  assert.ok(!akaneMem.includes("leave Akane's actions and dialogue to the player"));
+
+  const akaneAn = buildAuthorNoteBlock(compiled, store2);
+  assert.ok(akaneAn.includes("Spotlight Akane's in-character turn first"), `AN should spotlight Akane:\n${akaneAn}`);
+  assert.ok(akaneAn.includes('Player-Controlled (do NOT write actions, decisions, or dialogue for): Makoto.'), `AN must guard player maid Makoto:\n${akaneAn}`);
+
+  // --- /aiact & AI Action UI button ---
+  store2.activeActorId = pMaid.id;
+  const blockedAi = await runSlashCommand(compiled, store2, '/aiact', { rng: createRng(7) });
+  assert.equal(blockedAi.ok, false);
+  assert.match(blockedAi.message, /Player-Controlled/i);
+
+  store2.activeActorId = akane.id;
+  const calmRes = await runSlashCommand(compiled, store2, '/aiact ai_calm_stress', { rng: createRng(8) });
+  assert.equal(calmRes.ok, true, calmRes.message);
+  assert.ok(store2.ui.primedCue.includes('Akane'), `Expected primedCue for Akane: ${store2.ui.primedCue}`);
+
+  const choreRes = await runSlashCommand(compiled, store2, '/aiact ai_service_chore', { rng: createRng(9) });
+  assert.equal(choreRes.ok, true, choreRes.message);
+  assert.ok(choreRes.message.includes('Service / Chore Check'));
+
+  const seduceRes = await runSlashCommand(compiled, store2, '/aiact ai_seduce_master', { rng: createRng(10) });
+  assert.equal(seduceRes.ok, true, seduceRes.message);
+  assert.ok(seduceRes.message.includes('Lord Victor'));
+
+  // Play tab renders AI Action button on AI turn and stays within 120 valid widgets
+  store2.ui.activeTab = 'play';
+  setTurnActor(compiled, store2, akane.id, { rng: createRng(11) });
+  const playNodes = collectUiNodes(renderSidebarPanel(compiled, store2, {}));
+  assert.ok(playNodes.length <= 120, `Play tab exceeded 120 nodes: ${playNodes.length}`);
+  for (const n of playNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  assert.ok(playNodes.some((n) => n.type === 'button' && n.text === 'AI Action'), 'Missing AI Action button on AI turn');
+
+  // --- Enhanced Observer: damageSlots, addConditions, whitelist, intentCheckId ---
+  const obsPrompt = buildObserverPrompt(compiled, store2, '', 'Akane rips her apron and swoons.');
+  assert.ok(obsPrompt.systemPrompt.includes('Allowed conditions'));
+  assert.ok(obsPrompt.systemPrompt.includes('Allowed equipment slots'));
+
+  const parsedObs = parseAndClampObserverJson(
+    compiled,
+    store2,
+    JSON.stringify({
+      actorDeltas: {
+        Akane: {
+          damageSlots: ['apron', 'not_a_real_slot'],
+          addConditions: ['fainted', 'bogus_condition'],
+        },
+      },
+      intent: 'seduction',
+    })
+  );
+  assert.deepEqual(parsedObs.actorDeltas.Akane.damageSlots, ['apron']);
+  assert.deepEqual(parsedObs.actorDeltas.Akane.addConditions, ['fainted']);
+  assert.equal(parsedObs.intentCheckId, 'seduction');
+
+  const appliedObs = applyObserverResult(compiled, store2, parsedObs);
+  assert.equal(appliedObs.suggestedCheckId, 'seduction');
+  assert.ok(appliedObs.cues.some((c) => c.includes('/roll seduction')));
+  assert.ok(akane.conditions.some((c) => c.key === 'fainted'));
+  assert.equal(akane.inventory.find((i) => i.slot === 'apron')?.damaged, true);
+
+  // --- Validator catches invalid aiPrompts array variant AST and invalid aiTurnActions refs ---
+  const badManifest = {
+    ...compiled.manifest,
+    aiPrompts: {
+      storyteller: [{ systemPrompt: 'ok', when: '1 + * 2' }],
+    },
+    aiTurnActions: [
+      { id: 'bad_check', label: 'Bad', kind: 'check', checkId: 'does_not_exist' },
+      { id: 'bad_spend', label: 'Bad Spend', kind: 'spend', spendId: 'nope' },
+    ],
+  };
+  const vReport = validateManifest(badManifest);
+  assert.equal(vReport.ok, false);
+  assert.ok(vReport.errors.some((e) => e.includes('aiPrompts.storyteller[0].when')));
+  assert.ok(vReport.errors.some((e) => e.includes('aiTurnActions.bad_check.checkId')));
+  assert.ok(vReport.errors.some((e) => e.includes('aiTurnActions.bad_spend.spendId')));
+});

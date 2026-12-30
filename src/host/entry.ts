@@ -13,6 +13,7 @@ import { runCheck } from '../engine/resolution.ts';
 import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
 import { drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
+import { runAiTurnAction } from '../engine/aiTurn.ts';
 import { advanceTurn } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { executeSpendAction } from '../engine/transactions.ts';
@@ -190,14 +191,28 @@ export async function registerInterpreterHost(
       );
       const rawText = extractGenerateText(resp);
       const parsed = parseAndClampObserverJson(compiled, store, rawText);
-      const hasChanges = Object.keys(parsed.actorDeltas).length > 0 || Object.keys(parsed.deltas).length > 0;
+      const hasChanges =
+        Object.keys(parsed.actorDeltas).length > 0 ||
+        Object.keys(parsed.deltas).length > 0 ||
+        Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
       }
       pushSnapshot(store);
       const applied = applyObserverResult(compiled, store, parsed);
       appendLog(store, applied.summary);
-      toast(applied.summary, applied.applied.length > 0 ? 'info' : 'warning');
+      if (
+        parsed.intentCheckId &&
+        compiled.manifest.observer?.autoRollIntent &&
+        !store.actors[store.activeActorId]?.playerControlled
+      ) {
+        const aiRes = await runAiTurnAction(compiled, store, {
+          actionId: parsed.intentCheckId,
+          readShard,
+        });
+        if (aiRes.ok) appendLog(store, aiRes.message);
+      }
+      toast(applied.summary, applied.changes.length > 0 ? 'info' : 'warning');
       return { ok: true, message: applied.summary };
     } catch (e: any) {
       const msg = `Observer failed: ${e?.message || e}`;
@@ -289,6 +304,14 @@ export async function registerInterpreterHost(
     onNextTurn: async () => {
       pushSnapshot(store);
       const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onAiTurnAction: async (actionId?: string) => {
+      pushSnapshot(store);
+      const cmd = actionId ? `/aiact ${actionId}` : '/aiact';
+      const res = await runSlashCommand(compiled, store, cmd, { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
