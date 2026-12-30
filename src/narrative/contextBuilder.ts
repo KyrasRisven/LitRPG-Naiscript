@@ -96,6 +96,7 @@ export function buildMemoryBlock(
     const charDetails: string[] = [];
     if (actor.role) charDetails.push(getRoleLabel(compiled, actor.role));
     if (actor.archetypes?.length) charDetails.push(actor.archetypes.join(' / '));
+    if (actor.playerControlled) charDetails.push('Player');
     if (showLevel) charDetails.push(lvlLabel);
     const meta = charDetails.length > 0 ? ` (${charDetails.join(' · ')})` : '';
     lines.push({ text: `Character: ${actor.name}${meta}`, priority: 950 });
@@ -150,7 +151,7 @@ export function buildMemoryBlock(
     if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
       lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
     }
-    if (typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
+    if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
     }
 

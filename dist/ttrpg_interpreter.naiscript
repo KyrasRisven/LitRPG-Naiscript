@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.15
+version: 0.1.17
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798580564977
+updatedAt: 1798597699759
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798580564977
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.15';
+const INTERPRETER_VERSION = '0.1.17';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1726,6 +1726,7 @@ function rollActorBehaviorHint(
   actor                   ,
   opts                                        = {}
 )                     {
+  if (actor.playerControlled) return undefined;
   const pool = getBehaviorHintPool(compiled, actor);
   if (pool.length === 0) return undefined;
   const current = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
@@ -1927,13 +1928,35 @@ function changeActorRole(
   }
 
   const nextHint = rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
-  if (!nextHint && actor.flags.aiBehaviorHint !== undefined) {
+  if (!nextHint && !actor.playerControlled && actor.flags.aiBehaviorHint !== undefined) {
     delete actor.flags.aiBehaviorHint;
   }
 
   recalcActorResources(compiled, actor, { resetToStart: true, rng: opts.rng });
   store.stateRev++;
   return { ok: true, message: `Changed ${actor.name}'s role to ${getRoleLabel(compiled, targetKey)}.` };
+}
+function setActorPlayerControlled(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  enabled         ,
+  opts                = {}
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  actor.playerControlled = enabled;
+  if (enabled) {
+    actor.flags.aiBehaviorHint = '';
+    store.stateRev++;
+    return { ok: true, message: `${actor.name} is now Player Controlled (AI behavior hints disabled).` };
+  }
+  if (!actor.flags.aiBehaviorHint) {
+    rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
+  }
+  store.stateRev++;
+  const hintNote = actor.flags.aiBehaviorHint ? ` (AI Behavior: ${actor.flags.aiBehaviorHint})` : '';
+  return { ok: true, message: `${actor.name} is now AI Controlled.${hintNote}` };
 }
 
 // ---- manifest/itemEffects.ts ----
@@ -2165,7 +2188,7 @@ function createInitialActor(
   compiled                 ,
   id        ,
   name        ,
-  opts                                   = {}
+  opts                                                               = {}
 )                    {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
@@ -2238,6 +2261,7 @@ function createInitialActor(
     name,
     role,
     inScene: true,
+    playerControlled: Boolean(opts.playerControlled),
     level: 1,
     archetypes: [],
     archetypeLevels: {},
@@ -2259,7 +2283,9 @@ function createInitialActor(
     biometrics,
     hands,
   };
-  rollActorBehaviorHint(compiled, actor, { rng });
+  if (!actor.playerControlled) {
+    rollActorBehaviorHint(compiled, actor, { rng });
+  }
   return actor;
 }
 function createInitialStore(
@@ -2378,6 +2404,7 @@ function deserializeStoreFromStorage(
       role: typeof ra.role === 'string' ? ra.role : 'pc',
       ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
       inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+      playerControlled: Boolean(ra.playerControlled),
       level: typeof ra.level === 'number' ? ra.level : 1,
       archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
       archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
@@ -2458,7 +2485,7 @@ function deserializeStoreFromStorage(
         actor.flags.ageExpr = expr;
       }
     }
-    if (actor.flags.aiBehaviorHint === undefined) {
+    if (!actor.playerControlled && actor.flags.aiBehaviorHint === undefined) {
       rollActorBehaviorHint(compiled, actor, { rng: migRng });
     }
   }
@@ -7144,7 +7171,9 @@ function summarizeActor(
   if (actor.flags?.species) {
     details.push(`Species: ${actor.flags.species}`);
   }
-  if (typeof actor.flags?.aiBehaviorHint === 'string' && actor.flags.aiBehaviorHint.trim()) {
+  if (actor.playerControlled) {
+    details.push('Player-Controlled');
+  } else if (typeof actor.flags?.aiBehaviorHint === 'string' && actor.flags.aiBehaviorHint.trim()) {
     details.push(`Behavior: ${actor.flags.aiBehaviorHint.trim()}`);
   }
   if (compiled && store) {
@@ -7163,6 +7192,7 @@ function actorView(
   return {
     name: actor.name,
     role: actor.role,
+    playerControlled: Boolean(actor.playerControlled),
     level: actor.level,
     archetypes: actor.archetypes || [],
     traits: actor.traits || [],
@@ -7387,6 +7417,7 @@ function buildMemoryBlock(
     const charDetails           = [];
     if (actor.role) charDetails.push(getRoleLabel(compiled, actor.role));
     if (actor.archetypes?.length) charDetails.push(actor.archetypes.join(' / '));
+    if (actor.playerControlled) charDetails.push('Player');
     if (showLevel) charDetails.push(lvlLabel);
     const meta = charDetails.length > 0 ? ` (${charDetails.join(' · ')})` : '';
     lines.push({ text: `Character: ${actor.name}${meta}`, priority: 950 });
@@ -7441,7 +7472,7 @@ function buildMemoryBlock(
     if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
       lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
     }
-    if (typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
+    if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
     }
 
@@ -8144,6 +8175,15 @@ function renderSheetTab(compiled                 , store            , actions   
   }
   const archLine = actor.archetypes.length > 0 ? actor.archetypes.join(' / ') : '';
 
+  const pcToggleBtn = uiBtn(
+    actor.playerControlled ? 'Player Controlled ✓' : 'AI Controlled',
+    () => actions.onTogglePlayerControlled?.(),
+    {
+      ...(actor.playerControlled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      fontSize: UI_FONT.base,
+      padding: '2px 6px',
+    }
+  );
   const chargenSteps = compiled.manifest.chargen || [];
   const chargenBtns        =
     chargenSteps.length > 0
@@ -8152,11 +8192,12 @@ function renderSheetTab(compiled                 , store            , actions   
             [
               uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
               uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
+              pcToggleBtn,
             ],
             { marginTop: '3px' }
           ),
         ]
-      : [];
+      : [uiRow([pcToggleBtn], { marginTop: '3px' })];
 
   const flagSummary           = [];
   const f = actor.flags || {};
@@ -8265,8 +8306,11 @@ function renderSheetTab(compiled                 , store            , actions   
     );
   }
 
-  const hasBehaviorPool = getBehaviorHintPool(compiled, actor).length > 0;
-  const behaviorText = typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim() ? f.aiBehaviorHint.trim() : '';
+  const hasBehaviorPool = !actor.playerControlled && getBehaviorHintPool(compiled, actor).length > 0;
+  const behaviorText =
+    !actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()
+      ? f.aiBehaviorHint.trim()
+      : '';
   if (actor.traits.length > 0 || flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
     const detailLines        = [];
     if (nameRow && namePlacement === 'profile') {
@@ -8892,12 +8936,18 @@ function handleActorBehaviorCommand(
   const arg = String(rawArg || '').trim();
   const argLow = arg.toLowerCase();
   if (!arg) {
+    if (actor.playerControlled) {
+      return { ok: true, message: `${actor.name} is Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const cur = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
     return cur
       ? { ok: true, message: `${actor.name}'s AI Behavior: ${cur}` }
       : { ok: true, message: `${actor.name} has no AI Behavior hint set. Use /behavior roll or /behavior set <text>.` };
   }
   if (argLow === 'roll') {
+    if (actor.playerControlled) {
+      return { ok: false, message: `${actor.name} is marked Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const rolled = rollActorBehaviorHint(compiled, actor, { rng: deps.rng, avoidCurrent: true });
     if (!rolled) {
       return { ok: false, message: `No AI Behavior hints defined for ${actor.name}'s role or class.` };
@@ -8911,6 +8961,9 @@ function handleActorBehaviorCommand(
     return { ok: true, message: `Cleared ${actor.name}'s AI Behavior hint.` };
   }
   if (argLow.startsWith('set ')) {
+    if (actor.playerControlled) {
+      return { ok: false, message: `${actor.name} is marked Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const text = arg.slice(4).trim();
     if (!text) return { ok: false, message: 'Usage: /behavior set <text>' };
     actor.flags.aiBehaviorHint = text;
@@ -8918,6 +8971,30 @@ function handleActorBehaviorCommand(
     return { ok: true, message: `Set ${actor.name}'s AI Behavior: ${text}` };
   }
   return { ok: false, message: 'Usage: /behavior [roll|set <text>|clear]' };
+}
+
+function handleActorPlayerCommand(
+  compiled                 ,
+  store            ,
+  rawArg        ,
+  deps
+)                                   {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const argLow = String(rawArg || '').trim().toLowerCase();
+  if (!argLow) {
+    return { ok: true, message: `${actor.name} is ${actor.playerControlled ? 'Player Controlled' : 'AI Controlled'}.` };
+  }
+  if (argLow === 'on' || argLow === 'true') {
+    return setActorPlayerControlled(compiled, store, actor.id, true, { rng: deps.rng });
+  }
+  if (argLow === 'off' || argLow === 'false') {
+    return setActorPlayerControlled(compiled, store, actor.id, false, { rng: deps.rng });
+  }
+  if (argLow === 'toggle') {
+    return setActorPlayerControlled(compiled, store, actor.id, !actor.playerControlled, { rng: deps.rng });
+  }
+  return { ok: false, message: 'Usage: /player [on|off|toggle]' };
 }
 async function runSlashCommand(
   compiled                 ,
@@ -9307,6 +9384,13 @@ async function runSlashCommand(
     return res;
   }
 
+  if (low === '/player' || low.startsWith('/player ')) {
+    return handleActorPlayerCommand(compiled, store, cmd.slice(7).trim(), deps);
+  }
+  if (low === '/pc' || low.startsWith('/pc ')) {
+    return handleActorPlayerCommand(compiled, store, cmd.slice(3).trim(), deps);
+  }
+
   if (low === '/behavior' || low.startsWith('/behavior ')) {
     return handleActorBehaviorCommand(compiled, store, cmd.slice(9).trim(), deps);
   }
@@ -9356,6 +9440,9 @@ async function runSlashCommand(
   if (low.startsWith('/actor ')) {
     const rest = cmd.slice(7).trim();
     const restLow = rest.toLowerCase();
+    if (restLow === 'player' || restLow.startsWith('player ')) {
+      return handleActorPlayerCommand(compiled, store, rest.slice(6).trim(), deps);
+    }
     if (restLow === 'behavior' || restLow.startsWith('behavior ')) {
       return handleActorBehaviorCommand(compiled, store, rest.slice(8).trim(), deps);
     }
@@ -10483,6 +10570,12 @@ async function registerInterpreterHost(
       const res = await runSlashCommand(compiled, store, '/behavior roll', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onTogglePlayerControlled: async () => {
+      const res = await runSlashCommand(compiled, store, '/player toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
     onCopyText: async (text        , label = 'Text') => {

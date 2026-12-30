@@ -2,7 +2,7 @@
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-export const INTERPRETER_VERSION = '0.1.15';
+export const INTERPRETER_VERSION = '0.1.17';
 export const MEMORY_LIMIT_MB = 8;
 
 export const LIMITS = {

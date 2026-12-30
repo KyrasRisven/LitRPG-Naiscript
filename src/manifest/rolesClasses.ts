@@ -219,6 +219,7 @@ export function rollActorBehaviorHint(
   actor: ActorRuntimeState,
   opts: { rng?: Rng; avoidCurrent?: boolean } = {}
 ): string | undefined {
+  if (actor.playerControlled) return undefined;
   const pool = getBehaviorHintPool(compiled, actor);
   if (pool.length === 0) return undefined;
   const current = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
@@ -425,11 +426,34 @@ export function changeActorRole(
   }
 
   const nextHint = rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
-  if (!nextHint && actor.flags.aiBehaviorHint !== undefined) {
+  if (!nextHint && !actor.playerControlled && actor.flags.aiBehaviorHint !== undefined) {
     delete actor.flags.aiBehaviorHint;
   }
 
   recalcActorResources(compiled, actor, { resetToStart: true, rng: opts.rng });
   store.stateRev++;
   return { ok: true, message: `Changed ${actor.name}'s role to ${getRoleLabel(compiled, targetKey)}.` };
+}
+
+export function setActorPlayerControlled(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  enabled: boolean,
+  opts: { rng?: Rng } = {}
+): { ok: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  actor.playerControlled = enabled;
+  if (enabled) {
+    actor.flags.aiBehaviorHint = '';
+    store.stateRev++;
+    return { ok: true, message: `${actor.name} is now Player Controlled (AI behavior hints disabled).` };
+  }
+  if (!actor.flags.aiBehaviorHint) {
+    rollActorBehaviorHint(compiled, actor, { rng: opts.rng });
+  }
+  store.stateRev++;
+  const hintNote = actor.flags.aiBehaviorHint ? ` (AI Behavior: ${actor.flags.aiBehaviorHint})` : '';
+  return { ok: true, message: `${actor.name} is now AI Controlled.${hintNote}` };
 }

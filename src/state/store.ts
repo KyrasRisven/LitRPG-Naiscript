@@ -16,7 +16,7 @@ export function createInitialActor(
   compiled: CompiledRuleset,
   id: string,
   name: string,
-  opts: { role?: string; seed?: number } = {}
+  opts: { role?: string; seed?: number; playerControlled?: boolean } = {}
 ): ActorRuntimeState {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
@@ -89,6 +89,7 @@ export function createInitialActor(
     name,
     role,
     inScene: true,
+    playerControlled: Boolean(opts.playerControlled),
     level: 1,
     archetypes: [],
     archetypeLevels: {},
@@ -110,7 +111,9 @@ export function createInitialActor(
     biometrics,
     hands,
   };
-  rollActorBehaviorHint(compiled, actor, { rng });
+  if (!actor.playerControlled) {
+    rollActorBehaviorHint(compiled, actor, { rng });
+  }
   return actor;
 }
 
@@ -233,6 +236,7 @@ export function deserializeStoreFromStorage(
       role: typeof ra.role === 'string' ? ra.role : 'pc',
       ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
       inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+      playerControlled: Boolean(ra.playerControlled),
       level: typeof ra.level === 'number' ? ra.level : 1,
       archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
       archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
@@ -313,7 +317,7 @@ export function deserializeStoreFromStorage(
         actor.flags.ageExpr = expr;
       }
     }
-    if (actor.flags.aiBehaviorHint === undefined) {
+    if (!actor.playerControlled && actor.flags.aiBehaviorHint === undefined) {
       rollActorBehaviorHint(compiled, actor, { rng: migRng });
     }
   }

@@ -42,6 +42,15 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
   }
   const archLine = actor.archetypes.length > 0 ? actor.archetypes.join(' / ') : '';
 
+  const pcToggleBtn = uiBtn(
+    actor.playerControlled ? 'Player Controlled ✓' : 'AI Controlled',
+    () => actions.onTogglePlayerControlled?.(),
+    {
+      ...(actor.playerControlled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      fontSize: UI_FONT.base,
+      padding: '2px 6px',
+    }
+  );
   const chargenSteps = compiled.manifest.chargen || [];
   const chargenBtns: any[] =
     chargenSteps.length > 0
@@ -50,11 +59,12 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
             [
               uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
               uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
+              pcToggleBtn,
             ],
             { marginTop: '3px' }
           ),
         ]
-      : [];
+      : [uiRow([pcToggleBtn], { marginTop: '3px' })];
 
   const flagSummary: string[] = [];
   const f = actor.flags || {};
@@ -163,8 +173,11 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     );
   }
 
-  const hasBehaviorPool = getBehaviorHintPool(compiled, actor).length > 0;
-  const behaviorText = typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim() ? f.aiBehaviorHint.trim() : '';
+  const hasBehaviorPool = !actor.playerControlled && getBehaviorHintPool(compiled, actor).length > 0;
+  const behaviorText =
+    !actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()
+      ? f.aiBehaviorHint.trim()
+      : '';
   if (actor.traits.length > 0 || flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
     const detailLines: any[] = [];
     if (nameRow && namePlacement === 'profile') {

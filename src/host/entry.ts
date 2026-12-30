@@ -216,6 +216,12 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onTogglePlayerControlled: async () => {
+      const res = await runSlashCommand(compiled, store, '/player toggle', { readShard, onSelectManifest: actions.onSelectManifest });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
     onCopyText: async (text: string, label = 'Text') => {
       const clean = String(text || '').trim();
       if (!clean) {

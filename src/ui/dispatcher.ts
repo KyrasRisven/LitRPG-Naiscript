@@ -39,6 +39,7 @@ import {
   getClassesForRole,
   recalcActorResources,
   rollActorBehaviorHint,
+  setActorPlayerControlled,
 } from '../manifest/rolesClasses.ts';
 import { buildCharacterAppearance } from '../narrative/appearance.ts';
 import { listAiPromptTypes, resolveAiPrompt } from '../narrative/prompts.ts';
@@ -171,12 +172,18 @@ function handleActorBehaviorCommand(
   const arg = String(rawArg || '').trim();
   const argLow = arg.toLowerCase();
   if (!arg) {
+    if (actor.playerControlled) {
+      return { ok: true, message: `${actor.name} is Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const cur = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
     return cur
       ? { ok: true, message: `${actor.name}'s AI Behavior: ${cur}` }
       : { ok: true, message: `${actor.name} has no AI Behavior hint set. Use /behavior roll or /behavior set <text>.` };
   }
   if (argLow === 'roll') {
+    if (actor.playerControlled) {
+      return { ok: false, message: `${actor.name} is marked Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const rolled = rollActorBehaviorHint(compiled, actor, { rng: deps.rng, avoidCurrent: true });
     if (!rolled) {
       return { ok: false, message: `No AI Behavior hints defined for ${actor.name}'s role or class.` };
@@ -190,6 +197,9 @@ function handleActorBehaviorCommand(
     return { ok: true, message: `Cleared ${actor.name}'s AI Behavior hint.` };
   }
   if (argLow.startsWith('set ')) {
+    if (actor.playerControlled) {
+      return { ok: false, message: `${actor.name} is marked Player Controlled (AI behavior hints disabled). Use /player off to enable AI control.` };
+    }
     const text = arg.slice(4).trim();
     if (!text) return { ok: false, message: 'Usage: /behavior set <text>' };
     actor.flags.aiBehaviorHint = text;
@@ -197,6 +207,30 @@ function handleActorBehaviorCommand(
     return { ok: true, message: `Set ${actor.name}'s AI Behavior: ${text}` };
   }
   return { ok: false, message: 'Usage: /behavior [roll|set <text>|clear]' };
+}
+
+function handleActorPlayerCommand(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  rawArg: string,
+  deps: Record<string, any>
+): { ok: boolean; message: string } {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const argLow = String(rawArg || '').trim().toLowerCase();
+  if (!argLow) {
+    return { ok: true, message: `${actor.name} is ${actor.playerControlled ? 'Player Controlled' : 'AI Controlled'}.` };
+  }
+  if (argLow === 'on' || argLow === 'true') {
+    return setActorPlayerControlled(compiled, store, actor.id, true, { rng: deps.rng });
+  }
+  if (argLow === 'off' || argLow === 'false') {
+    return setActorPlayerControlled(compiled, store, actor.id, false, { rng: deps.rng });
+  }
+  if (argLow === 'toggle') {
+    return setActorPlayerControlled(compiled, store, actor.id, !actor.playerControlled, { rng: deps.rng });
+  }
+  return { ok: false, message: 'Usage: /player [on|off|toggle]' };
 }
 
 export async function runSlashCommand(
@@ -587,6 +621,13 @@ export async function runSlashCommand(
     return res;
   }
 
+  if (low === '/player' || low.startsWith('/player ')) {
+    return handleActorPlayerCommand(compiled, store, cmd.slice(7).trim(), deps);
+  }
+  if (low === '/pc' || low.startsWith('/pc ')) {
+    return handleActorPlayerCommand(compiled, store, cmd.slice(3).trim(), deps);
+  }
+
   if (low === '/behavior' || low.startsWith('/behavior ')) {
     return handleActorBehaviorCommand(compiled, store, cmd.slice(9).trim(), deps);
   }
@@ -636,6 +677,9 @@ export async function runSlashCommand(
   if (low.startsWith('/actor ')) {
     const rest = cmd.slice(7).trim();
     const restLow = rest.toLowerCase();
+    if (restLow === 'player' || restLow.startsWith('player ')) {
+      return handleActorPlayerCommand(compiled, store, rest.slice(6).trim(), deps);
+    }
     if (restLow === 'behavior' || restLow.startsWith('behavior ')) {
       return handleActorBehaviorCommand(compiled, store, rest.slice(8).trim(), deps);
     }

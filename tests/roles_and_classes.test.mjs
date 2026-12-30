@@ -264,3 +264,73 @@ test('AI behavior hints roll from Maid RPG roles and D&D 5.5 classes, surface fo
   assert.ok(nodes.some((n) => n.type === 'text' && String(n.text).startsWith('AI Behavior: ')));
   assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Reroll Behavior'));
 });
+
+test('playerControlled flag suppresses AI behavior hints in Memory, blocks /behavior edits, persists, and toggles on Sheet tab', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore, createInitialActor, serializeStoreForStorage, deserializeStoreFromStorage } = await loadSrc('state/store.ts');
+  const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const compiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  const store = createInitialStore(compiled, { actorName: 'Makoto', seed: 12 });
+  const maid = store.actors[store.activeActorId];
+  assert.ok(maid.flags.aiBehaviorHint, 'Default AI-controlled actor should have a rolled hint');
+
+  // Enable player control
+  const onRes = await runSlashCommand(compiled, store, '/player on');
+  assert.equal(onRes.ok, true);
+  assert.equal(maid.playerControlled, true);
+  assert.equal(maid.flags.aiBehaviorHint, '');
+
+  // Blocks /behavior roll and /behavior set
+  assert.equal((await runSlashCommand(compiled, store, '/behavior roll')).ok, false);
+  assert.equal((await runSlashCommand(compiled, store, '/behavior set sneaky')).ok, false);
+  assert.equal(maid.flags.aiBehaviorHint, '');
+
+  // Stays empty across role change and class set
+  await runSlashCommand(compiled, store, '/role head_maid', { rng: createRng(13) });
+  await runSlashCommand(compiled, store, '/class set pure', { rng: createRng(14) });
+  assert.equal(maid.flags.aiBehaviorHint, '');
+
+  // Even if manually injected, Memory never emits AI Behavior for playerControlled actor
+  maid.flags.aiBehaviorHint = 'should never appear';
+  const memActive = buildMemoryBlock(compiled, store);
+  assert.ok(memActive.includes('· Player'), `Expected Player tag on Character line:\n${memActive}`);
+  assert.ok(!memActive.includes('AI Behavior:'), `Player-controlled actor leaked AI Behavior:\n${memActive}`);
+  assert.ok(!memActive.includes('should never appear'));
+
+  // Also suppressed when appearing as an In Scene actor
+  const other = createInitialActor(compiled, 'maid_2', 'Akane', { role: 'maid', seed: 15 });
+  store.actors[other.id] = other;
+  store.activeActorId = other.id;
+  const memOther = buildMemoryBlock(compiled, store);
+  assert.ok(memOther.includes('In Scene (Head Maid): Makoto'), `Missing player actor in In Scene:\n${memOther}`);
+  assert.ok(memOther.includes('Player-Controlled'), `Missing Player-Controlled tag in In Scene:\n${memOther}`);
+  assert.ok(!memOther.includes('should never appear'), `In Scene leaked Behavior hint for player actor:\n${memOther}`);
+
+  // Persist across reload without backfilling hint
+  maid.flags.aiBehaviorHint = '';
+  const restored = deserializeStoreFromStorage(compiled, serializeStoreForStorage(store));
+  assert.equal(restored.actors[maid.id].playerControlled, true);
+  assert.equal(restored.actors[maid.id].flags.aiBehaviorHint, '');
+
+  // Sheet tab shows Player Controlled ✓ and hides Reroll Behavior within 120 nodes
+  restored.activeActorId = maid.id;
+  restored.ui.activeTab = 'sheet';
+  const pNodes = collectUiNodes(renderSidebarPanel(compiled, restored, {}));
+  assert.ok(pNodes.length <= 120, `Sheet tab exceeded 120 nodes: ${pNodes.length}`);
+  assert.ok(pNodes.some((n) => n.type === 'button' && n.text === 'Player Controlled ✓'));
+  assert.ok(!pNodes.some((n) => n.type === 'button' && n.text === 'Reroll Behavior'));
+
+  // Turning off re-enables AI control and rolls a hint
+  const offRes = await runSlashCommand(compiled, restored, '/player off', { rng: createRng(16) });
+  assert.equal(offRes.ok, true);
+  assert.equal(restored.actors[maid.id].playerControlled, false);
+  assert.ok(restored.actors[maid.id].flags.aiBehaviorHint, 'Disabling player control should roll an AI behavior hint');
+  const aNodes = collectUiNodes(renderSidebarPanel(compiled, restored, {}));
+  assert.ok(aNodes.some((n) => n.type === 'button' && n.text === 'AI Controlled'));
+  assert.ok(aNodes.some((n) => n.type === 'button' && n.text === 'Reroll Behavior'));
+});

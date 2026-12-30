@@ -1063,6 +1063,7 @@ export interface ActorRuntimeState {
   role: string;
   faction?: string;
   inScene: boolean;
+  playerControlled?: boolean;
   level: number;
   archetypes: string[];
   archetypeLevels: Record<string, number>;

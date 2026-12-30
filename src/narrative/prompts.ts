@@ -62,7 +62,9 @@ export function summarizeActor(
   if (actor.flags?.species) {
     details.push(`Species: ${actor.flags.species}`);
   }
-  if (typeof actor.flags?.aiBehaviorHint === 'string' && actor.flags.aiBehaviorHint.trim()) {
+  if (actor.playerControlled) {
+    details.push('Player-Controlled');
+  } else if (typeof actor.flags?.aiBehaviorHint === 'string' && actor.flags.aiBehaviorHint.trim()) {
     details.push(`Behavior: ${actor.flags.aiBehaviorHint.trim()}`);
   }
   if (compiled && store) {
@@ -81,6 +83,7 @@ function actorView(
   return {
     name: actor.name,
     role: actor.role,
+    playerControlled: Boolean(actor.playerControlled),
     level: actor.level,
     archetypes: actor.archetypes || [],
     traits: actor.traits || [],
