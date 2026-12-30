@@ -38,6 +38,7 @@ export function createMockApi(opts = {}) {
   const permissionRequests = [];
   const generateCalls = [];
   let clipboardGranted = false;
+  let storyEditGranted = opts.storyEditGranted ?? true;
   let anText = opts.an || '';
   let memoryText = opts.memory || '';
   let docText = opts.document || '';
@@ -56,11 +57,17 @@ export function createMockApi(opts = {}) {
       },
       an: {
         get: async () => anText,
-        set: async (v) => { anText = String(v ?? ''); },
+        set: async (v) => {
+          if (opts.enforceStoryEdit && !storyEditGranted) throw new Error('Missing required permission: storyEdit');
+          anText = String(v ?? '');
+        },
       },
       memory: {
         get: async () => memoryText,
-        set: async (v) => { memoryText = String(v ?? ''); },
+        set: async (v) => {
+          if (opts.enforceStoryEdit && !storyEditGranted) throw new Error('Missing required permission: storyEdit');
+          memoryText = String(v ?? '');
+        },
       },
       document: {
         get: async () => docText,
@@ -98,11 +105,19 @@ export function createMockApi(opts = {}) {
         },
       },
       permissions: {
-        has: async (perm) => (perm === 'clipboardWrite' ? clipboardGranted : false),
+        has: async (perm) => {
+          if (perm === 'clipboardWrite') return clipboardGranted;
+          if (perm === 'storyEdit') return storyEditGranted;
+          return false;
+        },
         request: async (perm, reason) => {
           permissionRequests.push({ perm, reason });
           if (perm === 'clipboardWrite' && opts.allowClipboard !== false) {
             clipboardGranted = true;
+            return true;
+          }
+          if (perm === 'storyEdit' && (typeof opts.allowStoryEdit === 'function' ? opts.allowStoryEdit() : opts.allowStoryEdit !== false)) {
+            storyEditGranted = true;
             return true;
           }
           return false;

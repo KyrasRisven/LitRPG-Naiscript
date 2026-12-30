@@ -6,6 +6,18 @@ const MAID_ROLES = ['maid', 'head_maid', 'apprentice_maid'];
 
 function mkCostume(def) {
   const isAccessory = def.cat === 'accessory';
+  const appearance = {
+    prose: def.prose,
+    imageTags: def.imageTags,
+    ...(def.imageRating ? { imageRating: def.imageRating } : {}),
+    slot: def.appSlot || (isAccessory ? 'other' : 'full_outfit'),
+    priority: def.appPriority ?? (isAccessory ? 79 : 82),
+    ...(def.when ? { when: def.when } : {}),
+    ...(def.showBeneath !== undefined ? { showBeneath: def.showBeneath } : {}),
+    ...(Array.isArray(def.coversSlots) && def.coversSlots.length > 0 ? { coversSlots: def.coversSlots } : {}),
+    ...(Array.isArray(def.occludesSlots) && def.occludesSlots.length > 0 ? { occludesSlots: def.occludesSlots } : {}),
+    ...(Array.isArray(def.parts) && def.parts.length > 0 ? { parts: def.parts } : {}),
+  };
   return {
     key: def.key,
     rollCode: def.code,
@@ -42,13 +54,7 @@ function mkCostume(def) {
       proseCue: def.cue || `${def.name}: ${def.summary}`,
       priority: isAccessory ? 68 : 74,
     },
-    appearance: {
-      prose: def.prose,
-      imageTags: def.imageTags,
-      slot: isAccessory ? 'accessory_costume' : 'outfit',
-      priority: isAccessory ? 79 : 82,
-      replacesSlot: !isAccessory,
-    },
+    appearance,
   };
 }
 
@@ -78,6 +84,8 @@ export function buildMaidCostumesCatalog() {
     },
   };
 
+  const FIXED_COLOR = ['outfit_color', 'outfit_color_2'];
+
   const list = [
     // ---- Table 1 (35 in-tabletop costumes) ----
     {
@@ -86,13 +94,18 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role',
       summary: 'Reverts to standard Maid Uniform rules and restores Maid Powers.',
       prose: 'wearing a classic frilled black-and-white maid uniform',
-      imageTags: 'maid dress, white apron, maid headdress, frills',
+      imageTags: 'maid dress, frills',
+      parts: [
+        { slot: 'apron', priority: 82, imageTags: 'white apron' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'maid headdress' },
+      ],
     },
     {
       key: 'c1_12', code: 'T1-12', name: '+Apron', cat: 'accessory', costExpr: '5',
       req: 'Maid role (Accessory)',
       summary: 'Cannot remove until doing housework; +1 die on housework.',
       cue: '+Apron: +1 die on housework; keep on until completing housework.',
+      appSlot: 'apron', appPriority: 79,
       prose: 'wearing a crisp layered housewife apron over her outfit',
       imageTags: 'apron, frilled apron',
     },
@@ -102,6 +115,7 @@ export function buildMaidCostumesCatalog() {
       req: 'Must be in a Stress Explosion',
       summary: 'ATH/SKL rolls use 0 die; ignore Stress Explosion effects.',
       attributeOverrides: { Athletics: { disable: true }, Skill: { disable: true } },
+      appSlot: 'clothing_state', appPriority: 79,
       prose: 'wrapped in dramatic white bandages across her arms and cheeks',
       imageTags: 'bandages, bandaged arm, cheek bandage',
     },
@@ -110,8 +124,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role (Accessory)',
       summary: 'Auto-lose combat (0 Stress); seducers are auto-seduced by wearer instead.',
       combat: { checkIds: ['combat'], autoFailWhen: 'true', zeroStressOnFail: true },
+      imageRating: 'sensitive',
+      appSlot: 'restraints_arms', appPriority: 82, coversSlots: ['forearms'],
       prose: 'bound in decorative straps and bondage-style restraints',
       imageTags: 'restraints, straps, cuffs, bound',
+      parts: [
+        { slot: 'pose', priority: 82, imageTags: 'bound pose, arms behind back, helpless' },
+      ],
     },
     {
       key: 'c1_15', code: 'T1-15', name: 'Birthday Suit', cat: 'primary', costExpr: '5',
@@ -119,8 +138,17 @@ export function buildMaidCostumesCatalog() {
       summary: 'No Will rolls; +2 Seduction die mod.',
       attributeOverrides: { Will: { disable: true } },
       combat: { checkIds: ['seduction'], dieMod: 2 },
-      prose: 'wearing nothing at all, flushed with embarrassment',
-      imageTags: 'blushing, embarrassed, covering chest',
+      imageRating: 'sensitive',
+      occludesSlots: FIXED_COLOR,
+      prose: 'completely unclothed, wearing nothing at all, flushed with embarrassment',
+      imageTags: 'completely nude, nude',
+      parts: [
+        { slot: 'expression', priority: 82, imageTags: 'blushing, embarrassed' },
+        { slot: 'pose', priority: 82, imageTags: 'covering chest' },
+        { slot: 'clothing_state', priority: 78, clear: true },
+        { slot: 'held_main', priority: 70, clear: true },
+        { slot: 'held_off', priority: 70, clear: true },
+      ],
     },
     {
       key: 'c1_16', code: 'T1-16', name: 'School P.E. Clothes', cat: 'primary', costExpr: '10',
@@ -128,6 +156,7 @@ export function buildMaidCostumesCatalog() {
       req: 'Will 2+',
       summary: '+1 die to Athletics and Will checks.',
       combat: { checkIds: ['action', 'combat'], when: "attrKey == 'Athletics' || attrKey == 'Will'", dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing classic Japanese school gym clothes (buruma and white top)',
       imageTags: 'gym uniform, buruma, short shorts, white t-shirt',
     },
@@ -137,6 +166,7 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role (5F for Lolita)',
       summary: 'No housework; +1 die to Affection and Affection Favor rolls.',
       combat: { checkIds: ['action', 'seduction'], when: "attrKey == 'Affection'", dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a dark navy Japanese school swimsuit (sukumizu)',
       imageTags: 'school swimsuit, sukumizu, navy swimsuit, one-piece swimsuit',
     },
@@ -157,6 +187,7 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role (5F for Sexy)',
       summary: 'No housework; +1 Seduction die against opposite sex.',
       combat: { checkIds: ['seduction'], dieMod: 1 },
+      imageRating: 'sensitive',
       prose: 'wearing a daring, revealing designer bikini',
       imageTags: 'bikini, micro bikini, alluring swimsuit',
     },
@@ -193,8 +224,14 @@ export function buildMaidCostumesCatalog() {
       req: 'Affection 2+ or Skill 2+',
       summary: 'No weapons; spend Favor 1:1 to reduce another character Stress.',
       activeActions: [{ id: 'treat', label: 'Treat Stress (1F -> -1S)', costResource: 'favor', costExpr: '1', targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1', sourceTag: 'nurse_costume' }] }],
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a crisp white nurse dress with a nurse cap and red cross emblem',
-      imageTags: 'nurse, nurse cap, white dress, cross',
+      imageTags: 'nurse, white dress, cross',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'nurse cap' },
+        { slot: 'held_main', priority: 82, clear: true },
+        { slot: 'held_off', priority: 82, clear: true },
+      ],
     },
     {
       key: 'c1_32', code: 'T1-32', name: 'Shrine Maiden', cat: 'primary', costExpr: '20',
@@ -203,6 +240,7 @@ export function buildMaidCostumesCatalog() {
       req: 'Pure or Heroine',
       summary: '+3 die vs occult; -2 Stress taken from occult.',
       cue: 'Shrine Maiden: +3 die vs occult threats, -2 Stress from occult.',
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing traditional red-and-white miko shrine maiden robes',
       imageTags: 'miko, shrine maiden, red hakama, wide sleeves, ribbon',
     },
@@ -212,8 +250,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Cool or Heroine',
       summary: 'Full result Stress vs occult; spend 2d6 Stress to lower enemy attrs -1.',
       activeActions: [{ id: 'exorcise', label: 'Purify (2d6S)', costResource: 'stress', costExpr: '2d6', targetRequired: true, actions: [{ op: 'prime_cue', textExpr: "'Nun: target enemy suffers -1 to all attributes!'" }] }],
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a modest black-and-white nun habit and veil with a silver cross',
-      imageTags: 'nun, habit, black veil, cross necklace',
+      imageTags: 'nun, habit',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: false, imageTags: 'black veil' },
+        { slot: 'neck', priority: 82, imageTags: 'cross necklace' },
+      ],
     },
     {
       key: 'c1_34', code: 'T1-34', name: 'Scientist', cat: 'primary', costExpr: '15',
@@ -223,7 +266,10 @@ export function buildMaidCostumesCatalog() {
       attributeOverrides: { Affection: { disable: true }, Will: { disable: true } },
       activeActions: [{ id: 'invent', label: 'Invent Item (1d6S)', costResource: 'stress', costExpr: '1d6', actions: [{ op: 'prime_cue', textExpr: "'Scientist: invented a random experimental gadget!'" }] }],
       prose: 'wearing a crisp white lab coat with safety goggles pushed onto her forehead',
-      imageTags: 'lab coat, scientist, goggles, glasses',
+      imageTags: 'lab coat, scientist',
+      parts: [
+        { slot: 'eyewear', priority: 82, showBeneath: true, imageTags: 'goggles' },
+      ],
     },
     {
       key: 'c1_35', code: 'T1-35', name: 'School Uniform', cat: 'primary', costExpr: '12',
@@ -240,8 +286,12 @@ export function buildMaidCostumesCatalog() {
       req: 'Lolita',
       summary: '0 Stress on failed Seduction; auto-fails Tragedy Will roll.',
       combat: { checkIds: ['seduction'], zeroStressOnFail: true },
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing an ornate black-and-lace gothic lolita dress with a parasol bow',
-      imageTags: 'gothic lolita, black dress, lace trim, bonnet, frills',
+      imageTags: 'gothic lolita, black dress, lace trim, frills',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: false, imageTags: 'bonnet' },
+      ],
     },
     {
       key: 'c1_41', code: 'T1-41', name: 'China Dress', cat: 'primary', costExpr: '18',
@@ -257,7 +307,11 @@ export function buildMaidCostumesCatalog() {
       summary: 'Absolute obedience; +1d6 weapon Stress and +1 mansion combat die.',
       combat: { checkIds: ['combat'], dieMod: 1 },
       prose: 'wearing a sharp double-breasted military uniform with brass buttons and cap',
-      imageTags: 'military uniform, peaked cap, brass buttons, sash',
+      imageTags: 'military uniform, brass buttons',
+      parts: [
+        { slot: 'waist', priority: 82, imageTags: 'sash' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'peaked cap' },
+      ],
     },
     {
       key: 'c1_43', code: 'T1-43', name: 'Bikini Armor', cat: 'primary', costExpr: '15',
@@ -267,7 +321,11 @@ export function buildMaidCostumesCatalog() {
       blockResourceLoss: ['favor'],
       combat: { checkIds: ['combat'], dieMod: 1 },
       prose: 'wearing gleaming fantasy bikini armor with gauntlets and shoulder guards',
-      imageTags: 'bikini armor, armored bikini, pauldrons, gauntlets, fantasy armor',
+      imageTags: 'bikini armor, armored bikini, fantasy armor',
+      parts: [
+        { slot: 'shoulders', priority: 82, imageTags: 'pauldrons' },
+        { slot: 'hands', priority: 82, imageTags: 'gauntlets' },
+      ],
     },
     {
       key: 'c1_44', code: 'T1-44', name: 'Armor / Reinforced Clothes', cat: 'primary', costExpr: '15',
@@ -275,8 +333,12 @@ export function buildMaidCostumesCatalog() {
       req: 'Cool or Boyish',
       summary: 'Explosion = Death; auto-win weapon combat vs total < 10.',
       combat: { checkIds: ['combat'], when: 'dc < 10', autoWinWhen: 'true' },
+      coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'],
       prose: 'clad in heavy polished plate armor and reinforced combat greaves',
-      imageTags: 'armor, plate armor, knight, breastplate, gauntlets',
+      imageTags: 'armor, plate armor, knight, breastplate',
+      parts: [
+        { slot: 'hands', priority: 82, imageTags: 'gauntlets' },
+      ],
     },
     {
       key: 'c1_45', code: 'T1-45', name: 'Magician', cat: 'primary', costExpr: '15',
@@ -285,7 +347,11 @@ export function buildMaidCostumesCatalog() {
       summary: 'Spend 1d6-3d6 Favor for direct Stress; 1d6 Favor barrier (-2d6 Stress).',
       activeActions: [{ id: 'barrier', label: 'Barrier (1d6F -> -2d6S)', costResource: 'favor', costExpr: '1d6', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-2d6', sourceTag: 'magician_barrier' }] }],
       prose: 'wearing a starry pointed wizard hat and flowing sorcerer cloak',
-      imageTags: 'witch hat, mage robe, magic cloak, star pattern',
+      imageTags: 'mage robe, star pattern',
+      parts: [
+        { slot: 'outerwear', priority: 82, showBeneath: true, imageTags: 'magic cloak' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'witch hat' },
+      ],
     },
     {
       key: 'c1_46', code: 'T1-46', name: 'Mistress Queen', cat: 'primary', costExpr: '25',
@@ -294,7 +360,12 @@ export function buildMaidCostumesCatalog() {
       summary: 'Auto-win vs Masochist; force Masochist unless WIL 8+.',
       combat: { checkIds: ['combat'], when: "defender && hasTrait('Masochist')", autoWinWhen: 'true' },
       prose: 'clad in sleek black leather dominatrix attire with tall heeled boots',
-      imageTags: 'leather outfit, thigh boots, whip, dominant, smirk',
+      imageTags: 'leather outfit',
+      parts: [
+        { slot: 'footwear', priority: 82, showBeneath: false, imageTags: 'thigh boots' },
+        { slot: 'held_main', priority: 75, imageTags: 'whip' },
+        { slot: 'expression', priority: 78, imageTags: 'dominant, smirk' },
+      ],
     },
     {
       key: 'c1_51', code: 'T1-51', name: 'Bunny', cat: 'primary', costExpr: '5',
@@ -302,7 +373,12 @@ export function buildMaidCostumesCatalog() {
       summary: 'Keep until gaining 1+ Favor; force fight; others recover 2 Stress/in-game min.',
       decayRateMult: { stress: 2 },
       prose: 'wearing a glossy playboy-style bunny suit with rabbit ears and cuffs',
-      imageTags: 'playboy bunny, rabbit ears, leotard, bowtie, fishnets',
+      imageTags: 'playboy bunny, leotard',
+      parts: [
+        { slot: 'ears', priority: 82, imageTags: 'rabbit ears' },
+        { slot: 'neck', priority: 82, imageTags: 'bowtie' },
+        { slot: 'legwear', priority: 82, imageTags: 'fishnets' },
+      ],
     },
     {
       key: 'c1_52', code: 'T1-52', name: 'Doctor', cat: 'primary', costExpr: '8',
@@ -310,7 +386,10 @@ export function buildMaidCostumesCatalog() {
       summary: 'No housework; spend 1d6 Stress to remove 6 Stress from another.',
       activeActions: [{ id: 'heal', label: 'Heal 6S (1d6S self)', costResource: 'stress', costExpr: '1d6', targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-6', sourceTag: 'doctor_costume' }] }],
       prose: 'wearing a tailored white doctor coat with a stethoscope around her neck',
-      imageTags: 'doctor, lab coat, stethoscope, pencil skirt',
+      imageTags: 'doctor, lab coat, pencil skirt',
+      parts: [
+        { slot: 'neck', priority: 82, imageTags: 'stethoscope' },
+      ],
     },
     {
       key: 'c1_53', code: 'T1-53', name: 'Secretary', cat: 'primary', costExpr: '15',
@@ -320,7 +399,11 @@ export function buildMaidCostumesCatalog() {
       summary: '+2 Master action die; pause others daily work 3/day.',
       activeActions: [{ id: 'delegate', label: 'Pause Work (3/day)', charges: 3, actions: [{ op: 'prime_cue', textExpr: "'Secretary: paused another maid daily work!'" }] }],
       prose: 'wearing a sleek office blazer, tight pencil skirt, and rimless glasses',
-      imageTags: 'office lady, blazer, pencil skirt, glasses, clipboard',
+      imageTags: 'office lady, blazer, pencil skirt',
+      parts: [
+        { slot: 'eyewear', priority: 82, showBeneath: true, imageTags: 'glasses' },
+        { slot: 'held_off', priority: 75, imageTags: 'clipboard' },
+      ],
     },
     {
       key: 'c1_54', code: 'T1-54', name: 'Home Tutor', cat: 'primary', costExpr: '15',
@@ -329,7 +412,11 @@ export function buildMaidCostumesCatalog() {
       summary: 'Both take 1d6 Stress daily for Master +1 attribute.',
       activeActions: [{ id: 'lesson', label: 'Tutor (1d6S)', costResource: 'stress', costExpr: '1d6', actions: [{ op: 'prime_cue', textExpr: "'Home Tutor: Master receives +1 temporary attribute bonus!'" }] }],
       prose: 'wearing a warm knit cardigan over a collared blouse and neat skirt',
-      imageTags: 'cardigan, collared shirt, glasses, holding book',
+      imageTags: 'cardigan, collared shirt',
+      parts: [
+        { slot: 'eyewear', priority: 82, showBeneath: true, imageTags: 'glasses' },
+        { slot: 'held_off', priority: 75, imageTags: 'holding book' },
+      ],
     },
     {
       key: 'c1_55', code: 'T1-55', name: 'Beauty In Male Disguise', cat: 'primary', costExpr: '20',
@@ -347,15 +434,23 @@ export function buildMaidCostumesCatalog() {
       summary: 'Non-stage maids -2 die all actions; grants Idol quality.',
       onEquip: [{ op: 'add_trait', target: 'self', trait: 'Idol' }],
       prose: 'wearing a dazzling idol stage dress covered in sequins, ribbons, and bows',
-      imageTags: 'idol clothes, sparkling dress, microphone, stage outfit, ribbons',
+      imageTags: 'idol clothes, sparkling dress, stage outfit, ribbons',
+      parts: [
+        { slot: 'held_main', priority: 75, imageTags: 'microphone' },
+      ],
     },
     {
       key: 'c1_61', code: 'T1-61', name: 'Tiger-Striped Bikini With Horns', cat: 'primary', costExpr: '10',
       req: 'Maid role',
       summary: 'Electric Shock weapon resists Seduction.',
       cue: 'Tiger-Striped Bikini With Horns: electric shock wards off Seduction attempts.',
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a bold tiger-striped bikini with small oni horns',
-      imageTags: 'tiger print, bikini, oni horns, sparks, electric',
+      imageTags: 'tiger print, bikini',
+      parts: [
+        { slot: 'horns', priority: 82, imageTags: 'oni horns' },
+        { slot: 'aura', priority: 82, imageTags: 'sparks, electric' },
+      ],
     },
     {
       key: 'c1_62', code: 'T1-62', name: 'Santa Suit', cat: 'primary', costExpr: "hasItem(actor, '336') ? 0 : 10",
@@ -363,8 +458,12 @@ export function buildMaidCostumesCatalog() {
       req: 'In-game Dec 24 (0F with Reindeer #336)',
       summary: 'Give 30 Favor / +1 Power Source gift once/person; immune to dismissal.',
       blockResourceLoss: ['favor'],
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a festive red velvet Santa costume trimmed in fluffy white fur',
-      imageTags: 'santa costume, santa hat, red dress, white fur trim',
+      imageTags: 'santa costume, red dress, white fur trim',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'santa hat' },
+      ],
     },
     {
       key: 'c1_63', code: 'T1-63', name: 'Kimono', cat: 'primary', costExpr: '15',
@@ -372,7 +471,10 @@ export function buildMaidCostumesCatalog() {
       summary: 'Spirit becomes Will x 20; Skill vs Attr forces Kimono change.',
       derivedStatOverrides: { spirit: { formulaExpr: 'attr.Will * 20', min: 0 } },
       prose: 'wearing an elegant patterned silk kimono tied with an ornate obi sash',
-      imageTags: 'kimono, floral print, obi, wide sleeves, traditional',
+      imageTags: 'kimono, floral print, wide sleeves, traditional',
+      parts: [
+        { slot: 'waist', priority: 82, imageTags: 'obi' },
+      ],
     },
     {
       key: 'c1_64', code: 'T1-64', name: 'Wedding Dress', cat: 'primary', costExpr: '30',
@@ -380,8 +482,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role (locked this session)',
       summary: 'Auto-marry and auto-seduce partner; cannot revert this session.',
       cue: 'Wedding Dress: locked for this session; auto-marries and auto-seduces partner.',
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a radiant white satin wedding gown with a flowing lace veil',
-      imageTags: 'wedding dress, bridal veil, white gown, bouquet, lace',
+      imageTags: 'wedding dress, white gown, lace',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'bridal veil' },
+        { slot: 'held_off', priority: 75, imageTags: 'bouquet' },
+      ],
     },
     {
       key: 'c1_66', code: 'T1-66', name: 'Last Boss', cat: 'primary', costExpr: 'max(0, res.favor)',
@@ -393,8 +500,15 @@ export function buildMaidCostumesCatalog() {
         Cunning: { set: 4 }, Luck: { set: 4 }, Will: { set: 4 },
       },
       derivedStatOverrides: { spirit: { formulaExpr: '15', min: 15 } },
+      occludesSlots: FIXED_COLOR,
+      coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'],
       prose: 'draped in menacing dark overlord armor with a billowing crimson cape',
-      imageTags: 'dark armor, cape, villain, glowing eyes, menacing aura',
+      imageTags: 'dark armor, villain',
+      parts: [
+        { slot: 'outerwear', priority: 82, showBeneath: true, imageTags: 'cape' },
+        { slot: 'eyes_state', priority: 82, showBeneath: true, imageTags: 'glowing eyes' },
+        { slot: 'aura', priority: 82, imageTags: 'menacing aura' },
+      ],
     },
 
     // ---- Table 2 (34 in-tabletop costumes) ----
@@ -403,14 +517,17 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role (Accessory)',
       summary: 'Ignore Stress; next weapon hit forces #15; +2 Favor per roll seen by Master.',
       resourceGainMod: { favor: 2 },
+      appSlot: 'clothing_state', appPriority: 80,
+      when: "actor.flags.activeCostume != 'c1_15'",
       prose: 'with ripped, battle-torn fabric exposing glimpses of skin',
-      imageTags: 'torn clothes, battle damage, ripped skirt',
+      imageTags: 'torn clothes, battle damage',
     },
     {
       key: 'c2_12', code: 'T2-12', name: '+Cloak', cat: 'accessory', costExpr: '3',
       req: 'Maid role (Accessory)',
       summary: 'Remove to negate 1 weapon Stress attack.',
       activeActions: [{ id: 'shed', label: 'Negate 1 Attack', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'+Cloak: shed cloak to negate 1 incoming weapon Stress attack!'" }] }],
+      appSlot: 'outerwear', appPriority: 79, showBeneath: true,
       prose: 'draped in a flowing protective shoulder cloak',
       imageTags: 'cloak, cape, billowing cape',
     },
@@ -420,14 +537,21 @@ export function buildMaidCostumesCatalog() {
       summary: 'Explosion = Rampage/Spoiled Child; no Favor loss except attacking Master.',
       blockResourceLoss: ['favor'],
       onEquip: [{ op: 'set_explosion', target: 'self', value: 'Rampage' }],
+      appSlot: 'ears', appPriority: 79,
       prose: 'wearing cute plush animal ears, paws, and a matching tail',
-      imageTags: 'animal ears, animal tail, paws, cute',
+      imageTags: 'animal ears',
+      parts: [
+        { slot: 'tail', priority: 79, imageTags: 'animal tail' },
+        { slot: 'hands', priority: 79, imageTags: 'paws' },
+      ],
     },
     {
       key: 'c2_14', code: 'T2-14', name: '+Succubus Mark', cat: 'accessory', costExpr: '5',
       req: 'Maid role (Accessory)',
       summary: 'Cannot resist Seduction; if seduced, -3d6 Stress and +3d6 Favor.',
       combat: { checkIds: ['seduction'], autoFailWhen: 'true' },
+      imageRating: 'sensitive',
+      appSlot: 'markings', appPriority: 82,
       prose: 'marked with a glowing magenta succubus crest across her midriff',
       imageTags: 'pubic tattoo, glowing tattoo, succubus, heart mark',
     },
@@ -438,16 +562,24 @@ export function buildMaidCostumesCatalog() {
       summary: 'No timed Stress decay; +2 Athletics, Cunning, and Will.',
       statMods: { Athletics: 2, Cunning: 2, Will: 2 },
       decayRateMult: { stress: 0 },
+      appSlot: 'aura', appPriority: 82,
       prose: 'surrounded by a blazing, crackle-lit anime power aura',
-      imageTags: 'glowing aura, energy aura, intense expression, wind',
+      imageTags: 'glowing aura, energy aura, wind',
+      parts: [
+        { slot: 'expression', priority: 79, imageTags: 'intense expression' },
+      ],
     },
     {
       key: 'c2_16', code: 'T2-16', name: '+Blood Splatter', cat: 'accessory', costExpr: '10',
       req: 'Maid role (Accessory)',
       summary: '2 Favor for Action/Horror event; opponents -1 attack die.',
       activeActions: [{ id: 'horror_ev', label: 'Action/Horror Ev (2F)', costResource: 'favor', costExpr: '2', actions: [{ op: 'roll_table', tableId: 'normal_events_horror', target: 'cue', prefix: 'BLOOD SPLATTER: ' }] }],
+      appSlot: 'clothing_state', appPriority: 79,
       prose: 'splattered dramatically with eerie crimson droplets across her outfit',
-      imageTags: 'blood splatter, crimson stains, ominous, dark mood',
+      imageTags: 'blood splatter, crimson stains',
+      parts: [
+        { slot: 'aura', priority: 76, imageTags: 'ominous, dark mood' },
+      ],
     },
     {
       key: 'c2_21', code: 'T2-21', name: '+Kotatsu', cat: 'accessory', costExpr: '5',
@@ -455,14 +587,21 @@ export function buildMaidCostumesCatalog() {
       req: 'Cold weather in-game',
       summary: 'Immobile; 0 Stress taken; -1d6 Favor per 10 in-game min.',
       stressTakenMult: 0,
+      appSlot: 'pose', appPriority: 84,
       prose: 'tucked cozily up to her chest beneath a quilted kotatsu blanket',
-      imageTags: 'kotatsu, warm blanket, cozy, relaxed',
+      imageTags: 'kotatsu, warm blanket',
+      parts: [
+        { slot: 'expression', priority: 79, imageTags: 'cozy, relaxed' },
+      ],
     },
     {
       key: 'c2_22', code: 'T2-22', name: '+Showing Some Cleavage', cat: 'accessory', costExpr: "hasArchetype(actor, 'Sexy') ? 3 : 5",
       req: 'Maid role (3F for Sexy)',
       summary: 'May spend Favor on Seduction checks.',
       combat: { checkIds: ['seduction'], allowAttackerSpend: true },
+      imageRating: 'sensitive',
+      appSlot: 'clothing_state', appPriority: 79,
+      when: "actor.flags.activeCostume != 'c1_15'",
       prose: 'wearing her top undone slightly to show tasteful cleavage',
       imageTags: 'cleavage, open collar, alluring',
     },
@@ -472,15 +611,21 @@ export function buildMaidCostumesCatalog() {
       summary: 'Explosion = Sick; may spend Favor on Seduction; +1 bonus Favor gained.',
       resourceGainMod: { favor: 1 },
       combat: { checkIds: ['seduction'], allowAttackerSpend: true },
+      imageRating: 'sensitive',
       onEquip: [{ op: 'set_explosion', target: 'self', value: 'Sick' }],
+      appSlot: 'surface', appPriority: 79,
       prose: 'drenched head-to-toe with water-clinging translucent fabric',
-      imageTags: 'wet clothes, soaked, water droplets, clinging clothes',
+      imageTags: 'wet, soaked, water droplets',
+      parts: [
+        { slot: 'clothing_state', priority: 79, when: "actor.flags.activeCostume != 'c1_15'", imageTags: 'wet clothes, clinging clothes' },
+      ],
     },
     {
       key: 'c2_25', code: 'T2-25', name: 'Long Dress Shirt Only', cat: 'primary', costExpr: '12',
       req: 'Maid role',
       summary: 'Targets must resist Seduction with Affection; seduced yield +1d6 Favor.',
       combat: { checkIds: ['seduction'], dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing only an oversized crisp white button-up dress shirt',
       imageTags: 'oversized shirt, boyfriend shirt, bare legs, unbuttoned shirt',
     },
@@ -489,8 +634,15 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role',
       summary: '+2 Seduction die against opposite sex.',
       combat: { checkIds: ['seduction'], dieMod: 2 },
+      imageRating: 'sensitive',
+      appSlot: 'underwear_bottom', appPriority: 82,
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing dainty lace undergarments with a matching ribbon',
-      imageTags: 'lingerie, lace underwear, blushing',
+      imageTags: 'lingerie, lace underwear',
+      parts: [
+        { slot: 'underwear_top', priority: 82, imageTags: 'lace bra' },
+        { slot: 'expression', priority: 78, imageTags: 'blushing' },
+      ],
     },
     {
       key: 'c2_31', code: 'T2-31', name: 'Gunslinger', cat: 'primary', costExpr: '20',
@@ -499,7 +651,12 @@ export function buildMaidCostumesCatalog() {
       summary: 'Quick Draw adds SKL+ATH; Old West win triggers instant Explosion.',
       combat: { checkIds: ['combat'], bonusResultExpr: 'attr.Skill' },
       prose: 'wearing a dusty leather duster coat, wide-brimmed hat, and twin holsters',
-      imageTags: 'cowgirl, duster coat, cowboy hat, gun holster, western',
+      imageTags: 'cowgirl, western',
+      parts: [
+        { slot: 'outerwear', priority: 82, showBeneath: true, imageTags: 'duster coat' },
+        { slot: 'waist', priority: 82, imageTags: 'gun holster' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'cowboy hat' },
+      ],
     },
     {
       key: 'c2_32', code: 'T2-32', name: 'Sexy Dress', cat: 'primary', costExpr: "hasArchetype(actor, 'Sexy') ? 10 : 20",
@@ -516,6 +673,7 @@ export function buildMaidCostumesCatalog() {
       summary: 'Ghost/Zombie quality; triggers Horror Normal Event; attackers cannot decay Stress.',
       onEquip: [{ op: 'add_trait', target: 'self', trait: 'Ghost' }],
       activeActions: [{ id: 'horror', label: 'Horror Event', actions: [{ op: 'roll_table', tableId: 'normal_events_horror', target: 'cue', prefix: 'FUNERAL KIMONO: ' }] }],
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a solemn white burial kimono with a triangular forehead cloth',
       imageTags: 'white kimono, funeral attire, ghostly, eerie',
     },
@@ -526,7 +684,11 @@ export function buildMaidCostumesCatalog() {
       dieMod: 1,
       dieModWhen: "stage.fields.world == 'Wild Kingdom'",
       prose: 'wearing rugged olive camouflage fatigues and tactical pouches',
-      imageTags: 'camouflage, tactical gear, military fatigues, beret',
+      imageTags: 'camouflage, tactical gear, military fatigues',
+      parts: [
+        { slot: 'waist', priority: 82, imageTags: 'tactical belt, pouches' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'beret' },
+      ],
     },
     {
       key: 'c2_35', code: 'T2-35', name: 'Black Cloak', cat: 'primary', costExpr: '20',
@@ -534,8 +696,13 @@ export function buildMaidCostumesCatalog() {
       summary: 'Secret identity; auto-succeed combat (0 Stress); no Favor gained.',
       blockResourceGain: ['favor'],
       combat: { checkIds: ['combat'], autoWinWhen: 'true', zeroStressOnWin: true },
+      appSlot: 'outerwear', appPriority: 82, showBeneath: false,
+      occludesSlots: FIXED_COLOR,
       prose: 'concealed head-to-toe in an ominous hooded obsidian cloak',
-      imageTags: 'black cloak, hooded cloak, mysterious, shadowed face',
+      imageTags: 'black cloak, hooded cloak, mysterious',
+      parts: [
+        { slot: 'hood', priority: 82, showBeneath: false, imageTags: 'hooded cloak, shadowed face' },
+      ],
     },
     {
       key: 'c2_36', code: 'T2-36', name: 'Princess Dress', cat: 'primary', costExpr: '10',
@@ -544,7 +711,10 @@ export function buildMaidCostumesCatalog() {
       summary: 'Acts as Master awarding Favor; 1 Power Source; abducted later.',
       activeActions: [{ id: 'award', label: 'Award 1d6F to Target', targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'favor', expr: '1d6', sourceTag: 'princess_dress' }] }],
       prose: 'wearing an extravagant gilded royal ballgown and sparkling tiara',
-      imageTags: 'princess dress, ballgown, tiara, royal, ornate',
+      imageTags: 'princess dress, ballgown, royal, ornate',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'tiara' },
+      ],
     },
     {
       key: 'c2_41', code: 'T2-41', name: 'Policewoman', cat: 'primary', costExpr: '10',
@@ -552,7 +722,11 @@ export function buildMaidCostumesCatalog() {
       summary: 'Revolver; Arrested Explosion; Lie Detector power.',
       onEquip: [{ op: 'set_explosion', target: 'self', value: 'Arrested' }],
       prose: 'wearing a fitted navy policewoman uniform with a badge and service belt',
-      imageTags: 'police uniform, policewoman, peaked cap, badge, handcuffs',
+      imageTags: 'police uniform, policewoman, badge',
+      parts: [
+        { slot: 'waist', priority: 82, imageTags: 'utility belt, handcuffs' },
+        { slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'peaked cap' },
+      ],
     },
     {
       key: 'c2_42', code: 'T2-42', name: 'Riding Suit', cat: 'primary', costExpr: "includesText(actor.flags.stressExplosion, 'Racing') ? 3 : 15",
@@ -560,8 +734,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Skill 3+ (3F with Racing Explosion)',
       summary: 'Motorcycle weapon; grants Trespass & Escape powers.',
       cue: 'Riding Suit: counts as Motorcycle weapon with Trespass and Escape powers.',
+      coversSlots: ['arms', 'forearms', 'legwear'],
       prose: 'wearing a sleek zippered leather biker jumpsuit and racing gloves',
-      imageTags: 'racing suit, bodysuit, leather gloves, sporty, visor',
+      imageTags: 'racing suit, bodysuit, sporty',
+      parts: [
+        { slot: 'hands', priority: 82, imageTags: 'leather gloves' },
+        { slot: 'eyewear', priority: 82, showBeneath: false, imageTags: 'visor' },
+      ],
     },
     {
       key: 'c2_43', code: 'T2-43', name: 'Track Suit / Sweats', cat: 'primary', costExpr: '5',
@@ -579,7 +758,11 @@ export function buildMaidCostumesCatalog() {
       summary: 'Assist with AFF (+2d6 AFF/Favor on success; -1d6 & shared Stress on fail).',
       combat: { checkIds: ['action'], when: "attrKey == 'Affection'", dieMod: 1 },
       prose: 'wearing a bright pleated cheerleader outfit and shaking fluffy pom-poms',
-      imageTags: 'cheerleader, pom poms, pleated skirt, energetic',
+      imageTags: 'cheerleader, pleated skirt',
+      parts: [
+        { slot: 'held_main', priority: 75, imageTags: 'pom poms' },
+        { slot: 'expression', priority: 76, imageTags: 'energetic' },
+      ],
     },
     {
       key: 'c2_45', code: 'T2-45', name: 'Karate Gi', cat: 'primary', costExpr: '10',
@@ -587,16 +770,26 @@ export function buildMaidCostumesCatalog() {
       req: 'Athletics 2+',
       summary: 'Hand-to-Hand +1 die; Explosion KO 3 in-game min.',
       combat: { checkIds: ['combat'], dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a crisp white martial arts karate gi cinched with a black belt',
-      imageTags: 'karate gi, black belt, martial arts, barefoot',
+      imageTags: 'karate gi, martial arts',
+      parts: [
+        { slot: 'waist', priority: 82, imageTags: 'black belt' },
+        { slot: 'footwear', priority: 82, showBeneath: true, imageTags: 'barefoot' },
+      ],
     },
     {
       key: 'c2_46', code: 'T2-46', name: 'Mourning Clothes', cat: 'primary', costExpr: '5',
       req: 'Maid role',
       summary: 'Cannot enter or be forced into combat.',
       cue: 'Mourning Clothes: wearer cannot enter or be forced into combat.',
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a somber black mourning dress with a sheer black lace veil',
-      imageTags: 'mourning dress, black dress, black veil, solemn',
+      imageTags: 'mourning dress, black dress',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: false, imageTags: 'black veil' },
+        { slot: 'expression', priority: 76, imageTags: 'solemn' },
+      ],
     },
     {
       key: 'c2_51', code: 'T2-51', name: 'Savage', cat: 'primary', costExpr: '10',
@@ -624,6 +817,7 @@ export function buildMaidCostumesCatalog() {
       summary: '+1 die with rayguns and laser blades.',
       dieMod: 1,
       dieModWhen: "stage.fields.world == 'Space'",
+      occludesSlots: FIXED_COLOR,
       prose: 'wearing a sleek silver retro-futuristic space bodysuit and bubble collar',
       imageTags: 'retro sci-fi, silver bodysuit, space suit, futuristic',
     },
@@ -633,8 +827,14 @@ export function buildMaidCostumesCatalog() {
       req: 'Athletics 2+ or Will 2+',
       summary: 'Auto-win vs undead/immortals; Favor on NPC death.',
       combat: { checkIds: ['combat'], dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
+      coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'],
       prose: 'wearing gleaming winged silver Valkyrie armor and a crimson sash',
-      imageTags: 'valkyrie, winged helmet, silver armor, heroic, spear',
+      imageTags: 'valkyrie, silver armor, heroic',
+      parts: [
+        { slot: 'headwear', priority: 82, showBeneath: false, imageTags: 'winged helmet' },
+        { slot: 'held_main', priority: 75, imageTags: 'spear' },
+      ],
     },
     {
       key: 'c2_55', code: 'T2-55', name: 'Samurai', cat: 'primary', costExpr: '15',
@@ -642,8 +842,12 @@ export function buildMaidCostumesCatalog() {
       req: 'Japanese blade weapon',
       summary: '+2 die with Japanese swords/polearms; housework uses ATH x 1d3.',
       combat: { checkIds: ['combat'], dieMod: 2 },
+      coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'],
       prose: 'wearing traditional lacquered samurai armor over a pleated hakama',
-      imageTags: 'samurai, armor, hakama, katana, japanese',
+      imageTags: 'samurai, armor, hakama, japanese',
+      parts: [
+        { slot: 'held_main', priority: 75, imageTags: 'katana' },
+      ],
     },
     {
       key: 'c2_56', code: 'T2-56', name: 'Ninja', cat: 'primary', costExpr: '10',
@@ -651,8 +855,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Athletics 3+',
       summary: '+1 ninja weapons; hide unless spotted by ATH 10+.',
       combat: { checkIds: ['combat'], dieMod: 1 },
+      occludesSlots: FIXED_COLOR,
+      coversSlots: ['arms', 'forearms'],
       prose: 'wearing sleek dark shinobi garb with a crimson scarf and wrapped forearms',
-      imageTags: 'ninja, kunoichi, scarf, stealth, dark bodysuit',
+      imageTags: 'ninja, kunoichi, stealth, dark bodysuit',
+      parts: [
+        { slot: 'neck', priority: 82, imageTags: 'scarf' },
+      ],
     },
     {
       key: 'c2_61', code: 'T2-61', name: 'Plugsuit', cat: 'primary', costExpr: '10',
@@ -666,8 +875,12 @@ export function buildMaidCostumesCatalog() {
       req: 'Maid role',
       summary: '+2 first attack die, +1 subsequent; +2 Stress/+1d6 Favor if Master laughs.',
       combat: { checkIds: ['combat'], dieMod: 1 },
+      appSlot: 'full_enclosure', appPriority: 84,
       prose: 'wearing a hilarious homemade cardboard robot box costume',
       imageTags: 'cardboard box, robot costume, silly, cute, handmade',
+      parts: [
+        { slot: 'pose', priority: 80, imageTags: 'standing, stiff pose' },
+      ],
     },
     {
       key: 'c2_63', code: 'T2-63', name: 'Secret Society Combat Tights', cat: 'primary', costExpr: '0',
@@ -675,8 +888,13 @@ export function buildMaidCostumesCatalog() {
       req: 'Luck 0',
       summary: 'Summon 2d6x10 cosmetic minions.',
       activeActions: [{ id: 'summon', label: 'Summon Minions', actions: [{ op: 'prime_cue', textExpr: "'Secret Society Combat Tights: summoned 2d6x10 cosmetic henchmen!'" }] }],
+      occludesSlots: FIXED_COLOR,
+      coversSlots: ['arms', 'forearms', 'legwear'],
       prose: 'wearing sleek black villain-grunt combat tights with a stylized belt',
-      imageTags: 'black bodysuit, tokusatsu, masked grunt, villain',
+      imageTags: 'black bodysuit, tokusatsu, villain',
+      parts: [
+        { slot: 'face_cover', priority: 82, showBeneath: false, imageTags: 'masked grunt, mask' },
+      ],
     },
     {
       key: 'c2_64', code: 'T2-64', name: 'Mascot Costume', cat: 'primary', costExpr: '8',
@@ -684,8 +902,12 @@ export function buildMaidCostumesCatalog() {
       req: 'Affection 3+',
       summary: 'Auto-win AFF combat vs age <= 10; +1 chosen attr when fitting.',
       combat: { checkIds: ['combat'], when: "defender && defender.flags.age != null && defender.flags.age <= 10 && attrKey == 'Affection'", autoWinWhen: 'true' },
+      appSlot: 'full_enclosure', appPriority: 84,
       prose: 'wearing a giant oversized fluffy mascot animal suit',
       imageTags: 'mascot costume, oversized, plush suit, cute',
+      parts: [
+        { slot: 'pose', priority: 80, imageTags: 'standing, stiff pose' },
+      ],
     },
     {
       key: 'c2_65', code: 'T2-65', name: 'Evil General', cat: 'primary', costExpr: "hasArchetype(actor, 'Sexy') ? 10 : 15",
@@ -694,7 +916,12 @@ export function buildMaidCostumesCatalog() {
       summary: 'Change 1 Maid Type to Sexy at scenario end.',
       activeActions: [{ id: 'embrace', label: 'Shift Type -> Sexy', actions: [{ op: 'swap_class', target: 'self', toClass: 'Sexy' }] }],
       prose: 'wearing a dramatic high-collared evil general cape and gilded epaulets',
-      imageTags: 'evil general, dramatic cape, epaulets, high collar, dominant',
+      imageTags: 'evil general, high collar',
+      parts: [
+        { slot: 'shoulders', priority: 82, imageTags: 'epaulets' },
+        { slot: 'outerwear', priority: 82, showBeneath: true, imageTags: 'dramatic cape' },
+        { slot: 'expression', priority: 76, imageTags: 'dominant' },
+      ],
     },
   ];
 

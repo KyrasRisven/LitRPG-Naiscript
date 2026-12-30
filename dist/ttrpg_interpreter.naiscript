@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.30
+version: 0.1.40
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798606445817
+updatedAt: 1798638080540
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798606445817
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.30';
+const INTERPRETER_VERSION = '0.1.40';
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -44,6 +44,153 @@ const LIMITS = {
 // ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
 
 // ---- Runtime Types ----
+
+// ---- core/appearanceSlots.ts ----
+// ---- Canonical Appearance Slot Registry & Occlusion Rules (64 slots) ----
+const APPEARANCE_SLOT_DEFS                               = [
+  // Identity, Anatomy & Pose (order 10-160)
+  { id: 'style', order: 10, exclusive: true, occlusionDepth: 0 },
+  { id: 'subject', order: 20, exclusive: true, occlusionDepth: 0 },
+  { id: 'species', order: 30, exclusive: true, occlusionDepth: 0 },
+  { id: 'size', order: 40, exclusive: true, occlusionDepth: 0 },
+  { id: 'build', order: 50, exclusive: true, occlusionDepth: 0 },
+  { id: 'skin', order: 60, exclusive: true, occlusionDepth: 0 },
+  { id: 'hair_color', order: 70, exclusive: true, occlusionDepth: 0 },
+  { id: 'hair_style', order: 80, exclusive: true, occlusionDepth: 0 },
+  { id: 'eye_color', order: 90, exclusive: true, occlusionDepth: 0 },
+  { id: 'eyes_state', order: 100, exclusive: true, occlusionDepth: 2, occludes: ['eye_color'] },
+  { id: 'ears', order: 110, exclusive: true, occlusionDepth: 0 },
+  { id: 'horns', order: 120, exclusive: true, occlusionDepth: 0 },
+  { id: 'wings', order: 130, exclusive: true, occlusionDepth: 0 },
+  { id: 'tail', order: 140, exclusive: true, occlusionDepth: 0 },
+  { id: 'expression', order: 150, exclusive: true, occlusionDepth: 0 },
+  { id: 'pose', order: 160, exclusive: true, occlusionDepth: 0 },
+
+  // Under-layers & Intimate (order 170-195)
+  { id: 'chest_under', order: 170, exclusive: true, occlusionDepth: 0 },
+  { id: 'intimate_front', order: 172, exclusive: true, occlusionDepth: 0 },
+  { id: 'intimate_rear', order: 174, exclusive: true, occlusionDepth: 0 },
+  { id: 'underwear_top', order: 180, exclusive: true, occlusionDepth: 1, occludes: ['chest_under'] },
+  { id: 'underwear_bottom', order: 185, exclusive: true, occlusionDepth: 1, occludes: ['intimate_front', 'intimate_rear'] },
+  {
+    id: 'pelvis_gear',
+    order: 195,
+    exclusive: true,
+    occlusionDepth: 2,
+    occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear'],
+  },
+
+  // Legs & Feet (order 210-235)
+  { id: 'legwear', order: 210, exclusive: true, occlusionDepth: 0 },
+  { id: 'ankles', order: 215, exclusive: true, occlusionDepth: 0 },
+  { id: 'footwear', order: 225, exclusive: true, occlusionDepth: 2, occludes: ['ankles'] },
+  { id: 'bottom', order: 230, exclusive: true, occlusionDepth: 3, occludes: ['pelvis_gear', 'underwear_bottom'] },
+  { id: 'legs_armor', order: 235, exclusive: true, occlusionDepth: 3, occludes: ['legwear'] },
+
+  // Upper Body, Torso, Full Outfit, Outerwear, Full Enclosure & Colors (order 245-292)
+  { id: 'top', order: 245, exclusive: true, occlusionDepth: 2, occludes: ['underwear_top'] },
+  { id: 'shoulders', order: 248, exclusive: true, occlusionDepth: 0 },
+  { id: 'arms', order: 250, exclusive: true, occlusionDepth: 0 },
+  { id: 'forearms', order: 252, exclusive: true, occlusionDepth: 0 },
+  { id: 'hands', order: 254, exclusive: true, occlusionDepth: 0 },
+  { id: 'torso_armor', order: 258, exclusive: true, occlusionDepth: 3, occludes: ['top', 'underwear_top'] },
+  { id: 'waist', order: 260, exclusive: true, occlusionDepth: 0 },
+  {
+    id: 'full_outfit',
+    order: 265,
+    exclusive: true,
+    occlusionDepth: 4,
+    occludes: ['torso_armor', 'top', 'bottom', 'waist', 'shoulders', 'arms'],
+  },
+  { id: 'apron', order: 270, exclusive: true, occlusionDepth: 0 },
+  { id: 'back', order: 275, exclusive: true, occlusionDepth: 0 },
+  {
+    id: 'outerwear',
+    order: 280,
+    exclusive: true,
+    occlusionDepth: 5,
+    occludes: ['full_outfit', 'torso_armor', 'top', 'bottom', 'waist', 'apron', 'shoulders', 'arms', 'back'],
+  },
+  {
+    id: 'full_enclosure',
+    order: 285,
+    exclusive: true,
+    occlusionDepth: 7,
+    occludes: [
+      'hood', 'outerwear', 'full_outfit', 'restraints_legs', 'legs_armor', 'footwear', 'ankles',
+      'forearms', 'hands', 'neck_restraint', 'outfit_color', 'outfit_color_2', 'clothing_state',
+    ],
+  },
+  { id: 'outfit_color', order: 290, exclusive: true, occlusionDepth: 0 },
+  { id: 'outfit_color_2', order: 292, exclusive: true, occlusionDepth: 0 },
+
+  // Head, Face, Mouth & Neck (order 300-338)
+  { id: 'ears_accessory', order: 300, exclusive: true, occlusionDepth: 0 },
+  { id: 'nose', order: 302, exclusive: true, occlusionDepth: 0 },
+  { id: 'mouth_inner', order: 305, exclusive: true, occlusionDepth: 2, occludes: ['expression'] },
+  { id: 'mouth_outer', order: 308, exclusive: true, occlusionDepth: 3, occludes: ['mouth_inner', 'expression'] },
+  { id: 'eyewear', order: 312, exclusive: true, occlusionDepth: 3, occludes: ['eyes_state', 'eye_color'] },
+  { id: 'headwear', order: 316, exclusive: true, occlusionDepth: 3, occludes: ['hair_style'] },
+  { id: 'face_cover', order: 320, exclusive: true, occlusionDepth: 5, occludes: ['mouth_outer', 'nose', 'expression'] },
+  {
+    id: 'hood',
+    order: 324,
+    exclusive: true,
+    occlusionDepth: 6,
+    occludes: [
+      'headwear', 'face_cover', 'eyewear', 'mouth_outer', 'hair_color', 'hair_style',
+      'ears', 'ears_accessory', 'nose', 'expression',
+    ],
+  },
+  { id: 'neck', order: 330, exclusive: true, occlusionDepth: 0 },
+  { id: 'neck_accessory', order: 334, exclusive: true, occlusionDepth: 0 },
+  { id: 'neck_restraint', order: 338, exclusive: true, occlusionDepth: 3, occludes: ['neck', 'neck_accessory'] },
+
+  // Held Items & Restraints (order 350-374)
+  { id: 'held_main', order: 350, exclusive: true, occlusionDepth: 0 },
+  { id: 'held_off', order: 354, exclusive: true, occlusionDepth: 0 },
+  { id: 'restraints_arms', order: 370, exclusive: true, occlusionDepth: 5, occludes: ['held_main', 'held_off'] },
+  { id: 'restraints_waist', order: 372, exclusive: true, occlusionDepth: 0 },
+  { id: 'restraints_legs', order: 374, exclusive: true, occlusionDepth: 5, occludes: ['legs_armor', 'bottom', 'legwear'] },
+
+  // State, Markings, Surface, Aura, Device & Visibility (order 390-450)
+  { id: 'clothing_state', order: 390, exclusive: true, occlusionDepth: 0 },
+  { id: 'markings', order: 400, exclusive: true, occlusionDepth: 0 },
+  { id: 'surface', order: 410, exclusive: true, occlusionDepth: 0 },
+  { id: 'aura', order: 420, exclusive: true, occlusionDepth: 0 },
+  {
+    id: 'device',
+    order: 440,
+    exclusive: true,
+    occlusionDepth: 8,
+    occludes: ['restraints_arms', 'restraints_waist', 'restraints_legs', 'held_main', 'held_off'],
+  },
+  {
+    id: 'visibility',
+    order: 450,
+    exclusive: true,
+    occlusionDepth: 9,
+    occludes: [
+      'device', 'full_enclosure', 'hood', 'outerwear', 'full_outfit',
+      'restraints_arms', 'restraints_waist', 'restraints_legs',
+      'skin', 'markings', 'surface', 'ears', 'horns', 'wings', 'tail', 'held_main', 'held_off',
+    ],
+  },
+
+  // Non-colliding catch-all (order 900)
+  { id: 'other', order: 900, exclusive: false, occlusionDepth: 0 },
+];
+const APPEARANCE_SLOT_MAP                                            = APPEARANCE_SLOT_DEFS.reduce(
+  (acc, def) => {
+    acc[def.id] = def;
+    return acc;
+  },
+  {}
+);
+const APPEARANCE_SLOT_IDS                      = new Set(APPEARANCE_SLOT_DEFS.map((d) => d.id));
+function isValidAppearanceSlot(slot         )                         {
+  return typeof slot === 'string' && APPEARANCE_SLOT_IDS.has(slot);
+}
 
 // ---- core/rng.ts ----
 /**
@@ -1504,21 +1651,94 @@ function validateManifest(
       checkAst(`facility.${fKey}.hook.${h.id}.when`, h.when);
     }
   }
+  const validImageRatings = new Set(['general', 'sensitive', 'questionable', 'explicit']);
+  const validSlotList = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
+  const validateAppearancePart = (owner        , part     , requireSlot         ) => {
+    if (!part || typeof part !== 'object') {
+      errors.push(`${owner} must be an object.`);
+      return;
+    }
+    checkAst(`${owner}.when`, part.when);
+    if (part.imageRating !== undefined) {
+      const norm = String(part.imageRating ?? '').trim().toLowerCase().replace(/^rating:/, '');
+      if (!validImageRatings.has(norm)) {
+        errors.push(`${owner}.imageRating must be one of: general, sensitive, questionable, explicit (got '${String(part.imageRating)}').`);
+      }
+    }
+    if (requireSlot) {
+      if (!isValidAppearanceSlot(part.slot)) {
+        errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
+      }
+    } else if (part.slot !== undefined && !isValidAppearanceSlot(part.slot)) {
+      errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
+    }
+    if (part.priority !== undefined && (typeof part.priority !== 'number' || !Number.isFinite(part.priority))) {
+      errors.push(`${owner}.priority must be a finite number (got '${String(part.priority)}').`);
+    }
+    if (part.showBeneath !== undefined && typeof part.showBeneath !== 'boolean') {
+      errors.push(`${owner}.showBeneath must be a boolean.`);
+    }
+    if (part.clear !== undefined && typeof part.clear !== 'boolean') {
+      errors.push(`${owner}.clear must be a boolean.`);
+    }
+    if (part.coversSlots !== undefined) {
+      if (!Array.isArray(part.coversSlots)) {
+        errors.push(`${owner}.coversSlots must be an array of canonical appearance slot ids.`);
+      } else {
+        for (const s of part.coversSlots) {
+          if (!isValidAppearanceSlot(s)) {
+            errors.push(`${owner}.coversSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
+          }
+        }
+      }
+    }
+    if (part.occludesSlots !== undefined) {
+      if (!Array.isArray(part.occludesSlots)) {
+        errors.push(`${owner}.occludesSlots must be an array of canonical appearance slot ids.`);
+      } else {
+        for (const s of part.occludesSlots) {
+          if (!isValidAppearanceSlot(s)) {
+            errors.push(`${owner}.occludesSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
+          }
+        }
+      }
+    }
+  };
+  const validateAppearanceDef = (owner        , app      ) => {
+    if (!app) return;
+    validateAppearancePart(owner, app, false);
+    if (app.parts !== undefined) {
+      if (!Array.isArray(app.parts)) {
+        errors.push(`${owner}.parts must be an array.`);
+      } else {
+        for (let i = 0; i < app.parts.length; i++) {
+          validateAppearancePart(`${owner}.parts[${i}]`, app.parts[i], true);
+        }
+      }
+    }
+  };
   for (const [rKey, rDef] of Object.entries(m.roles || {})) {
-    checkAst(`role.${rKey}.appearance.when`, rDef.appearance?.when);
+    validateAppearanceDef(`role.${rKey}.appearance`, rDef.appearance);
   }
   for (const [cKey, cDef] of Object.entries(m.classes || {})) {
-    checkAst(`class.${cKey}.appearance.when`, cDef.appearance?.when);
+    validateAppearanceDef(`class.${cKey}.appearance`, cDef.appearance);
   }
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
-    checkAst(`item.${iKey}.appearance.when`, iDef.appearance?.when);
-    checkAst(`item.${iKey}.damagedAppearance.when`, iDef.damagedAppearance?.when);
+    validateAppearanceDef(`item.${iKey}.appearance`, iDef.appearance);
+    validateAppearanceDef(`item.${iKey}.damagedAppearance`, iDef.damagedAppearance);
+    for (const aa of iDef.activeActions || []) {
+      for (const act of aa.actions || []) {
+        if ((act       )?.appearance) {
+          validateAppearanceDef(`item.${iKey}.activeAction.${aa.id}.appearance`, (act       ).appearance);
+        }
+      }
+    }
   }
   for (const [k, condDef] of Object.entries(m.conditions || {})) {
-    checkAst(`condition.${k}.appearance.when`, condDef.appearance?.when);
+    validateAppearanceDef(`condition.${k}.appearance`, condDef.appearance);
   }
   for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
-    checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
+    validateAppearanceDef(`restraint.${k}.appearance`, restDef.appearance);
   }
   const validateSubOptions = (owner        , subOptions     ) => {
     if (subOptions === undefined) return;
@@ -1532,9 +1752,7 @@ function validateManifest(
         errors.push(`${owner}.subOptions[${i}].label must be a non-empty string.`);
         continue;
       }
-      if (sub.appearance?.when) {
-        checkAst(`${owner}.subOptions[${i}].appearance.when`, sub.appearance.when);
-      }
+      validateAppearanceDef(`${owner}.subOptions[${i}].appearance`, sub.appearance);
       if (sub.subtableRef && tableIds.size > 0 && !tableIds.has(sub.subtableRef)) {
         errors.push(`${owner}.subOptions[${i}].subtableRef references unknown table '${sub.subtableRef}'.`);
       }
@@ -1544,12 +1762,12 @@ function validateManifest(
     }
   };
   for (const [tKey, tDef] of Object.entries(m.tables || {})) {
-    checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
+    validateAppearanceDef(`table.${tKey}.appearanceTemplate`, tDef.appearanceTemplate);
     for (let i = 0; i < (tDef.positionalAppearanceTemplates || []).length; i++) {
-      checkAst(`table.${tKey}.positionalAppearanceTemplates[${i}].when`, tDef.positionalAppearanceTemplates [i]?.when);
+      validateAppearanceDef(`table.${tKey}.positionalAppearanceTemplates[${i}]`, tDef.positionalAppearanceTemplates [i]);
     }
     for (const e of tDef.entries || []) {
-      checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+      validateAppearanceDef(`table.${tKey}.entry.${e.range}.appearance`, e.appearance);
       validateSubOptions(`table.${tKey}.entry.${e.range}`, e.subOptions);
     }
     if (tDef.cellSubOptions) {
@@ -3694,6 +3912,13 @@ function executeHookActions(
                 ...act.appearance,
                 prose: act.appearance.prose ? String(resolveChoiceToken(act.appearance.prose, ctx)) : undefined,
                 imageTags: act.appearance.imageTags ? String(resolveChoiceToken(act.appearance.imageTags, ctx)) : undefined,
+                parts: Array.isArray(act.appearance.parts)
+                  ? act.appearance.parts.map((p     ) => ({
+                      ...p,
+                      prose: p.prose ? String(resolveChoiceToken(p.prose, ctx)) : undefined,
+                      imageTags: p.imageTags ? String(resolveChoiceToken(p.imageTags, ctx)) : undefined,
+                    }))
+                  : undefined,
               }
             : undefined;
           const entry = {
@@ -4157,7 +4382,7 @@ function applyResourceDelta(
     compiled,
     store,
     'onResourceDelta',
-    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, tx },
+    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, capabilities: computedBefore.capabilities, tx },
     { rng, depth, seenHookIds: seen, applyResourceDelta }
   );
   if (hRes.txDelta !== null) tx.delta = hRes.txDelta;
@@ -5639,6 +5864,57 @@ function findSubOptionMatch(
   return null;
 }
 
+function findOptionSubtableRef(
+  tDef                      ,
+  choiceStr
+)                                                {
+  if (!tDef || !Array.isArray(tDef.entries)) return null;
+  const norm = choiceStr.trim().toLowerCase();
+  if (!norm) return null;
+  for (const e of tDef.entries) {
+    const subHit = findSubOptionMatch(e.subOptions, norm, e.values, e.subtableRef);
+    if (subHit) {
+      if (subHit.subtableRef) return { label: subHit.label, subtableRef: subHit.subtableRef };
+      return null;
+    }
+    const lblLow = String(e.label || '').trim().toLowerCase();
+    if (lblLow === norm) {
+      if (e.subtableRef) return { label: e.label, subtableRef: e.subtableRef };
+      return null;
+    }
+  }
+  return null;
+}
+
+function resolveTableChoiceChain(
+  compiled                 ,
+  tDef          ,
+  rawChoice                    ,
+  rng     ,
+  depth = 0
+)                                                                     {
+  if (depth >= LIMITS.maxTableChainDepth) return null;
+  const tables = compiled.manifest.tables || {};
+  const choiceStr = typeof rawChoice === 'string' ? rawChoice.trim() : '';
+  const sepIdx = choiceStr.indexOf(': ');
+  const parentChoice = sepIdx > 0 ? choiceStr.slice(0, sepIdx).trim() : (choiceStr || undefined);
+  const subChoice = sepIdx > 0 ? choiceStr.slice(sepIdx + 2).trim() : undefined;
+
+  const entry = pickInlineTableEntry(tDef, rng, parentChoice);
+  if (!entry) return null;
+
+  if (entry.subtableRef && tables[entry.subtableRef]) {
+    const subRes = resolveTableChoiceChain(compiled, tables[entry.subtableRef], subChoice, rng, depth + 1);
+    if (subRes) {
+      return {
+        label: `${entry.label}: ${subRes.label}`,
+        values: { ...(entry.values || {}), ...(subRes.values || {}) },
+      };
+    }
+  }
+  return { label: entry.label, values: entry.values };
+}
+
 function pickInlineTableEntry(
   tDef          ,
   rng     ,
@@ -6415,20 +6691,26 @@ async function applyChargenStep(
           const rolled = await rollTable(compiled, store, tableId, { actorId }, { rng, readShard: opts.readShard });
           label = rolled.label;
         } else {
-          let entry                                                                                           = null;
+          let entry                                                                     = null;
           if (useManualRoll) {
             const b = tDef.dice ? evalExprBounds(tDef.dice, { actor, attr: actor.attr, res: actor.res }) : { min: 1, max: Math.max(1, tDef.entries?.length || 1) };
             const clampedRoll = Math.max(Math.floor(b.min), Math.min(Math.floor(b.max), Math.floor(Number(manualRollObj .roll))));
-            entry = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
+            const byRoll = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
+            if (byRoll) {
+              if (byRoll.subtableRef && m.tables?.[byRoll.subtableRef]) {
+                const sub = resolveTableChoiceChain(compiled, m.tables[byRoll.subtableRef], undefined, rng, 1);
+                entry = sub
+                  ? { label: `${byRoll.label}: ${sub.label}`, values: { ...(byRoll.values || {}), ...(sub.values || {}) } }
+                  : { label: byRoll.label, values: byRoll.values };
+              } else {
+                entry = { label: byRoll.label, values: byRoll.values };
+              }
+            }
           } else {
-            entry = pickInlineTableEntry(tDef, rng, choices[i]);
+            entry = resolveTableChoiceChain(compiled, tDef, choices[i], rng, 0);
           }
           if (!entry) break;
           label = entry.label;
-          if (entry.subtableRef && m.tables?.[entry.subtableRef]) {
-            const sub = pickInlineTableEntry(m.tables[entry.subtableRef], rng);
-            if (sub) label = `${label}: ${sub.label}`;
-          }
           if (entry.values) {
             for (const [k, v] of Object.entries(entry.values)) {
               if (cfg.applyAttrMods && attrKeys.has(k) && typeof v === 'number') {
@@ -6664,11 +6946,13 @@ async function runChargen(
 function pushExpandedTableEntries(
   entries       ,
   options                       ,
-  seen
+  seen              ,
+  parentSubtableRef
 )       {
-  const visit = (item     ) => {
+  const visit = (item     , inheritedSubRef         ) => {
+    const subRef = item?.subtableRef ?? inheritedSubRef;
     if (Array.isArray(item?.subOptions) && item.subOptions.length > 0) {
-      for (const sub of item.subOptions) visit(sub);
+      for (const sub of item.subOptions) visit(sub, subRef);
       return;
     }
     const lbl = String(item?.label || '').trim();
@@ -6678,9 +6962,13 @@ function pushExpandedTableEntries(
       if (seen.has(low)) return;
       seen.add(low);
     }
-    options.push({ label: lbl, value: lbl });
+    options.push({
+      label: lbl,
+      value: lbl,
+      ...(subRef ? { hasSubtable: true, subtableRef: subRef } : {}),
+    });
   };
-  for (const e of entries) visit(e);
+  for (const e of entries) visit(e, parentSubtableRef);
 }
 function getChargenStepOptions(
   compiled                 ,
@@ -6766,6 +7054,45 @@ function getChargenStepOptions(
   const manualFields = getChargenManualFields(compiled, actor, step);
   const pickCount = actor ? resolveChargenStepCount(compiled, actor, step) : 1;
   const pd = store.ui.pendingDecision;
+  let activeSubtable                                                                          ;
+  const subStack                                                  =
+    pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.subtableStack)
+      ? pd.subtableStack
+      : [];
+  if (subStack.length > 0) {
+    const top = subStack[subStack.length - 1];
+    const subTDef = m.tables?.[top.tableId];
+    if (subTDef) {
+      options.length = 0;
+      if (subTDef.kind === 'list_1d' && Array.isArray(subTDef.entries)) {
+        pushExpandedTableEntries(subTDef.entries, options);
+      } else if (subTDef.kind === 'matrix_2d' && Array.isArray(subTDef.cells)) {
+        const seenSub = new Set        ();
+        for (const row of subTDef.cells) {
+          if (!Array.isArray(row)) continue;
+          for (const cell of row) {
+            const raw = String(cell ?? '').trim();
+            if (!raw) continue;
+            const subs = subTDef.cellSubOptions?.[raw];
+            if (Array.isArray(subs) && subs.length > 0) {
+              pushExpandedTableEntries(subs, options, seenSub);
+            } else {
+              const low = raw.toLowerCase();
+              if (!seenSub.has(low)) {
+                seenSub.add(low);
+                options.push({ label: raw, value: raw });
+              }
+            }
+          }
+        }
+      }
+      activeSubtable = {
+        parentLabel: top.parentLabel,
+        tableId: top.tableId,
+        tableLabel: subTDef.label || top.parentLabel,
+      };
+    }
+  }
   const picks        =
     pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.picks)
       ? [...pd.picks]
@@ -6788,6 +7115,7 @@ function getChargenStepOptions(
     pickLabel,
     picks,
     pickLabels,
+    ...(activeSubtable ? { activeSubtable } : {}),
   };
 }
 function setChargenOptionPage(store            , page        )       {
@@ -6796,9 +7124,23 @@ function setChargenOptionPage(store            , page        )       {
   pd.optionPage = Math.max(0, Math.floor(Number(page) || 0));
   store.stateRev++;
 }
+function popChargenSubtable(store            )          {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'chargen' || !Array.isArray(pd.subtableStack) || pd.subtableStack.length === 0) {
+    return false;
+  }
+  pd.subtableStack.pop();
+  pd.optionPage = 0;
+  store.stateRev++;
+  return true;
+}
 function undoChargenPick(store            )          {
   const pd = store.ui.pendingDecision;
-  if (!pd || pd.kind !== 'chargen' || !Array.isArray(pd.picks) || pd.picks.length === 0) {
+  if (!pd || pd.kind !== 'chargen') return false;
+  if (Array.isArray(pd.subtableStack) && pd.subtableStack.length > 0) {
+    return popChargenSubtable(store);
+  }
+  if (!Array.isArray(pd.picks) || pd.picks.length === 0) {
     return false;
   }
   pd.picks.pop();
@@ -6813,7 +7155,7 @@ function startChargenWizard(
 )                           {
   const steps = compiled.manifest.chargen || [];
   if (steps.length === 0 || !store.actors[actorId]) return null;
-  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, picks: [], log: [] };
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, picks: [], subtableStack: [], log: [] };
   store.ui.activeTab = 'sheet';
   store.stateRev++;
   return getChargenStepOptions(compiled, store, actorId, steps[0]);
@@ -6836,10 +7178,64 @@ async function advanceChargenStep(
     return { done: true, result: null, nextPrompt: null };
   }
 
+  const rng = deps.rng ?? createRng();
   const step = steps[pd.stepIndex];
-  const pickCount = resolveChargenStepCount(compiled, actor, step, deps.rng);
+  const pickCount = resolveChargenStepCount(compiled, actor, step, rng);
   const existingPicks        = Array.isArray(pd.picks) ? pd.picks : [];
   pd.picks = existingPicks;
+  const subStack                                                  = Array.isArray(pd.subtableStack) ? pd.subtableStack : [];
+  pd.subtableStack = subStack;
+
+  // Case A: currently inside a linked subtable
+  if (subStack.length > 0 && step.kind === 'roll_table') {
+    const top = subStack[subStack.length - 1];
+    const subTable = compiled.manifest.tables?.[top.tableId];
+    if (choice === undefined && subTable) {
+      const rolledSub = resolveTableChoiceChain(compiled, subTable, undefined, rng, subStack.length);
+      if (rolledSub) {
+        choice = `${top.parentLabel}: ${rolledSub.label}`;
+      }
+      pd.subtableStack = [];
+    } else if (typeof choice === 'string' && subTable) {
+      const nested = !choice.includes(': ') && subStack.length < LIMITS.maxTableChainDepth
+        ? findOptionSubtableRef(subTable, choice)
+        : null;
+      if (nested && compiled.manifest.tables?.[nested.subtableRef]) {
+        subStack.push({ parentLabel: `${top.parentLabel}: ${nested.label}`, tableId: nested.subtableRef });
+        pd.optionPage = 0;
+        store.stateRev++;
+        return {
+          done: false,
+          result: null,
+          nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, step),
+        };
+      }
+      choice = `${top.parentLabel}: ${choice}`;
+      pd.subtableStack = [];
+    } else {
+      pd.subtableStack = [];
+    }
+  } else if (
+    subStack.length === 0 &&
+    step.kind === 'roll_table' &&
+    typeof choice === 'string' &&
+    !choice.includes(': ')
+  ) {
+    // Case B: main table option links to a subtableRef -> drill into it before consuming pick
+    const tableId = resolveChargenTableId(compiled, actor, step);
+    const tDef = tableId ? compiled.manifest.tables?.[tableId] : undefined;
+    const hit = findOptionSubtableRef(tDef, choice);
+    if (hit && compiled.manifest.tables?.[hit.subtableRef]) {
+      subStack.push({ parentLabel: hit.label, tableId: hit.subtableRef });
+      pd.optionPage = 0;
+      store.stateRev++;
+      return {
+        done: false,
+        result: null,
+        nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, step),
+      };
+    }
+  }
 
   if (
     pickCount > 1 &&
@@ -6864,13 +7260,14 @@ async function advanceChargenStep(
 
   const res = await applyChargenStep(compiled, store, pd.actorId, step, {
     choice,
-    rng: deps.rng,
+    rng,
     readShard: deps.readShard,
   });
   pd.log.push(`${res.label}: ${res.summary}`);
   pd.stepIndex++;
   pd.optionPage = 0;
   pd.picks = [];
+  pd.subtableStack = [];
 
   // Auto-skip subsequent role-guarded steps
   while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {
@@ -6907,14 +7304,24 @@ async function rollSingleChargenPick(
   const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
   let rolledValue      = undefined;
 
-  if (step.kind === 'roll_table' || step.kind === 'pick_or_roll_archetypes') {
+  const subStack                                                  = Array.isArray(pd.subtableStack) ? pd.subtableStack : [];
+  if (subStack.length > 0) {
+    const top = subStack[subStack.length - 1];
+    const subTDef = compiled.manifest.tables?.[top.tableId];
+    if (subTDef?.kind === 'list_1d') {
+      const resolvedSub = resolveTableChoiceChain(compiled, subTDef, undefined, rng, subStack.length);
+      if (resolvedSub) rolledValue = resolvedSub.label;
+    } else if (subTDef?.kind === 'matrix_2d') {
+      rolledValue = rollMatrixCell(subTDef, rng);
+    }
+  } else if (step.kind === 'roll_table' || step.kind === 'pick_or_roll_archetypes') {
     const tableId = resolveChargenTableId(compiled, actor, step);
     const tDef = tableId ? compiled.manifest.tables?.[tableId] : undefined;
     if (tDef?.kind === 'matrix_2d') {
       rolledValue = rollMatrixCell(tDef, rng);
     } else if (tDef?.kind === 'list_1d') {
-      const picked = pickInlineTableEntry(tDef, rng);
-      if (picked) rolledValue = picked.label;
+      const resolved = resolveTableChoiceChain(compiled, tDef, undefined, rng, 0);
+      if (resolved) rolledValue = resolved.label;
     }
   }
   if (rolledValue === undefined && prompt.options.length > 0) {
@@ -7204,6 +7611,7 @@ function buildHookCtx(compiled                 , store            , actorId     
     derived: computed.derived,
     res: actor.res,
     resMax: actor.resMax,
+    capabilities: computed.capabilities,
     cond: condMap,
     world: store.world,
     stage: store.stage,
@@ -9742,6 +10150,27 @@ function projectStorytellerView(
 }
 
 // ---- narrative/appearance.ts ----
+const IMAGE_RATING_RANK                              = {
+  general: 0,
+  sensitive: 1,
+  questionable: 2,
+  explicit: 3,
+};
+
+const OCCLUSION_ORDER = APPEARANCE_SLOT_DEFS
+  .filter((d) => d.exclusive)
+  .slice()
+  .sort((a, b) => b.occlusionDepth - a.occlusionDepth || a.order - b.order);
+
+function normalizeImageRating(raw         )                          {
+  if (!raw) return undefined;
+  const clean = String(raw).trim().toLowerCase().replace(/^rating:/, '');
+  if (clean === 'general' || clean === 'sensitive' || clean === 'questionable' || clean === 'explicit') {
+    return clean;
+  }
+  return undefined;
+}
+
 function renderAppearanceTemplate(str                    , vars                        )                     {
   if (!str) return undefined;
   return str.replace(/\{\{([^}]+)\}\}/g, (_, rawKey) => {
@@ -9756,9 +10185,38 @@ function normalizeStrList(val     )           {
   return [];
 }
 
-function checkAppearanceWhen(app               , evalCtx                     )          {
-  if (!app.when) return true;
-  return Boolean(evalExpr(app.when, evalCtx).value);
+function checkWhen(
+  whenExpr                    ,
+  evalCtx                     ,
+  helpers
+)          {
+  if (!whenExpr) return true;
+  return Boolean(evalExpr(whenExpr, evalCtx, { helpers }).value);
+}
+
+function collectCoversSlots(def                                   )                               {
+  if (!Array.isArray(def.coversSlots)) return undefined;
+  const out                   = [];
+  for (const s of def.coversSlots) {
+    if (isValidAppearanceSlot(s) && !out.includes(s)) out.push(s);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function collectOccludesSlots(def                                   )                               {
+  const out                   = [];
+  if (Array.isArray(def.occludesSlots)) {
+    for (const s of def.occludesSlots) {
+      if (isValidAppearanceSlot(s)) out.push(s);
+    }
+  }
+  const legacy = (def                 ).replacesSlots;
+  if (Array.isArray(legacy)) {
+    for (const s of legacy) {
+      if (isValidAppearanceSlot(s) && !out.includes(s)) out.push(s);
+    }
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function collectTableOptionEntries(
@@ -9796,6 +10254,27 @@ function matrixContainsValue(
   }
   return false;
 }
+
+function markOccludedTransitive(startSlot                , occluded                     )       {
+  const stack                   = [startSlot];
+  while (stack.length > 0) {
+    const cur = stack.pop() ;
+    if (occluded.has(cur)) continue;
+    occluded.add(cur);
+    const def = APPEARANCE_SLOT_MAP[cur];
+    if (def?.occludes) {
+      for (const child of def.occludes) {
+        if (!occluded.has(child)) stack.push(child);
+      }
+    }
+  }
+}
+
+function entryBeats(a                 , b                 )          {
+  if (a.priority !== b.priority) return a.priority > b.priority;
+  if (a.sourceRank !== b.sourceRank) return a.sourceRank > b.sourceRank;
+  return a.seq > b.seq;
+}
 function buildCharacterAppearance(
   compiled                 ,
   store            ,
@@ -9816,59 +10295,141 @@ function buildCharacterAppearance(
     stage: store.stage,
   };
 
+  const evalHelpers                                          = {
+    hasEquippedSlot: (slotKey        ) =>
+      (actor.inventory || []).some((i) => Boolean(i?.equipped && i.slot === slotKey)),
+    hasIntactSlot: (slotKey        ) =>
+      (actor.inventory || []).some(
+        (i) =>
+          i?.equipped &&
+          i.slot === slotKey &&
+          i.damaged !== true &&
+          !(typeof i.wear === 'number' && i.wear <= 0)
+      ),
+    isSlotDamaged: (slotKey        ) =>
+      (actor.inventory || []).some(
+        (i) =>
+          i?.equipped &&
+          i.slot === slotKey &&
+          (i.damaged === true || (typeof i.wear === 'number' && i.wear <= 0))
+      ),
+  };
+
   const rawEntries                    = [];
-  const pushApp = (
+  let nextSeq = 1;
+
+  const pushEntry = (
     source        ,
-    app                           ,
-    defaultSlot        ,
+    sourceRank        ,
+    def                                   ,
+    defaultSlot                ,
     defaultPriority        ,
-    templateVars
+    vars
   ) => {
-    if (!app || (!app.prose && !app.imageTags)) return;
-    if (!checkAppearanceWhen(app, evalCtx)) return;
-    const vars = templateVars || { 'actor.name': actor.name };
-    const prose = renderAppearanceTemplate(app.prose, vars);
-    const imageTags = renderAppearanceTemplate(app.imageTags, vars);
-    if (!prose && !imageTags) return;
+    const hasContent = Boolean(def.prose || def.imageTags || def.imageRating || def.clear);
+    if (!hasContent) return;
+    const prose = renderAppearanceTemplate(def.prose, vars);
+    const imageTags = renderAppearanceTemplate(def.imageTags, vars);
+    const imageRating = normalizeImageRating(def.imageRating);
+    if (!prose && !imageTags && !imageRating && !def.clear) return;
+    const slot                 = isValidAppearanceSlot(def.slot) ? def.slot : defaultSlot;
+    const coversSlots = collectCoversSlots(def);
+    const occludesSlots = collectOccludesSlots(def);
     rawEntries.push({
       source,
-      slot: app.slot || defaultSlot,
-      priority: app.priority ?? defaultPriority,
+      sourceRank,
+      seq: nextSeq++,
+      slot,
+      priority: def.priority ?? defaultPriority,
       prose,
       imageTags,
-      replacesSlot: Boolean(app.replacesSlot),
+      ...(imageRating ? { imageRating } : {}),
+      ...(def.showBeneath ? { showBeneath: true } : {}),
+      ...(def.clear ? { clear: true } : {}),
+      ...(coversSlots ? { coversSlots } : {}),
+      ...(occludesSlots ? { occludesSlots } : {}),
     });
   };
 
-  // 1. Role appearance
-  const roleDef = getRoleDef(compiled, actor.role);
-  pushApp(`role:${actor.role}`, roleDef?.appearance, 'role', 100);
+  const pushApp = (
+    source        ,
+    sourceRank        ,
+    app                           ,
+    defaultSlot                ,
+    defaultPriority        ,
+    templateVars
+  ) => {
+    if (!app) return;
+    if (!checkWhen(app.when, evalCtx, evalHelpers)) return;
+    const vars = templateVars || { 'actor.name': actor.name };
+    pushEntry(source, sourceRank, app, defaultSlot, defaultPriority, vars);
+    if (Array.isArray(app.parts)) {
+      for (const part of app.parts) {
+        if (!part || !checkWhen(part.when, evalCtx, evalHelpers)) continue;
+        const partSlot                 = isValidAppearanceSlot(part.slot) ? part.slot : 'other';
+        pushEntry(`${source}#${partSlot}`, sourceRank, part, partSlot, app.priority ?? defaultPriority, vars);
+      }
+    }
+  };
 
-  // 2. Active Class / Archetype appearance
+  // 1. Role appearance (sourceRank 1)
+  const roleDef = getRoleDef(compiled, actor.role);
+  pushApp(`role:${actor.role}`, 1, roleDef?.appearance, 'subject', 20);
+
+  // 2. Active Class / Archetype appearance (sourceRank 2)
   for (const archName of actor.archetypes || []) {
     const cls = findClassDef(compiled, archName);
-    pushApp(`class:${archName}`, cls?.appearance, 'class', 90);
+    pushApp(`class:${archName}`, 2, cls?.appearance, 'other', 45);
   }
 
-  // 3. User-custom appearance overrides
-  if (actor.flags?.customAppearanceProse || actor.flags?.customAppearanceTags) {
-    pushApp(
-      'custom',
-      {
-        prose: typeof actor.flags.customAppearanceProse === 'string' ? actor.flags.customAppearanceProse : undefined,
-        imageTags: typeof actor.flags.customAppearanceTags === 'string' ? actor.flags.customAppearanceTags : undefined,
-        priority: 95,
-      },
-      'custom',
-      95
-    );
+  // 3. Traits + Table entries / matrix appearanceTemplate (sourceRank 3)
+  const parentToSubtables = new Map                     ();
+  const registerParentSubtable = (parentLabel                    , tableId                    ) => {
+    const pLow = String(parentLabel || '').trim().toLowerCase();
+    if (!pLow || !tableId) return;
+    let set = parentToSubtables.get(pLow);
+    if (!set) {
+      set = new Set        ();
+      parentToSubtables.set(pLow, set);
+    }
+    set.add(tableId);
+  };
+  const visitSubRefs = (items                   ) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (item?.subtableRef) registerParentSubtable(item.label, item.subtableRef);
+      if (Array.isArray(item?.subOptions)) visitSubRefs(item.subOptions);
+    }
+  };
+  for (const tDef of Object.values(compiled.manifest.tables || {})) {
+    registerParentSubtable(tDef.label, tDef.id);
+    visitSubRefs(tDef.entries);
   }
 
-  // 4. Traits + Table entries / matrix appearanceTemplate
   const lookupValues = new Map                ();
+  const scopedSubLookup = new Map                             ();
   for (const t of actor.traits || []) {
     const clean = String(t).trim();
-    if (clean) lookupValues.set(clean.toLowerCase(), clean);
+    if (!clean) continue;
+    const sepIdx = clean.indexOf(': ');
+    if (sepIdx > 0) {
+      const parentLow = clean.slice(0, sepIdx).trim().toLowerCase();
+      const subOrig = clean.slice(sepIdx + 2).trim();
+      const subLow = subOrig.toLowerCase();
+      const targetTableIds = parentToSubtables.get(parentLow);
+      if (targetTableIds && subOrig) {
+        for (const tid of targetTableIds) {
+          let subMap = scopedSubLookup.get(tid);
+          if (!subMap) {
+            subMap = new Map                ();
+            scopedSubLookup.set(tid, subMap);
+          }
+          subMap.set(subLow, subOrig);
+        }
+        continue;
+      }
+    }
+    lookupValues.set(clean.toLowerCase(), clean);
   }
   const f = actor.flags || {};
   for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
@@ -9881,7 +10442,7 @@ function buildCharacterAppearance(
   if (Array.isArray(traitDefs)) {
     for (const td of traitDefs) {
       if (td?.appearance && (actor.traits || []).includes(td.key || td.name)) {
-        pushApp(`trait:${td.key}`, td.appearance, 'trait', 78);
+        pushApp(`trait:${td.key}`, 3, td.appearance, 'other', 72);
       }
     }
   }
@@ -9909,7 +10470,7 @@ function buildCharacterAppearance(
           if (!val) continue;
           const tmpl = posTemplates[i];
           const vars = { value: val, value_lower: val.toLowerCase(), label: val, 'actor.name': actor.name };
-          pushApp(`${tDef.kind === 'matrix_2d' ? 'matrix' : 'table'}:${tDef.id}:${i}:${val}`, tmpl, tmpl.slot || `${tDef.id}_${i}`, 75 - i, vars);
+          pushApp(`${tDef.kind === 'matrix_2d' ? 'matrix' : 'table'}:${tDef.id}:${i}:${val}`, 3, tmpl, 'other', 77 - i, vars);
           matchedTableValues.add(`${tDef.id}:${val.toLowerCase()}`);
         }
         handledPositional = true;
@@ -9919,93 +10480,183 @@ function buildCharacterAppearance(
     }
 
     if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
+      const scopedMap = scopedSubLookup.get(tDef.id);
       for (const e of collectTableOptionEntries(tDef.entries)) {
         const labelLow = String(e.label || '').trim().toLowerCase();
-        if (!labelLow || !lookupValues.has(labelLow)) continue;
-        const val = lookupValues.get(labelLow) ;
+        if (!labelLow) continue;
+        const val = scopedMap?.get(labelLow) ?? lookupValues.get(labelLow);
+        if (!val) continue;
         const vars = { value: val, value_lower: val.toLowerCase(), label: e.label, 'actor.name': actor.name };
         if (e.appearance) {
-          pushApp(`table:${tDef.id}:${e.label}`, e.appearance, e.appearance.slot || `table:${tDef.id}`, 72, vars);
+          pushApp(`table:${tDef.id}:${e.label}`, 3, e.appearance, 'other', 72, vars);
           matchedTableValues.add(`${tDef.id}:${labelLow}`);
         } else if (tDef.appearanceTemplate) {
-          pushApp(`table:${tDef.id}:${e.label}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 72, vars);
+          pushApp(`table:${tDef.id}:${e.label}`, 3, tDef.appearanceTemplate, 'other', 72, vars);
           matchedTableValues.add(`${tDef.id}:${labelLow}`);
         }
       }
     } else if (tDef.kind === 'matrix_2d' && tDef.appearanceTemplate) {
+      let matrixMatchIdx = 0;
       for (const [low, orig] of lookupValues.entries()) {
         if (matchedTableValues.has(`${tDef.id}:${low}`)) continue;
         if (matrixContainsValue(tDef.cells, low, tDef.cellSubOptions)) {
           const vars = { value: orig, value_lower: orig.toLowerCase(), label: orig, 'actor.name': actor.name };
-          pushApp(`matrix:${tDef.id}:${orig}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 75, vars);
+          let tmpl                = tDef.appearanceTemplate;
+          if (tmpl.slot === 'outfit_color' && matrixMatchIdx === 1) {
+            tmpl = { ...tmpl, slot: 'outfit_color_2', priority: (tmpl.priority ?? 75) - 1 };
+          }
+          pushApp(`matrix:${tDef.id}:${orig}`, 3, tmpl, 'outfit_color', 75, vars);
           matchedTableValues.add(`${tDef.id}:${low}`);
+          matrixMatchIdx++;
         }
       }
     }
   }
 
-  // 5. Equipped Gear / Items (respects damaged state & hidden curses)
+  // 4. User-custom appearance overrides (sourceRank 4)
+  if (actor.flags?.customAppearanceProse || actor.flags?.customAppearanceTags) {
+    pushApp(
+      'custom',
+      4,
+      {
+        prose: typeof actor.flags.customAppearanceProse === 'string' ? actor.flags.customAppearanceProse : undefined,
+        imageTags: typeof actor.flags.customAppearanceTags === 'string' ? actor.flags.customAppearanceTags : undefined,
+        slot: 'other',
+        priority: 95,
+      },
+      'other',
+      95
+    );
+  }
+
+  // 5. Equipped Gear / Items (sourceRank 5)
+  // Check if any equipped full-outfit item (costume / uniform / actsAsUniform) replaces the base uniform pieces.
   const slotDefMap = new Map                       ();
   for (const group of compiled.manifest.equipment?.slotGroups || []) {
     for (const s of group.slots || []) {
       if (s.appearance) slotDefMap.set(s.key, s.appearance);
     }
   }
+  const resolveItemApp = (inv     , itemDef     )                            => {
+    const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
+    if (isDamaged && inv.damagedAppearance) return inv.damagedAppearance;
+    if (inv.appearance) return inv.appearance;
+    if (isDamaged && itemDef?.damagedAppearance) return itemDef.damagedAppearance;
+    if (itemDef?.appearance) return itemDef.appearance;
+    if (inv.slot && slotDefMap.has(inv.slot)) return slotDefMap.get(inv.slot);
+    return undefined;
+  };
+  let hasFullOutfitUniformOverride = false;
   for (const inv of actor.inventory || []) {
     if (!inv?.equipped) continue;
     if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
-    const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
     const itemDef = getItemDef(compiled, inv.key || inv.name);
-    if (actor.flags?.costumeChanged && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
-    let app                           ;
-    if (isDamaged && inv.damagedAppearance) app = inv.damagedAppearance;
-    else if (inv.appearance) app = inv.appearance;
-    else if (isDamaged && itemDef?.damagedAppearance) app = itemDef.damagedAppearance;
-    else if (itemDef?.appearance) app = itemDef.appearance;
-    else if (inv.slot && slotDefMap.has(inv.slot)) app = slotDefMap.get(inv.slot);
-    pushApp(`item:${inv.key || inv.name}`, app, inv.slot || 'gear', 65);
-  }
-
-  // 6. Active Restraints
-  for (const ar of actor.activeRestraints || []) {
-    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
-    pushApp(`restraint:${ar.key}`, rDef?.appearance, 'restraint', 80);
-  }
-
-  // 7. Active Conditions
-  for (const ac of actor.conditions || []) {
-    const cDef = compiled.conditionMap.get(ac.key);
-    pushApp(`condition:${ac.key}`, cDef?.appearance, 'condition', 70);
-  }
-
-  // 8. Active Timed Effects
-  for (const te of actor.timedEffects || []) {
-    pushApp(`effect:${te.id}`, te.appearance, 'effect', 85);
-  }
-
-  // Slot replacement: if any entry in a slot has replacesSlot: true, keep highest-priority replacer and entries above it
-  const slotMaxReplacer = new Map                ();
-  for (const e of rawEntries) {
-    if (e.slot && e.replacesSlot) {
-      const cur = slotMaxReplacer.get(e.slot);
-      if (cur === undefined || e.priority > cur) slotMaxReplacer.set(e.slot, e.priority);
+    if (!itemDef?.actsAsUniform && itemDef?.kind !== 'uniform' && itemDef?.kind !== 'costume') continue;
+    const app = resolveItemApp(inv, itemDef);
+    if (!app || !checkWhen(app.when, evalCtx, evalHelpers)) continue;
+    if ((app.slot === 'full_outfit' || app.slot === 'full_enclosure' || app.slot === 'device') && !app.showBeneath) {
+      hasFullOutfitUniformOverride = true;
+      break;
     }
   }
-  const surviving = rawEntries.filter((e) => {
-    if (!e.slot || !slotMaxReplacer.has(e.slot)) return true;
-    const minPri = slotMaxReplacer.get(e.slot) ;
-    if (e.priority > minPri) return true;
-    return e.priority === minPri && Boolean(e.replacesSlot);
-  });
+  const hideBaseUniform = Boolean(actor.flags?.costumeChanged) || hasFullOutfitUniformOverride;
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
+    const itemDef = getItemDef(compiled, inv.key || inv.name);
+    if (hideBaseUniform && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
+    const app = resolveItemApp(inv, itemDef);
+    pushApp(`item:${inv.key || inv.name}`, 5, app, 'other', 65);
+  }
 
-  surviving.sort((a, b) => b.priority - a.priority);
+  // 6. Active Restraints (sourceRank 6)
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    pushApp(`restraint:${ar.key}`, 6, rDef?.appearance, 'restraints_arms', 85);
+  }
+
+  // 7. Active Conditions (sourceRank 7)
+  for (const ac of actor.conditions || []) {
+    const cDef = compiled.conditionMap.get(ac.key);
+    pushApp(`condition:${ac.key}`, 7, cDef?.appearance, 'other', 75);
+  }
+
+  // 8. Active Timed Effects (sourceRank 8)
+  for (const te of actor.timedEffects || []) {
+    pushApp(`effect:${te.id}`, 8, te.appearance, 'other', 85);
+  }
+
+  // Stage 2: Exclusive slot winner selection + 'other' retention
+  const winners = new Map                                 ();
+  const otherEntries                    = [];
+  for (const e of rawEntries) {
+    const slotDef = APPEARANCE_SLOT_MAP[e.slot];
+    if (!slotDef || !slotDef.exclusive) {
+      otherEntries.push(e);
+      continue;
+    }
+    const cur = winners.get(e.slot);
+    if (!cur || entryBeats(e, cur)) {
+      winners.set(e.slot, e);
+    }
+  }
+
+  // Stage 3: Outer-to-inner transitive occlusion pass (with coversSlots priority checks)
+  const occluded = new Set                ();
+  for (let pass = 0; pass < 4; pass++) {
+    const prevSize = occluded.size;
+    for (const slotDef of OCCLUSION_ORDER) {
+      if (occluded.has(slotDef.id)) continue;
+      const winner = winners.get(slotDef.id);
+      if (!winner || winner.clear) continue;
+      if (winner.showBeneath) continue;
+      if (slotDef.occludes) {
+        for (const target of slotDef.occludes) markOccludedTransitive(target, occluded);
+      }
+      if (winner.coversSlots) {
+        for (const cSlot of winner.coversSlots) {
+          if (cSlot === winner.slot) continue;
+          const existing = winners.get(cSlot);
+          if (!existing || !entryBeats(existing, winner)) {
+            markOccludedTransitive(cSlot, occluded);
+          }
+        }
+      }
+      if (winner.occludesSlots) {
+        for (const target of winner.occludesSlots) markOccludedTransitive(target, occluded);
+      }
+    }
+    if (occluded.size === prevSize) break;
+  }
+
+  // Stage 4: Collect survivors in canonical order & resolve single highest rating
+  const surviving                    = [];
+  for (const slotDef of APPEARANCE_SLOT_DEFS) {
+    if (!slotDef.exclusive) continue;
+    const w = winners.get(slotDef.id);
+    if (!w || w.clear || occluded.has(slotDef.id)) continue;
+    surviving.push(w);
+  }
+  otherEntries.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.seq - b.seq));
+  for (const oe of otherEntries) {
+    if (!oe.clear) surviving.push(oe);
+  }
 
   const proseSeen = new Set        ();
   const proseParts           = [];
   const tagSeen = new Set        ();
   const tags           = [];
+  let bestRating                         ;
+  const considerRating = (raw         ) => {
+    const r = normalizeImageRating(raw);
+    if (!r) return;
+    if (!bestRating || IMAGE_RATING_RANK[r] > IMAGE_RATING_RANK[bestRating]) {
+      bestRating = r;
+    }
+  };
 
   for (const e of surviving) {
+    considerRating(e.imageRating);
     if (e.prose) {
       const pClean = e.prose.trim();
       const pLow = pClean.toLowerCase();
@@ -10018,7 +10669,12 @@ function buildCharacterAppearance(
       for (const rawTag of e.imageTags.split(',')) {
         const t = rawTag.trim();
         const tLow = t.toLowerCase();
-        if (t && !tagSeen.has(tLow)) {
+        if (!t) continue;
+        if (tLow.startsWith('rating:')) {
+          considerRating(tLow);
+          continue;
+        }
+        if (!tagSeen.has(tLow)) {
           tagSeen.add(tLow);
           tags.push(t);
         }
@@ -10026,9 +10682,14 @@ function buildCharacterAppearance(
     }
   }
 
+  if (bestRating) {
+    tags.unshift(`rating:${bestRating}`);
+  }
+
   return {
     prose: proseParts.join(', '),
     imageTags: tags.join(', '),
+    ...(bestRating ? { imageRating: bestRating } : {}),
     entries: surviving,
   };
 }
@@ -11744,17 +12405,21 @@ function renderSheetTab(compiled                 , store            , actions   
     const totalPages = Math.max(1, Math.ceil(totalOpts / pageSize));
     const curPage = Math.max(0, Math.min(Number(pd.optionPage) || 0, totalPages - 1));
     const pageOpts = prompt.options.slice(curPage * pageSize, (curPage + 1) * pageSize);
-    const optBtns = pageOpts.map((opt) =>
-      uiBtn(
-        opt.label.slice(0, 18),
+    const optBtns = pageOpts.map((opt) => {
+      const btnLbl = opt.hasSubtable
+        ? `${opt.label.slice(0, 16)} ▸`
+        : opt.label.slice(0, 18);
+      return uiBtn(
+        btnLbl,
         () => actions.onAdvanceChargen?.(opt.value),
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
-      )
-    );
+      );
+    });
+    const subCrumb = prompt.activeSubtable ? ` → ${prompt.activeSubtable.parentLabel}` : '';
     const headerTitle =
       prompt.pickCount > 1
-        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
-        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`;
+        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}${subCrumb} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
+        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}${subCrumb}`;
     const pickedSummary =
       prompt.picks.length > 0
         ? [
@@ -11857,15 +12522,24 @@ function renderSheetTab(compiled                 , store            , actions   
         ]
       : [];
     const pickCtrlBtns        = [];
-    if (prompt.pickCount > 1) {
+    if (prompt.activeSubtable) {
       pickCtrlBtns.push(
-        uiBtn('Roll Slot', () => actions.onRollChargenPick?.(), {
+        uiBtn('◀ Back', () => actions.onChargenSubtableBack?.(), {
           ...UI_THEME.secondaryBtn,
           fontSize: UI_FONT.sm,
           padding: '2px 5px',
         })
       );
-      if (prompt.picks.length > 0) {
+    }
+    if (prompt.pickCount > 1 || prompt.activeSubtable) {
+      pickCtrlBtns.push(
+        uiBtn(prompt.activeSubtable ? 'Roll Subtable' : 'Roll Slot', () => actions.onRollChargenPick?.(), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.sm,
+          padding: '2px 5px',
+        })
+      );
+      if (prompt.picks.length > 0 && !prompt.activeSubtable) {
         pickCtrlBtns.push(
           uiBtn('Undo Pick', () => actions.onUndoChargenPick?.(), {
             ...UI_THEME.secondaryBtn,
@@ -12295,6 +12969,17 @@ function renderSystemTab(compiled                 , store            , actions  
       uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),
       uiBar('AN', anLen, anMax),
       uiBar('Memory', memLen, memMax),
+      uiRow(
+        [
+          uiText(store.ui.storyEditMissing ? 'Sync: Needs storyEdit permission' : 'Sync: Active', { fontSize: UI_FONT.xs, flex: '1' }),
+          uiBtn(
+            store.ui.storyEditMissing ? 'Allow Memory/AN' : 'Sync Memory & AN',
+            () => actions.onSyncMemoryAndAn?.(true),
+            { ...(store.ui.storyEditMissing ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), fontSize: UI_FONT.xxs, padding: '2px 5px' }
+          ),
+        ],
+        { alignItems: 'center', marginTop: '3px' }
+      ),
     ]),
   ];
 
@@ -12419,6 +13104,26 @@ function renderSidebarHeader(
       uiBox(
         [
           uiText(`★ ${store.ui.pendingDecision.prompt || 'Decision required'}`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+  if (store.ui.storyEditMissing) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('⚠ Memory/AN sync paused (needs storyEdit)', { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Allow Memory/AN', () => actions.onSyncMemoryAndAn?.(true), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 5px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
         ],
         UI_THEME.warnBox
       )
@@ -12724,6 +13429,18 @@ async function runSlashCommand(
   if (low === '/undo') {
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
+  }
+  if (low === '/sync') {
+    if (typeof deps.onSyncMemoryAndAn === 'function') {
+      const res = await deps.onSyncMemoryAndAn(true);
+      return {
+        ok: Boolean(res?.ok),
+        message: res?.ok
+          ? "Synced Memory & Author's Note."
+          : "Memory/AN sync failed or needs 'storyEdit' permission.",
+      };
+    }
+    return { ok: false, message: 'Memory/AN sync is only available inside the live host.' };
   }
   if (low === '/reset' || low.startsWith('/reset ') || low === '/clearall' || low.startsWith('/clearall ')) {
     const arg = (low.startsWith('/reset') ? cmd.slice(6) : cmd.slice(9)).trim().toLowerCase();
@@ -13684,7 +14401,7 @@ const DEFAULT_DND55_MANIFEST                  = {
       key: 'cloak_of_protection', name: 'Cloak of Protection', kind: 'equipment', slot: 'cloak',
       summary: '+1 bonus to AC.',
       statMods: { ac: 1 },
-      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'cloak', priority: 70 },
+      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'outerwear', priority: 70, showBeneath: true },
     },
     gauntlets_of_ogre_power: {
       key: 'gauntlets_of_ogre_power', name: 'Gauntlets of Ogre Power', kind: 'equipment', slot: 'hands',
@@ -13697,6 +14414,7 @@ const DEFAULT_DND55_MANIFEST                  = {
       cursed: true,
       summary: 'Cursed weapon; cannot be unequipped until curse is broken.',
       dieMod: 1,
+      appearance: { prose: 'wielding a bloodstained cursed berserker greataxe', imageTags: 'battle axe, cursed weapon, crimson runes', slot: 'held_main', priority: 78 },
     },
     elixir_of_giant_strength: {
       key: 'elixir_of_giant_strength', name: 'Elixir of Hill Giant Strength', kind: 'consumable',
@@ -13855,15 +14573,15 @@ const DEFAULT_DND55_MANIFEST                  = {
       kind: 'list_1d',
       dice: '1d9',
       entries: [
-        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian, horns', slot: 'species', priority: 92 } },
-        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, stout, muscular, beard', slot: 'species', priority: 92 } },
-        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf, pointy ears, slender', slot: 'species', priority: 92 } },
-        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome, petite, pointy ears', slot: 'species', priority: 92 } },
-        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath, giant, towering, muscular', slot: 'species', priority: 92 } },
-        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling, petite, agile', slot: 'species', priority: 92 } },
+        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'horns' }] } },
+        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, beard', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'stout' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
+        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf', slot: 'species', priority: 92, parts: [{ slot: 'ears', priority: 92, imageTags: 'pointy ears' }, { slot: 'build', priority: 92, imageTags: 'slender' }] } },
+        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
+        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'giant, towering' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
+        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'build', priority: 92, imageTags: 'agile' }] } },
         { range: '7', label: 'Human', appearance: { prose: 'human', imageTags: 'human', slot: 'species', priority: 92 } },
-        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks, muscular, green skin', slot: 'species', priority: 92 } },
-        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling, demon horns, demon tail, pointy ears', slot: 'species', priority: 92 } },
+        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks', slot: 'species', priority: 92, parts: [{ slot: 'build', priority: 92, imageTags: 'muscular' }, { slot: 'skin', priority: 70, imageTags: 'green skin' }] } },
+        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'demon horns' }, { slot: 'tail', priority: 92, imageTags: 'demon tail' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
       ],
     },
     dnd_backgrounds: {
@@ -14379,6 +15097,7 @@ async function registerInterpreterHost(
   let chargenManualDraft                         = {};
   let observerRunning = false;
   let plannerRunning = false;
+  let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg        , type = 'info') => {
@@ -14440,23 +15159,66 @@ async function registerInterpreterHost(
     }
   }
 
-  async function syncMemoryAndAn()                {
+  function coerceContextText(raw     )         {
+    if (typeof raw === 'string') return raw;
+    if (raw && typeof raw.text === 'string') return raw.text;
+    return '';
+  }
+
+  async function ensureStoryEditPermission(opts                            = {})                   {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('storyEdit'));
+      if (!allowed && (opts.interactive || !storyEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        storyEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'storyEdit',
+            "Sync LitRPG character sheet, restraints, status effects, and turn cues into NovelAI Memory and Author's Note."
+          )
+        );
+      }
+      store.ui.storyEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.storyEditMissing = false;
+    return true;
+  }
+
+  async function syncMemoryAndAn(opts                            = {})                                            {
+    const allowed = await ensureStoryEditPermission(opts);
+    if (!allowed) {
+      return { ok: false, reason: 'permission_denied' };
+    }
+    let lastError                    ;
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
       if (hostApi?.v1?.an?.set) {
-        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const curAn = typeof hostApi.v1.an.get === 'function' ? coerceContextText(await hostApi.v1.an.get()) : '';
         const nextAn = mergeManagedContextBlock(curAn, anBlock, AN_BLOCK_START, AN_BLOCK_END);
         if (nextAn !== curAn) await hostApi.v1.an.set(nextAn);
       }
+    } catch (e     ) {
+      const msg = e?.message || String(e);
+      lastError = msg;
+      if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Author\'s Note:', msg);
+    }
+    try {
       const memBlock = buildMemoryBlock(compiled, store);
       if (hostApi?.v1?.memory?.set) {
-        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
         if (nextMem !== curMem) await hostApi.v1.memory.set(nextMem);
       }
     } catch (e     ) {
-      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory/AN:', e?.message || e);
+      const msg = e?.message || String(e);
+      lastError = msg;
+      if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory:', msg);
     }
+    if (lastError) return { ok: false, reason: lastError };
+    store.ui.storyEditMissing = false;
+    return { ok: true };
   }
 
   async function commitMutation(syncCtx = true)                {
@@ -14621,14 +15383,15 @@ async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await ensureStoryEditPermission({ interactive: true });
     try {
       if (hostApi?.v1?.memory?.set) {
-        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const cleanedMem = mergeManagedContextBlock(curMem, '', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
         if (cleanedMem !== curMem) await hostApi.v1.memory.set(cleanedMem);
       }
       if (hostApi?.v1?.an?.set) {
-        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const curAn = typeof hostApi.v1.an.get === 'function' ? coerceContextText(await hostApi.v1.an.get()) : '';
         const cleanedAn = mergeManagedContextBlock(curAn, '', AN_BLOCK_START, AN_BLOCK_END);
         if (cleanedAn !== curAn) await hostApi.v1.an.set(cleanedAn);
       }
@@ -15189,6 +15952,10 @@ async function registerInterpreterHost(
       undoChargenPick(store);
       await commitMutation(false);
     },
+    onChargenSubtableBack: async () => {
+      popChargenSubtable(store);
+      await commitMutation(false);
+    },
     onAdvanceChargen: async (choice     ) => {
       chargenManualDraft = {};
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
@@ -15230,7 +15997,7 @@ async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -15239,8 +16006,18 @@ async function registerInterpreterHost(
     onCmdInput: (v        ) => {
       cmdDraft = String(v ?? '');
     },
+    onSyncMemoryAndAn: async (interactive = true) => {
+      const res = await syncMemoryAndAn({ interactive });
+      await dispatcher.requestUpdate();
+      if (res.ok) {
+        toast("Synced Memory & Author's Note.", 'success');
+      } else {
+        toast("Memory/AN sync needs 'storyEdit' permission — click Allow when prompted.", 'warning');
+      }
+      return res;
+    },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -15279,7 +16056,8 @@ async function registerInterpreterHost(
         store.stateRev++;
       }
     }
-    await syncMemoryAndAn();
+    store.ui.storyEditMissing = false;
+    await syncMemoryAndAn({ interactive: false });
     await dispatcher.requestUpdate();
   });
 

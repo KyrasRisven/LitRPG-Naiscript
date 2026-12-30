@@ -61,6 +61,17 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
       uiText('CONTEXT BUDGETS', { fontSize: UI_FONT.base, fontWeight: '600' }),
       uiBar('AN', anLen, anMax),
       uiBar('Memory', memLen, memMax),
+      uiRow(
+        [
+          uiText(store.ui.storyEditMissing ? 'Sync: Needs storyEdit permission' : 'Sync: Active', { fontSize: UI_FONT.xs, flex: '1' }),
+          uiBtn(
+            store.ui.storyEditMissing ? 'Allow Memory/AN' : 'Sync Memory & AN',
+            () => actions.onSyncMemoryAndAn?.(true),
+            { ...(store.ui.storyEditMissing ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), fontSize: UI_FONT.xxs, padding: '2px 5px' }
+          ),
+        ],
+        { alignItems: 'center', marginTop: '3px' }
+      ),
     ]),
   ];
 

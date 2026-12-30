@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 1,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.11',
+  version: '1.5.15',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -130,14 +130,14 @@ const DND55_FULL_MANIFEST = {
     frightened: { key: 'frightened', label: 'Frightened', narrative: { exposeTo: 'an', proseCue: 'Shaken by fear while the threat stays in sight.', priority: 80 } },
     grappled: { key: 'grappled', label: 'Grappled', blocksCapabilities: ['movement'], narrative: { exposeTo: 'an', proseCue: 'Grappled tightly and unable to move freely.', priority: 85 } },
     incapacitated: { key: 'incapacitated', label: 'Incapacitated', blocksCapabilities: ['hands', 'somatic', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Incapacitated and unable to take actions.', priority: 90 } },
-    invisible: { key: 'invisible', label: 'Invisible', appearance: { prose: 'shimmering invisibly out of plain sight', imageTags: 'invisible, translucent, fading', slot: 'visibility', priority: 90 }, narrative: { exposeTo: 'an', proseCue: 'Invisible to ordinary sight.', priority: 85 } },
+    invisible: { key: 'invisible', label: 'Invisible', appearance: { prose: 'shimmering invisibly out of plain sight', imageTags: 'invisible, translucent, fading', slot: 'visibility', priority: 90, showBeneath: true }, narrative: { exposeTo: 'an', proseCue: 'Invisible to ordinary sight.', priority: 85 } },
     paralyzed: { key: 'paralyzed', label: 'Paralyzed', blocksCapabilities: ['hands', 'legs', 'speech', 'somatic', 'verbal', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Completely paralyzed and unable to move or speak.', priority: 95 } },
     petrified: { key: 'petrified', label: 'Petrified', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], appearance: { prose: 'turned completely to cold gray stone', imageTags: 'petrification, stone statue, gray skin', slot: 'skin', priority: 95 }, narrative: { exposeTo: 'an', proseCue: 'Turned to solid stone.', priority: 95 } },
     poisoned: { key: 'poisoned', label: 'Poisoned', narrative: { exposeTo: 'an', proseCue: 'Sickened by poison; hands unsteady.', priority: 75 } },
     prone: { key: 'prone', label: 'Prone', appearance: { prose: 'sprawled prone on the ground', imageTags: 'lying, on ground, fallen', slot: 'pose', priority: 76 }, narrative: { exposeTo: 'an', proseCue: 'Knocked prone on the ground.', priority: 80 } },
-    restrained: { key: 'restrained', label: 'Restrained', blocksCapabilities: ['movement', 'legs'], appearance: { prose: 'bound and restrained in place', imageTags: 'bound, restrained', slot: 'restraint', priority: 82 }, narrative: { exposeTo: 'an', proseCue: 'Restrained in place and struggling for leverage.', priority: 85 } },
+    restrained: { key: 'restrained', label: 'Restrained', blocksCapabilities: ['movement', 'legs'], appearance: { prose: 'bound and restrained in place', imageTags: 'bound, restrained', slot: 'restraints_arms', priority: 82, parts: [{ slot: 'pose', priority: 82, imageTags: 'bound pose, struggling' }] }, narrative: { exposeTo: 'an', proseCue: 'Restrained in place and struggling for leverage.', priority: 85 } },
     stunned: { key: 'stunned', label: 'Stunned', blocksCapabilities: ['hands', 'legs', 'movement', 'item_use'], narrative: { exposeTo: 'an', proseCue: 'Stunned and reeling, unable to act.', priority: 90 } },
-    unconscious: { key: 'unconscious', label: 'Unconscious', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], appearance: { prose: 'lying unconscious', imageTags: 'unconscious, closed eyes, lying', slot: 'pose', priority: 90 }, narrative: { exposeTo: 'an', proseCue: 'Unconscious and completely defenseless.', priority: 98 } },
+    unconscious: { key: 'unconscious', label: 'Unconscious', blocksCapabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'movement', 'item_use'], appearance: { prose: 'lying unconscious', imageTags: 'unconscious, lying', slot: 'pose', priority: 90, parts: [{ slot: 'eyes_state', priority: 90, showBeneath: false, imageTags: 'closed eyes' }] }, narrative: { exposeTo: 'an', proseCue: 'Unconscious and completely defenseless.', priority: 98 } },
   },
   derivedStats: [
     { key: 'pb', label: 'Proficiency Bonus', formulaExpr: '2 + floor((actor.level - 1) / 4)' },
@@ -259,7 +259,7 @@ const DND55_FULL_MANIFEST = {
       derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],
       checks: ['check', 'attack', 'save', 'death_save', 'initiative'],
       description: 'Heroic adventurer controlled by the player.',
-      appearance: { prose: 'a heroic fantasy adventurer', imageTags: 'fantasy, adventurer, detailed', slot: 'role', priority: 100 },
+      appearance: { prose: 'a heroic fantasy adventurer', imageTags: 'fantasy, adventurer, detailed', slot: 'subject', priority: 20 },
       aiBehaviorHints: [
         'weighs risk and reward before committing to dangerous rooms',
         'leans into bold heroic moves when allies are watching',
@@ -309,6 +309,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '12 + mod.CON + (actor.level - 1) * (7 + mod.CON)', startExpr: 'max' } },
       startingItems: [{ key: 'greataxe', name: 'Greataxe', slot: 'main_hand', equipped: true }],
       features: [{ level: 1, key: 'rage', label: 'Rage' }, { level: 1, key: 'unarmored_defense_barb', label: 'Unarmored Defense' }, { level: 2, key: 'reckless_attack', label: 'Reckless Attack' }],
+      appearance: { prose: 'clad in rugged fur battle attire', imageTags: 'barbarian, fur armor, rugged attire', slot: 'full_outfit', priority: 50, parts: [{ slot: 'held_main', priority: 50, imageTags: 'greataxe' }] },
       aiBehaviorHints: [
         'charges straight at the biggest threat even when allies urge caution',
         'solves locked doors and tense standoffs with intimidation or brute force',
@@ -322,6 +323,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       spellcasting: { ability: 'CHA', spellPool: ['Vicious Mockery', 'Healing Word', 'Charm Person'], startingSpellCount: 3 },
       features: [{ level: 1, key: 'bardic_inspiration', label: 'Bardic Inspiration' }, { level: 2, key: 'jack_of_all_trades', label: 'Jack of All Trades' }],
+      appearance: { prose: 'dressed in a flamboyant bardic tunic', imageTags: 'bard, flamboyant tunic', slot: 'full_outfit', priority: 50, parts: [{ slot: 'held_off', priority: 50, imageTags: 'lute' }] },
       aiBehaviorHints: [
         'tries to talk, flatter, or bluff out of danger before drawing steel',
         'dramatically boosts allies with quips and stories at clutch moments',
@@ -335,6 +337,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       spellcasting: { ability: 'WIS', spellPool: ['Sacred Flame', 'Cure Wounds', 'Bless'], startingSpellCount: 3 },
       features: [{ level: 1, key: 'divine_order', label: 'Divine Order' }, { level: 2, key: 'channel_divinity', label: 'Channel Divinity' }],
+      appearance: { prose: 'vested in sacred scale mail vestments', imageTags: 'cleric, sacred vestments, scale mail', slot: 'torso_armor', priority: 50, parts: [{ slot: 'neck', priority: 50, imageTags: 'holy symbol' }, { slot: 'held_off', priority: 50, imageTags: 'shield' }] },
       aiBehaviorHints: [
         'prioritizes healing and shielding wounded allies over chasing finishing blows',
         'invokes their deity omens and moral code when judging tough choices',
@@ -348,6 +351,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       spellcasting: { ability: 'WIS', spellPool: ['Produce Flame', 'Entangle', 'Healing Word'], startingSpellCount: 3 },
       features: [{ level: 1, key: 'primal_order', label: 'Primal Order' }, { level: 2, key: 'wild_shape', label: 'Wild Shape' }],
+      appearance: { prose: 'draped in leaf-trimmed druidic robes', imageTags: 'druid, leaf-trimmed robes', slot: 'full_outfit', priority: 50, parts: [{ slot: 'held_main', priority: 50, imageTags: 'wooden staff' }] },
       aiBehaviorHints: [
         'shapes the terrain with vines, weather, or beast forms to control fights',
         'distrusts wasteful civilization and instinctively defends wild creatures',
@@ -364,6 +368,7 @@ const DND55_FULL_MANIFEST = {
         { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
       ],
       features: [{ level: 1, key: 'second_wind', label: 'Second Wind' }, { level: 2, key: 'action_surge', label: 'Action Surge' }],
+      appearance: { prose: 'armored in practical martial chain mail', imageTags: 'fighter, chain mail, martial armor', slot: 'torso_armor', priority: 50, coversSlots: ['shoulders', 'arms'], parts: [{ slot: 'held_main', priority: 50, imageTags: 'longsword' }, { slot: 'held_off', priority: 50, imageTags: 'shield' }] },
       aiBehaviorHints: [
         'holds the chokepoint and trades blows methodically to protect squishier allies',
         'reads enemy formations quickly and commits decisive strikes at key moments',
@@ -377,6 +382,7 @@ const DND55_FULL_MANIFEST = {
       derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.WIS', min: 5 } },
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'martial_arts', label: 'Martial Arts' }, { level: 1, key: 'unarmored_defense_monk', label: 'Unarmored Defense' }, { level: 2, key: 'monks_focus', label: "Monk's Focus" }],
+      appearance: { prose: 'wearing a simple martial arts gi', imageTags: 'monk, martial arts gi', slot: 'full_outfit', priority: 50, parts: [{ slot: 'forearms', priority: 50, imageTags: 'hand wraps' }] },
       aiBehaviorHints: [
         'uses mobility to slip past front lines and disrupt casters or archers',
         'stays calm and understated under provocation, answering only when needed',
@@ -393,6 +399,7 @@ const DND55_FULL_MANIFEST = {
         { key: 'chain_mail', name: 'Chain Mail', slot: 'chest', layerId: 'armor', equipped: true },
       ],
       features: [{ level: 1, key: 'lay_on_hands', label: 'Lay on Hands' }, { level: 2, key: 'divine_smite', label: 'Divine Smite' }],
+      appearance: { prose: 'armored in gleaming tabard-draped mail', imageTags: 'paladin, shining armor, tabard', slot: 'torso_armor', priority: 50, coversSlots: ['shoulders', 'arms'], parts: [{ slot: 'held_main', priority: 50, imageTags: 'longsword' }, { slot: 'held_off', priority: 50, imageTags: 'heater shield' }] },
       aiBehaviorHints: [
         'steps between innocent bystanders or weakened allies and incoming harm',
         'holds fast to their oath even when deceit or retreat would be safer',
@@ -405,6 +412,7 @@ const DND55_FULL_MANIFEST = {
       savingThrows: ['STR', 'DEX'],
       resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'favored_enemy', label: 'Favored Enemy' }, { level: 2, key: 'deft_explorer', label: 'Deft Explorer' }],
+      appearance: { prose: 'wearing weathered ranger leather armor', imageTags: 'ranger, leather armor', slot: 'full_outfit', priority: 50, parts: [{ slot: 'outerwear', priority: 48, showBeneath: true, imageTags: 'forest cloak' }, { slot: 'back', priority: 50, imageTags: 'quiver' }, { slot: 'held_main', priority: 50, imageTags: 'longbow' }] },
       aiBehaviorHints: [
         'tracks spoor, checks sightlines, and avoids walking into obvious ambushes',
         'picks off high-value quarry from range or cover before closing in',
@@ -417,6 +425,7 @@ const DND55_FULL_MANIFEST = {
       savingThrows: ['DEX', 'INT'],
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       features: [{ level: 1, key: 'sneak_attack', label: 'Sneak Attack' }, { level: 2, key: 'cunning_action', label: 'Cunning Action' }],
+      appearance: { prose: 'fitted in dark stealthy leather armor', imageTags: 'rogue, dark leather armor', slot: 'full_outfit', priority: 50, parts: [{ slot: 'waist', priority: 50, imageTags: 'utility belt, lockpicks' }, { slot: 'held_main', priority: 50, imageTags: 'dagger' }] },
       aiBehaviorHints: [
         'always checks for traps, hidden exits, and valuable loot before engaging',
         'avoids fair fights—strikes from ambush or flanks distracted foes',
@@ -430,6 +439,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
       spellcasting: { ability: 'CHA', spellPool: ['Fire Bolt', 'Magic Missile', 'Shield'], startingSpellCount: 3 },
       features: [{ level: 1, key: 'innate_sorcery', label: 'Innate Sorcery' }, { level: 2, key: 'font_of_magic', label: 'Font of Magic' }],
+      appearance: { prose: 'wearing ornate sorcerer robes', imageTags: 'sorcerer, ornate robes', slot: 'full_outfit', priority: 50, parts: [{ slot: 'aura', priority: 50, imageTags: 'arcane sparks' }] },
       aiBehaviorHints: [
         'reacts emotionally with big flashy spell bursts when cornered or insulted',
         'relies on instinct and raw charisma rather than careful textbook study',
@@ -443,6 +453,7 @@ const DND55_FULL_MANIFEST = {
       resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
       spellcasting: { ability: 'CHA', spellPool: ['Eldritch Blast', 'Hex', 'Armor of Agathys'], startingSpellCount: 3 },
       features: [{ level: 1, key: 'eldritch_invocations', label: 'Eldritch Invocations' }, { level: 2, key: 'magical_cunning', label: 'Magical Cunning' }],
+      appearance: { prose: 'draped in dark occult warlock robes', imageTags: 'warlock, dark occult robes', slot: 'full_outfit', priority: 50, parts: [{ slot: 'aura', priority: 50, imageTags: 'eldritch aura' }] },
       aiBehaviorHints: [
         'looks for bargains, loopholes, and hidden leverage in every conversation',
         'keeps a reliable eldritch blast ready while saving pact magic for turning points',
@@ -457,7 +468,7 @@ const DND55_FULL_MANIFEST = {
       spellcasting: { ability: 'INT', spellPool: ['Fire Bolt', 'Mage Armor', 'Magic Missile'], startingSpellCount: 3 },
       startingItems: [{ key: 'quarterstaff', name: 'Quarterstaff', slot: 'main_hand', equipped: true }],
       features: [{ level: 1, key: 'arcane_recovery', label: 'Arcane Recovery' }, { level: 2, key: 'scholar', label: 'Scholar' }],
-      appearance: { prose: 'draped in embroidered arcane wizard robes', imageTags: 'wizard, arcane robes, spellcaster, magic staff', slot: 'class' },
+      appearance: { prose: 'draped in embroidered arcane wizard robes', imageTags: 'wizard, arcane robes, spellcaster', slot: 'full_outfit', priority: 50, parts: [{ slot: 'held_main', priority: 50, imageTags: 'magic staff' }] },
       aiBehaviorHints: [
         'stays behind the front line and analyzes weaknesses before casting',
         'treats strange runes, tomes, and magic items as irresistible puzzles',
@@ -476,7 +487,7 @@ const DND55_FULL_MANIFEST = {
       key: 'cloak_of_protection', name: 'Cloak of Protection', kind: 'equipment', slot: 'cloak',
       summary: '+1 bonus to AC.',
       statMods: { ac: 1 },
-      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'cloak', priority: 70 },
+      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'outerwear', priority: 70, showBeneath: true },
     },
     gauntlets_of_ogre_power: {
       key: 'gauntlets_of_ogre_power', name: 'Gauntlets of Ogre Power', kind: 'equipment', slot: 'hands',
@@ -488,12 +499,44 @@ const DND55_FULL_MANIFEST = {
       key: 'ring_of_evasion', name: 'Ring of Evasion', kind: 'equipment', slot: 'ring',
       summary: '3 charges to succeed on a failed Dexterity saving throw.',
       activeActions: [{ id: 'evade', label: 'Evade Save', charges: 3, actions: [{ op: 'prime_cue', textExpr: "'Ring of Evasion: turned failed DEX save into a success!'" }] }],
+      appearance: { prose: 'wearing a gleaming silver Ring of Evasion', imageTags: 'silver ring', slot: 'other', priority: 64 },
     },
     berserker_axe: {
       key: 'berserker_axe', name: 'Berserker Axe', kind: 'curse', slot: 'main_hand',
       cursed: true,
       summary: 'Cursed weapon; cannot be unequipped until curse is broken.',
       dieMod: 1,
+      appearance: { prose: 'wielding a bloodstained cursed berserker greataxe', imageTags: 'battle axe, cursed weapon, crimson runes', slot: 'held_main', priority: 78 },
+    },
+    chain_mail: {
+      key: 'chain_mail', name: 'Chain Mail', kind: 'equipment', slot: 'chest', layerId: 'armor',
+      summary: 'Heavy interlocking chain mail armor.',
+      appearance: { prose: 'clad in interlocking steel chain mail', imageTags: 'chainmail, steel armor', slot: 'torso_armor', priority: 72, coversSlots: ['shoulders', 'arms'] },
+    },
+    longsword: {
+      key: 'longsword', name: 'Longsword', kind: 'equipment', slot: 'main_hand',
+      summary: 'Versatile steel longsword.',
+      appearance: { prose: 'wielding a steel longsword', imageTags: 'holding longsword, sword', slot: 'held_main', priority: 65 },
+    },
+    greataxe: {
+      key: 'greataxe', name: 'Greataxe', kind: 'equipment', slot: 'main_hand',
+      summary: 'Heavy two-handed greataxe.',
+      appearance: { prose: 'wielding a heavy greataxe', imageTags: 'holding greataxe, battle axe', slot: 'held_main', priority: 65 },
+    },
+    dagger: {
+      key: 'dagger', name: 'Dagger', kind: 'equipment', slot: 'main_hand',
+      summary: 'Light steel dagger.',
+      appearance: { prose: 'carrying a keen steel dagger', imageTags: 'holding dagger', slot: 'held_main', priority: 62 },
+    },
+    quarterstaff: {
+      key: 'quarterstaff', name: 'Quarterstaff', kind: 'equipment', slot: 'main_hand',
+      summary: 'Sturdy wooden quarterstaff.',
+      appearance: { prose: 'holding a wooden quarterstaff', imageTags: 'holding staff', slot: 'held_main', priority: 64 },
+    },
+    explorers_pack: {
+      key: 'explorers_pack', name: "Explorer's Pack", kind: 'equipment', slot: 'back',
+      summary: 'Travel pack with bedroll and rations.',
+      appearance: { prose: 'carrying a sturdy explorer backpack', imageTags: 'backpack, travel pack', slot: 'back', priority: 62 },
     },
     elixir_of_giant_strength: {
       key: 'elixir_of_giant_strength', name: 'Elixir of Hill Giant Strength', kind: 'consumable',
@@ -546,6 +589,7 @@ const DND55_FULL_MANIFEST = {
     ring_of_spell_storing: {
       key: 'ring_of_spell_storing', name: 'Ring of Spell Storing', kind: 'equipment', slot: 'ring',
       summary: '3 charges; choose between Cure Wounds, Shield, or Misty Step.',
+      appearance: { prose: 'wearing an arcane-etched Ring of Spell Storing', imageTags: 'glowing ring, arcane ring', slot: 'other', priority: 64 },
       activeActions: [{
         id: 'cast',
         label: 'Cast Stored Spell',
@@ -667,15 +711,15 @@ const DND55_FULL_MANIFEST = {
       kind: 'list_1d',
       dice: '1d9',
       entries: [
-        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian, horns', slot: 'species', priority: 92 } },
-        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, stout, muscular, beard', slot: 'species', priority: 92 } },
-        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf, pointy ears, slender', slot: 'species', priority: 92 } },
-        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome, petite, pointy ears', slot: 'species', priority: 92 } },
-        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath, giant, towering, muscular', slot: 'species', priority: 92 } },
-        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling, petite, agile', slot: 'species', priority: 92 } },
+        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'horns' }] } },
+        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, beard', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'stout' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
+        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf', slot: 'species', priority: 92, parts: [{ slot: 'ears', priority: 92, imageTags: 'pointy ears' }, { slot: 'build', priority: 92, imageTags: 'slender' }] } },
+        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
+        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'giant, towering' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
+        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'build', priority: 92, imageTags: 'agile' }] } },
         { range: '7', label: 'Human', appearance: { prose: 'human', imageTags: 'human', slot: 'species', priority: 92 } },
-        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks, muscular, green skin', slot: 'species', priority: 92 } },
-        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling, demon horns, demon tail, pointy ears', slot: 'species', priority: 92 } },
+        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks', slot: 'species', priority: 92, parts: [{ slot: 'build', priority: 92, imageTags: 'muscular' }, { slot: 'skin', priority: 70, imageTags: 'green skin' }] } },
+        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'demon horns' }, { slot: 'tail', priority: 92, imageTags: 'demon tail' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
       ],
     },
     dnd_backgrounds: {

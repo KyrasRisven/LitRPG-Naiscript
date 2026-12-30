@@ -28,6 +28,7 @@ const MAX_BUNDLE_BYTES = 1024 * 1024 * 2; // 2 MB source sanity ceiling for 8 MB
 const MODULE_ORDER = [
   'core/limits.ts',
   'core/types.ts',
+  'core/appearanceSlots.ts',
   'core/rng.ts',
   'expr/parser.ts',
   'expr/evaluator.ts',

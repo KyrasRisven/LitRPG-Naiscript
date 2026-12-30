@@ -1,20 +1,56 @@
-import type { AppearanceDef, CompiledRuleset, StoreState } from '../core/types.ts';
+import type {
+  AppearanceDef,
+  AppearancePartDef,
+  AppearanceSlot,
+  CompiledRuleset,
+  ImageRating,
+  StoreState,
+} from '../core/types.ts';
+import { APPEARANCE_SLOT_DEFS, APPEARANCE_SLOT_MAP, isValidAppearanceSlot } from '../core/appearanceSlots.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getItemDef } from '../manifest/itemEffects.ts';
 import { findClassDef, getRoleDef } from '../manifest/rolesClasses.ts';
 
+const IMAGE_RATING_RANK: Record<ImageRating, number> = {
+  general: 0,
+  sensitive: 1,
+  questionable: 2,
+  explicit: 3,
+};
+
+const OCCLUSION_ORDER = APPEARANCE_SLOT_DEFS
+  .filter((d) => d.exclusive)
+  .slice()
+  .sort((a, b) => b.occlusionDepth - a.occlusionDepth || a.order - b.order);
+
+function normalizeImageRating(raw?: string): ImageRating | undefined {
+  if (!raw) return undefined;
+  const clean = String(raw).trim().toLowerCase().replace(/^rating:/, '');
+  if (clean === 'general' || clean === 'sensitive' || clean === 'questionable' || clean === 'explicit') {
+    return clean;
+  }
+  return undefined;
+}
+
 export interface AppearanceEntry {
   source: string;
-  slot?: string;
+  sourceRank: number;
+  seq: number;
+  slot: AppearanceSlot;
   priority: number;
   prose?: string;
   imageTags?: string;
-  replacesSlot?: boolean;
+  imageRating?: ImageRating;
+  showBeneath?: boolean;
+  clear?: boolean;
+  coversSlots?: AppearanceSlot[];
+  occludesSlots?: AppearanceSlot[];
 }
 
 export interface CharacterAppearanceResult {
   prose: string;
   imageTags: string;
+  imageRating?: ImageRating;
   entries: AppearanceEntry[];
 }
 
@@ -32,9 +68,38 @@ function normalizeStrList(val: any): string[] {
   return [];
 }
 
-function checkAppearanceWhen(app: AppearanceDef, evalCtx: Record<string, any>): boolean {
-  if (!app.when) return true;
-  return Boolean(evalExpr(app.when, evalCtx).value);
+function checkWhen(
+  whenExpr: string | undefined,
+  evalCtx: Record<string, any>,
+  helpers: Record<string, (...args: any[]) => any>
+): boolean {
+  if (!whenExpr) return true;
+  return Boolean(evalExpr(whenExpr, evalCtx, { helpers }).value);
+}
+
+function collectCoversSlots(def: AppearanceDef | AppearancePartDef): AppearanceSlot[] | undefined {
+  if (!Array.isArray(def.coversSlots)) return undefined;
+  const out: AppearanceSlot[] = [];
+  for (const s of def.coversSlots) {
+    if (isValidAppearanceSlot(s) && !out.includes(s)) out.push(s);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function collectOccludesSlots(def: AppearanceDef | AppearancePartDef): AppearanceSlot[] | undefined {
+  const out: AppearanceSlot[] = [];
+  if (Array.isArray(def.occludesSlots)) {
+    for (const s of def.occludesSlots) {
+      if (isValidAppearanceSlot(s)) out.push(s);
+    }
+  }
+  const legacy = (def as AppearanceDef).replacesSlots;
+  if (Array.isArray(legacy)) {
+    for (const s of legacy) {
+      if (isValidAppearanceSlot(s) && !out.includes(s)) out.push(s);
+    }
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function collectTableOptionEntries(
@@ -73,6 +138,27 @@ function matrixContainsValue(
   return false;
 }
 
+function markOccludedTransitive(startSlot: AppearanceSlot, occluded: Set<AppearanceSlot>): void {
+  const stack: AppearanceSlot[] = [startSlot];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (occluded.has(cur)) continue;
+    occluded.add(cur);
+    const def = APPEARANCE_SLOT_MAP[cur];
+    if (def?.occludes) {
+      for (const child of def.occludes) {
+        if (!occluded.has(child)) stack.push(child);
+      }
+    }
+  }
+}
+
+function entryBeats(a: AppearanceEntry, b: AppearanceEntry): boolean {
+  if (a.priority !== b.priority) return a.priority > b.priority;
+  if (a.sourceRank !== b.sourceRank) return a.sourceRank > b.sourceRank;
+  return a.seq > b.seq;
+}
+
 export function buildCharacterAppearance(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -93,59 +179,141 @@ export function buildCharacterAppearance(
     stage: store.stage,
   };
 
+  const evalHelpers: Record<string, (...args: any[]) => any> = {
+    hasEquippedSlot: (slotKey: string) =>
+      (actor.inventory || []).some((i) => Boolean(i?.equipped && i.slot === slotKey)),
+    hasIntactSlot: (slotKey: string) =>
+      (actor.inventory || []).some(
+        (i) =>
+          i?.equipped &&
+          i.slot === slotKey &&
+          i.damaged !== true &&
+          !(typeof i.wear === 'number' && i.wear <= 0)
+      ),
+    isSlotDamaged: (slotKey: string) =>
+      (actor.inventory || []).some(
+        (i) =>
+          i?.equipped &&
+          i.slot === slotKey &&
+          (i.damaged === true || (typeof i.wear === 'number' && i.wear <= 0))
+      ),
+  };
+
   const rawEntries: AppearanceEntry[] = [];
-  const pushApp = (
+  let nextSeq = 1;
+
+  const pushEntry = (
     source: string,
-    app: AppearanceDef | undefined,
-    defaultSlot: string,
+    sourceRank: number,
+    def: AppearanceDef | AppearancePartDef,
+    defaultSlot: AppearanceSlot,
     defaultPriority: number,
-    templateVars?: Record<string, string>
+    vars: Record<string, string>
   ) => {
-    if (!app || (!app.prose && !app.imageTags)) return;
-    if (!checkAppearanceWhen(app, evalCtx)) return;
-    const vars = templateVars || { 'actor.name': actor.name };
-    const prose = renderAppearanceTemplate(app.prose, vars);
-    const imageTags = renderAppearanceTemplate(app.imageTags, vars);
-    if (!prose && !imageTags) return;
+    const hasContent = Boolean(def.prose || def.imageTags || def.imageRating || def.clear);
+    if (!hasContent) return;
+    const prose = renderAppearanceTemplate(def.prose, vars);
+    const imageTags = renderAppearanceTemplate(def.imageTags, vars);
+    const imageRating = normalizeImageRating(def.imageRating);
+    if (!prose && !imageTags && !imageRating && !def.clear) return;
+    const slot: AppearanceSlot = isValidAppearanceSlot(def.slot) ? def.slot : defaultSlot;
+    const coversSlots = collectCoversSlots(def);
+    const occludesSlots = collectOccludesSlots(def);
     rawEntries.push({
       source,
-      slot: app.slot || defaultSlot,
-      priority: app.priority ?? defaultPriority,
+      sourceRank,
+      seq: nextSeq++,
+      slot,
+      priority: def.priority ?? defaultPriority,
       prose,
       imageTags,
-      replacesSlot: Boolean(app.replacesSlot),
+      ...(imageRating ? { imageRating } : {}),
+      ...(def.showBeneath ? { showBeneath: true } : {}),
+      ...(def.clear ? { clear: true } : {}),
+      ...(coversSlots ? { coversSlots } : {}),
+      ...(occludesSlots ? { occludesSlots } : {}),
     });
   };
 
-  // 1. Role appearance
-  const roleDef = getRoleDef(compiled, actor.role);
-  pushApp(`role:${actor.role}`, roleDef?.appearance, 'role', 100);
+  const pushApp = (
+    source: string,
+    sourceRank: number,
+    app: AppearanceDef | undefined,
+    defaultSlot: AppearanceSlot,
+    defaultPriority: number,
+    templateVars?: Record<string, string>
+  ) => {
+    if (!app) return;
+    if (!checkWhen(app.when, evalCtx, evalHelpers)) return;
+    const vars = templateVars || { 'actor.name': actor.name };
+    pushEntry(source, sourceRank, app, defaultSlot, defaultPriority, vars);
+    if (Array.isArray(app.parts)) {
+      for (const part of app.parts) {
+        if (!part || !checkWhen(part.when, evalCtx, evalHelpers)) continue;
+        const partSlot: AppearanceSlot = isValidAppearanceSlot(part.slot) ? part.slot : 'other';
+        pushEntry(`${source}#${partSlot}`, sourceRank, part, partSlot, app.priority ?? defaultPriority, vars);
+      }
+    }
+  };
 
-  // 2. Active Class / Archetype appearance
+  // 1. Role appearance (sourceRank 1)
+  const roleDef = getRoleDef(compiled, actor.role);
+  pushApp(`role:${actor.role}`, 1, roleDef?.appearance, 'subject', 20);
+
+  // 2. Active Class / Archetype appearance (sourceRank 2)
   for (const archName of actor.archetypes || []) {
     const cls = findClassDef(compiled, archName);
-    pushApp(`class:${archName}`, cls?.appearance, 'class', 90);
+    pushApp(`class:${archName}`, 2, cls?.appearance, 'other', 45);
   }
 
-  // 3. User-custom appearance overrides
-  if (actor.flags?.customAppearanceProse || actor.flags?.customAppearanceTags) {
-    pushApp(
-      'custom',
-      {
-        prose: typeof actor.flags.customAppearanceProse === 'string' ? actor.flags.customAppearanceProse : undefined,
-        imageTags: typeof actor.flags.customAppearanceTags === 'string' ? actor.flags.customAppearanceTags : undefined,
-        priority: 95,
-      },
-      'custom',
-      95
-    );
+  // 3. Traits + Table entries / matrix appearanceTemplate (sourceRank 3)
+  const parentToSubtables = new Map<string, Set<string>>();
+  const registerParentSubtable = (parentLabel: string | undefined, tableId: string | undefined) => {
+    const pLow = String(parentLabel || '').trim().toLowerCase();
+    if (!pLow || !tableId) return;
+    let set = parentToSubtables.get(pLow);
+    if (!set) {
+      set = new Set<string>();
+      parentToSubtables.set(pLow, set);
+    }
+    set.add(tableId);
+  };
+  const visitSubRefs = (items: any[] | undefined) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (item?.subtableRef) registerParentSubtable(item.label, item.subtableRef);
+      if (Array.isArray(item?.subOptions)) visitSubRefs(item.subOptions);
+    }
+  };
+  for (const tDef of Object.values(compiled.manifest.tables || {})) {
+    registerParentSubtable(tDef.label, tDef.id);
+    visitSubRefs(tDef.entries);
   }
 
-  // 4. Traits + Table entries / matrix appearanceTemplate
   const lookupValues = new Map<string, string>();
+  const scopedSubLookup = new Map<string, Map<string, string>>();
   for (const t of actor.traits || []) {
     const clean = String(t).trim();
-    if (clean) lookupValues.set(clean.toLowerCase(), clean);
+    if (!clean) continue;
+    const sepIdx = clean.indexOf(': ');
+    if (sepIdx > 0) {
+      const parentLow = clean.slice(0, sepIdx).trim().toLowerCase();
+      const subOrig = clean.slice(sepIdx + 2).trim();
+      const subLow = subOrig.toLowerCase();
+      const targetTableIds = parentToSubtables.get(parentLow);
+      if (targetTableIds && subOrig) {
+        for (const tid of targetTableIds) {
+          let subMap = scopedSubLookup.get(tid);
+          if (!subMap) {
+            subMap = new Map<string, string>();
+            scopedSubLookup.set(tid, subMap);
+          }
+          subMap.set(subLow, subOrig);
+        }
+        continue;
+      }
+    }
+    lookupValues.set(clean.toLowerCase(), clean);
   }
   const f = actor.flags || {};
   for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
@@ -158,7 +326,7 @@ export function buildCharacterAppearance(
   if (Array.isArray(traitDefs)) {
     for (const td of traitDefs) {
       if (td?.appearance && (actor.traits || []).includes(td.key || td.name)) {
-        pushApp(`trait:${td.key}`, td.appearance, 'trait', 78);
+        pushApp(`trait:${td.key}`, 3, td.appearance, 'other', 72);
       }
     }
   }
@@ -186,7 +354,7 @@ export function buildCharacterAppearance(
           if (!val) continue;
           const tmpl = posTemplates[i];
           const vars = { value: val, value_lower: val.toLowerCase(), label: val, 'actor.name': actor.name };
-          pushApp(`${tDef.kind === 'matrix_2d' ? 'matrix' : 'table'}:${tDef.id}:${i}:${val}`, tmpl, tmpl.slot || `${tDef.id}_${i}`, 75 - i, vars);
+          pushApp(`${tDef.kind === 'matrix_2d' ? 'matrix' : 'table'}:${tDef.id}:${i}:${val}`, 3, tmpl, 'other', 77 - i, vars);
           matchedTableValues.add(`${tDef.id}:${val.toLowerCase()}`);
         }
         handledPositional = true;
@@ -196,93 +364,183 @@ export function buildCharacterAppearance(
     }
 
     if (tDef.kind === 'list_1d' && Array.isArray(tDef.entries)) {
+      const scopedMap = scopedSubLookup.get(tDef.id);
       for (const e of collectTableOptionEntries(tDef.entries)) {
         const labelLow = String(e.label || '').trim().toLowerCase();
-        if (!labelLow || !lookupValues.has(labelLow)) continue;
-        const val = lookupValues.get(labelLow)!;
+        if (!labelLow) continue;
+        const val = scopedMap?.get(labelLow) ?? lookupValues.get(labelLow);
+        if (!val) continue;
         const vars = { value: val, value_lower: val.toLowerCase(), label: e.label, 'actor.name': actor.name };
         if (e.appearance) {
-          pushApp(`table:${tDef.id}:${e.label}`, e.appearance, e.appearance.slot || `table:${tDef.id}`, 72, vars);
+          pushApp(`table:${tDef.id}:${e.label}`, 3, e.appearance, 'other', 72, vars);
           matchedTableValues.add(`${tDef.id}:${labelLow}`);
         } else if (tDef.appearanceTemplate) {
-          pushApp(`table:${tDef.id}:${e.label}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 72, vars);
+          pushApp(`table:${tDef.id}:${e.label}`, 3, tDef.appearanceTemplate, 'other', 72, vars);
           matchedTableValues.add(`${tDef.id}:${labelLow}`);
         }
       }
     } else if (tDef.kind === 'matrix_2d' && tDef.appearanceTemplate) {
+      let matrixMatchIdx = 0;
       for (const [low, orig] of lookupValues.entries()) {
         if (matchedTableValues.has(`${tDef.id}:${low}`)) continue;
         if (matrixContainsValue(tDef.cells, low, tDef.cellSubOptions)) {
           const vars = { value: orig, value_lower: orig.toLowerCase(), label: orig, 'actor.name': actor.name };
-          pushApp(`matrix:${tDef.id}:${orig}`, tDef.appearanceTemplate, tDef.appearanceTemplate.slot || `table:${tDef.id}`, 75, vars);
+          let tmpl: AppearanceDef = tDef.appearanceTemplate;
+          if (tmpl.slot === 'outfit_color' && matrixMatchIdx === 1) {
+            tmpl = { ...tmpl, slot: 'outfit_color_2', priority: (tmpl.priority ?? 75) - 1 };
+          }
+          pushApp(`matrix:${tDef.id}:${orig}`, 3, tmpl, 'outfit_color', 75, vars);
           matchedTableValues.add(`${tDef.id}:${low}`);
+          matrixMatchIdx++;
         }
       }
     }
   }
 
-  // 5. Equipped Gear / Items (respects damaged state & hidden curses)
+  // 4. User-custom appearance overrides (sourceRank 4)
+  if (actor.flags?.customAppearanceProse || actor.flags?.customAppearanceTags) {
+    pushApp(
+      'custom',
+      4,
+      {
+        prose: typeof actor.flags.customAppearanceProse === 'string' ? actor.flags.customAppearanceProse : undefined,
+        imageTags: typeof actor.flags.customAppearanceTags === 'string' ? actor.flags.customAppearanceTags : undefined,
+        slot: 'other',
+        priority: 95,
+      },
+      'other',
+      95
+    );
+  }
+
+  // 5. Equipped Gear / Items (sourceRank 5)
+  // Check if any equipped full-outfit item (costume / uniform / actsAsUniform) replaces the base uniform pieces.
   const slotDefMap = new Map<string, AppearanceDef>();
   for (const group of compiled.manifest.equipment?.slotGroups || []) {
     for (const s of group.slots || []) {
       if (s.appearance) slotDefMap.set(s.key, s.appearance);
     }
   }
+  const resolveItemApp = (inv: any, itemDef: any): AppearanceDef | undefined => {
+    const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
+    if (isDamaged && inv.damagedAppearance) return inv.damagedAppearance;
+    if (inv.appearance) return inv.appearance;
+    if (isDamaged && itemDef?.damagedAppearance) return itemDef.damagedAppearance;
+    if (itemDef?.appearance) return itemDef.appearance;
+    if (inv.slot && slotDefMap.has(inv.slot)) return slotDefMap.get(inv.slot);
+    return undefined;
+  };
+  let hasFullOutfitUniformOverride = false;
   for (const inv of actor.inventory || []) {
     if (!inv?.equipped) continue;
     if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
-    const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
     const itemDef = getItemDef(compiled, inv.key || inv.name);
-    if (actor.flags?.costumeChanged && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
-    let app: AppearanceDef | undefined;
-    if (isDamaged && inv.damagedAppearance) app = inv.damagedAppearance;
-    else if (inv.appearance) app = inv.appearance;
-    else if (isDamaged && itemDef?.damagedAppearance) app = itemDef.damagedAppearance;
-    else if (itemDef?.appearance) app = itemDef.appearance;
-    else if (inv.slot && slotDefMap.has(inv.slot)) app = slotDefMap.get(inv.slot);
-    pushApp(`item:${inv.key || inv.name}`, app, inv.slot || 'gear', 65);
-  }
-
-  // 6. Active Restraints
-  for (const ar of actor.activeRestraints || []) {
-    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
-    pushApp(`restraint:${ar.key}`, rDef?.appearance, 'restraint', 80);
-  }
-
-  // 7. Active Conditions
-  for (const ac of actor.conditions || []) {
-    const cDef = compiled.conditionMap.get(ac.key);
-    pushApp(`condition:${ac.key}`, cDef?.appearance, 'condition', 70);
-  }
-
-  // 8. Active Timed Effects
-  for (const te of actor.timedEffects || []) {
-    pushApp(`effect:${te.id}`, te.appearance, 'effect', 85);
-  }
-
-  // Slot replacement: if any entry in a slot has replacesSlot: true, keep highest-priority replacer and entries above it
-  const slotMaxReplacer = new Map<string, number>();
-  for (const e of rawEntries) {
-    if (e.slot && e.replacesSlot) {
-      const cur = slotMaxReplacer.get(e.slot);
-      if (cur === undefined || e.priority > cur) slotMaxReplacer.set(e.slot, e.priority);
+    if (!itemDef?.actsAsUniform && itemDef?.kind !== 'uniform' && itemDef?.kind !== 'costume') continue;
+    const app = resolveItemApp(inv, itemDef);
+    if (!app || !checkWhen(app.when, evalCtx, evalHelpers)) continue;
+    if ((app.slot === 'full_outfit' || app.slot === 'full_enclosure' || app.slot === 'device') && !app.showBeneath) {
+      hasFullOutfitUniformOverride = true;
+      break;
     }
   }
-  const surviving = rawEntries.filter((e) => {
-    if (!e.slot || !slotMaxReplacer.has(e.slot)) return true;
-    const minPri = slotMaxReplacer.get(e.slot)!;
-    if (e.priority > minPri) return true;
-    return e.priority === minPri && Boolean(e.replacesSlot);
-  });
+  const hideBaseUniform = Boolean(actor.flags?.costumeChanged) || hasFullOutfitUniformOverride;
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
+    const itemDef = getItemDef(compiled, inv.key || inv.name);
+    if (hideBaseUniform && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
+    const app = resolveItemApp(inv, itemDef);
+    pushApp(`item:${inv.key || inv.name}`, 5, app, 'other', 65);
+  }
 
-  surviving.sort((a, b) => b.priority - a.priority);
+  // 6. Active Restraints (sourceRank 6)
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    pushApp(`restraint:${ar.key}`, 6, rDef?.appearance, 'restraints_arms', 85);
+  }
+
+  // 7. Active Conditions (sourceRank 7)
+  for (const ac of actor.conditions || []) {
+    const cDef = compiled.conditionMap.get(ac.key);
+    pushApp(`condition:${ac.key}`, 7, cDef?.appearance, 'other', 75);
+  }
+
+  // 8. Active Timed Effects (sourceRank 8)
+  for (const te of actor.timedEffects || []) {
+    pushApp(`effect:${te.id}`, 8, te.appearance, 'other', 85);
+  }
+
+  // Stage 2: Exclusive slot winner selection + 'other' retention
+  const winners = new Map<AppearanceSlot, AppearanceEntry>();
+  const otherEntries: AppearanceEntry[] = [];
+  for (const e of rawEntries) {
+    const slotDef = APPEARANCE_SLOT_MAP[e.slot];
+    if (!slotDef || !slotDef.exclusive) {
+      otherEntries.push(e);
+      continue;
+    }
+    const cur = winners.get(e.slot);
+    if (!cur || entryBeats(e, cur)) {
+      winners.set(e.slot, e);
+    }
+  }
+
+  // Stage 3: Outer-to-inner transitive occlusion pass (with coversSlots priority checks)
+  const occluded = new Set<AppearanceSlot>();
+  for (let pass = 0; pass < 4; pass++) {
+    const prevSize = occluded.size;
+    for (const slotDef of OCCLUSION_ORDER) {
+      if (occluded.has(slotDef.id)) continue;
+      const winner = winners.get(slotDef.id);
+      if (!winner || winner.clear) continue;
+      if (winner.showBeneath) continue;
+      if (slotDef.occludes) {
+        for (const target of slotDef.occludes) markOccludedTransitive(target, occluded);
+      }
+      if (winner.coversSlots) {
+        for (const cSlot of winner.coversSlots) {
+          if (cSlot === winner.slot) continue;
+          const existing = winners.get(cSlot);
+          if (!existing || !entryBeats(existing, winner)) {
+            markOccludedTransitive(cSlot, occluded);
+          }
+        }
+      }
+      if (winner.occludesSlots) {
+        for (const target of winner.occludesSlots) markOccludedTransitive(target, occluded);
+      }
+    }
+    if (occluded.size === prevSize) break;
+  }
+
+  // Stage 4: Collect survivors in canonical order & resolve single highest rating
+  const surviving: AppearanceEntry[] = [];
+  for (const slotDef of APPEARANCE_SLOT_DEFS) {
+    if (!slotDef.exclusive) continue;
+    const w = winners.get(slotDef.id);
+    if (!w || w.clear || occluded.has(slotDef.id)) continue;
+    surviving.push(w);
+  }
+  otherEntries.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.seq - b.seq));
+  for (const oe of otherEntries) {
+    if (!oe.clear) surviving.push(oe);
+  }
 
   const proseSeen = new Set<string>();
   const proseParts: string[] = [];
   const tagSeen = new Set<string>();
   const tags: string[] = [];
+  let bestRating: ImageRating | undefined;
+  const considerRating = (raw?: string) => {
+    const r = normalizeImageRating(raw);
+    if (!r) return;
+    if (!bestRating || IMAGE_RATING_RANK[r] > IMAGE_RATING_RANK[bestRating]) {
+      bestRating = r;
+    }
+  };
 
   for (const e of surviving) {
+    considerRating(e.imageRating);
     if (e.prose) {
       const pClean = e.prose.trim();
       const pLow = pClean.toLowerCase();
@@ -295,7 +553,12 @@ export function buildCharacterAppearance(
       for (const rawTag of e.imageTags.split(',')) {
         const t = rawTag.trim();
         const tLow = t.toLowerCase();
-        if (t && !tagSeen.has(tLow)) {
+        if (!t) continue;
+        if (tLow.startsWith('rating:')) {
+          considerRating(tLow);
+          continue;
+        }
+        if (!tagSeen.has(tLow)) {
           tagSeen.add(tLow);
           tags.push(t);
         }
@@ -303,9 +566,14 @@ export function buildCharacterAppearance(
     }
   }
 
+  if (bestRating) {
+    tags.unshift(`rating:${bestRating}`);
+  }
+
   return {
     prose: proseParts.join(', '),
     imageTags: tags.join(', '),
+    ...(bestRating ? { imageRating: bestRating } : {}),
     entries: surviving,
   };
 }

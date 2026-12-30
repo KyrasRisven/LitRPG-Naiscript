@@ -37,14 +37,16 @@ const DEFAULT_DELVER_OUTFIT = [
     appearance: {
       prose: 'wearing a dark hooded delver cloak',
       imageTags: 'hooded cloak, dark cloak',
-      slot: 'cloak',
+      slot: 'outerwear',
       priority: 64,
+      showBeneath: true,
     },
     damagedAppearance: {
       prose: 'wearing a torn, shredded cloak',
       imageTags: 'torn cloak, tattered clothes',
-      slot: 'cloak',
+      slot: 'outerwear',
       priority: 64,
+      showBeneath: true,
     },
   },
   {
@@ -59,13 +61,13 @@ const DEFAULT_DELVER_OUTFIT = [
     appearance: {
       prose: 'in a laced leather-and-linen delver bodice',
       imageTags: 'adventurer outfit, corset, laced shirt',
-      slot: 'outfit',
+      slot: 'top',
       priority: 65,
     },
     damagedAppearance: {
       prose: 'in a torn, unlaced bodice exposing skin',
       imageTags: 'torn clothes, torn shirt, exposed shoulder, disheveled',
-      slot: 'outfit',
+      slot: 'top',
       priority: 65,
     },
   },
@@ -81,14 +83,15 @@ const DEFAULT_DELVER_OUTFIT = [
     appearance: {
       prose: 'wearing pleated delver skirt-breeches',
       imageTags: 'pleated skirt, shorts under skirt',
-      slot: 'outfit',
+      slot: 'bottom',
       priority: 65,
     },
     damagedAppearance: {
       prose: 'wearing shredded, tattered skirt-breeches',
       imageTags: 'torn skirt, torn clothes',
-      slot: 'outfit',
+      slot: 'bottom',
       priority: 65,
+      showBeneath: true,
     },
   },
   {
@@ -100,8 +103,8 @@ const DEFAULT_DELVER_OUTFIT = [
     damaged: false,
     wear: 100,
     maxWear: 100,
-    appearance: { prose: 'wearing modest linen undergarments', imageTags: '', slot: 'underlayer', priority: 20 },
-    damagedAppearance: { prose: 'with torn undergarments', imageTags: 'torn clothes', slot: 'underlayer', priority: 20 },
+    appearance: { prose: 'wearing modest linen undergarments', imageTags: '', slot: 'underwear_bottom', priority: 20 },
+    damagedAppearance: { prose: 'with torn undergarments', imageTags: 'torn clothes', slot: 'underwear_bottom', priority: 20 },
   },
   {
     key: 'outfit_stockings',
@@ -112,8 +115,8 @@ const DEFAULT_DELVER_OUTFIT = [
     damaged: false,
     wear: 100,
     maxWear: 100,
-    appearance: { prose: 'in dark thigh-high stockings', imageTags: 'thighhighs, dark thighhighs', slot: 'outfit', priority: 63 },
-    damagedAppearance: { prose: 'in laddered, torn stockings', imageTags: 'torn thighhighs', slot: 'outfit', priority: 63 },
+    appearance: { prose: 'in dark thigh-high stockings', imageTags: 'thighhighs, dark thighhighs', slot: 'legwear', priority: 63 },
+    damagedAppearance: { prose: 'in laddered, torn stockings', imageTags: 'torn thighhighs', slot: 'legwear', priority: 63 },
   },
   {
     key: 'outfit_boots',
@@ -133,7 +136,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   schemaVersion: 1,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.0',
+  version: '1.5.5',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -506,14 +509,14 @@ const VELVET_LABYRINTH_MANIFEST = {
       label: 'Rosy Flush (T1)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Warm flushed skin and racing pulse from mild aphrodisiac exposure.', priority: 70 },
-      appearance: { prose: 'with a warm rosy flush and glistening brow', imageTags: 'blush, light sweat, parted lips', slot: 'aphro_tier', priority: 72 },
+      appearance: { prose: 'with a warm rosy flush and glistening brow', imageTags: 'blush, light sweat, parted lips', slot: 'expression', priority: 72 },
     },
     heat_haze_2: {
       key: 'heat_haze_2',
       label: 'Feverish Heat (T2)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Feverish aphrodisiac heat magnifies every touch (+35% arousal gain).', priority: 84 },
-      appearance: { prose: 'shivering in a feverish glossy blush', imageTags: 'heavy blush, sweat, glossy eyes, trembling', slot: 'aphro_tier', priority: 76 },
+      appearance: { prose: 'shivering in a feverish glossy blush', imageTags: 'heavy blush, sweat, trembling', slot: 'expression', priority: 76, parts: [{ slot: 'eyes_state', priority: 76, showBeneath: true, imageTags: 'glossy eyes' }] },
     },
     overwhelming_heat_3: {
       key: 'overwhelming_heat_3',
@@ -521,21 +524,21 @@ const VELVET_LABYRINTH_MANIFEST = {
       stacking: 'non_stacking',
       blocksCapabilities: ['rest_recovery'],
       narrative: { exposeTo: 'an', proseCue: 'Delirious aphrodisiac fever overwhelms rest and focus (+60% arousal gain).', priority: 95 },
-      appearance: { prose: 'flushed crimson and breathless in delirious fever', imageTags: 'full-body flush, heavy sweat, heart-shaped pupils, breathless', slot: 'aphro_tier', priority: 82 },
+      appearance: { prose: 'flushed crimson and breathless in delirious fever', imageTags: 'full-body flush, heavy sweat, breathless', slot: 'expression', priority: 82, parts: [{ slot: 'eyes_state', priority: 82, showBeneath: true, imageTags: 'heart-shaped pupils' }] },
     },
     drowsy_1: {
       key: 'drowsy_1',
       label: 'Drifting Gaze (T1)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Gaze drifts lazily; reaction speed slightly dulled.', priority: 68 },
-      appearance: { prose: 'with half-lidded, slightly dazed eyes', imageTags: 'half-lidded eyes, dazed expression', slot: 'trance_tier', priority: 71 },
+      appearance: { prose: 'with half-lidded, slightly dazed eyes', imageTags: 'half-lidded eyes, dazed expression', slot: 'eyes_state', priority: 71, showBeneath: true },
     },
     entranced_2: {
       key: 'entranced_2',
       label: 'Suggestible Haze (T2)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Caught in a suggestible hypnotic haze, struggling to resist commands.', priority: 85 },
-      appearance: { prose: 'wearing a slack, entranced expression', imageTags: 'empty eyes, entranced, slack posture', slot: 'trance_tier', priority: 77 },
+      appearance: { prose: 'wearing a slack, entranced expression', imageTags: 'empty eyes, entranced', slot: 'eyes_state', priority: 77, showBeneath: true, parts: [{ slot: 'pose', priority: 77, imageTags: 'slack posture' }] },
     },
     enthralled_3: {
       key: 'enthralled_3',
@@ -543,21 +546,21 @@ const VELVET_LABYRINTH_MANIFEST = {
       stacking: 'non_stacking',
       blocksCapabilities: ['escape_self'],
       narrative: { exposeTo: 'an', proseCue: 'Enthralled and docile; cannot initiate self-escape while trance stays pinned.', priority: 96 },
-      appearance: { prose: 'standing in vacant, docile stillness', imageTags: 'blank stare, glowing eyes, hypnotized, docile posture', slot: 'trance_tier', priority: 83 },
+      appearance: { prose: 'standing in vacant, docile stillness', imageTags: 'blank stare, glowing eyes, hypnotized', slot: 'eyes_state', priority: 83, showBeneath: true, parts: [{ slot: 'pose', priority: 83, imageTags: 'docile posture' }] },
     },
     slick_1: {
       key: 'slick_1',
       label: 'Slick Residue (T1)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'A slick translucent sheen clings to boots and fabric.', priority: 69 },
-      appearance: { prose: 'coated in a glistening translucent sheen', imageTags: 'wet clothes, glistening skin, slime residue', slot: 'coating_tier', priority: 70 },
+      appearance: { prose: 'coated in a glistening translucent sheen', imageTags: 'wet clothes, glistening skin, slime residue', slot: 'surface', priority: 70 },
     },
     bogged_2: {
       key: 'bogged_2',
       label: 'Heavy Coating (T2)',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Thick clinging slime drags at limbs and steadily dissolves clothing.', priority: 84 },
-      appearance: { prose: 'weighed down by thick clinging slime strands', imageTags: 'slime-covered, torn wet clothes, sticky strands', slot: 'coating_tier', priority: 75 },
+      appearance: { prose: 'weighed down by thick clinging slime strands', imageTags: 'slime-covered, torn wet clothes, sticky strands', slot: 'surface', priority: 75 },
     },
     encased_3: {
       key: 'encased_3',
@@ -565,7 +568,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       stacking: 'non_stacking',
       blocksCapabilities: ['hands', 'legs', 'movement', 'item_use'],
       narrative: { exposeTo: 'an', proseCue: 'Encased neck-to-ankle in a living translucent cocoon; limbs immobilized.', priority: 97 },
-      appearance: { prose: 'encased neck-to-ankle in a glossy translucent living cocoon', imageTags: 'slime cocoon, encased, shiny skin, restrained', slot: 'outfit', priority: 92, replacesSlot: true },
+      appearance: { prose: 'encased neck-to-ankle in a glossy translucent living cocoon', imageTags: 'slime cocoon, encased, shiny skin, restrained', slot: 'full_enclosure', priority: 92, showBeneath: true, parts: [{ slot: 'pose', priority: 89, imageTags: 'immobile, encased pose, suspended' }] },
     },
     calming_balm: {
       key: 'calming_balm',
@@ -587,7 +590,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       stacking: 'refresh',
       blocksCapabilities: ['movement', 'escape_self'],
       narrative: { exposeTo: 'an', proseCue: 'Limbs locked rigid by tingling arcane paralysis; awake but unable to dodge or struggle.', priority: 95 },
-      appearance: { prose: 'limbs locked stiff by crackling arcane static', imageTags: 'stiff posture, trembling, electric sparks', slot: 'paralysis', priority: 84 },
+      appearance: { prose: 'limbs locked stiff by crackling arcane static', imageTags: 'stiff posture, trembling, electric sparks', slot: 'pose', priority: 84 },
     },
     weakened_knees: {
       key: 'weakened_knees',
@@ -607,14 +610,14 @@ const VELVET_LABYRINTH_MANIFEST = {
       stacking: 'refresh',
       blocksCapabilities: ['movement', 'item_use'],
       narrative: { exposeTo: 'an', proseCue: 'Briefly stunned and breathless in the shuddering aftermath of overwhelm.', priority: 94 },
-      appearance: { prose: 'flushed and trembling in breathless aftermath', imageTags: 'flushed, breathless, trembling', slot: 'stun', priority: 81 },
+      appearance: { prose: 'flushed and trembling in breathless aftermath', imageTags: 'flushed, breathless, trembling', slot: 'expression', priority: 81 },
     },
     exposed: {
       key: 'exposed',
       label: 'Exposed',
       stacking: 'non_stacking',
       narrative: { exposeTo: 'an', proseCue: 'Torn or missing attire leaves skin exposed, amplifying shame and sensitivity (+20% arousal/trance).', priority: 86 },
-      appearance: { prose: 'self-consciously exposed in tattered remnants', imageTags: 'tattered clothes, exposed skin', slot: 'exposure', priority: 78 },
+      appearance: { prose: 'self-consciously exposed in tattered remnants', imageTags: 'tattered clothes, exposed skin', slot: 'clothing_state', priority: 78 },
     },
     humiliating_attire: {
       key: 'humiliating_attire',
@@ -709,7 +712,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         cutResistant: false,
         blocksCapabilities: ['hands', 'somatic'],
         narrative: { exposeTo: 'an', proseCue: 'Wrists bound tightly behind the back with enchanted crimson silk ribbons.', priority: 90 },
-        appearance: { prose: 'wrists bound in glowing crimson silk ribbons', imageTags: 'bound wrists, ribbon bondage, red ribbon', slot: 'arms_restraint', priority: 86 },
+        appearance: { prose: 'wrists bound in glowing crimson silk ribbons', imageTags: 'bound wrists, ribbon bondage, red ribbon', slot: 'restraints_arms', priority: 86, parts: [{ slot: 'pose', priority: 85, imageTags: 'bound pose, wrists tied' }] },
         escapeMethods: [
           {
             method: 'struggle',
@@ -742,7 +745,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           narrative: { exposeTo: 'an', proseCue: 'Sealed with a shimmering crystal clasp that hums with nervous tension.', priority: 82 },
         },
         narrative: { exposeTo: 'an', proseCue: 'Arms locked behind back inside a tight crystal armbinder; cannot use hands or items.', priority: 95 },
-        appearance: { prose: 'arms encased behind her back in a crystal armbinder', imageTags: 'armbinder, arms behind back, restrained', slot: 'arms_restraint', priority: 89 },
+        appearance: { prose: 'arms encased behind her back in a crystal armbinder', imageTags: 'armbinder, restrained', slot: 'restraints_arms', priority: 89, coversSlots: ['arms', 'forearms', 'hands'], parts: [{ slot: 'pose', priority: 87, imageTags: 'bound pose, arms behind back' }] },
         escapeMethods: [
           {
             method: 'struggle',
@@ -774,7 +777,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           narrative: { exposeTo: 'an', proseCue: 'Locked by an intricate translucent crystal seal.', priority: 84 },
         },
         narrative: { exposeTo: 'an', proseCue: 'A gleaming crystal chastity harness enforces frustrating denial.', priority: 92 },
-        appearance: { prose: 'wearing a locked crystal chastity harness', imageTags: 'chastity belt, harness, crystal lock', slot: 'waist_restraint', priority: 87 },
+        appearance: { prose: 'wearing a locked crystal chastity harness', imageTags: 'chastity belt, harness, crystal lock', slot: 'pelvis_gear', priority: 87 },
         escapeMethods: [
           {
             method: 'struggle',
@@ -805,7 +808,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           narrative: { exposeTo: 'an', proseCue: 'Buckled securely behind the head with a small brass clasp.', priority: 78 },
         },
         narrative: { exposeTo: 'an', proseCue: 'Gagged with heavy velvet; only muffled sounds can escape, blocking verbal calming or spells.', priority: 91 },
-        appearance: { prose: 'silenced by a snug velvet gag', imageTags: 'cloth gag, gagged, muffled', slot: 'mouth_restraint', priority: 88 },
+        appearance: { prose: 'silenced by a snug velvet gag', imageTags: 'cloth gag, gagged, muffled', slot: 'mouth_inner', priority: 88, showBeneath: false },
         escapeMethods: [
           { method: 'struggle', dcExpr: '12 + item.tightness - mod.DEX', costResource: 'stamina', costExpr: '6', progressExpr: '50' },
           { method: 'cut', dcExpr: '8', requiresToolTag: 'shears', progressExpr: '100' },
@@ -820,7 +823,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         cutResistant: false,
         blocksCapabilities: ['vision'],
         narrative: { exposeTo: 'an', proseCue: 'Blindfolded in dark silk; rely purely on sound, scent, and touch (+15% arousal sensitivity).', priority: 91 },
-        appearance: { prose: 'wearing a dark silk blindfold', imageTags: 'blindfold, dark silk', slot: 'eyes_restraint', priority: 88 },
+        appearance: { prose: 'wearing a dark silk blindfold', imageTags: 'blindfold, dark silk', slot: 'eyewear', priority: 88, showBeneath: false },
         escapeMethods: [
           { method: 'slip', dcExpr: '11 + item.tightness - mod.DEX', costResource: 'stamina', costExpr: '6', progressExpr: '50' },
           { method: 'struggle', dcExpr: '12 + item.tightness - mod.STR', costResource: 'stamina', costExpr: '6', progressExpr: '50' },
@@ -842,7 +845,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           narrative: { exposeTo: 'an', proseCue: 'Linked by gilded ankle cuffs.', priority: 78 },
         },
         narrative: { exposeTo: 'an', proseCue: 'Ankles linked by short gilded shackles, limiting movement to small hesitant steps.', priority: 89 },
-        appearance: { prose: 'ankles chained in gilded shackles', imageTags: 'shackles, chained ankles, gold cuffs', slot: 'legs_restraint', priority: 86 },
+        appearance: { prose: 'ankles chained in gilded shackles', imageTags: 'shackles, chained ankles, gold cuffs', slot: 'ankles', priority: 86, parts: [{ slot: 'pose', priority: 80, imageTags: 'restricted stance, chained legs' }] },
         escapeMethods: [
           { method: 'slip', dcExpr: '14 + item.tightness - mod.DEX', costResource: 'stamina', costExpr: '8', progressExpr: '40' },
           { method: 'ally_rescue', dcExpr: '11', progressExpr: '100' },
@@ -857,7 +860,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         cutResistant: true,
         blocksCapabilities: ['hands', 'legs', 'movement', 'item_use', 'rest_recovery'],
         narrative: { exposeTo: 'an', proseCue: 'Held fast inside a clinging translucent slime cocoon.', priority: 96 },
-        appearance: { prose: 'wrapped tight in translucent clinging slime', imageTags: 'slime cocoon, restrained, translucent slime', slot: 'arms_restraint', priority: 90 },
+        appearance: { prose: 'wrapped tight in translucent clinging slime', imageTags: 'slime cocoon, restrained, translucent slime', slot: 'restraints_arms', priority: 90, parts: [{ slot: 'pose', priority: 88, imageTags: 'immobile, bound pose, struggling' }] },
         escapeMethods: [
           {
             method: 'struggle',
@@ -889,9 +892,8 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'dressed in sheer translucent cursed dancer silks and gold bangles',
         imageTags: 'sheer fabric, dancer outfit, bare midriff, gold jewelry',
-        slot: 'outfit',
+        slot: 'full_outfit',
         priority: 88,
-        replacesSlot: true,
       },
       onEquip: [{ op: 'apply_condition', target: 'self', key: 'humiliating_attire', unit: 'permanent' }],
     },
@@ -910,9 +912,8 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'dressed in a skimpy frilled cursed labyrinth maid outfit and choker',
         imageTags: 'maid, frilled apron, short skirt, thighhighs, choker',
-        slot: 'outfit',
+        slot: 'full_outfit',
         priority: 88,
-        replacesSlot: true,
       },
       hooks: [
         {
@@ -938,9 +939,8 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'wearing a high-cut cursed velvet bunny leotard, cuffs, and rabbit ears',
         imageTags: 'playboy bunny, leotard, bunny ears, fishnets',
-        slot: 'outfit',
+        slot: 'full_outfit',
         priority: 88,
-        replacesSlot: true,
       },
       onEquip: [{ op: 'apply_condition', target: 'self', key: 'exposed', unit: 'permanent' }],
     },
@@ -959,9 +959,8 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'sealed in a form-fitting glossy cursed symbiote bodysuit',
         imageTags: 'bodysuit, latex, shiny skin, tight clothes',
-        slot: 'outfit',
+        slot: 'full_outfit',
         priority: 88,
-        replacesSlot: true,
       },
       hooks: [
         {
@@ -989,7 +988,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'marked with a faint glowing violet sigil across her lower abdomen',
         imageTags: 'womb tattoo, faint pink glow',
-        slot: 'crest',
+        slot: 'markings',
         priority: 85,
         when: 'res.arousal >= 50',
       },
@@ -1008,7 +1007,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'bearing a vivid glowing pink crest pulsing across her lower abdomen',
         imageTags: 'glowing womb tattoo, pink aura, flushed',
-        slot: 'crest',
+        slot: 'markings',
         priority: 86,
       },
       hooks: [
@@ -1035,7 +1034,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       appearance: {
         prose: 'branded with an intricate blazing magenta crest flaring bright with energy',
         imageTags: 'glowing womb tattoo, intricate rune, blazing pink light, overwhelmed',
-        slot: 'crest',
+        slot: 'markings',
         priority: 87,
       },
       hooks: [
@@ -1377,7 +1376,10 @@ const VELVET_LABYRINTH_MANIFEST = {
         { key: 'binding_shears', name: 'Binding Shears', equipped: false },
         { key: 'purifying_talisman', name: 'Purifying Talisman', equipped: false },
       ],
-      aiBehaviorHints: ['cautious explorer watching for floor plates and mist vents'],
+      aiBehaviorHints: [
+        'cautious explorer watching for floor plates and mist vents',
+        'determined survivor balancing composure against dwindling supplies',
+      ],
       hooks: [],
     },
     warden: {
@@ -1397,7 +1399,10 @@ const VELVET_LABYRINTH_MANIFEST = {
       label: 'Captive Ally',
       description: 'Fellow delver caught in the labyrinth who can assist with rescues or keys.',
       allowClasses: false,
-      aiBehaviorHints: ['hopeful captive looking for an opportunity to aid an ally'],
+      aiBehaviorHints: [
+        'hopeful captive looking for an opportunity to aid an ally',
+        'resourceful prisoner keeping track of warden patrol timing and spare keys',
+      ],
       hooks: [],
     },
   },
@@ -1413,7 +1418,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         { key: 'binding_shears', name: 'Binding Shears', equipped: false },
         { key: 'smoke_pellet', name: 'Smoke Pellet', equipped: false },
       ],
-      appearance: { prose: 'equipped with sleek dark utility straps and lockpicks', imageTags: 'rogue, utility belt, dark clothes', slot: 'class', priority: 70 },
+      appearance: { prose: 'equipped with sleek dark utility straps and lockpicks', imageTags: 'utility belt', slot: 'waist', priority: 50, parts: [{ slot: 'other', priority: 50, imageTags: 'rogue, dark clothes' }] },
     },
     shrine_acolyte: {
       key: 'shrine_acolyte',
@@ -1426,7 +1431,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         { key: 'purifying_talisman', name: 'Purifying Talisman', equipped: false },
         { key: 'calming_incense', name: 'Calming Incense', equipped: false },
       ],
-      appearance: { prose: 'wearing a braided purification cord and sacred charm satchel', imageTags: 'shrine maiden accents, ofuda, charm', slot: 'class', priority: 70 },
+      appearance: { prose: 'wearing a braided purification cord and sacred charm satchel', imageTags: 'shrine maiden accents, ofuda, charm', slot: 'other', priority: 50 },
     },
     spellblade: {
       key: 'spellblade',
@@ -1439,7 +1444,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         { key: 'tailors_kit', name: "Tailor's Kit", equipped: false },
         { key: 'alchemical_solvent', name: 'Alchemical Solvent', equipped: false },
       ],
-      appearance: { prose: 'carrying a rune-etched shortblade and reinforced leather vambraces', imageTags: 'spellblade, vambraces, sword', slot: 'class', priority: 70 },
+      appearance: { prose: 'carrying a rune-etched shortblade and reinforced leather vambraces', imageTags: 'spellblade, vambraces', slot: 'forearms', priority: 50, parts: [{ slot: 'held_main', priority: 50, imageTags: 'sword' }] },
     },
     arcane_scholar: {
       key: 'arcane_scholar',
@@ -1452,7 +1457,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         { key: 'coolant_ampoule', name: 'Coolant Ampoule', equipped: false },
         { key: 'smelling_salts', name: 'Smelling Salts', equipped: false },
       ],
-      appearance: { prose: 'wearing brass spectacles and a rune-script satchel', imageTags: 'scholar, glasses, satchel, magic runes', slot: 'class', priority: 70 },
+      appearance: { prose: 'wearing brass spectacles and a rune-script satchel', imageTags: 'scholar, satchel, magic runes', slot: 'other', priority: 50, parts: [{ slot: 'eyewear', priority: 50, showBeneath: true, imageTags: 'glasses' }] },
     },
   },
   collections: {
@@ -2108,7 +2113,6 @@ const VELVET_LABYRINTH_MANIFEST = {
       trigger: 'onResourceDelta',
       priority: 10,
       oncePerTx: true,
-      noCascade: true,
       when: "tx.resource == 'arousal' && tx.delta > 0 && hasCondition('edging_lock') && (res.arousal + tx.delta) >= 95",
       actions: [
         { op: 'modify_tx', expr: 'max(0, 95 - res.arousal)' },

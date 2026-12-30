@@ -214,8 +214,18 @@ test('memory cleanup: no duplicate Powers/Weapons, omits Lv.1 and Role: maid, cl
   migrated.stage.fields.facilities = ['Traces of Memories', 'Perfect Shielding'];
   migrated.stateRev++;
   const memHard = buildMemoryBlock(loaded.compiled, migrated);
-  assert.ok(memHard.includes('purple eyes, vermillion hair, gold-accented outfit'), `Expected positional colors: ${memHard}`);
-  assert.ok(memHard.includes('favors a Wooden Sword/Staff in a fight') && !memHard.includes('wielding a'), `Weapon should not be glued to hand: ${memHard}`);
+  assert.ok(
+    memHard.includes('vermillion hair') && memHard.includes('purple eyes') && memHard.includes('gold-accented outfit'),
+    `Expected positional colors: ${memHard}`
+  );
+  assert.ok(memHard.includes('holding a manga volume') && !memHard.includes('wielding a'), `Otaku should occupy held_item without duplicate wielding: ${memHard}`);
+  // Without another held_item trait, Wooden Sword/Staff populates held_item cleanly
+  migMaid.traits = [];
+  migrated.stateRev++;
+  const memWeapon = buildMemoryBlock(loaded.compiled, migrated);
+  assert.ok(memWeapon.includes('favors a Wooden Sword/Staff in a fight') && !memWeapon.includes('wielding a'), `Weapon should not be glued to hand: ${memWeapon}`);
+  migMaid.traits = ['Criminal Tendencies: Otaku'];
+  migrated.stateRev++;
   assert.ok(memHard.includes('Look: ') && memHard.includes('mobility aid'), `Master appearance missing in Look: ${memHard}`);
   assert.ok(memHard.includes("unhurried, oblivious to others' rush"), `My Pace hint missing: ${memHard}`);
   assert.ok(memHard.includes('harmlessly obsessive fan'), `Criminal Tendencies: Otaku hint missing: ${memHard}`);
@@ -305,4 +315,58 @@ test('System tab: double-confirm Clear All Data wipes manifest, characters, worl
   // Managed LitRPG blocks stripped while user text is preserved
   assert.equal(mock.state.memory.trim(), 'My Custom User Memory.');
   assert.equal(mock.state.an.trim(), 'My Custom User AN.');
+});
+
+test('storyEdit permission: auto-requests on load, shows recovery banner on deny, and syncs once allowed', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { MEMORY_BLOCK_START, AN_BLOCK_START } = await loadSrc('narrative/contextBuilder.ts');
+  const { collectUiNodes } = await import('./helpers/mockApi.mjs');
+
+  // Case 1: missing initially, user grants on prompt
+  const allowMock = createMockApi({
+    categories: maidLb.categories,
+    entries: maidLb.entries,
+    storyEditGranted: false,
+    allowStoryEdit: true,
+    enforceStoryEdit: true,
+    memory: 'User Memory.',
+    an: 'User AN.',
+  });
+  const allowHost = await registerInterpreterHost(allowMock.api);
+  await allowMock.triggerHook('onScriptsLoaded');
+  assert.equal(allowMock.permissionRequests.length, 1);
+  assert.equal(allowMock.permissionRequests[0].perm, 'storyEdit');
+  assert.ok(allowMock.state.memory.includes(MEMORY_BLOCK_START), 'Memory should be injected after grant');
+  assert.ok(allowMock.state.an.includes(AN_BLOCK_START), 'AN should be injected after grant');
+  assert.equal(allowHost.getState().store.ui.storyEditMissing, false);
+
+  // Case 2: denied initially -> shows warning banner & Allow Memory/AN button; granting later recovers
+  let allowLate = false;
+  const denyMock = createMockApi({
+    categories: maidLb.categories,
+    entries: maidLb.entries,
+    storyEditGranted: false,
+    allowStoryEdit: () => allowLate,
+    enforceStoryEdit: true,
+    memory: 'User Memory.',
+    an: 'User AN.',
+  });
+
+  const denyHost = await registerInterpreterHost(denyMock.api);
+  await denyMock.triggerHook('onScriptsLoaded');
+  assert.equal(denyHost.getState().store.ui.storyEditMissing, true);
+  assert.equal(denyMock.state.memory, 'User Memory.');
+  assert.equal(denyMock.state.an, 'User AN.');
+
+  const nodes = collectUiNodes(denyMock.state.uiUpdates[denyMock.state.uiUpdates.length - 1][0]);
+  const allowBtn = nodes.find((n) => n.type === 'button' && n.text === 'Allow Memory/AN');
+  assert.ok(allowBtn, 'Expected Allow Memory/AN button in header when storyEdit is missing');
+
+  // Now simulate user allowing the prompt and clicking Allow Memory/AN
+  allowLate = true;
+  await allowBtn.callback();
+  assert.equal(denyHost.getState().store.ui.storyEditMissing, false);
+  assert.ok(denyMock.state.memory.includes(MEMORY_BLOCK_START));
+  assert.ok(denyMock.state.an.includes(AN_BLOCK_START));
 });

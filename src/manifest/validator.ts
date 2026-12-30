@@ -2,6 +2,7 @@ import type { RulesetManifest, ValidationReport } from '../core/types.ts';
 import { parseExpr } from '../expr/parser.ts';
 import { topoSortFormulas } from '../expr/deps.ts';
 import { resolveManifestExtends } from './merge.ts';
+import { APPEARANCE_SLOT_DEFS, isValidAppearanceSlot } from '../core/appearanceSlots.ts';
 
 /**
  * Pre-Flight Validator executed before swapping the active manifest.
@@ -185,21 +186,94 @@ export function validateManifest(
       checkAst(`facility.${fKey}.hook.${h.id}.when`, h.when);
     }
   }
+  const validImageRatings = new Set(['general', 'sensitive', 'questionable', 'explicit']);
+  const validSlotList = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
+  const validateAppearancePart = (owner: string, part: any, requireSlot: boolean) => {
+    if (!part || typeof part !== 'object') {
+      errors.push(`${owner} must be an object.`);
+      return;
+    }
+    checkAst(`${owner}.when`, part.when);
+    if (part.imageRating !== undefined) {
+      const norm = String(part.imageRating ?? '').trim().toLowerCase().replace(/^rating:/, '');
+      if (!validImageRatings.has(norm)) {
+        errors.push(`${owner}.imageRating must be one of: general, sensitive, questionable, explicit (got '${String(part.imageRating)}').`);
+      }
+    }
+    if (requireSlot) {
+      if (!isValidAppearanceSlot(part.slot)) {
+        errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
+      }
+    } else if (part.slot !== undefined && !isValidAppearanceSlot(part.slot)) {
+      errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
+    }
+    if (part.priority !== undefined && (typeof part.priority !== 'number' || !Number.isFinite(part.priority))) {
+      errors.push(`${owner}.priority must be a finite number (got '${String(part.priority)}').`);
+    }
+    if (part.showBeneath !== undefined && typeof part.showBeneath !== 'boolean') {
+      errors.push(`${owner}.showBeneath must be a boolean.`);
+    }
+    if (part.clear !== undefined && typeof part.clear !== 'boolean') {
+      errors.push(`${owner}.clear must be a boolean.`);
+    }
+    if (part.coversSlots !== undefined) {
+      if (!Array.isArray(part.coversSlots)) {
+        errors.push(`${owner}.coversSlots must be an array of canonical appearance slot ids.`);
+      } else {
+        for (const s of part.coversSlots) {
+          if (!isValidAppearanceSlot(s)) {
+            errors.push(`${owner}.coversSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
+          }
+        }
+      }
+    }
+    if (part.occludesSlots !== undefined) {
+      if (!Array.isArray(part.occludesSlots)) {
+        errors.push(`${owner}.occludesSlots must be an array of canonical appearance slot ids.`);
+      } else {
+        for (const s of part.occludesSlots) {
+          if (!isValidAppearanceSlot(s)) {
+            errors.push(`${owner}.occludesSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
+          }
+        }
+      }
+    }
+  };
+  const validateAppearanceDef = (owner: string, app?: any) => {
+    if (!app) return;
+    validateAppearancePart(owner, app, false);
+    if (app.parts !== undefined) {
+      if (!Array.isArray(app.parts)) {
+        errors.push(`${owner}.parts must be an array.`);
+      } else {
+        for (let i = 0; i < app.parts.length; i++) {
+          validateAppearancePart(`${owner}.parts[${i}]`, app.parts[i], true);
+        }
+      }
+    }
+  };
   for (const [rKey, rDef] of Object.entries(m.roles || {})) {
-    checkAst(`role.${rKey}.appearance.when`, rDef.appearance?.when);
+    validateAppearanceDef(`role.${rKey}.appearance`, rDef.appearance);
   }
   for (const [cKey, cDef] of Object.entries(m.classes || {})) {
-    checkAst(`class.${cKey}.appearance.when`, cDef.appearance?.when);
+    validateAppearanceDef(`class.${cKey}.appearance`, cDef.appearance);
   }
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
-    checkAst(`item.${iKey}.appearance.when`, iDef.appearance?.when);
-    checkAst(`item.${iKey}.damagedAppearance.when`, iDef.damagedAppearance?.when);
+    validateAppearanceDef(`item.${iKey}.appearance`, iDef.appearance);
+    validateAppearanceDef(`item.${iKey}.damagedAppearance`, iDef.damagedAppearance);
+    for (const aa of iDef.activeActions || []) {
+      for (const act of aa.actions || []) {
+        if ((act as any)?.appearance) {
+          validateAppearanceDef(`item.${iKey}.activeAction.${aa.id}.appearance`, (act as any).appearance);
+        }
+      }
+    }
   }
   for (const [k, condDef] of Object.entries(m.conditions || {})) {
-    checkAst(`condition.${k}.appearance.when`, condDef.appearance?.when);
+    validateAppearanceDef(`condition.${k}.appearance`, condDef.appearance);
   }
   for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
-    checkAst(`restraint.${k}.appearance.when`, restDef.appearance?.when);
+    validateAppearanceDef(`restraint.${k}.appearance`, restDef.appearance);
   }
   const validateSubOptions = (owner: string, subOptions: any) => {
     if (subOptions === undefined) return;
@@ -213,9 +287,7 @@ export function validateManifest(
         errors.push(`${owner}.subOptions[${i}].label must be a non-empty string.`);
         continue;
       }
-      if (sub.appearance?.when) {
-        checkAst(`${owner}.subOptions[${i}].appearance.when`, sub.appearance.when);
-      }
+      validateAppearanceDef(`${owner}.subOptions[${i}].appearance`, sub.appearance);
       if (sub.subtableRef && tableIds.size > 0 && !tableIds.has(sub.subtableRef)) {
         errors.push(`${owner}.subOptions[${i}].subtableRef references unknown table '${sub.subtableRef}'.`);
       }
@@ -225,12 +297,12 @@ export function validateManifest(
     }
   };
   for (const [tKey, tDef] of Object.entries(m.tables || {})) {
-    checkAst(`table.${tKey}.appearanceTemplate.when`, tDef.appearanceTemplate?.when);
+    validateAppearanceDef(`table.${tKey}.appearanceTemplate`, tDef.appearanceTemplate);
     for (let i = 0; i < (tDef.positionalAppearanceTemplates || []).length; i++) {
-      checkAst(`table.${tKey}.positionalAppearanceTemplates[${i}].when`, tDef.positionalAppearanceTemplates![i]?.when);
+      validateAppearanceDef(`table.${tKey}.positionalAppearanceTemplates[${i}]`, tDef.positionalAppearanceTemplates![i]);
     }
     for (const e of tDef.entries || []) {
-      checkAst(`table.${tKey}.entry.${e.range}.appearance.when`, e.appearance?.when);
+      validateAppearanceDef(`table.${tKey}.entry.${e.range}.appearance`, e.appearance);
       validateSubOptions(`table.${tKey}.entry.${e.range}`, e.subOptions);
     }
     if (tDef.cellSubOptions) {

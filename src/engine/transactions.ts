@@ -96,7 +96,7 @@ export function applyResourceDelta(
     compiled,
     store,
     'onResourceDelta',
-    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, tx },
+    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, capabilities: computedBefore.capabilities, tx },
     { rng, depth, seenHookIds: seen, applyResourceDelta }
   );
   if (hRes.txDelta !== null) tx.delta = hRes.txDelta;

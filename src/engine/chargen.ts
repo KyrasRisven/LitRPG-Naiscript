@@ -39,6 +39,8 @@ export interface ChargenOpts {
 export interface ChargenWizardOption {
   label: string;
   value: any;
+  hasSubtable?: boolean;
+  subtableRef?: string;
 }
 
 export interface ChargenStepPrompt {
@@ -52,6 +54,7 @@ export interface ChargenStepPrompt {
   pickLabel?: string;
   picks: any[];
   pickLabels: string[];
+  activeSubtable?: { parentLabel: string; tableId: string; tableLabel: string };
 }
 
 function parseRangeBounds(rangeStr: string): { min: number; max: number } {
@@ -84,6 +87,57 @@ function findSubOptionMatch(
     if (nested) return nested;
   }
   return null;
+}
+
+function findOptionSubtableRef(
+  tDef: TableDef | undefined,
+  choiceStr: string
+): { label: string; subtableRef: string } | null {
+  if (!tDef || !Array.isArray(tDef.entries)) return null;
+  const norm = choiceStr.trim().toLowerCase();
+  if (!norm) return null;
+  for (const e of tDef.entries) {
+    const subHit = findSubOptionMatch(e.subOptions, norm, e.values, e.subtableRef);
+    if (subHit) {
+      if (subHit.subtableRef) return { label: subHit.label, subtableRef: subHit.subtableRef };
+      return null;
+    }
+    const lblLow = String(e.label || '').trim().toLowerCase();
+    if (lblLow === norm) {
+      if (e.subtableRef) return { label: e.label, subtableRef: e.subtableRef };
+      return null;
+    }
+  }
+  return null;
+}
+
+function resolveTableChoiceChain(
+  compiled: CompiledRuleset,
+  tDef: TableDef,
+  rawChoice: string | undefined,
+  rng: Rng,
+  depth = 0
+): { label: string; values?: Record<string, number | string> } | null {
+  if (depth >= LIMITS.maxTableChainDepth) return null;
+  const tables = compiled.manifest.tables || {};
+  const choiceStr = typeof rawChoice === 'string' ? rawChoice.trim() : '';
+  const sepIdx = choiceStr.indexOf(': ');
+  const parentChoice = sepIdx > 0 ? choiceStr.slice(0, sepIdx).trim() : (choiceStr || undefined);
+  const subChoice = sepIdx > 0 ? choiceStr.slice(sepIdx + 2).trim() : undefined;
+
+  const entry = pickInlineTableEntry(tDef, rng, parentChoice);
+  if (!entry) return null;
+
+  if (entry.subtableRef && tables[entry.subtableRef]) {
+    const subRes = resolveTableChoiceChain(compiled, tables[entry.subtableRef], subChoice, rng, depth + 1);
+    if (subRes) {
+      return {
+        label: `${entry.label}: ${subRes.label}`,
+        values: { ...(entry.values || {}), ...(subRes.values || {}) },
+      };
+    }
+  }
+  return { label: entry.label, values: entry.values };
 }
 
 function pickInlineTableEntry(
@@ -868,20 +922,26 @@ export async function applyChargenStep(
           const rolled = await rollTable(compiled, store, tableId, { actorId }, { rng, readShard: opts.readShard });
           label = rolled.label;
         } else {
-          let entry: { label: string; values?: Record<string, number | string>; subtableRef?: string } | null = null;
+          let entry: { label: string; values?: Record<string, number | string> } | null = null;
           if (useManualRoll) {
             const b = tDef.dice ? evalExprBounds(tDef.dice, { actor, attr: actor.attr, res: actor.res }) : { min: 1, max: Math.max(1, tDef.entries?.length || 1) };
             const clampedRoll = Math.max(Math.floor(b.min), Math.min(Math.floor(b.max), Math.floor(Number(manualRollObj!.roll))));
-            entry = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
+            const byRoll = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
+            if (byRoll) {
+              if (byRoll.subtableRef && m.tables?.[byRoll.subtableRef]) {
+                const sub = resolveTableChoiceChain(compiled, m.tables[byRoll.subtableRef], undefined, rng, 1);
+                entry = sub
+                  ? { label: `${byRoll.label}: ${sub.label}`, values: { ...(byRoll.values || {}), ...(sub.values || {}) } }
+                  : { label: byRoll.label, values: byRoll.values };
+              } else {
+                entry = { label: byRoll.label, values: byRoll.values };
+              }
+            }
           } else {
-            entry = pickInlineTableEntry(tDef, rng, choices[i]);
+            entry = resolveTableChoiceChain(compiled, tDef, choices[i], rng, 0);
           }
           if (!entry) break;
           label = entry.label;
-          if (entry.subtableRef && m.tables?.[entry.subtableRef]) {
-            const sub = pickInlineTableEntry(m.tables[entry.subtableRef], rng);
-            if (sub) label = `${label}: ${sub.label}`;
-          }
           if (entry.values) {
             for (const [k, v] of Object.entries(entry.values)) {
               if (cfg.applyAttrMods && attrKeys.has(k) && typeof v === 'number') {
@@ -1118,11 +1178,13 @@ export async function runChargen(
 function pushExpandedTableEntries(
   entries: any[],
   options: ChargenWizardOption[],
-  seen?: Set<string>
+  seen?: Set<string>,
+  parentSubtableRef?: string
 ): void {
-  const visit = (item: any) => {
+  const visit = (item: any, inheritedSubRef?: string) => {
+    const subRef = item?.subtableRef ?? inheritedSubRef;
     if (Array.isArray(item?.subOptions) && item.subOptions.length > 0) {
-      for (const sub of item.subOptions) visit(sub);
+      for (const sub of item.subOptions) visit(sub, subRef);
       return;
     }
     const lbl = String(item?.label || '').trim();
@@ -1132,9 +1194,13 @@ function pushExpandedTableEntries(
       if (seen.has(low)) return;
       seen.add(low);
     }
-    options.push({ label: lbl, value: lbl });
+    options.push({
+      label: lbl,
+      value: lbl,
+      ...(subRef ? { hasSubtable: true, subtableRef: subRef } : {}),
+    });
   };
-  for (const e of entries) visit(e);
+  for (const e of entries) visit(e, parentSubtableRef);
 }
 
 export function getChargenStepOptions(
@@ -1221,6 +1287,45 @@ export function getChargenStepOptions(
   const manualFields = getChargenManualFields(compiled, actor, step);
   const pickCount = actor ? resolveChargenStepCount(compiled, actor, step) : 1;
   const pd = store.ui.pendingDecision;
+  let activeSubtable: { parentLabel: string; tableId: string; tableLabel: string } | undefined;
+  const subStack: Array<{ parentLabel: string; tableId: string }> =
+    pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.subtableStack)
+      ? pd.subtableStack
+      : [];
+  if (subStack.length > 0) {
+    const top = subStack[subStack.length - 1];
+    const subTDef = m.tables?.[top.tableId];
+    if (subTDef) {
+      options.length = 0;
+      if (subTDef.kind === 'list_1d' && Array.isArray(subTDef.entries)) {
+        pushExpandedTableEntries(subTDef.entries, options);
+      } else if (subTDef.kind === 'matrix_2d' && Array.isArray(subTDef.cells)) {
+        const seenSub = new Set<string>();
+        for (const row of subTDef.cells) {
+          if (!Array.isArray(row)) continue;
+          for (const cell of row) {
+            const raw = String(cell ?? '').trim();
+            if (!raw) continue;
+            const subs = subTDef.cellSubOptions?.[raw];
+            if (Array.isArray(subs) && subs.length > 0) {
+              pushExpandedTableEntries(subs, options, seenSub);
+            } else {
+              const low = raw.toLowerCase();
+              if (!seenSub.has(low)) {
+                seenSub.add(low);
+                options.push({ label: raw, value: raw });
+              }
+            }
+          }
+        }
+      }
+      activeSubtable = {
+        parentLabel: top.parentLabel,
+        tableId: top.tableId,
+        tableLabel: subTDef.label || top.parentLabel,
+      };
+    }
+  }
   const picks: any[] =
     pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.picks)
       ? [...pd.picks]
@@ -1243,6 +1348,7 @@ export function getChargenStepOptions(
     pickLabel,
     picks,
     pickLabels,
+    ...(activeSubtable ? { activeSubtable } : {}),
   };
 }
 
@@ -1253,9 +1359,24 @@ export function setChargenOptionPage(store: StoreState, page: number): void {
   store.stateRev++;
 }
 
+export function popChargenSubtable(store: StoreState): boolean {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'chargen' || !Array.isArray(pd.subtableStack) || pd.subtableStack.length === 0) {
+    return false;
+  }
+  pd.subtableStack.pop();
+  pd.optionPage = 0;
+  store.stateRev++;
+  return true;
+}
+
 export function undoChargenPick(store: StoreState): boolean {
   const pd = store.ui.pendingDecision;
-  if (!pd || pd.kind !== 'chargen' || !Array.isArray(pd.picks) || pd.picks.length === 0) {
+  if (!pd || pd.kind !== 'chargen') return false;
+  if (Array.isArray(pd.subtableStack) && pd.subtableStack.length > 0) {
+    return popChargenSubtable(store);
+  }
+  if (!Array.isArray(pd.picks) || pd.picks.length === 0) {
     return false;
   }
   pd.picks.pop();
@@ -1271,7 +1392,7 @@ export function startChargenWizard(
 ): ChargenStepPrompt | null {
   const steps = compiled.manifest.chargen || [];
   if (steps.length === 0 || !store.actors[actorId]) return null;
-  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, picks: [], log: [] };
+  store.ui.pendingDecision = { kind: 'chargen', actorId, stepIndex: 0, optionPage: 0, picks: [], subtableStack: [], log: [] };
   store.ui.activeTab = 'sheet';
   store.stateRev++;
   return getChargenStepOptions(compiled, store, actorId, steps[0]);
@@ -1295,10 +1416,64 @@ export async function advanceChargenStep(
     return { done: true, result: null, nextPrompt: null };
   }
 
+  const rng = deps.rng ?? createRng();
   const step = steps[pd.stepIndex];
-  const pickCount = resolveChargenStepCount(compiled, actor, step, deps.rng);
+  const pickCount = resolveChargenStepCount(compiled, actor, step, rng);
   const existingPicks: any[] = Array.isArray(pd.picks) ? pd.picks : [];
   pd.picks = existingPicks;
+  const subStack: Array<{ parentLabel: string; tableId: string }> = Array.isArray(pd.subtableStack) ? pd.subtableStack : [];
+  pd.subtableStack = subStack;
+
+  // Case A: currently inside a linked subtable
+  if (subStack.length > 0 && step.kind === 'roll_table') {
+    const top = subStack[subStack.length - 1];
+    const subTable = compiled.manifest.tables?.[top.tableId];
+    if (choice === undefined && subTable) {
+      const rolledSub = resolveTableChoiceChain(compiled, subTable, undefined, rng, subStack.length);
+      if (rolledSub) {
+        choice = `${top.parentLabel}: ${rolledSub.label}`;
+      }
+      pd.subtableStack = [];
+    } else if (typeof choice === 'string' && subTable) {
+      const nested = !choice.includes(': ') && subStack.length < LIMITS.maxTableChainDepth
+        ? findOptionSubtableRef(subTable, choice)
+        : null;
+      if (nested && compiled.manifest.tables?.[nested.subtableRef]) {
+        subStack.push({ parentLabel: `${top.parentLabel}: ${nested.label}`, tableId: nested.subtableRef });
+        pd.optionPage = 0;
+        store.stateRev++;
+        return {
+          done: false,
+          result: null,
+          nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, step),
+        };
+      }
+      choice = `${top.parentLabel}: ${choice}`;
+      pd.subtableStack = [];
+    } else {
+      pd.subtableStack = [];
+    }
+  } else if (
+    subStack.length === 0 &&
+    step.kind === 'roll_table' &&
+    typeof choice === 'string' &&
+    !choice.includes(': ')
+  ) {
+    // Case B: main table option links to a subtableRef -> drill into it before consuming pick
+    const tableId = resolveChargenTableId(compiled, actor, step);
+    const tDef = tableId ? compiled.manifest.tables?.[tableId] : undefined;
+    const hit = findOptionSubtableRef(tDef, choice);
+    if (hit && compiled.manifest.tables?.[hit.subtableRef]) {
+      subStack.push({ parentLabel: hit.label, tableId: hit.subtableRef });
+      pd.optionPage = 0;
+      store.stateRev++;
+      return {
+        done: false,
+        result: null,
+        nextPrompt: getChargenStepOptions(compiled, store, pd.actorId, step),
+      };
+    }
+  }
 
   if (
     pickCount > 1 &&
@@ -1323,13 +1498,14 @@ export async function advanceChargenStep(
 
   const res = await applyChargenStep(compiled, store, pd.actorId, step, {
     choice,
-    rng: deps.rng,
+    rng,
     readShard: deps.readShard,
   });
   pd.log.push(`${res.label}: ${res.summary}`);
   pd.stepIndex++;
   pd.optionPage = 0;
   pd.picks = [];
+  pd.subtableStack = [];
 
   // Auto-skip subsequent role-guarded steps
   while (pd.stepIndex < steps.length && shouldSkipStep(steps[pd.stepIndex], actor)) {
@@ -1367,14 +1543,24 @@ export async function rollSingleChargenPick(
   const prompt = getChargenStepOptions(compiled, store, pd.actorId, step);
   let rolledValue: any = undefined;
 
-  if (step.kind === 'roll_table' || step.kind === 'pick_or_roll_archetypes') {
+  const subStack: Array<{ parentLabel: string; tableId: string }> = Array.isArray(pd.subtableStack) ? pd.subtableStack : [];
+  if (subStack.length > 0) {
+    const top = subStack[subStack.length - 1];
+    const subTDef = compiled.manifest.tables?.[top.tableId];
+    if (subTDef?.kind === 'list_1d') {
+      const resolvedSub = resolveTableChoiceChain(compiled, subTDef, undefined, rng, subStack.length);
+      if (resolvedSub) rolledValue = resolvedSub.label;
+    } else if (subTDef?.kind === 'matrix_2d') {
+      rolledValue = rollMatrixCell(subTDef, rng);
+    }
+  } else if (step.kind === 'roll_table' || step.kind === 'pick_or_roll_archetypes') {
     const tableId = resolveChargenTableId(compiled, actor, step);
     const tDef = tableId ? compiled.manifest.tables?.[tableId] : undefined;
     if (tDef?.kind === 'matrix_2d') {
       rolledValue = rollMatrixCell(tDef, rng);
     } else if (tDef?.kind === 'list_1d') {
-      const picked = pickInlineTableEntry(tDef, rng);
-      if (picked) rolledValue = picked.label;
+      const resolved = resolveTableChoiceChain(compiled, tDef, undefined, rng, 0);
+      if (resolved) rolledValue = resolved.label;
     }
   }
   if (rolledValue === undefined && prompt.options.length > 0) {

@@ -44,6 +44,7 @@ function buildHookCtx(compiled: CompiledRuleset, store: StoreState, actorId: str
     derived: computed.derived,
     res: actor.res,
     resMax: actor.resMax,
+    capabilities: computed.capabilities,
     cond: condMap,
     world: store.world,
     stage: store.stage,

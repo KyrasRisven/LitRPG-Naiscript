@@ -1,12 +1,109 @@
 // ---- RulesetManifest v1.5 Types & Runtime Interfaces ----
 
+export type ImageRating = 'general' | 'sensitive' | 'questionable' | 'explicit';
+
+export type AppearanceSlot =
+  | 'style'
+  | 'subject'
+  | 'species'
+  | 'size'
+  | 'build'
+  | 'skin'
+  | 'hair_color'
+  | 'hair_style'
+  | 'eye_color'
+  | 'eyes_state'
+  | 'ears'
+  | 'horns'
+  | 'wings'
+  | 'tail'
+  | 'expression'
+  | 'pose'
+  | 'chest_under'
+  | 'intimate_front'
+  | 'intimate_rear'
+  | 'underwear_top'
+  | 'underwear_bottom'
+  | 'pelvis_gear'
+  | 'legwear'
+  | 'ankles'
+  | 'footwear'
+  | 'bottom'
+  | 'legs_armor'
+  | 'top'
+  | 'shoulders'
+  | 'arms'
+  | 'forearms'
+  | 'hands'
+  | 'torso_armor'
+  | 'waist'
+  | 'full_outfit'
+  | 'apron'
+  | 'back'
+  | 'outerwear'
+  | 'full_enclosure'
+  | 'outfit_color'
+  | 'outfit_color_2'
+  | 'ears_accessory'
+  | 'nose'
+  | 'mouth_inner'
+  | 'mouth_outer'
+  | 'eyewear'
+  | 'headwear'
+  | 'face_cover'
+  | 'hood'
+  | 'neck'
+  | 'neck_accessory'
+  | 'neck_restraint'
+  | 'held_main'
+  | 'held_off'
+  | 'restraints_arms'
+  | 'restraints_waist'
+  | 'restraints_legs'
+  | 'clothing_state'
+  | 'markings'
+  | 'surface'
+  | 'aura'
+  | 'device'
+  | 'visibility'
+  | 'other';
+
+export interface AppearanceSlotDef {
+  id: AppearanceSlot;
+  order: number;
+  exclusive: boolean;
+  occlusionDepth: number;
+  occludes?: readonly AppearanceSlot[];
+}
+
+export interface AppearancePartDef {
+  prose?: string;
+  imageTags?: string;
+  imageRating?: ImageRating;
+  slot: AppearanceSlot;
+  priority?: number;
+  when?: string;
+  showBeneath?: boolean;
+  clear?: boolean;
+  coversSlots?: AppearanceSlot[];
+  occludesSlots?: AppearanceSlot[];
+}
+
 export interface AppearanceDef {
   prose?: string;
   imageTags?: string;
-  slot?: string;
+  imageRating?: ImageRating;
+  slot?: AppearanceSlot;
   priority?: number;
   when?: string;
+  showBeneath?: boolean;
+  clear?: boolean;
+  coversSlots?: AppearanceSlot[];
+  occludesSlots?: AppearanceSlot[];
+  parts?: AppearancePartDef[];
+  /** @deprecated Legacy aliases retained for backward compatibility. */
   replacesSlot?: boolean;
+  replacesSlots?: string[];
 }
 
 export interface NarrativeHook {
@@ -1279,6 +1376,7 @@ export interface StoreState {
     aiPlannerEnabled?: boolean;
     pendingTurnPlan?: PendingTurnPlan | null;
     clearDataConfirmStep?: 0 | 1 | 2;
+    storyEditMissing?: boolean;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

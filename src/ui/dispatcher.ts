@@ -293,6 +293,18 @@ export async function runSlashCommand(
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
   }
+  if (low === '/sync') {
+    if (typeof deps.onSyncMemoryAndAn === 'function') {
+      const res = await deps.onSyncMemoryAndAn(true);
+      return {
+        ok: Boolean(res?.ok),
+        message: res?.ok
+          ? "Synced Memory & Author's Note."
+          : "Memory/AN sync failed or needs 'storyEdit' permission.",
+      };
+    }
+    return { ok: false, message: 'Memory/AN sync is only available inside the live host.' };
+  }
   if (low === '/reset' || low.startsWith('/reset ') || low === '/clearall' || low.startsWith('/clearall ')) {
     const arg = (low.startsWith('/reset') ? cmd.slice(6) : cmd.slice(9)).trim().toLowerCase();
     if (arg !== 'confirm') {

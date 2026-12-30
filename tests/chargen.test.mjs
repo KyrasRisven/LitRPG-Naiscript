@@ -553,3 +553,89 @@ test('Maid RPG chargen wizard: picks Eye Color, Hair Color, Primary Color 1, and
   assert.ok(app.prose.includes(`${maid.flags.colors[3].toLowerCase()} secondary outfit trim`), `Missing primary 2 outfit prose: ${app.prose}`);
   assert.ok(app.imageTags.includes('blue eyes') && app.imageTags.includes('white hair'));
 });
+
+test('chargen wizard: drills into linked subtableRef options with Back button and exact Parent: Sublabel selection', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const {
+    advanceChargenStep,
+    getChargenStepOptions,
+    popChargenSubtable,
+    runChargen,
+    startChargenWizard,
+  } = await loadSrc('engine/chargen.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const compiled = (await loadManifestFromLorebook(maidMock.api, {})).compiled;
+  const store = createInitialStore(compiled, { actorName: 'Mio' });
+  const maid = store.actors[store.activeActorId];
+  maid.role = 'maid';
+  const sqIdx = compiled.manifest.chargen.findIndex((s) => s.id === 'special_qualities');
+  assert.ok(sqIdx >= 0);
+
+  startChargenWizard(compiled, store, maid.id);
+  store.ui.pendingDecision.stepIndex = sqIdx;
+
+  // Main table marks Uniform and Relationship as having subtables
+  const mainPrompt = getChargenStepOptions(compiled, store, maid.id, compiled.manifest.chargen[sqIdx]);
+  const uniformOpt = mainPrompt.options.find((o) => o.label === 'Uniform');
+  const relOpt = mainPrompt.options.find((o) => o.label === 'Relationship');
+  assert.equal(uniformOpt?.hasSubtable, true);
+  assert.equal(uniformOpt?.subtableRef, 'sq_uniform');
+  assert.equal(relOpt?.hasSubtable, true);
+  assert.equal(relOpt?.subtableRef, 'sq_relationship');
+
+  // Clicking Uniform drills into sq_uniform without consuming the pick
+  const d1 = await advanceChargenStep(compiled, store, 'Uniform', { rng: createRng(1) });
+  assert.equal(d1.done, false);
+  assert.equal(store.ui.pendingDecision.picks.length, 0);
+  assert.equal(d1.nextPrompt.activeSubtable?.tableId, 'sq_uniform');
+  assert.ok(d1.nextPrompt.options.some((o) => o.label === 'China Dress'));
+
+  // Sheet tab with active subtable stays within 120 nodes and renders Back button
+  const subNodes = collectUiNodes(renderSidebarPanel(compiled, store, {}));
+  assert.ok(subNodes.length <= 120, `Subtable wizard exceeded 120 nodes: ${subNodes.length}`);
+  for (const n of subNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  assert.ok(subNodes.some((n) => n.type === 'button' && n.text === '◀ Back'));
+
+  // Back out via popChargenSubtable
+  assert.equal(popChargenSubtable(store), true);
+  assert.equal(store.ui.pendingDecision.subtableStack.length, 0);
+
+  // Drill into Relationship (a subOption with subtableRef) and back out
+  const dRel = await advanceChargenStep(compiled, store, 'Relationship', { rng: createRng(2) });
+  assert.equal(dRel.nextPrompt.activeSubtable?.tableId, 'sq_relationship');
+  assert.ok(dRel.nextPrompt.options.some((o) => o.label === 'Ex-Lover'));
+  popChargenSubtable(store);
+
+  // Pick 1: Uniform -> China Dress
+  await advanceChargenStep(compiled, store, 'Uniform', { rng: createRng(3) });
+  const p1Done = await advanceChargenStep(compiled, store, 'China Dress', { rng: createRng(4) });
+  assert.equal(store.ui.pendingDecision.picks.length, 1);
+  assert.equal(store.ui.pendingDecision.picks[0], 'Uniform: China Dress');
+  assert.equal(p1Done.nextPrompt.activeSubtable, undefined);
+
+  // Pick 2: Shapeshifter -> Tiger completes step
+  await advanceChargenStep(compiled, store, 'Shapeshifter', { rng: createRng(5) });
+  const p2Done = await advanceChargenStep(compiled, store, 'Tiger', { rng: createRng(6) });
+  assert.equal(store.ui.pendingDecision.stepIndex, sqIdx + 1);
+  assert.deepEqual(maid.traits, ['Uniform: China Dress', 'Shapeshifter: Tiger']);
+
+  const app = buildCharacterAppearance(compiled, store, { actorId: maid.id });
+  assert.ok(app.imageTags.includes('china dress') && !app.imageTags.includes('pleated skirt'));
+  assert.ok(app.imageTags.includes('tiger ears'));
+
+  // Direct runChargen with explicit "Parent: Sublabel" choices applies verbatim
+  const directStore = createInitialStore(compiled, { actorName: 'Saki' });
+  await runChargen(compiled, directStore, directStore.activeActorId, {
+    role: 'maid',
+    choices: { special_qualities: ['Uniform: Miniskirt', 'Magic: Onmyouji'] },
+    rng: createRng(99),
+  });
+  const saki = directStore.actors[directStore.activeActorId];
+  assert.deepEqual(saki.traits, ['Uniform: Miniskirt', 'Magic: Onmyouji']);
+});

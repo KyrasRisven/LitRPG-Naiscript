@@ -368,6 +368,13 @@ export function executeHookActions(
                 ...act.appearance,
                 prose: act.appearance.prose ? String(resolveChoiceToken(act.appearance.prose, ctx)) : undefined,
                 imageTags: act.appearance.imageTags ? String(resolveChoiceToken(act.appearance.imageTags, ctx)) : undefined,
+                parts: Array.isArray(act.appearance.parts)
+                  ? act.appearance.parts.map((p: any) => ({
+                      ...p,
+                      prose: p.prose ? String(resolveChoiceToken(p.prose, ctx)) : undefined,
+                      imageTags: p.imageTags ? String(resolveChoiceToken(p.imageTags, ctx)) : undefined,
+                    }))
+                  : undefined,
               }
             : undefined;
           const entry = {

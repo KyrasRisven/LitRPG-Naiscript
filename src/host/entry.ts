@@ -20,6 +20,7 @@ import {
   cancelChargenWizard,
   finishChargenWizard,
   getChargenStepOptions,
+  popChargenSubtable,
   rollSingleChargenPick,
   runChargen,
   setChargenOptionPage,
@@ -119,6 +120,7 @@ export async function registerInterpreterHost(
   let chargenManualDraft: Record<string, string> = {};
   let observerRunning = false;
   let plannerRunning = false;
+  let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
@@ -180,23 +182,66 @@ export async function registerInterpreterHost(
     }
   }
 
-  async function syncMemoryAndAn(): Promise<void> {
+  function coerceContextText(raw: any): string {
+    if (typeof raw === 'string') return raw;
+    if (raw && typeof raw.text === 'string') return raw.text;
+    return '';
+  }
+
+  async function ensureStoryEditPermission(opts: { interactive?: boolean } = {}): Promise<boolean> {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('storyEdit'));
+      if (!allowed && (opts.interactive || !storyEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        storyEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'storyEdit',
+            "Sync LitRPG character sheet, restraints, status effects, and turn cues into NovelAI Memory and Author's Note."
+          )
+        );
+      }
+      store.ui.storyEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.storyEditMissing = false;
+    return true;
+  }
+
+  async function syncMemoryAndAn(opts: { interactive?: boolean } = {}): Promise<{ ok: boolean; reason?: string }> {
+    const allowed = await ensureStoryEditPermission(opts);
+    if (!allowed) {
+      return { ok: false, reason: 'permission_denied' };
+    }
+    let lastError: string | undefined;
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
       if (hostApi?.v1?.an?.set) {
-        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const curAn = typeof hostApi.v1.an.get === 'function' ? coerceContextText(await hostApi.v1.an.get()) : '';
         const nextAn = mergeManagedContextBlock(curAn, anBlock, AN_BLOCK_START, AN_BLOCK_END);
         if (nextAn !== curAn) await hostApi.v1.an.set(nextAn);
       }
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      lastError = msg;
+      if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Author\'s Note:', msg);
+    }
+    try {
       const memBlock = buildMemoryBlock(compiled, store);
       if (hostApi?.v1?.memory?.set) {
-        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
         if (nextMem !== curMem) await hostApi.v1.memory.set(nextMem);
       }
     } catch (e: any) {
-      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory/AN:', e?.message || e);
+      const msg = e?.message || String(e);
+      lastError = msg;
+      if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory:', msg);
     }
+    if (lastError) return { ok: false, reason: lastError };
+    store.ui.storyEditMissing = false;
+    return { ok: true };
   }
 
   async function commitMutation(syncCtx = true): Promise<void> {
@@ -361,14 +406,15 @@ export async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await ensureStoryEditPermission({ interactive: true });
     try {
       if (hostApi?.v1?.memory?.set) {
-        const curMem = typeof hostApi.v1.memory.get === 'function' ? ((await hostApi.v1.memory.get()) || '') : '';
+        const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const cleanedMem = mergeManagedContextBlock(curMem, '', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
         if (cleanedMem !== curMem) await hostApi.v1.memory.set(cleanedMem);
       }
       if (hostApi?.v1?.an?.set) {
-        const curAn = typeof hostApi.v1.an.get === 'function' ? ((await hostApi.v1.an.get()) || '') : '';
+        const curAn = typeof hostApi.v1.an.get === 'function' ? coerceContextText(await hostApi.v1.an.get()) : '';
         const cleanedAn = mergeManagedContextBlock(curAn, '', AN_BLOCK_START, AN_BLOCK_END);
         if (cleanedAn !== curAn) await hostApi.v1.an.set(cleanedAn);
       }
@@ -929,6 +975,10 @@ export async function registerInterpreterHost(
       undoChargenPick(store);
       await commitMutation(false);
     },
+    onChargenSubtableBack: async () => {
+      popChargenSubtable(store);
+      await commitMutation(false);
+    },
     onAdvanceChargen: async (choice: any) => {
       chargenManualDraft = {};
       const res = await advanceChargenStep(compiled, store, choice, { readShard });
@@ -970,7 +1020,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -979,8 +1029,18 @@ export async function registerInterpreterHost(
     onCmdInput: (v: string) => {
       cmdDraft = String(v ?? '');
     },
+    onSyncMemoryAndAn: async (interactive = true) => {
+      const res = await syncMemoryAndAn({ interactive });
+      await dispatcher.requestUpdate();
+      if (res.ok) {
+        toast("Synced Memory & Author's Note.", 'success');
+      } else {
+        toast("Memory/AN sync needs 'storyEdit' permission — click Allow when prompted.", 'warning');
+      }
+      return res;
+    },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -1019,7 +1079,8 @@ export async function registerInterpreterHost(
         store.stateRev++;
       }
     }
-    await syncMemoryAndAn();
+    store.ui.storyEditMissing = false;
+    await syncMemoryAndAn({ interactive: false });
     await dispatcher.requestUpdate();
   });
 

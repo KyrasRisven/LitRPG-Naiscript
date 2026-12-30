@@ -168,17 +168,21 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     const totalPages = Math.max(1, Math.ceil(totalOpts / pageSize));
     const curPage = Math.max(0, Math.min(Number(pd.optionPage) || 0, totalPages - 1));
     const pageOpts = prompt.options.slice(curPage * pageSize, (curPage + 1) * pageSize);
-    const optBtns = pageOpts.map((opt) =>
-      uiBtn(
-        opt.label.slice(0, 18),
+    const optBtns = pageOpts.map((opt) => {
+      const btnLbl = opt.hasSubtable
+        ? `${opt.label.slice(0, 16)} ▸`
+        : opt.label.slice(0, 18);
+      return uiBtn(
+        btnLbl,
         () => actions.onAdvanceChargen?.(opt.value),
         { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px', marginRight: '2px' }
-      )
-    );
+      );
+    });
+    const subCrumb = prompt.activeSubtable ? ` → ${prompt.activeSubtable.parentLabel}` : '';
     const headerTitle =
       prompt.pickCount > 1
-        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
-        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}`;
+        ? `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}${subCrumb} — ${prompt.pickLabel} (${prompt.picks.length + 1}/${prompt.pickCount})`
+        : `Chargen ${pd.stepIndex + 1}/${chargenSteps.length}: ${step.label}${subCrumb}`;
     const pickedSummary =
       prompt.picks.length > 0
         ? [
@@ -281,15 +285,24 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         ]
       : [];
     const pickCtrlBtns: any[] = [];
-    if (prompt.pickCount > 1) {
+    if (prompt.activeSubtable) {
       pickCtrlBtns.push(
-        uiBtn('Roll Slot', () => actions.onRollChargenPick?.(), {
+        uiBtn('◀ Back', () => actions.onChargenSubtableBack?.(), {
           ...UI_THEME.secondaryBtn,
           fontSize: UI_FONT.sm,
           padding: '2px 5px',
         })
       );
-      if (prompt.picks.length > 0) {
+    }
+    if (prompt.pickCount > 1 || prompt.activeSubtable) {
+      pickCtrlBtns.push(
+        uiBtn(prompt.activeSubtable ? 'Roll Subtable' : 'Roll Slot', () => actions.onRollChargenPick?.(), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.sm,
+          padding: '2px 5px',
+        })
+      );
+      if (prompt.picks.length > 0 && !prompt.activeSubtable) {
         pickCtrlBtns.push(
           uiBtn('Undo Pick', () => actions.onUndoChargenPick?.(), {
             ...UI_THEME.secondaryBtn,

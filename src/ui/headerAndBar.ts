@@ -87,6 +87,26 @@ export function renderSidebarHeader(
       )
     );
   }
+  if (store.ui.storyEditMissing) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('⚠ Memory/AN sync paused (needs storyEdit)', { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Allow Memory/AN', () => actions.onSyncMemoryAndAn?.(true), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 5px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
   return out;
 }
 
