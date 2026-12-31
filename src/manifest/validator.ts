@@ -335,6 +335,41 @@ export function validateManifest(
         if (mDef.roundScale !== undefined && roundScales && !(mDef.roundScale in roundScales)) {
           errors.push(`sceneModes.${mKey}.roundScale references unknown roundScale '${mDef.roundScale}'.`);
         }
+        if (mDef.context !== undefined) {
+          const mc = mDef.context;
+          if (!mc || typeof mc !== 'object' || Array.isArray(mc)) {
+            errors.push(`sceneModes.${mKey}.context must be a plain object.`);
+          } else {
+            for (const bKey of [
+              'includeNumericStatsInMemory',
+              'includeAppearanceInMemory',
+              'includeImageTagsInMemory',
+              'includeLoadoutInMemory',
+              'includeRelationsInMemory',
+              'includeUniformPenaltiesInAn',
+            ] as const) {
+              if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean') {
+                errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean.`);
+              }
+            }
+            for (const nKey of ['maxMemoryChars', 'maxAnChars'] as const) {
+              if (mc[nKey] !== undefined && (typeof mc[nKey] !== 'number' || !Number.isFinite(mc[nKey]) || mc[nKey]! <= 0)) {
+                errors.push(`sceneModes.${mKey}.context.${nKey} must be a positive finite number.`);
+              }
+            }
+            if (mc.priorityOverrides !== undefined) {
+              if (!mc.priorityOverrides || typeof mc.priorityOverrides !== 'object' || Array.isArray(mc.priorityOverrides)) {
+                errors.push(`sceneModes.${mKey}.context.priorityOverrides must be a plain object.`);
+              } else {
+                for (const [pk, pv] of Object.entries(mc.priorityOverrides)) {
+                  if (pv !== undefined && (typeof pv !== 'number' || !Number.isFinite(pv))) {
+                    errors.push(`sceneModes.${mKey}.context.priorityOverrides.${pk} must be a finite number.`);
+                  }
+                }
+              }
+            }
+          }
+        }
         for (const hookProp of ['onEnter', 'onExit'] as const) {
           const list = mDef[hookProp];
           if (list === undefined) continue;
@@ -358,6 +393,46 @@ export function validateManifest(
     if (modeKeys.length > 0 && !(m.defaultSceneMode in m.sceneModes!)) {
       errors.push(`defaultSceneMode '${m.defaultSceneMode}' references unknown sceneMode.`);
     }
+  }
+  const declaredSceneModes = m.sceneModes && typeof m.sceneModes === 'object' && !Array.isArray(m.sceneModes)
+    ? new Set(Object.keys(m.sceneModes))
+    : new Set<string>();
+  const validateModeList = (owner: string, modes?: any) => {
+    if (modes === undefined) return;
+    if (!Array.isArray(modes)) {
+      errors.push(`${owner}.modes must be an array of mode ids.`);
+      return;
+    }
+    for (const mid of modes) {
+      if (typeof mid !== 'string' || !mid.trim()) {
+        errors.push(`${owner}.modes must contain non-empty strings.`);
+      } else if (declaredSceneModes.size > 0 && !declaredSceneModes.has(mid)) {
+        errors.push(`${owner}.modes references unknown sceneMode '${mid}'.`);
+      }
+    }
+  };
+  for (const r of m.resources || []) {
+    for (let i = 0; i < (r.stateBands || []).length; i++) {
+      validateModeList(`resource.${r.key}.stateBands[${i}]`, r.stateBands![i].modes);
+    }
+  }
+  for (const t of m.tracks || []) {
+    for (let i = 0; i < (t.stateBands || []).length; i++) {
+      validateModeList(`track.${t.key}.stateBands[${i}]`, t.stateBands![i].modes);
+    }
+  }
+  for (const e of m.relationships?.edgeTypes || []) {
+    validateModeList(`relationship.${e.key}`, e.modes);
+  }
+  for (const [ck, cDef] of Object.entries(m.conditions || {})) {
+    validateModeList(`condition.${ck}.narrative`, cDef.narrative?.modes);
+  }
+  for (const [rk, rDef] of Object.entries(m.restraints?.restraints || {})) {
+    validateModeList(`restraint.${rk}.narrative`, rDef.narrative?.modes);
+    validateModeList(`restraint.${rk}.lock.narrative`, rDef.lock?.narrative?.modes);
+  }
+  for (const sf of m.stage?.fields || []) {
+    validateModeList(`stage.field.${sf.key}.narrative`, sf.narrative?.modes);
   }
   const validateSubOptions = (owner: string, subOptions: any) => {
     if (subOptions === undefined) return;

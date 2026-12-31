@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `4`
-> **Schema Fingerprint:** `7932a081dfad22d4`
+> **Schema Version:** `5`
+> **Schema Fingerprint:** `468a3f0a916ada65`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -537,7 +537,7 @@ Properties: `command`, `lines`, `veils`, `fadeToBlackOnTrigger` (Declared-Only),
 ### `RuleHook`
 Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `actions`.
 
-### Fired Trigger Names (9 total)
+### Fired Trigger Names (11 total)
 | Trigger | Source Location |
 | --- | --- |
 | `onCheck` | `src/engine/resolution.ts` (autoOutcome & normal check end) |
@@ -560,8 +560,22 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `turnsMode` | `'active' \| 'paused' \| 'unchanged'` | Active. Starts or ends turn tracker on mode switch. |
 | `aiPlanner` | `'enabled' \| 'disabled' \| 'unchanged'` | Active. Enables/disables AI turn planner on mode switch (clears `pendingTurnPlan` when disabled). |
 | `roundScale` | `string` | Active. Optional `resolution.roundScales` key applied on enter. |
+| `context` | `SceneModeContextOverrides` | Active. Per-mode Memory/AN inclusion flags, character budgets, and priority overrides. |
 | `onEnter` | `HookAction[]` | Active. Actions executed after switching into the mode. |
 | `onExit` | `HookAction[]` | Active. Actions executed before leaving the previous mode. |
+
+### `SceneModeContextOverrides`
+| Property | Type | Status / Notes |
+| --- | --- | --- |
+| `includeNumericStatsInMemory` | `boolean` | Active. Overrides `context.includeNumericStatsInMemory` in this mode. |
+| `includeAppearanceInMemory` | `boolean` | Active. Overrides `context.includeAppearanceInMemory` in this mode. |
+| `includeImageTagsInMemory` | `boolean` | Active. Overrides `context.includeImageTagsInMemory` in this mode. |
+| `includeLoadoutInMemory` | `boolean` | Active. When `false`, suppresses loadout/features/powers/spells/gear line in Memory. |
+| `includeRelationsInMemory` | `boolean` | Active. When `false`, suppresses `inSceneRelations` lines in Memory. |
+| `includeUniformPenaltiesInAn` | `boolean` | Active. When `false`, suppresses `Uniform/Gear Penalty` line in Author's Note. |
+| `maxMemoryChars` | `number` | Active. Per-mode Memory character budget override. |
+| `maxAnChars` | `number` | Active. Per-mode Author's Note character budget override. |
+| `priorityOverrides` | `object` | Active. Per-mode numeric priority overrides: `stats`, `appearance`, `imageTags`, `behavior`, `loadout`, `relations`, `benchmarks`, `stateCues`, `constraints`, `damagedZones`, `uniformPenalties`. |
 
 *(Target actor refs: `'self'`, `'target'`, `'source'`, `'partner'`, or literal actor ID. Choice tokens: `$choice.<key>` and `{{choice.<key>}}`.)*
 
@@ -711,7 +725,7 @@ Properties: `id`, `order`, `exclusive`, `occlusionDepth`, `occludes`.
 ## 12. Narrative, Prompts, Context, Observer, AI Turn Planner & Companion Sync
 
 ### `NarrativeHook`
-Properties: `exposeTo` (`'none' \| 'memory' \| 'an' \| 'event' \| 'observer'`), `proseCue`, `secretUntilRevealed`, `priority`.
+Properties: `exposeTo` (`'none' \| 'memory' \| 'an' \| 'event' \| 'observer'`), `proseCue`, `secretUntilRevealed`, `priority`, `modes` (`string[]` — optional scene-mode filter; when non-empty, only emitted in matching modes). *(Also supported on `ResourceDef.stateBands`, `TrackDef.stateBands`, and `RelationshipDef.edgeTypes` alongside `priority` on `edgeTypes`.)*
 
 ### `CompanionSyncDef`
 Properties: `castDefaultRole`, `timeTickOnWthMinutes` (Declared-Only), `exposeWthWeatherAndDate`.

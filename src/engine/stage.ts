@@ -279,6 +279,11 @@ function buildSceneModeHookCtx(
   };
 }
 
+export function matchesSceneMode(modes: string[] | undefined, activeModeKey: string): boolean {
+  if (!activeModeKey || !Array.isArray(modes) || modes.length === 0) return true;
+  return modes.includes(activeModeKey);
+}
+
 export function getActiveSceneMode(
   compiled: CompiledRuleset,
   store: StoreState

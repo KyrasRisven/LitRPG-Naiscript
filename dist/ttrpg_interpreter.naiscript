@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.51
+version: 0.1.52
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798677350139
+updatedAt: 1798677540018
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798677350139
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.51';
-const MANIFEST_SCHEMA_VERSION = 4;
+const INTERPRETER_VERSION = '0.1.52';
+const MANIFEST_SCHEMA_VERSION = 5;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1901,6 +1901,41 @@ function validateManifest(
         if (mDef.roundScale !== undefined && roundScales && !(mDef.roundScale in roundScales)) {
           errors.push(`sceneModes.${mKey}.roundScale references unknown roundScale '${mDef.roundScale}'.`);
         }
+        if (mDef.context !== undefined) {
+          const mc = mDef.context;
+          if (!mc || typeof mc !== 'object' || Array.isArray(mc)) {
+            errors.push(`sceneModes.${mKey}.context must be a plain object.`);
+          } else {
+            for (const bKey of [
+              'includeNumericStatsInMemory',
+              'includeAppearanceInMemory',
+              'includeImageTagsInMemory',
+              'includeLoadoutInMemory',
+              'includeRelationsInMemory',
+              'includeUniformPenaltiesInAn',
+            ]         ) {
+              if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean') {
+                errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean.`);
+              }
+            }
+            for (const nKey of ['maxMemoryChars', 'maxAnChars']         ) {
+              if (mc[nKey] !== undefined && (typeof mc[nKey] !== 'number' || !Number.isFinite(mc[nKey]) || mc[nKey]  <= 0)) {
+                errors.push(`sceneModes.${mKey}.context.${nKey} must be a positive finite number.`);
+              }
+            }
+            if (mc.priorityOverrides !== undefined) {
+              if (!mc.priorityOverrides || typeof mc.priorityOverrides !== 'object' || Array.isArray(mc.priorityOverrides)) {
+                errors.push(`sceneModes.${mKey}.context.priorityOverrides must be a plain object.`);
+              } else {
+                for (const [pk, pv] of Object.entries(mc.priorityOverrides)) {
+                  if (pv !== undefined && (typeof pv !== 'number' || !Number.isFinite(pv))) {
+                    errors.push(`sceneModes.${mKey}.context.priorityOverrides.${pk} must be a finite number.`);
+                  }
+                }
+              }
+            }
+          }
+        }
         for (const hookProp of ['onEnter', 'onExit']         ) {
           const list = mDef[hookProp];
           if (list === undefined) continue;
@@ -1924,6 +1959,46 @@ function validateManifest(
     if (modeKeys.length > 0 && !(m.defaultSceneMode in m.sceneModes )) {
       errors.push(`defaultSceneMode '${m.defaultSceneMode}' references unknown sceneMode.`);
     }
+  }
+  const declaredSceneModes = m.sceneModes && typeof m.sceneModes === 'object' && !Array.isArray(m.sceneModes)
+    ? new Set(Object.keys(m.sceneModes))
+    : new Set        ();
+  const validateModeList = (owner        , modes      ) => {
+    if (modes === undefined) return;
+    if (!Array.isArray(modes)) {
+      errors.push(`${owner}.modes must be an array of mode ids.`);
+      return;
+    }
+    for (const mid of modes) {
+      if (typeof mid !== 'string' || !mid.trim()) {
+        errors.push(`${owner}.modes must contain non-empty strings.`);
+      } else if (declaredSceneModes.size > 0 && !declaredSceneModes.has(mid)) {
+        errors.push(`${owner}.modes references unknown sceneMode '${mid}'.`);
+      }
+    }
+  };
+  for (const r of m.resources || []) {
+    for (let i = 0; i < (r.stateBands || []).length; i++) {
+      validateModeList(`resource.${r.key}.stateBands[${i}]`, r.stateBands [i].modes);
+    }
+  }
+  for (const t of m.tracks || []) {
+    for (let i = 0; i < (t.stateBands || []).length; i++) {
+      validateModeList(`track.${t.key}.stateBands[${i}]`, t.stateBands [i].modes);
+    }
+  }
+  for (const e of m.relationships?.edgeTypes || []) {
+    validateModeList(`relationship.${e.key}`, e.modes);
+  }
+  for (const [ck, cDef] of Object.entries(m.conditions || {})) {
+    validateModeList(`condition.${ck}.narrative`, cDef.narrative?.modes);
+  }
+  for (const [rk, rDef] of Object.entries(m.restraints?.restraints || {})) {
+    validateModeList(`restraint.${rk}.narrative`, rDef.narrative?.modes);
+    validateModeList(`restraint.${rk}.lock.narrative`, rDef.lock?.narrative?.modes);
+  }
+  for (const sf of m.stage?.fields || []) {
+    validateModeList(`stage.field.${sf.key}.narrative`, sf.narrative?.modes);
   }
   const validateSubOptions = (owner        , subOptions     ) => {
     if (subOptions === undefined) return;
@@ -8826,6 +8901,10 @@ function buildSceneModeHookCtx(
     nextMode,
   };
 }
+function matchesSceneMode(modes                      , activeModeKey        )          {
+  if (!activeModeKey || !Array.isArray(modes) || modes.length === 0) return true;
+  return modes.includes(activeModeKey);
+}
 function getActiveSceneMode(
   compiled                 ,
   store
@@ -10833,6 +10912,9 @@ function projectStorytellerView(
   if (!actor) return view;
 
   const computed = getActorComputed(compiled, store, actorId);
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const prioOv = activeMode?.def.context?.priorityOverrides;
 
   // Rule 1: CurseDef Spoiler Firewall (revealed + removalKnown)
   for (const item of actor.inventory || []) {
@@ -10844,17 +10926,17 @@ function projectStorytellerView(
       view.hiddenCursesBlocked++;
       continue;
     }
-    if (curse.narrative?.proseCue && curse.narrative.exposeTo !== 'none') {
+    if (curse.narrative?.proseCue && curse.narrative.exposeTo !== 'none' && matchesSceneMode(curse.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: curse.narrative.proseCue,
-        priority: curse.narrative.priority ?? 85,
+        priority: prioOv?.constraints ?? curse.narrative.priority ?? 85,
       });
     }
     // Never emit removalRules unless explicitly discovered (removalKnown)
-    if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0) {
+    if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0 && matchesSceneMode(curse.narrative?.modes, modeKey)) {
       view.activeConstraints.push({
         text: `Known removal: ${curse.removalRules.map((r     ) => r.kind).join(', ')}.`,
-        priority: 40,
+        priority: prioOv?.constraints ?? 40,
       });
     }
   }
@@ -10863,16 +10945,16 @@ function projectStorytellerView(
   for (const ar of actor.activeRestraints || []) {
     const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
     if (!rDef) continue;
-    if (rDef.narrative?.proseCue && rDef.narrative.exposeTo !== 'none') {
+    if (rDef.narrative?.proseCue && rDef.narrative.exposeTo !== 'none' && matchesSceneMode(rDef.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: rDef.narrative.proseCue,
-        priority: rDef.narrative.priority ?? 95,
+        priority: prioOv?.constraints ?? rDef.narrative.priority ?? 95,
       });
     }
-    if (ar.lockState?.locked && rDef.lock?.narrative?.proseCue && rDef.lock.narrative.exposeTo !== 'none') {
+    if (ar.lockState?.locked && rDef.lock?.narrative?.proseCue && rDef.lock.narrative.exposeTo !== 'none' && matchesSceneMode(rDef.lock.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: rDef.lock.narrative.proseCue,
-        priority: rDef.lock.narrative.priority ?? 80,
+        priority: prioOv?.constraints ?? rDef.lock.narrative.priority ?? 80,
       });
     }
   }
@@ -10881,10 +10963,10 @@ function projectStorytellerView(
   const effective = getEffectiveConditions(compiled, store, actorId);
   for (const c of effective) {
     const cDef = compiled.conditionMap.get(c.key);
-    if (cDef?.narrative?.proseCue && cDef.narrative.exposeTo !== 'none') {
+    if (cDef?.narrative?.proseCue && cDef.narrative.exposeTo !== 'none' && matchesSceneMode(cDef.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: cDef.narrative.proseCue,
-        priority: cDef.narrative.priority ?? 80,
+        priority: prioOv?.constraints ?? cDef.narrative.priority ?? 80,
       });
     }
   }
@@ -10896,12 +10978,40 @@ function projectStorytellerView(
     const max = actor.resMax[rDef.key] ?? 0;
     const pct = max > 0 ? (val / max) * 100 : 0;
     for (const band of rDef.stateBands) {
+      if (!matchesSceneMode(band.modes, modeKey)) continue;
       const okMin = band.min === undefined || val >= band.min;
       const okMax = band.max === undefined || val <= band.max;
       const okPct = band.maxPct === undefined || pct <= band.maxPct;
       if (okMin && okMax && okPct) {
-        view.stateCues.push({ text: band.anCue, priority: band.priority ?? 70 });
+        view.stateCues.push({ text: band.anCue, priority: prioOv?.stateCues ?? band.priority ?? 70 });
         break;
+      }
+    }
+  }
+
+  // Track stateBands (clocks, progress tracks, discrete boxes)
+  if (compiled.featureFlags?.tracks !== false) {
+    for (const tDef of compiled.manifest.tracks || []) {
+      if (!Array.isArray(tDef.stateBands) || tDef.stateBands.length === 0) continue;
+      const val = store.tracks[tDef.key] ?? 0;
+      const max =
+        tDef.style === 'clock' && typeof tDef.segments === 'number'
+          ? tDef.segments
+          : tDef.style === 'progress' && typeof tDef.boxes === 'number'
+            ? tDef.boxes * (tDef.ticksPerBox || 4)
+            : tDef.style === 'discrete_boxes' && Array.isArray(tDef.boxValues)
+              ? tDef.boxValues.length
+              : (tDef.segments ?? tDef.boxes ?? 0);
+      const pct = max > 0 ? (val / max) * 100 : 0;
+      for (const band of tDef.stateBands) {
+        if (!matchesSceneMode(band.modes, modeKey)) continue;
+        const okMin = band.min === undefined || val >= band.min;
+        const okMax = band.max === undefined || val <= band.max;
+        const okPct = band.maxPct === undefined || pct <= band.maxPct;
+        if (okMin && okMax && okPct) {
+          view.stateCues.push({ text: band.anCue, priority: prioOv?.stateCues ?? band.priority ?? 70 });
+          break;
+        }
       }
     }
   }
@@ -10918,8 +11028,8 @@ function projectStorytellerView(
   // Damaged body zones only
   for (const [zKey, hp] of Object.entries(actor.bodyPartHp || {})) {
     const zDef = compiled.zoneMap.get(zKey);
-    if (zDef?.crippledCue && hp <= 0) {
-      view.damagedZones.push({ text: zDef.crippledCue, priority: zDef.narrative?.priority ?? 85 });
+    if (zDef?.crippledCue && hp <= 0 && matchesSceneMode(zDef.narrative?.modes, modeKey)) {
+      view.damagedZones.push({ text: zDef.crippledCue, priority: prioOv?.damagedZones ?? zDef.narrative?.priority ?? 85 });
     }
   }
 
@@ -10929,10 +11039,10 @@ function projectStorytellerView(
     const toActor = store.actors[edge.to];
     if (!fromActor || !toActor || fromActor.id === toActor.id || !fromActor.inScene || !toActor.inScene) continue;
     const eDef = compiled.manifest.relationships?.edgeTypes.find((e) => e.key === edge.edgeType);
-    if (eDef?.proseTemplate) {
+    if (eDef?.proseTemplate && matchesSceneMode(eDef.modes, modeKey)) {
       view.inSceneRelations.push({
         text: interp(eDef.proseTemplate, { from: fromActor.name, to: toActor.name, value: edge.value }),
-        priority: 865,
+        priority: prioOv?.relations ?? eDef.priority ?? 865,
       });
     }
   }
@@ -11971,7 +12081,11 @@ function buildMemoryBlock(
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const ctxCfg = compiled.manifest.context;
-  const maxChars = ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const modeCtx = activeMode?.def.context;
+  const prioOv = modeCtx?.priorityOverrides;
+  const maxChars = modeCtx?.maxMemoryChars ?? ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
 
@@ -12026,7 +12140,8 @@ function buildMemoryBlock(
     }
 
     const effAttrs = getEffectiveAttributes(compiled, actor);
-    if (computed && effAttrs.length > 0 && ctxCfg?.includeNumericStatsInMemory !== false) {
+    const includeNumericStats = modeCtx?.includeNumericStatsInMemory ?? (ctxCfg?.includeNumericStatsInMemory !== false);
+    if (computed && effAttrs.length > 0 && includeNumericStats) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
         const m = computed.mod[a.key] ?? val;
@@ -12034,71 +12149,76 @@ function buildMemoryBlock(
         return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
       });
       const scaleNote = ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
-      lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: 890 });
+      lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: prioOv?.stats ?? 890 });
     }
 
     const appearance = buildCharacterAppearance(compiled, store, { actorId });
-    if (appearance.prose && ctxCfg?.includeAppearanceInMemory !== false) {
-      lines.push({ text: `Appearance: ${appearance.prose}`, priority: 885 });
+    const includeAppearance = modeCtx?.includeAppearanceInMemory ?? (ctxCfg?.includeAppearanceInMemory !== false);
+    if (appearance.prose && includeAppearance) {
+      lines.push({ text: `Appearance: ${appearance.prose}`, priority: prioOv?.appearance ?? 885 });
     }
-    if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
+    const includeImageTags = modeCtx?.includeImageTagsInMemory ?? (ctxCfg?.includeImageTagsInMemory === true);
+    if (appearance.imageTags && includeImageTags) {
       const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
-      lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: 860 });
+      lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
     }
     if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
-      lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
+      lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: prioOv?.behavior ?? 878 });
     }
 
-    const loadoutParts           = [];
-    const clsFeatures = getActorClassFeatures(compiled, actor);
-    if (clsFeatures.length > 0) {
-      loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
-      loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('spells') && Array.isArray(f.spells) && f.spells.length) {
-      loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
-      loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
-    }
-    const skillDefs = compiled.manifest.skills?.skills || {};
-    const skillKeys = Object.keys(actor.skillState || {});
-    if (skillKeys.length > 0) {
-      const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
-      loadoutParts.push(`Skills: ${labels.join(', ')}`);
-    }
-    const suppressedSlots = new Set        ();
-    const intactSummaries           = [];
-    for (const group of getEffectiveSlotGroups(compiled, actor)) {
-      if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
-      if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
-        for (const s of group.slots) suppressedSlots.add(s.key);
-        continue;
+    const includeLoadout = modeCtx?.includeLoadoutInMemory !== false;
+    if (includeLoadout) {
+      const loadoutParts           = [];
+      const clsFeatures = getActorClassFeatures(compiled, actor);
+      if (clsFeatures.length > 0) {
+        loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
       }
-      const allIntact = group.slots.every((s) => {
-        const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
-        if (!found) return false;
-        return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
-      });
-      if (allIntact) {
-        intactSummaries.push(group.memorySummaryWhenIntact);
-        for (const s of group.slots) suppressedSlots.add(s.key);
+      if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
+        loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
       }
-    }
-    const equipped = [
-      ...intactSummaries,
-      ...(actor.inventory || [])
-        .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
-        .map((i) => String(i.name || i.key || '').trim())
-        .filter(Boolean),
-    ];
-    if (equipped.length > 0) {
-      loadoutParts.push(`Gear: ${equipped.join(', ')}`);
-    }
-    if (loadoutParts.length > 0) {
-      lines.push({ text: loadoutParts.join(' · '), priority: 870 });
+      if (!emittedProfileKeys.has('spells') && Array.isArray(f.spells) && f.spells.length) {
+        loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
+      }
+      if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
+        loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+      }
+      const skillDefs = compiled.manifest.skills?.skills || {};
+      const skillKeys = Object.keys(actor.skillState || {});
+      if (skillKeys.length > 0) {
+        const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+        loadoutParts.push(`Skills: ${labels.join(', ')}`);
+      }
+      const suppressedSlots = new Set        ();
+      const intactSummaries           = [];
+      for (const group of getEffectiveSlotGroups(compiled, actor)) {
+        if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
+        if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
+          for (const s of group.slots) suppressedSlots.add(s.key);
+          continue;
+        }
+        const allIntact = group.slots.every((s) => {
+          const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
+          if (!found) return false;
+          return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
+        });
+        if (allIntact) {
+          intactSummaries.push(group.memorySummaryWhenIntact);
+          for (const s of group.slots) suppressedSlots.add(s.key);
+        }
+      }
+      const equipped = [
+        ...intactSummaries,
+        ...(actor.inventory || [])
+          .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
+          .map((i) => String(i.name || i.key || '').trim())
+          .filter(Boolean),
+      ];
+      if (equipped.length > 0) {
+        loadoutParts.push(`Gear: ${equipped.join(', ')}`);
+      }
+      if (loadoutParts.length > 0) {
+        lines.push({ text: loadoutParts.join(' · '), priority: prioOv?.loadout ?? 870 });
+      }
     }
   }
 
@@ -12110,6 +12230,7 @@ function buildMemoryBlock(
     for (const f of stageDef.fields || []) {
       const expose = f.narrative?.exposeTo;
       if (expose === 'none' || expose === 'an') continue;
+      if (!matchesSceneMode(f.narrative?.modes, modeKey)) continue;
       const val = store.stage.fields[f.key];
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       const formattedVal = Array.isArray(val)
@@ -12134,6 +12255,8 @@ function buildMemoryBlock(
             label: stageDef.label,
             name: sName || stageDef.defaultName || stageDef.label,
             head,
+            mode: store.stage.mode || '',
+            modeLabel: activeMode?.def.label || store.stage.mode || '',
             fields: clarifiedFields,
           },
         }).trim();
@@ -12160,7 +12283,7 @@ function buildMemoryBlock(
   }
 
   if (view.benchmarks.length > 0) {
-    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: 70 });
+    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
   }
 
   // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
@@ -12186,7 +12309,7 @@ function buildMemoryBlock(
       priority: 840,
     });
   }
-  if (compiled.featureFlags?.relationships !== false) {
+  if (compiled.featureFlags?.relationships !== false && modeCtx?.includeRelationsInMemory !== false) {
     for (const rel of view.inSceneRelations) {
       lines.push({ text: rel.text, priority: rel.priority });
     }
@@ -12219,7 +12342,11 @@ function buildAuthorNoteBlock(
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const ctxCfg = compiled.manifest.context;
-  const maxChars = ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const modeCtx = activeMode?.def.context;
+  const prioOv = modeCtx?.priorityOverrides;
+  const maxChars = modeCtx?.maxAnChars ?? ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
 
@@ -12273,6 +12400,7 @@ function buildAuthorNoteBlock(
   if (stageDef) {
     for (const f of stageDef.fields || []) {
       if (f.narrative?.exposeTo !== 'an') continue;
+      if (!matchesSceneMode(f.narrative?.modes, modeKey)) continue;
       const val = store.stage.fields[f.key];
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       lines.push({ text: `${f.label}: ${formatStageVal(val)}`, priority: f.narrative.priority ?? 75 });
@@ -12283,13 +12411,13 @@ function buildAuthorNoteBlock(
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
 
-  if (actor) {
+  if (actor && modeCtx?.includeUniformPenaltiesInAn !== false) {
     const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
     if (slotPen.missingSlots.length > 0) {
       const penTag = slotPen.dieMod !== 0 ? `${slotPen.dieMod} die` : `${slotPen.resultMod} result`;
       lines.push({
         text: `Uniform/Gear Penalty (${penTag}): ${slotPen.missingSlots.map((s) => `${s.label} (${s.reason})`).join(', ')}`,
-        priority: 82,
+        priority: prioOv?.uniformPenalties ?? 82,
       });
     }
   }
@@ -15482,7 +15610,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',

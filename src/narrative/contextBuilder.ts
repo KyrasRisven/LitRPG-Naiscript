@@ -1,6 +1,7 @@
 import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
+import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
 import { getCurrentTurnInfo } from '../engine/turns.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import {
@@ -79,7 +80,11 @@ export function buildMemoryBlock(
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const ctxCfg = compiled.manifest.context;
-  const maxChars = ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const modeCtx = activeMode?.def.context;
+  const prioOv = modeCtx?.priorityOverrides;
+  const maxChars = modeCtx?.maxMemoryChars ?? ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
 
@@ -134,7 +139,8 @@ export function buildMemoryBlock(
     }
 
     const effAttrs = getEffectiveAttributes(compiled, actor);
-    if (computed && effAttrs.length > 0 && ctxCfg?.includeNumericStatsInMemory !== false) {
+    const includeNumericStats = modeCtx?.includeNumericStatsInMemory ?? (ctxCfg?.includeNumericStatsInMemory !== false);
+    if (computed && effAttrs.length > 0 && includeNumericStats) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
         const m = computed.mod[a.key] ?? val;
@@ -142,71 +148,76 @@ export function buildMemoryBlock(
         return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
       });
       const scaleNote = ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
-      lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: 890 });
+      lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: prioOv?.stats ?? 890 });
     }
 
     const appearance = buildCharacterAppearance(compiled, store, { actorId });
-    if (appearance.prose && ctxCfg?.includeAppearanceInMemory !== false) {
-      lines.push({ text: `Appearance: ${appearance.prose}`, priority: 885 });
+    const includeAppearance = modeCtx?.includeAppearanceInMemory ?? (ctxCfg?.includeAppearanceInMemory !== false);
+    if (appearance.prose && includeAppearance) {
+      lines.push({ text: `Appearance: ${appearance.prose}`, priority: prioOv?.appearance ?? 885 });
     }
-    if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
+    const includeImageTags = modeCtx?.includeImageTagsInMemory ?? (ctxCfg?.includeImageTagsInMemory === true);
+    if (appearance.imageTags && includeImageTags) {
       const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
-      lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: 860 });
+      lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
     }
     if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
-      lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
+      lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: prioOv?.behavior ?? 878 });
     }
 
-    const loadoutParts: string[] = [];
-    const clsFeatures = getActorClassFeatures(compiled, actor);
-    if (clsFeatures.length > 0) {
-      loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
-      loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('spells') && Array.isArray(f.spells) && f.spells.length) {
-      loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
-    }
-    if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
-      loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
-    }
-    const skillDefs = compiled.manifest.skills?.skills || {};
-    const skillKeys = Object.keys(actor.skillState || {});
-    if (skillKeys.length > 0) {
-      const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
-      loadoutParts.push(`Skills: ${labels.join(', ')}`);
-    }
-    const suppressedSlots = new Set<string>();
-    const intactSummaries: string[] = [];
-    for (const group of getEffectiveSlotGroups(compiled, actor)) {
-      if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
-      if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
-        for (const s of group.slots) suppressedSlots.add(s.key);
-        continue;
+    const includeLoadout = modeCtx?.includeLoadoutInMemory !== false;
+    if (includeLoadout) {
+      const loadoutParts: string[] = [];
+      const clsFeatures = getActorClassFeatures(compiled, actor);
+      if (clsFeatures.length > 0) {
+        loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
       }
-      const allIntact = group.slots.every((s) => {
-        const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
-        if (!found) return false;
-        return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
-      });
-      if (allIntact) {
-        intactSummaries.push(group.memorySummaryWhenIntact);
-        for (const s of group.slots) suppressedSlots.add(s.key);
+      if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
+        loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
       }
-    }
-    const equipped = [
-      ...intactSummaries,
-      ...(actor.inventory || [])
-        .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
-        .map((i) => String(i.name || i.key || '').trim())
-        .filter(Boolean),
-    ];
-    if (equipped.length > 0) {
-      loadoutParts.push(`Gear: ${equipped.join(', ')}`);
-    }
-    if (loadoutParts.length > 0) {
-      lines.push({ text: loadoutParts.join(' · '), priority: 870 });
+      if (!emittedProfileKeys.has('spells') && Array.isArray(f.spells) && f.spells.length) {
+        loadoutParts.push(`Spells: ${f.spells.join(', ')}`);
+      }
+      if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
+        loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
+      }
+      const skillDefs = compiled.manifest.skills?.skills || {};
+      const skillKeys = Object.keys(actor.skillState || {});
+      if (skillKeys.length > 0) {
+        const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+        loadoutParts.push(`Skills: ${labels.join(', ')}`);
+      }
+      const suppressedSlots = new Set<string>();
+      const intactSummaries: string[] = [];
+      for (const group of getEffectiveSlotGroups(compiled, actor)) {
+        if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
+        if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
+          for (const s of group.slots) suppressedSlots.add(s.key);
+          continue;
+        }
+        const allIntact = group.slots.every((s) => {
+          const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
+          if (!found) return false;
+          return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
+        });
+        if (allIntact) {
+          intactSummaries.push(group.memorySummaryWhenIntact);
+          for (const s of group.slots) suppressedSlots.add(s.key);
+        }
+      }
+      const equipped = [
+        ...intactSummaries,
+        ...(actor.inventory || [])
+          .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
+          .map((i) => String(i.name || i.key || '').trim())
+          .filter(Boolean),
+      ];
+      if (equipped.length > 0) {
+        loadoutParts.push(`Gear: ${equipped.join(', ')}`);
+      }
+      if (loadoutParts.length > 0) {
+        lines.push({ text: loadoutParts.join(' · '), priority: prioOv?.loadout ?? 870 });
+      }
     }
   }
 
@@ -218,6 +229,7 @@ export function buildMemoryBlock(
     for (const f of stageDef.fields || []) {
       const expose = f.narrative?.exposeTo;
       if (expose === 'none' || expose === 'an') continue;
+      if (!matchesSceneMode(f.narrative?.modes, modeKey)) continue;
       const val = store.stage.fields[f.key];
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       const formattedVal = Array.isArray(val)
@@ -242,6 +254,8 @@ export function buildMemoryBlock(
             label: stageDef.label,
             name: sName || stageDef.defaultName || stageDef.label,
             head,
+            mode: store.stage.mode || '',
+            modeLabel: activeMode?.def.label || store.stage.mode || '',
             fields: clarifiedFields,
           },
         }).trim();
@@ -268,7 +282,7 @@ export function buildMemoryBlock(
   }
 
   if (view.benchmarks.length > 0) {
-    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: 70 });
+    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
   }
 
   // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
@@ -294,7 +308,7 @@ export function buildMemoryBlock(
       priority: 840,
     });
   }
-  if (compiled.featureFlags?.relationships !== false) {
+  if (compiled.featureFlags?.relationships !== false && modeCtx?.includeRelationsInMemory !== false) {
     for (const rel of view.inSceneRelations) {
       lines.push({ text: rel.text, priority: rel.priority });
     }
@@ -328,7 +342,11 @@ export function buildAuthorNoteBlock(
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   const ctxCfg = compiled.manifest.context;
-  const maxChars = ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const modeCtx = activeMode?.def.context;
+  const prioOv = modeCtx?.priorityOverrides;
+  const maxChars = modeCtx?.maxAnChars ?? ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
 
@@ -382,6 +400,7 @@ export function buildAuthorNoteBlock(
   if (stageDef) {
     for (const f of stageDef.fields || []) {
       if (f.narrative?.exposeTo !== 'an') continue;
+      if (!matchesSceneMode(f.narrative?.modes, modeKey)) continue;
       const val = store.stage.fields[f.key];
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       lines.push({ text: `${f.label}: ${formatStageVal(val)}`, priority: f.narrative.priority ?? 75 });
@@ -392,13 +411,13 @@ export function buildAuthorNoteBlock(
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
 
-  if (actor) {
+  if (actor && modeCtx?.includeUniformPenaltiesInAn !== false) {
     const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
     if (slotPen.missingSlots.length > 0) {
       const penTag = slotPen.dieMod !== 0 ? `${slotPen.dieMod} die` : `${slotPen.resultMod} result`;
       lines.push({
         text: `Uniform/Gear Penalty (${penTag}): ${slotPen.missingSlots.map((s) => `${s.label} (${s.reason})`).join(', ')}`,
-        priority: 82,
+        priority: prioOv?.uniformPenalties ?? 82,
       });
     }
   }

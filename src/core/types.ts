@@ -195,6 +195,7 @@ export interface NarrativeHook {
   proseCue?: string;
   secretUntilRevealed?: boolean;
   priority?: number;
+  modes?: string[];
 }
 
 export interface AppearanceConfigDef {
@@ -402,6 +403,7 @@ export interface ResourceDef {
     max?: number;
     anCue: string;
     priority?: number;
+    modes?: string[];
   }>;
 }
 
@@ -428,6 +430,7 @@ export interface TrackDef {
     max?: number;
     anCue: string;
     priority?: number;
+    modes?: string[];
   }>;
   onFull?: HookAction[];
 }
@@ -1057,6 +1060,8 @@ export interface RelationshipDef {
     defaultValue?: number;
     spendable?: boolean;
     proseTemplate?: string;
+    priority?: number;
+    modes?: string[];
     conflictCheckId?: string;
     conflictStressRecipient?: 'target' | 'loser';
     hooks: RuleHook[];
@@ -1153,12 +1158,37 @@ export interface StageDef {
   memoryTemplate?: string;
 }
 
+export interface SceneModeContextOverrides {
+  includeNumericStatsInMemory?: boolean;
+  includeAppearanceInMemory?: boolean;
+  includeImageTagsInMemory?: boolean;
+  includeLoadoutInMemory?: boolean;
+  includeRelationsInMemory?: boolean;
+  includeUniformPenaltiesInAn?: boolean;
+  maxMemoryChars?: number;
+  maxAnChars?: number;
+  priorityOverrides?: {
+    stats?: number;
+    appearance?: number;
+    imageTags?: number;
+    behavior?: number;
+    loadout?: number;
+    relations?: number;
+    benchmarks?: number;
+    stateCues?: number;
+    constraints?: number;
+    damagedZones?: number;
+    uniformPenalties?: number;
+  };
+}
+
 export interface SceneModeDef {
   label: string;
   description?: string;
   turnsMode?: 'active' | 'paused' | 'unchanged';
   aiPlanner?: 'enabled' | 'disabled' | 'unchanged';
   roundScale?: string;
+  context?: SceneModeContextOverrides;
   onEnter?: HookAction[];
   onExit?: HookAction[];
 }

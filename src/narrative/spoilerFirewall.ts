@@ -1,4 +1,5 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
 import { getEffectiveConditions } from '../engine/timeAndSafety.ts';
 import { getActorComputed } from '../state/cache.ts';
 
@@ -45,6 +46,9 @@ export function projectStorytellerView(
   if (!actor) return view;
 
   const computed = getActorComputed(compiled, store, actorId);
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const prioOv = activeMode?.def.context?.priorityOverrides;
 
   // Rule 1: CurseDef Spoiler Firewall (revealed + removalKnown)
   for (const item of actor.inventory || []) {
@@ -56,17 +60,17 @@ export function projectStorytellerView(
       view.hiddenCursesBlocked++;
       continue;
     }
-    if (curse.narrative?.proseCue && curse.narrative.exposeTo !== 'none') {
+    if (curse.narrative?.proseCue && curse.narrative.exposeTo !== 'none' && matchesSceneMode(curse.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: curse.narrative.proseCue,
-        priority: curse.narrative.priority ?? 85,
+        priority: prioOv?.constraints ?? curse.narrative.priority ?? 85,
       });
     }
     // Never emit removalRules unless explicitly discovered (removalKnown)
-    if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0) {
+    if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0 && matchesSceneMode(curse.narrative?.modes, modeKey)) {
       view.activeConstraints.push({
         text: `Known removal: ${curse.removalRules.map((r: any) => r.kind).join(', ')}.`,
-        priority: 40,
+        priority: prioOv?.constraints ?? 40,
       });
     }
   }
@@ -75,16 +79,16 @@ export function projectStorytellerView(
   for (const ar of actor.activeRestraints || []) {
     const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
     if (!rDef) continue;
-    if (rDef.narrative?.proseCue && rDef.narrative.exposeTo !== 'none') {
+    if (rDef.narrative?.proseCue && rDef.narrative.exposeTo !== 'none' && matchesSceneMode(rDef.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: rDef.narrative.proseCue,
-        priority: rDef.narrative.priority ?? 95,
+        priority: prioOv?.constraints ?? rDef.narrative.priority ?? 95,
       });
     }
-    if (ar.lockState?.locked && rDef.lock?.narrative?.proseCue && rDef.lock.narrative.exposeTo !== 'none') {
+    if (ar.lockState?.locked && rDef.lock?.narrative?.proseCue && rDef.lock.narrative.exposeTo !== 'none' && matchesSceneMode(rDef.lock.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: rDef.lock.narrative.proseCue,
-        priority: rDef.lock.narrative.priority ?? 80,
+        priority: prioOv?.constraints ?? rDef.lock.narrative.priority ?? 80,
       });
     }
   }
@@ -93,10 +97,10 @@ export function projectStorytellerView(
   const effective = getEffectiveConditions(compiled, store, actorId);
   for (const c of effective) {
     const cDef = compiled.conditionMap.get(c.key);
-    if (cDef?.narrative?.proseCue && cDef.narrative.exposeTo !== 'none') {
+    if (cDef?.narrative?.proseCue && cDef.narrative.exposeTo !== 'none' && matchesSceneMode(cDef.narrative.modes, modeKey)) {
       view.activeConstraints.push({
         text: cDef.narrative.proseCue,
-        priority: cDef.narrative.priority ?? 80,
+        priority: prioOv?.constraints ?? cDef.narrative.priority ?? 80,
       });
     }
   }
@@ -108,12 +112,40 @@ export function projectStorytellerView(
     const max = actor.resMax[rDef.key] ?? 0;
     const pct = max > 0 ? (val / max) * 100 : 0;
     for (const band of rDef.stateBands) {
+      if (!matchesSceneMode(band.modes, modeKey)) continue;
       const okMin = band.min === undefined || val >= band.min;
       const okMax = band.max === undefined || val <= band.max;
       const okPct = band.maxPct === undefined || pct <= band.maxPct;
       if (okMin && okMax && okPct) {
-        view.stateCues.push({ text: band.anCue, priority: band.priority ?? 70 });
+        view.stateCues.push({ text: band.anCue, priority: prioOv?.stateCues ?? band.priority ?? 70 });
         break;
+      }
+    }
+  }
+
+  // Track stateBands (clocks, progress tracks, discrete boxes)
+  if (compiled.featureFlags?.tracks !== false) {
+    for (const tDef of compiled.manifest.tracks || []) {
+      if (!Array.isArray(tDef.stateBands) || tDef.stateBands.length === 0) continue;
+      const val = store.tracks[tDef.key] ?? 0;
+      const max =
+        tDef.style === 'clock' && typeof tDef.segments === 'number'
+          ? tDef.segments
+          : tDef.style === 'progress' && typeof tDef.boxes === 'number'
+            ? tDef.boxes * (tDef.ticksPerBox || 4)
+            : tDef.style === 'discrete_boxes' && Array.isArray(tDef.boxValues)
+              ? tDef.boxValues.length
+              : (tDef.segments ?? tDef.boxes ?? 0);
+      const pct = max > 0 ? (val / max) * 100 : 0;
+      for (const band of tDef.stateBands) {
+        if (!matchesSceneMode(band.modes, modeKey)) continue;
+        const okMin = band.min === undefined || val >= band.min;
+        const okMax = band.max === undefined || val <= band.max;
+        const okPct = band.maxPct === undefined || pct <= band.maxPct;
+        if (okMin && okMax && okPct) {
+          view.stateCues.push({ text: band.anCue, priority: prioOv?.stateCues ?? band.priority ?? 70 });
+          break;
+        }
       }
     }
   }
@@ -130,8 +162,8 @@ export function projectStorytellerView(
   // Damaged body zones only
   for (const [zKey, hp] of Object.entries(actor.bodyPartHp || {})) {
     const zDef = compiled.zoneMap.get(zKey);
-    if (zDef?.crippledCue && hp <= 0) {
-      view.damagedZones.push({ text: zDef.crippledCue, priority: zDef.narrative?.priority ?? 85 });
+    if (zDef?.crippledCue && hp <= 0 && matchesSceneMode(zDef.narrative?.modes, modeKey)) {
+      view.damagedZones.push({ text: zDef.crippledCue, priority: prioOv?.damagedZones ?? zDef.narrative?.priority ?? 85 });
     }
   }
 
@@ -141,10 +173,10 @@ export function projectStorytellerView(
     const toActor = store.actors[edge.to];
     if (!fromActor || !toActor || fromActor.id === toActor.id || !fromActor.inScene || !toActor.inScene) continue;
     const eDef = compiled.manifest.relationships?.edgeTypes.find((e) => e.key === edge.edgeType);
-    if (eDef?.proseTemplate) {
+    if (eDef?.proseTemplate && matchesSceneMode(eDef.modes, modeKey)) {
       view.inSceneRelations.push({
         text: interp(eDef.proseTemplate, { from: fromActor.name, to: toActor.name, value: edge.value }),
-        priority: 865,
+        priority: prioOv?.relations ?? eDef.priority ?? 865,
       });
     }
   }
