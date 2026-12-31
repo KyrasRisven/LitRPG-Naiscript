@@ -1,6 +1,7 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { getActiveSceneMode } from '../engine/stage.ts';
+import { resolveSettingsMap } from '../engine/settings.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getEffectiveResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
@@ -131,6 +132,36 @@ export function renderSidebarHeader(
     );
   }
 
+  const sugStage = store.ui.suggestedStage;
+  if (sugStage && (sugStage.name || (sugStage.fields && Object.keys(sugStage.fields).length > 0))) {
+    const label = sugStage.name
+      ? sugStage.name.slice(0, 18)
+      : Object.entries(sugStage.fields || {}).slice(0, 1).map(([k, v]) => `${k}=${v}`).join('');
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText(`Scene → "${label}"?`, { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Move', () => actions.onAcceptSuggestedStage?.(), {
+                ...UI_THEME.primaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 5px',
+              }),
+              uiBtn('✕', () => actions.onDismissSuggestedStage?.(), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
     if (actors.length === 0) {
@@ -236,6 +267,7 @@ export function renderBottomBar(
         capabilities: computed.capabilities,
         stage: store.stage,
         world: store.world,
+        settings: resolveSettingsMap(compiled, store),
         uniformPenalty: slotPen.dieMod,
         slotPenaltyDie: slotPen.dieMod,
         slotPenaltyResult: slotPen.resultMod,

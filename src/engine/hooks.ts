@@ -6,6 +6,7 @@ import { evalExpr } from '../expr/evaluator.ts';
 import { getActorRoleAndClassHooks } from '../manifest/rolesClasses.ts';
 import { getActorItemAndFacilityHooks, getItemDef } from '../manifest/itemEffects.ts';
 import { drawCard, shuffleDeck } from './tablesDecks.ts';
+import { resolveSettingsMap } from './settings.ts';
 
 export interface HookDispatchResult {
   cancelledPartnerHooks: boolean;
@@ -163,13 +164,18 @@ export function executeHookActions(
   deps: HookDeps = {}
 ): HookDispatchResult {
   const rng = deps.rng ?? createRng();
-  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, ctx), ...(deps.helpers || {}) } };
+  const evalCtx = ctx.settings ? ctx : { ...ctx, settings: resolveSettingsMap(compiled, store) };
+  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, evalCtx), ...(deps.helpers || {}) } };
   const depth = deps.depth ?? 0;
   const maxDepth = compiled.manifest.hookGuardrails?.maxDepth ?? LIMITS.maxHookDepth;
   const out: HookDispatchResult = { cancelledPartnerHooks: false, cues: [], txDelta: null, interrupted: false, log: [] };
   if (depth >= maxDepth) return out;
 
   for (const act of actions) {
+    if (typeof act.when === 'string' && act.when.trim()) {
+      const ok = Boolean(evalExpr(act.when, evalCtx, evalOpts).value);
+      if (!ok) continue;
+    }
     switch (act.op) {
       case 'prime_cue': {
         const text = String(evalExpr(act.textExpr, ctx, evalOpts).value ?? '');
@@ -904,14 +910,15 @@ export function dispatchHooks(
   deps: HookDeps = {}
 ): HookDispatchResult {
   const rng = deps.rng ?? createRng();
-  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, ctx), ...(deps.helpers || {}) } };
+  const evalCtx = ctx.settings ? ctx : { ...ctx, settings: resolveSettingsMap(compiled, store) };
+  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, evalCtx), ...(deps.helpers || {}) } };
   const depth = deps.depth ?? 0;
   const maxDepth = compiled.manifest.hookGuardrails?.maxDepth ?? LIMITS.maxHookDepth;
   const seen = deps.seenHookIds ?? new Set<string>();
   const agg: HookDispatchResult = { cancelledPartnerHooks: false, cues: [], txDelta: null, interrupted: false, log: [] };
   if (depth >= maxDepth) return agg;
 
-  const targetActor = ctx.actor || ctx.self || store.actors[store.activeActorId];
+  const targetActor = evalCtx.actor || evalCtx.self || store.actors[store.activeActorId];
   const combinedHooks = [
     ...(compiled.manifest.hooks || []),
     ...getActorRoleAndClassHooks(compiled, targetActor),
@@ -932,11 +939,11 @@ export function dispatchHooks(
     const once = h.oncePerTx ?? compiled.manifest.hookGuardrails?.defaultOncePerTx ?? false;
     if (once && seen.has(h.id)) continue;
     if (h.when) {
-      const ok = Boolean(evalExpr(compiled.astCache.get(h.when) ?? h.when, ctx, evalOpts).value);
+      const ok = Boolean(evalExpr(compiled.astCache.get(h.when) ?? h.when, evalCtx, evalOpts).value);
       if (!ok) continue;
     }
     if (once) seen.add(h.id);
-    const res = executeHookActions(compiled, store, h.actions, ctx, {
+    const res = executeHookActions(compiled, store, h.actions, evalCtx, {
       ...deps,
       depth: h.noCascade ? maxDepth : depth,
       seenHookIds: seen,

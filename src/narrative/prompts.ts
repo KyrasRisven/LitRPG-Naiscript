@@ -1,6 +1,7 @@
 import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { formatStageSummary } from '../engine/stage.ts';
+import { resolveSettingsMap } from '../engine/settings.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { formatProfileFieldVal, getEffectiveProfileFields } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
@@ -220,6 +221,7 @@ export function buildPromptTemplateContext(
       timeMinutes: store.world.timeMinutes,
       vars: store.world.vars || {},
     },
+    settings: resolveSettingsMap(compiled, store),
     party: allActors.map((a) => `${a.name} (${a.role})`).join(', '),
     inScene: inSceneActors.map((a) => a.name).join(', '),
     ...(opts.vars || {}),
@@ -262,6 +264,7 @@ export function resolveAiPrompt(
     turns: tplCtx.turns,
     world: store.world,
     stage: store.stage,
+    settings: tplCtx.settings,
   };
 
   for (const pDef of variants) {

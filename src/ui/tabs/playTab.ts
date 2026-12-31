@@ -4,6 +4,7 @@ import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getActiveActorPowerDefs, getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
+import { resolveSettingsMap } from '../../engine/settings.ts';
 import {
   FREEFORM_SCENARIO_ID,
   getStoryStartReadiness,
@@ -324,6 +325,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     cond: condMap,
     world: store.world,
     stage: store.stage,
+    settings: resolveSettingsMap(compiled, store),
     uniformPenalty: slotPen.dieMod,
     slotPenaltyDie: slotPen.dieMod,
     slotPenaltyResult: slotPen.resultMod,
@@ -492,6 +494,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     const ctrlBtns: any[] = [];
     if (stageDef) {
       ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
+      ctrlBtns.push(uiBtn('From Story', () => actions.onExtractStageFromStory?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
     const hasEncTemplates = (compiled.manifest.actorGenerator?.encounterTemplates?.length || 0) > 0;
     if (stageDef?.encounterTableSize || hasEncTemplates) {

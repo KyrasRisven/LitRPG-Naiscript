@@ -40,6 +40,14 @@ import {
   getStoryStartScenarios,
   prepareStoryWorldAndCast,
 } from '../engine/storyStart.ts';
+import {
+  formatSettingValue,
+  getVisibleSettings,
+  resetSettings,
+  resolveSettingsMap,
+  setSettingValue,
+} from '../engine/settings.ts';
+import { dispatchHooks } from '../engine/hooks.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
   formatStageSummary,
@@ -675,6 +683,12 @@ export async function runSlashCommand(
     if (!rest) {
       return { ok: true, message: formatStageSummary(compiled, store) };
     }
+    if (restLow === 'extract') {
+      if (typeof deps.onExtractStageFromStory === 'function') {
+        return await deps.onExtractStageFromStory();
+      }
+      return { ok: false, message: 'Scene extraction unavailable in this context.' };
+    }
     if (restLow === 'roll') {
       const res = await generateStage(compiled, store, { readShard: deps.readShard, rng: deps.rng });
       return { ok: res.ok, message: res.ok ? formatStageSummary(compiled, store) : res.summary[0] };
@@ -699,7 +713,38 @@ export async function runSlashCommand(
       const res = setStageField(compiled, store, key, val);
       return { ok: res.ok, message: res.message };
     }
-    return { ok: false, message: 'Usage: /stage [roll|encounter|name <text>|set <field> <value>]' };
+    return { ok: false, message: 'Usage: /stage [roll|extract|encounter|name <text>|set <field> <value>]' };
+  }
+
+  if (low === '/settings' || low.startsWith('/settings ') || low === '/setting' || low.startsWith('/setting ')) {
+    const rest = low.startsWith('/settings') ? cmd.slice(9).trim() : cmd.slice(8).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest || restLow === 'list') {
+      const defs = getVisibleSettings(compiled, store);
+      if (defs.length === 0) return { ok: true, message: 'No settings defined for this ruleset.' };
+      const cur = resolveSettingsMap(compiled, store);
+      return {
+        ok: true,
+        message: defs.map((d) => `${d.key}=${formatSettingValue(d, cur[d.key])}`).join(' · '),
+      };
+    }
+    if (restLow === 'reset') {
+      const res = resetSettings(compiled, store);
+      return { ok: res.ok, message: res.message };
+    }
+    const sp = rest.indexOf(' ');
+    const key = sp > 0 ? rest.slice(0, sp).trim() : rest.trim();
+    const val = sp > 0 ? rest.slice(sp + 1).trim() : 'toggle';
+    const res = setSettingValue(compiled, store, key, val);
+    if (res.ok) {
+      dispatchHooks(compiled, store, 'onSettingChange', {
+        key: res.key,
+        value: res.value,
+        world: store.world,
+        stage: store.stage,
+      });
+    }
+    return { ok: res.ok, message: res.message };
   }
 
   if (low.startsWith('/time ')) {

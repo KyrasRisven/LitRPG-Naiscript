@@ -218,6 +218,27 @@ export interface AppearanceConfigDef {
   garmentStateFallbacks?: Record<string, { proseSuffix?: string; imageTagsSuffix?: string }>;
 }
 
+export type ConditionalFlag = boolean | string;
+
+export interface SettingOptionDef {
+  value: string;
+  label?: string;
+}
+
+export interface SettingDef {
+  key: string;
+  label: string;
+  description?: string;
+  type: 'boolean' | 'enum' | 'number';
+  default: boolean | string | number;
+  options?: Array<SettingOptionDef | string>;
+  min?: number;
+  max?: number;
+  step?: number;
+  group?: string;
+  when?: string;
+}
+
 export interface RulesetManifest {
   schemaVersion: number;
   extends?: string;
@@ -227,6 +248,7 @@ export interface RulesetManifest {
   description: string;
   lorebookModeDefault: 'merge' | 'overwrite';
   modules?: Partial<Record<string, boolean>>;
+  settings?: SettingDef[];
   attributes: AttributeDef[];
   skills?: SkillSystemDef;
   conditions?: Record<string, ConditionDef>;
@@ -294,8 +316,8 @@ export interface StoryStartScenarioDef {
 
 export interface StoryStartConfigDef {
   enabled?: boolean;
-  autoRollStage?: boolean;
-  autoRollWeather?: boolean;
+  autoRollStage?: ConditionalFlag;
+  autoRollWeather?: ConditionalFlag;
   defaultLaunchMode?: 'ai_scene' | 'editor_generate' | 'manual';
   defaultScenarioId?: string;
   aiModel?: string;
@@ -823,6 +845,7 @@ export interface SpendActionDef extends ActionDefBase {
   timing: 'anytime' | 'pre_roll' | 'post_roll';
   resource: string;
   costExpr: string;
+  when?: string;
   payoutResource?: string;
   payoutExpr?: string;
   choices?: Array<{ key: string; label: string; kind: 'attribute' | 'enum' | 'actor' | 'table' | 'number'; options?: string[] }>;
@@ -1408,6 +1431,7 @@ export interface StageDef {
     tableByFieldValue?: Record<string, string>;
     rollCount?: number;
     syncToFacilities?: boolean;
+    when?: string;
     narrative?: NarrativeHook;
   }>;
   dynamicTables?: Record<string, string>;
@@ -1419,12 +1443,12 @@ export interface StageDef {
 }
 
 export interface SceneModeContextOverrides {
-  includeNumericStatsInMemory?: boolean;
-  includeAppearanceInMemory?: boolean;
-  includeImageTagsInMemory?: boolean;
-  includeLoadoutInMemory?: boolean;
-  includeRelationsInMemory?: boolean;
-  includeUniformPenaltiesInAn?: boolean;
+  includeNumericStatsInMemory?: ConditionalFlag;
+  includeAppearanceInMemory?: ConditionalFlag;
+  includeImageTagsInMemory?: ConditionalFlag;
+  includeLoadoutInMemory?: ConditionalFlag;
+  includeRelationsInMemory?: ConditionalFlag;
+  includeUniformPenaltiesInAn?: ConditionalFlag;
   maxMemoryChars?: number;
   maxAnChars?: number;
   priorityOverrides?: {
@@ -1443,12 +1467,12 @@ export interface SceneModeContextOverrides {
 }
 
 export interface SceneModeObserverOverrides {
-  enabled?: boolean;
+  enabled?: ConditionalFlag;
   trackedResources?: string[];
   trackConditions?: string[];
-  trackSlotDamage?: boolean;
-  trackClothingState?: boolean;
-  trackAchievements?: boolean;
+  trackSlotDamage?: ConditionalFlag;
+  trackClothingState?: ConditionalFlag;
+  trackAchievements?: ConditionalFlag;
   maxAchievementCandidates?: number;
   requireAchievementEvidence?: boolean;
   trackRelationships?: string[];
@@ -1456,10 +1480,13 @@ export interface SceneModeObserverOverrides {
   maxDeltaPerTurn?: number;
   maxRelationshipDeltaPerTurn?: number;
   maxTrackDeltaPerTurn?: number;
-  suggestSceneMode?: boolean;
-  autoSwitchMode?: boolean;
-  suggestNewNpcs?: boolean;
-  suppressDamagePoolDeltas?: boolean;
+  suggestSceneMode?: ConditionalFlag;
+  autoSwitchMode?: ConditionalFlag;
+  suggestNewNpcs?: ConditionalFlag;
+  suppressDamagePoolDeltas?: ConditionalFlag;
+  trackStage?: ConditionalFlag;
+  autoApplyStage?: ConditionalFlag;
+  trackStageFields?: string[];
   promptRules?: string[];
 }
 
@@ -1629,9 +1656,9 @@ export interface ContextTemplateDef {
   maxMemoryChars?: number;
   maxInSceneActors?: number;
   compactBodyAndRestraints?: boolean;
-  includeAppearanceInMemory?: boolean;
-  includeImageTagsInMemory?: boolean;
-  includeNumericStatsInMemory?: boolean;
+  includeAppearanceInMemory?: ConditionalFlag;
+  includeImageTagsInMemory?: ConditionalFlag;
+  includeNumericStatsInMemory?: ConditionalFlag;
   omitMetaLabelsInMemory?: boolean;
   useFullStatLabelsInMemory?: boolean;
   statScaleNote?: string;
@@ -1651,18 +1678,21 @@ export interface ObserverConfigDef {
   maxDeltaPerTurn?: number;
   maxExtraJsonFields?: number;
   trackConditions?: string[];
-  trackSlotDamage?: boolean;
-  trackClothingState?: boolean;
-  trackAchievements?: boolean;
+  trackSlotDamage?: ConditionalFlag;
+  trackClothingState?: ConditionalFlag;
+  trackAchievements?: ConditionalFlag;
   maxAchievementCandidates?: number;
   requireAchievementEvidence?: boolean;
   trackRelationships?: string[];
   trackedTracks?: string[];
   maxRelationshipDeltaPerTurn?: number;
   maxTrackDeltaPerTurn?: number;
-  suggestSceneMode?: boolean;
-  autoSwitchMode?: boolean;
-  suggestNewNpcs?: boolean;
+  suggestSceneMode?: ConditionalFlag;
+  autoSwitchMode?: ConditionalFlag;
+  suggestNewNpcs?: ConditionalFlag;
+  trackStage?: ConditionalFlag;
+  autoApplyStage?: ConditionalFlag;
+  trackStageFields?: string[];
   dedupeDeterministicEvents?: boolean;
   autoRollIntent?: boolean;
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
@@ -1832,6 +1862,7 @@ export interface StoreState {
   relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;
   decks: Record<string, { drawPile: string[]; discardPile: string[] }>;
   world: { timeMinutes: number; period: string; day: number; month: number; isNight: boolean; weather: string; vars: Record<string, any> };
+  settings?: Record<string, boolean | string | number>;
   story?: StoryStartState;
   stage: {
     name: string;
@@ -1851,6 +1882,7 @@ export interface StoreState {
     aiPlannerEnabled?: boolean;
     pendingTurnPlan?: PendingTurnPlan | null;
     suggestedSceneMode?: string | null;
+    suggestedStage?: { name?: string; fields?: Record<string, any> } | null;
     suggestedNpc?: { name: string; role?: string; concept?: string } | null;
     recentDeterministicEvents?: Array<{
       kind: 'resource' | 'relationship' | 'track' | 'check' | 'spend';

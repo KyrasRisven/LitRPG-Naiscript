@@ -179,6 +179,12 @@ export function evalExpr(
       if (ctx.mod && typeof ctx.mod === 'object' && key in ctx.mod) return ctx.mod[key];
       return 0;
     },
+    setting: (key, fallback = undefined) => {
+      if (ctx.settings && typeof ctx.settings === 'object' && key in ctx.settings) {
+        return ctx.settings[key];
+      }
+      return fallback;
+    },
     attrDie: (key) => {
       const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
       const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));

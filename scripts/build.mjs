@@ -42,6 +42,7 @@ const MODULE_ORDER = [
   'state/store.ts',
   'state/cache.ts',
   'state/snapshots.ts',
+  'engine/settings.ts',
   'engine/tablesDecks.ts',
   'engine/hooks.ts',
   'engine/transactions.ts',

@@ -91,7 +91,7 @@ test('Stage 3 validator checks ObserverConfigDef and SceneModeDef.observer field
   bad.observer.trackRelationships = ['unknown_edge'];
   bad.observer.trackedTracks = ['unknown_track'];
   bad.observer.maxRelationshipDeltaPerTurn = 0;
-  bad.sceneModes.social.observer.enabled = 'no';
+  bad.sceneModes.social.observer.enabled = 123;
   bad.sceneModes.social.observer.maxTrackDeltaPerTurn = -3;
   const rep = validateManifest(bad);
   assert.equal(rep.ok, false);

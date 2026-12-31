@@ -120,7 +120,7 @@ test('Stage 4 validator checks disheveledAppearance, shiftedAppearance, and trac
 
   const bad = makeGarmentManifest();
   bad.items.blouse.shiftedAppearance = { slot: 'not_a_real_slot', prose: 'bad' };
-  bad.observer.trackClothingState = 'yes';
+  bad.observer.trackClothingState = 123;
   const rep = validateManifest(bad);
   assert.equal(rep.ok, false);
   assert.ok(rep.errors.some((e) => e.includes('shiftedAppearance.slot')));

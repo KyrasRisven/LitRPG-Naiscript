@@ -346,7 +346,7 @@ test('Stage 2 validator checks SceneModeContextOverrides and unknown mode filter
 
   const badCtx = makeModesManifest();
   badCtx.sceneModes.combat.context = {
-    includeNumericStatsInMemory: 'yes',
+    includeNumericStatsInMemory: 123,
     maxMemoryChars: -10,
     maxAnChars: 0,
     priorityOverrides: { stats: 'high' },

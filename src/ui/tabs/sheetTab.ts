@@ -7,6 +7,7 @@ import {
 import { getActorUnlockedAchievements } from '../../engine/achievements.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
+import { resolveSettingsMap } from '../../engine/settings.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
 import {
   formatProfileFieldVal,
@@ -313,6 +314,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         cond: actor.conditions,
         stage: store.stage,
         world: store.world,
+        settings: resolveSettingsMap(compiled, store),
       }).value
     );
   }

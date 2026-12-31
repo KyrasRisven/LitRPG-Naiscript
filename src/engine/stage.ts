@@ -4,6 +4,7 @@ import { evalExpr } from '../expr/evaluator.ts';
 import { getFacilityDef } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { resolveSettingsMap } from './settings.ts';
 import { resolveMatrixCellSubOption, rollTable } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
 import { endTurnTracker, startTurnTracker } from './turns.ts';
@@ -140,7 +141,11 @@ export async function generateStage(
   }
 
   const summary: string[] = [];
+  const settingsMap = resolveSettingsMap(compiled, store);
   for (const f of def.fields || []) {
+    if (f.when && !evalExpr(f.when, { stage: store.stage, world: store.world, settings: settingsMap }, { rng }).value) {
+      continue;
+    }
     if (opts.overrides && f.key in opts.overrides) {
       store.stage.fields[f.key] = opts.overrides[f.key];
       summary.push(`${f.label}: ${String(opts.overrides[f.key])}`);
@@ -256,8 +261,9 @@ function buildSceneModeHookCtx(
   nextMode: string
 ): Record<string, any> {
   const actor = store.actors[store.activeActorId];
+  const settingsMap = resolveSettingsMap(compiled, store);
   if (!actor) {
-    return { world: store.world, stage: store.stage, prevMode, nextMode };
+    return { world: store.world, stage: store.stage, settings: settingsMap, prevMode, nextMode };
   }
   const computed = getActorComputed(compiled, store, actor.id);
   const condMap: Record<string, boolean> = {};
@@ -274,6 +280,7 @@ function buildSceneModeHookCtx(
     cond: condMap,
     world: store.world,
     stage: store.stage,
+    settings: settingsMap,
     prevMode,
     nextMode,
   };

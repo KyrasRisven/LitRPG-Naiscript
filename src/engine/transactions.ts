@@ -6,6 +6,7 @@ import { getActorComputed } from '../state/cache.ts';
 import { getEffectiveSpendActions, getRoleLabel, recalcActorResources } from '../manifest/rolesClasses.ts';
 import { aggregateActorItemMods, getItemDef } from '../manifest/itemEffects.ts';
 import { dispatchHooks, executeHookActions, resolveRollTableId } from './hooks.ts';
+import { resolveSettingsMap } from './settings.ts';
 import { rollTable } from './tablesDecks.ts';
 
 export interface ResourceTxInput {
@@ -527,6 +528,7 @@ export async function executeSpendAction(
     res: actor.res,
     world: store.world,
     stage: store.stage,
+    settings: resolveSettingsMap(compiled, store),
     capabilities: computed.capabilities,
   };
   const evalHelpers = {
@@ -539,6 +541,18 @@ export async function executeSpendAction(
     hasArchetype: (obj: any, n: string) => Array.isArray(obj?.archetypes) && obj.archetypes.some((a: any) => String(a || '').toLowerCase() === String(n || '').toLowerCase()),
   };
 
+  if (sa.when) {
+    const whenOk = Boolean(evalExpr(sa.when, evalCtx, { rng, helpers: evalHelpers }).value);
+    if (!whenOk) {
+      return {
+        ok: false,
+        cost: 0,
+        resource: sa.resource,
+        message: `Cannot use '${sa.label}' right now (condition not met).`,
+        cues: [],
+      };
+    }
+  }
   if (sa.requiresExpr) {
     const allowed = Boolean(evalExpr(sa.requiresExpr, evalCtx, { rng, helpers: evalHelpers }).value);
     if (!allowed) {

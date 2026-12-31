@@ -185,6 +185,7 @@ export function createInitialStore(
         vars: {},
       };
     })(),
+    settings: {},
     story: { started: false, dismissed: false },
     stage: {
       name: '',
@@ -202,6 +203,7 @@ export function createInitialStore(
       ),
       pendingTurnPlan: null,
       suggestedSceneMode: null,
+      suggestedStage: null,
       recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
       documentEditMissing: false,
@@ -242,6 +244,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     relationships: store.relationships,
     decks: store.decks,
     world: store.world,
+    settings: store.settings || {},
     story: store.story,
     stage: store.stage,
     ui: store.ui,
@@ -451,6 +454,17 @@ export function deserializeStoreFromStorage(
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
     world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
+    settings: (() => {
+      const out: Record<string, boolean | string | number> = {};
+      if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
+        for (const [k, v] of Object.entries(parsed.settings)) {
+          if (typeof v === 'boolean' || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) {
+            out[k] = v;
+          }
+        }
+      }
+      return out;
+    })(),
     story: parsed.story && typeof parsed.story === 'object'
       ? {
           started: Boolean(parsed.story.started),
@@ -492,6 +506,7 @@ export function deserializeStoreFromStorage(
             Boolean(compiled.manifest.sceneModes?.[parsed.ui.suggestedSceneMode])
               ? parsed.ui.suggestedSceneMode
               : null,
+          suggestedStage: null,
           recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
           documentEditMissing: false,

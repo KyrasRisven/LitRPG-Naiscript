@@ -64,7 +64,9 @@ import {
   validateChargenManualValues,
 } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
-import { formatStageSummary, generateStage, rollStageEncounter, setSceneMode } from '../engine/stage.ts';
+import { formatStageSummary, generateStage, rollStageEncounter, setSceneMode, setStageField, setStageName } from '../engine/stage.ts';
+import { cycleSettingValue, resetSettings } from '../engine/settings.ts';
+import { dispatchHooks } from '../engine/hooks.ts';
 import { clearShardCache, drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
 import {
@@ -92,10 +94,12 @@ import {
 import {
   applyObserverResult,
   buildObserverPrompt,
+  buildStageExtractPrompt,
   createAutoStopGuard,
   extractGenerateText,
   parseAndClampObserverJson,
   resolveEffectiveObserverConfig,
+  sanitizeStageChange,
 } from '../narrative/observer.ts';
 import {
   buildOpeningScenePrompt,
@@ -174,6 +178,7 @@ export async function registerInterpreterHost(
   let homebrewRunning = false;
   let actorGenRunning = false;
   let storyStartRunning = false;
+  let stageExtractRunning = false;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
   let lorebookEditPrompted = false;
@@ -859,6 +864,7 @@ export async function registerInterpreterHost(
         parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.suggestedNpc) ||
+        Boolean(parsed.stageChange) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
@@ -885,6 +891,62 @@ export async function registerInterpreterHost(
       return { ok: false, message: msg };
     } finally {
       observerRunning = false;
+    }
+  }
+
+  async function runStageExtractPass(): Promise<{ ok: boolean; message: string }> {
+    if (stageExtractRunning) return { ok: false, message: 'Scene extraction already running.' };
+    if (!compiled.manifest.stage) return { ok: false, message: 'No stage defined for this ruleset.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'Scene extraction unavailable: api.v1.generate is not provided by this host.' };
+    }
+    stageExtractRunning = true;
+    try {
+      const docText = await readDocumentText();
+      const excerpt = docText.slice(-1500).trim();
+      if (!excerpt) return { ok: false, message: 'No recent story text to extract a scene from.' };
+      const { systemPrompt, userPrompt } = buildStageExtractPrompt(compiled, store, excerpt);
+      const model = compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: 0.1, max_tokens: 180 }
+      );
+      const rawText = extractGenerateText(resp);
+      let parsedObj: any = null;
+      try {
+        const s = rawText.indexOf('{');
+        const e = rawText.lastIndexOf('}');
+        if (s >= 0 && e > s) parsedObj = JSON.parse(rawText.slice(s, e + 1));
+      } catch {
+        parsedObj = null;
+      }
+      const change = sanitizeStageChange(
+        compiled,
+        store,
+        parsedObj?.stageChange ?? parsedObj
+      );
+      if (!change) {
+        return { ok: true, message: 'No scene change detected in recent story.' };
+      }
+      pushSnapshot(store);
+      if (change.name) setStageName(store, change.name);
+      if (change.fields) {
+        for (const [k, v] of Object.entries(change.fields)) {
+          setStageField(compiled, store, k, v);
+        }
+      }
+      store.ui.suggestedStage = null;
+      store.stateRev++;
+      const msg = `Scene synced: ${formatStageSummary(compiled, store)}`;
+      appendLog(store, msg);
+      return { ok: true, message: msg };
+    } catch (e: any) {
+      return { ok: false, message: `Scene extraction failed: ${e?.message || e}` };
+    } finally {
+      stageExtractRunning = false;
     }
   }
 
@@ -1606,6 +1668,50 @@ export async function registerInterpreterHost(
       store.stateRev++;
       await commitMutation(false);
     },
+    onAcceptSuggestedStage: async () => {
+      const sc = store.ui.suggestedStage;
+      if (!sc) return;
+      pushSnapshot(store);
+      if (sc.name) setStageName(store, sc.name);
+      if (sc.fields) {
+        for (const [k, v] of Object.entries(sc.fields)) {
+          setStageField(compiled, store, k, v);
+        }
+      }
+      store.ui.suggestedStage = null;
+      store.stateRev++;
+      const msg = `Scene updated: ${formatStageSummary(compiled, store)}`;
+      appendLog(store, msg);
+      toast(msg, 'success');
+      await commitMutation(true);
+    },
+    onDismissSuggestedStage: async () => {
+      store.ui.suggestedStage = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onExtractStageFromStory: async () => {
+      const res = await runStageExtractPass();
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onCycleSetting: async (key: string, delta = 1) => {
+      pushSnapshot(store);
+      const res = cycleSettingValue(compiled, store, key, delta);
+      if (res.ok) {
+        dispatchHooks(compiled, store, 'onSettingChange', { key: res.key, value: res.value, world: store.world, stage: store.stage });
+        appendLog(store, `Setting: ${res.message}`);
+      }
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onResetSettings: async () => {
+      pushSnapshot(store);
+      const res = resetSettings(compiled, store);
+      appendLog(store, res.message);
+      toast(res.message, 'info');
+      await commitMutation(true);
+    },
     onRunCommandString: async (command: string) => {
       pushSnapshot(store);
       const res = await runSlashCommand(compiled, store, command, {
@@ -2269,7 +2375,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -2301,7 +2407,7 @@ export async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');

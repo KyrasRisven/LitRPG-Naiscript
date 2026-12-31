@@ -35,7 +35,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
   for (const [k, v] of Object.entries(overlay)) {
     if (v === undefined) continue;
     if (k === 'extends') continue;
-    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks' || k === 'aiTurnActions') {
+    if (k === 'attributes' || k === 'derivedStats' || k === 'resources' || k === 'tracks' || k === 'spendActions' || k === 'chargen' || k === 'hooks' || k === 'aiTurnActions' || k === 'settings') {
       out[k] = mergeKeyedArray(out[k] || [], v as any[], k === 'hooks' || k === 'spendActions' || k === 'chargen' || k === 'aiTurnActions' ? 'id' : 'key');
       continue;
     }

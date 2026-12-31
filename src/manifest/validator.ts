@@ -451,8 +451,8 @@ export function validateManifest(
               'includeRelationsInMemory',
               'includeUniformPenaltiesInAn',
             ] as const) {
-              if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean') {
-                errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean.`);
+              if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean' && typeof mc[bKey] !== 'string') {
+                errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean or expression string.`);
               }
             }
             for (const nKey of ['maxMemoryChars', 'maxAnChars'] as const) {
@@ -546,12 +546,18 @@ export function validateManifest(
       'trackSlotDamage',
       'trackClothingState',
       'trackAchievements',
-      'requireAchievementEvidence',
       'suggestSceneMode',
       'autoSwitchMode',
+      'suggestNewNpcs',
       'suppressDamagePoolDeltas',
-      'dedupeDeterministicEvents',
+      'trackStage',
+      'autoApplyStage',
     ]) {
+      if (cfg[bKey] !== undefined && typeof cfg[bKey] !== 'boolean' && typeof cfg[bKey] !== 'string') {
+        errors.push(`${owner}.${bKey} must be a boolean or expression string.`);
+      }
+    }
+    for (const bKey of ['requireAchievementEvidence', 'dedupeDeterministicEvents']) {
       if (cfg[bKey] !== undefined && typeof cfg[bKey] !== 'boolean') {
         errors.push(`${owner}.${bKey} must be a boolean.`);
       }
@@ -932,11 +938,127 @@ export function validateManifest(
     errors.push(e?.message || String(e));
   }
 
+  const checkConditionalFlag = (label: string, val: any) => {
+    if (val === undefined) return;
+    if (typeof val === 'boolean') return;
+    if (typeof val === 'string') {
+      checkAst(label, val);
+      return;
+    }
+    errors.push(`${label} must be a boolean or expression string.`);
+  };
+
+  if (m.settings !== undefined) {
+    if (!Array.isArray(m.settings)) {
+      errors.push('settings must be an array.');
+    } else {
+      const seenKeys = new Set<string>();
+      for (let i = 0; i < m.settings.length; i++) {
+        const s = m.settings[i] as any;
+        if (!s || typeof s !== 'object' || Array.isArray(s)) {
+          errors.push(`settings[${i}] must be an object.`);
+          continue;
+        }
+        if (typeof s.key !== 'string' || !s.key.trim()) {
+          errors.push(`settings[${i}].key must be a non-empty string.`);
+          continue;
+        }
+        if (seenKeys.has(s.key)) {
+          errors.push(`Duplicate setting key '${s.key}'.`);
+        }
+        seenKeys.add(s.key);
+        if (typeof s.label !== 'string' || !s.label.trim()) {
+          errors.push(`settings.${s.key}.label must be a non-empty string.`);
+        }
+        if (s.type === 'boolean') {
+          if (typeof s.default !== 'boolean') {
+            errors.push(`settings.${s.key}.default must be a boolean.`);
+          }
+        } else if (s.type === 'enum') {
+          if (!Array.isArray(s.options) || s.options.length === 0) {
+            errors.push(`settings.${s.key}.options must be a non-empty array for enum settings.`);
+          } else {
+            const optVals = s.options.map((o: any) => (typeof o === 'string' ? o : String(o?.value ?? '')));
+            if (typeof s.default !== 'string' || !optVals.includes(s.default)) {
+              errors.push(`settings.${s.key}.default '${String(s.default)}' must match one of options.`);
+            }
+          }
+        } else if (s.type === 'number') {
+          if (typeof s.default !== 'number' || !Number.isFinite(s.default)) {
+            errors.push(`settings.${s.key}.default must be a finite number.`);
+          }
+          if (s.min !== undefined && (typeof s.min !== 'number' || !Number.isFinite(s.min))) {
+            errors.push(`settings.${s.key}.min must be a finite number.`);
+          }
+          if (s.max !== undefined && (typeof s.max !== 'number' || !Number.isFinite(s.max))) {
+            errors.push(`settings.${s.key}.max must be a finite number.`);
+          }
+          if (typeof s.min === 'number' && typeof s.max === 'number' && s.min > s.max) {
+            errors.push(`settings.${s.key}.min (${s.min}) cannot exceed max (${s.max}).`);
+          }
+          if (s.step !== undefined && (typeof s.step !== 'number' || !Number.isFinite(s.step) || s.step <= 0)) {
+            errors.push(`settings.${s.key}.step must be a positive finite number.`);
+          }
+        } else {
+          errors.push(`settings.${s.key}.type '${String(s.type)}' must be boolean, enum, or number.`);
+        }
+        if (s.when !== undefined) checkAst(`settings.${s.key}.when`, s.when);
+      }
+    }
+  }
+
+  const obsStageFieldKeys = new Set((m.stage?.fields || []).map((f) => f.key));
+  for (const sf of m.stage?.fields || []) {
+    if (sf?.when !== undefined) checkAst(`stage.fields.${sf.key}.when`, sf.when);
+  }
+  for (const sa of m.spendActions || []) {
+    if (sa?.when !== undefined) checkAst(`spendActions.${sa.id}.when`, sa.when);
+  }
+  if (m.observer) {
+    for (const k of ['trackSlotDamage', 'trackClothingState', 'trackAchievements', 'suggestSceneMode', 'autoSwitchMode', 'suggestNewNpcs', 'trackStage', 'autoApplyStage'] as const) {
+      checkConditionalFlag(`observer.${k}`, (m.observer as any)[k]);
+    }
+    if (Array.isArray(m.observer.trackStageFields) && obsStageFieldKeys.size > 0) {
+      for (const fk of m.observer.trackStageFields) {
+        if (!obsStageFieldKeys.has(fk)) errors.push(`observer.trackStageFields references unknown stage field '${fk}'.`);
+      }
+    }
+  }
+  if (m.context) {
+    for (const k of ['includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeNumericStatsInMemory'] as const) {
+      checkConditionalFlag(`context.${k}`, (m.context as any)[k]);
+    }
+  }
+  for (const [mk, mv] of Object.entries(m.sceneModes || {})) {
+    if (mv?.observer) {
+      for (const k of ['enabled', 'trackSlotDamage', 'trackClothingState', 'trackAchievements', 'suggestSceneMode', 'autoSwitchMode', 'suggestNewNpcs', 'suppressDamagePoolDeltas', 'trackStage', 'autoApplyStage'] as const) {
+        checkConditionalFlag(`sceneModes.${mk}.observer.${k}`, (mv.observer as any)[k]);
+      }
+      if (Array.isArray(mv.observer.trackStageFields) && obsStageFieldKeys.size > 0) {
+        for (const fk of mv.observer.trackStageFields) {
+          if (!obsStageFieldKeys.has(fk)) errors.push(`sceneModes.${mk}.observer.trackStageFields references unknown stage field '${fk}'.`);
+        }
+      }
+    }
+    if (mv?.context) {
+      for (const k of ['includeNumericStatsInMemory', 'includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeLoadoutInMemory', 'includeRelationsInMemory', 'includeUniformPenaltiesInAn'] as const) {
+        checkConditionalFlag(`sceneModes.${mk}.context.${k}`, (mv.context as any)[k]);
+      }
+    }
+  }
+  for (const h of m.hooks || []) {
+    for (let i = 0; i < (h.actions || []).length; i++) {
+      if (h.actions[i]?.when !== undefined) checkAst(`hooks.${h.id}.actions[${i}].when`, h.actions[i].when);
+    }
+  }
+
   if (m.storyStart !== undefined) {
     const ss = m.storyStart as any;
     if (!ss || typeof ss !== 'object' || Array.isArray(ss)) {
       errors.push('storyStart must be a plain object.');
     } else {
+      checkConditionalFlag('storyStart.autoRollStage', ss.autoRollStage);
+      checkConditionalFlag('storyStart.autoRollWeather', ss.autoRollWeather);
       const validModes = new Set(['ai_scene', 'editor_generate', 'manual']);
       if (ss.defaultLaunchMode !== undefined && !validModes.has(ss.defaultLaunchMode)) {
         errors.push(`storyStart.defaultLaunchMode '${ss.defaultLaunchMode}' must be one of ai_scene, editor_generate, manual.`);

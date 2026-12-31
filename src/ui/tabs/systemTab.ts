@@ -4,8 +4,13 @@ import {
   getContentCreatorTypes,
   listOverlayEntries,
 } from '../../engine/homebrew.ts';
+import {
+  formatSettingValue,
+  getVisibleSettings,
+  resolveSettingsMap,
+} from '../../engine/settings.ts';
 import { buildAuthorNoteBlock, buildMemoryBlock } from '../../narrative/contextBuilder.ts';
-import { uiBar, uiBox, uiBtn, uiRow, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
+import { uiBar, uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
 
 function chunkHbRows(items: any[], size: number): any[] {
   const rows: any[] = [];
@@ -422,6 +427,45 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
         uiBtn(`Invoke ${compiled.manifest.safetyOverride.command}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
       ])
     );
+  }
+
+  const visibleSettings = getVisibleSettings(compiled, store);
+  if (visibleSettings.length > 0 && compiled.id !== 'unloaded') {
+    const curSettings = resolveSettingsMap(compiled, store);
+    const sRows: any[] = visibleSettings.slice(0, 8).map((s) => {
+      const val = curSettings[s.key];
+      if (s.type === 'number') {
+        return uiRow(
+          [
+            uiText(`${s.label}: ${val}`, { fontSize: UI_FONT.xs, flex: '1' }),
+            uiBtn('-', () => actions.onCycleSetting?.(s.key, -1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 6px' }),
+            uiBtn('+', () => actions.onCycleSetting?.(s.key, 1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 6px' }),
+          ],
+          { alignItems: 'center', marginBottom: '2px' }
+        );
+      }
+      const valStr = formatSettingValue(s, val);
+      const isOn = s.type === 'boolean' && Boolean(val);
+      return uiRow(
+        [
+          uiBtn(
+            `${s.label}: ${valStr}${s.type === 'enum' ? ' ▸' : ''}`,
+            () => actions.onCycleSetting?.(s.key, 1),
+            { ...(isOn ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xs, padding: '2px 5px' }
+          ),
+        ],
+        { marginBottom: '2px' }
+      );
+    });
+    sRows.push(
+      uiRow(
+        [
+          uiBtn('Reset Defaults', () => actions.onResetSettings?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+        ],
+        { marginTop: '2px' }
+      )
+    );
+    out.push(uiSection(`Settings (${visibleSettings.length})`, sRows, 'ui.system.settings', true));
   }
 
   const clearStep = store.ui.clearDataConfirmStep || 0;

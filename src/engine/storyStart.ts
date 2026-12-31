@@ -22,6 +22,7 @@ import {
   spawnEncounter,
 } from './actorGenerator.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { evalConditionFlag, resolveSettingsMap } from './settings.ts';
 import {
   formatStageSummary,
   generateStage,
@@ -106,10 +107,12 @@ export function getStoryStartReadiness(
 
 export function createStoryStartDraft(
   compiled: CompiledRuleset,
-  _store: StoreState,
+  store: StoreState,
   overrides: Partial<StoryStartDraft> = {}
 ): StoryStartDraft {
   const cfg = compiled.manifest.storyStart;
+  const settingsMap = resolveSettingsMap(compiled, store);
+  const flagCtx = { world: store.world, stage: store.stage, settings: settingsMap };
   const scenarios = getStoryStartScenarios(compiled);
   const defaultScenarioId =
     (cfg?.defaultScenarioId && scenarios.some((s) => s.id === cfg.defaultScenarioId)
@@ -124,8 +127,8 @@ export function createStoryStartDraft(
     scenarioId: defaultScenarioId,
     launchMode: cfg?.defaultLaunchMode || 'ai_scene',
     premise: '',
-    autoRollStage: cfg?.autoRollStage !== false,
-    autoRollWeather: cfg?.autoRollWeather !== false,
+    autoRollStage: evalConditionFlag(cfg?.autoRollStage, flagCtx, true),
+    autoRollWeather: evalConditionFlag(cfg?.autoRollWeather, flagCtx, true),
     spawnCast: hasCastSpawn,
     scenarioPage: 0,
     draftProse: '',
@@ -276,6 +279,7 @@ export async function prepareStoryWorldAndCast(
     resMax: activeActor?.resMax || {},
     world: store.world,
     stage: store.stage,
+    settings: resolveSettingsMap(compiled, store),
     scenarioId: scenario?.id || FREEFORM_SCENARIO_ID,
   };
   if (Array.isArray(scenario?.onStart) && scenario!.onStart.length > 0) {

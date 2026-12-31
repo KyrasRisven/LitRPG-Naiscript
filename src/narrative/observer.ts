@@ -2,7 +2,8 @@ import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/typ
 import { getEligibleAchievements, unlockAchievement } from '../engine/achievements.ts';
 import { GARMENT_STATES, setSlotDamaged, setSlotGarmentState } from '../engine/bodyGear.ts';
 import { executeHookActions } from '../engine/hooks.ts';
-import { getActiveSceneMode, setSceneMode } from '../engine/stage.ts';
+import { formatStageSummary, getActiveSceneMode, setSceneMode, setStageField, setStageName } from '../engine/stage.ts';
+import { buildSettingsEvalContext, evalConditionFlag } from '../engine/settings.ts';
 import { deltaRelationshipEdge, tickTrack } from '../engine/tracksSocial.ts';
 import { applyResourceDelta } from '../engine/transactions.ts';
 import { resolveAiPrompt } from './prompts.ts';
@@ -24,6 +25,9 @@ export interface EffectiveObserverConfig {
   suggestSceneMode: boolean;
   autoSwitchMode: boolean;
   suggestNewNpcs: boolean;
+  trackStage: boolean;
+  autoApplyStage: boolean;
+  trackStageFields: string[];
   dedupeDeterministicEvents: boolean;
   promptRules: string[];
 }
@@ -35,9 +39,13 @@ export function resolveEffectiveObserverConfig(
   const obs = compiled.manifest.observer;
   const activeMode = getActiveSceneMode(compiled, store);
   const modeObs = activeMode?.def.observer;
+  const evalCtx = buildSettingsEvalContext(compiled, store);
 
   const baseResources = modeObs?.trackedResources ?? obs?.trackedResources ?? [];
-  const trackedResources = modeObs?.suppressDamagePoolDeltas
+  const suppressDmg = modeObs?.suppressDamagePoolDeltas !== undefined
+    ? evalConditionFlag(modeObs.suppressDamagePoolDeltas, evalCtx, false)
+    : false;
+  const trackedResources = suppressDmg
     ? baseResources.filter((key) => {
         const rDef = (compiled.manifest.resources || []).find((r) => r.key === key);
         return !(rDef?.isDamagePool === true);
@@ -48,16 +56,33 @@ export function resolveEffectiveObserverConfig(
   const maxRelRaw = modeObs?.maxRelationshipDeltaPerTurn ?? obs?.maxRelationshipDeltaPerTurn;
   const maxTrackRaw = modeObs?.maxTrackDeltaPerTurn ?? obs?.maxTrackDeltaPerTurn;
   const maxAchRaw = modeObs?.maxAchievementCandidates ?? obs?.maxAchievementCandidates;
+  const stageFieldDefs = compiled.manifest.stage?.fields || [];
+  const configuredStageFields = modeObs?.trackStageFields ?? obs?.trackStageFields;
+  const trackStageFields = Array.isArray(configuredStageFields)
+    ? configuredStageFields.filter((k) => stageFieldDefs.some((f) => f.key === k))
+    : stageFieldDefs
+        .filter((f) => f.kind === 'enum' || f.kind === 'string' || f.kind === 'number')
+        .map((f) => f.key);
+
+  const enabledFlag = modeObs?.enabled;
+  const slotDmgFlag = modeObs?.trackSlotDamage !== undefined ? modeObs.trackSlotDamage : obs?.trackSlotDamage;
+  const clothFlag = modeObs?.trackClothingState !== undefined ? modeObs.trackClothingState : obs?.trackClothingState;
+  const achFlag = modeObs?.trackAchievements !== undefined ? modeObs.trackAchievements : obs?.trackAchievements;
+  const suggestModeFlag = modeObs?.suggestSceneMode !== undefined ? modeObs.suggestSceneMode : obs?.suggestSceneMode;
+  const autoModeFlag = modeObs?.autoSwitchMode !== undefined ? modeObs.autoSwitchMode : obs?.autoSwitchMode;
+  const newNpcFlag = modeObs?.suggestNewNpcs !== undefined ? modeObs.suggestNewNpcs : obs?.suggestNewNpcs;
+  const trackStageFlag = modeObs?.trackStage !== undefined ? modeObs.trackStage : obs?.trackStage;
+  const autoApplyStageFlag = modeObs?.autoApplyStage !== undefined ? modeObs.autoApplyStage : obs?.autoApplyStage;
 
   return {
-    enabled: modeObs?.enabled !== false,
+    enabled: evalConditionFlag(enabledFlag, evalCtx, true),
     trackedResources,
     trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
-    trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
-    trackClothingState: modeObs?.trackClothingState ?? Boolean(obs?.trackClothingState),
+    trackSlotDamage: evalConditionFlag(slotDmgFlag, evalCtx, false),
+    trackClothingState: evalConditionFlag(clothFlag, evalCtx, false),
     trackAchievements:
       Boolean(compiled.featureFlags?.achievements) &&
-      (modeObs?.trackAchievements ?? (obs?.trackAchievements !== false)),
+      evalConditionFlag(achFlag, evalCtx, true),
     maxAchievementCandidates: typeof maxAchRaw === 'number' && maxAchRaw > 0 ? Math.floor(maxAchRaw) : 8,
     requireAchievementEvidence: modeObs?.requireAchievementEvidence ?? Boolean(obs?.requireAchievementEvidence),
     trackRelationships:
@@ -73,14 +98,121 @@ export function resolveEffectiveObserverConfig(
     maxTrackDeltaPerTurn: typeof maxTrackRaw === 'number' && maxTrackRaw > 0 ? maxTrackRaw : 2,
     suggestSceneMode:
       Boolean(compiled.featureFlags?.sceneModes) &&
-      (modeObs?.suggestSceneMode ?? Boolean(obs?.suggestSceneMode)),
+      evalConditionFlag(suggestModeFlag, evalCtx, false),
     autoSwitchMode:
       Boolean(compiled.featureFlags?.sceneModes) &&
-      (modeObs?.autoSwitchMode ?? Boolean(obs?.autoSwitchMode)),
-    suggestNewNpcs: modeObs?.suggestNewNpcs ?? Boolean(obs?.suggestNewNpcs),
+      evalConditionFlag(autoModeFlag, evalCtx, false),
+    suggestNewNpcs: evalConditionFlag(newNpcFlag, evalCtx, false),
+    trackStage: Boolean(compiled.manifest.stage) && evalConditionFlag(trackStageFlag, evalCtx, false),
+    autoApplyStage: Boolean(compiled.manifest.stage) && (
+      autoApplyStageFlag !== undefined
+        ? evalConditionFlag(autoApplyStageFlag, evalCtx, false)
+        : Boolean(evalCtx.settings.autoApplyStage)
+    ),
+    trackStageFields,
     dedupeDeterministicEvents: obs?.dedupeDeterministicEvents !== false,
     promptRules: [...(obs?.promptRules || []), ...(modeObs?.promptRules || [])],
   };
+}
+
+export interface ParsedStageChange {
+  name?: string;
+  fields?: Record<string, any>;
+}
+
+function buildStageFieldSchemaLines(compiled: CompiledRuleset, allowedKeys: string[]): string[] {
+  const allowed = new Set(allowedKeys);
+  const out: string[] = [];
+  for (const f of compiled.manifest.stage?.fields || []) {
+    if (!allowed.has(f.key)) continue;
+    if (f.kind === 'enum' && Array.isArray(f.options) && f.options.length > 0) {
+      out.push(`  - ${f.key}: ${f.options.join('|')}`);
+    } else if (f.kind === 'number') {
+      out.push(`  - ${f.key}: number`);
+    } else if (f.kind === 'string') {
+      out.push(`  - ${f.key}: short string`);
+    }
+  }
+  return out;
+}
+
+export function sanitizeStageChange(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  rawStageChange: any,
+  allowedFieldKeys?: string[]
+): ParsedStageChange | null {
+  if (!compiled.manifest.stage || !rawStageChange || typeof rawStageChange !== 'object' || Array.isArray(rawStageChange)) {
+    return null;
+  }
+  const fieldDefs = compiled.manifest.stage.fields || [];
+  const allowed = allowedFieldKeys
+    ? new Set(allowedFieldKeys)
+    : new Set(fieldDefs.filter((f) => f.kind === 'enum' || f.kind === 'string' || f.kind === 'number').map((f) => f.key));
+  const out: ParsedStageChange = {};
+
+  if (typeof rawStageChange.name === 'string') {
+    const cleanName = rawStageChange.name.trim().replace(/[\r\n]+/g, ' ').slice(0, 60);
+    if (
+      cleanName.length >= 2 &&
+      cleanName.toLowerCase() !== String(store.stage.name || '').trim().toLowerCase()
+    ) {
+      out.name = cleanName;
+    }
+  }
+
+  if (rawStageChange.fields && typeof rawStageChange.fields === 'object' && !Array.isArray(rawStageChange.fields)) {
+    const cleanedFields: Record<string, any> = {};
+    for (const [k, rawVal] of Object.entries(rawStageChange.fields)) {
+      if (!allowed.has(k)) continue;
+      const fDef = fieldDefs.find((f) => f.key === k);
+      if (!fDef) continue;
+      if (fDef.kind === 'enum' && Array.isArray(fDef.options)) {
+        const q = String(rawVal ?? '').trim().toLowerCase();
+        const match = fDef.options.find((o) => o.toLowerCase() === q);
+        if (match && match !== store.stage.fields?.[k]) {
+          cleanedFields[k] = match;
+        }
+      } else if (fDef.kind === 'string') {
+        const s = String(rawVal ?? '').trim().replace(/[\r\n]+/g, ' ').slice(0, 80);
+        if (s && s !== String(store.stage.fields?.[k] ?? '')) {
+          cleanedFields[k] = s;
+        }
+      } else if (fDef.kind === 'number') {
+        const n = Number(rawVal);
+        if (Number.isFinite(n) && n !== store.stage.fields?.[k]) {
+          cleanedFields[k] = n;
+        }
+      }
+    }
+    if (Object.keys(cleanedFields).length > 0) {
+      out.fields = cleanedFields;
+    }
+  }
+
+  return out.name || out.fields ? out : null;
+}
+
+export function buildStageExtractPrompt(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  storyExcerpt: string
+): { systemPrompt: string; userPrompt: string } {
+  const eff = resolveEffectiveObserverConfig(compiled, store);
+  const fieldLines = buildStageFieldSchemaLines(compiled, eff.trackStageFields);
+  const systemPrompt = [
+    `Extract the protagonist's current location/setting for ruleset '${compiled.manifest.name}'.`,
+    `Return ONLY valid JSON: { "stageChange": { "name": "<Location Name>", "fields": { ... } } } (or { "stageChange": null } if unclear).`,
+    fieldLines.length ? `Allowed fields:\n${fieldLines.join('\n')}` : '',
+    'Only include enum values listed above. Never invent unrelated locations.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const userPrompt = [
+    `Current stage: ${formatStageSummary(compiled, store)}`,
+    `Recent story:\n${storyExcerpt}`,
+  ].join('\n\n');
+  return { systemPrompt, userPrompt };
 }
 
 function getValidObserverSlots(compiled: CompiledRuleset): Set<string> {
@@ -209,6 +341,10 @@ export function buildObserverPrompt(
   if (eff.suggestNewNpcs) {
     schemaFields.push('"newNpc": null');
   }
+  const stageFieldLines = eff.trackStage ? buildStageFieldSchemaLines(compiled, eff.trackStageFields) : [];
+  if (eff.trackStage) {
+    schemaFields.push('"stageChange": null');
+  }
   const roleKeysForNpc = Object.keys(compiled.manifest.roles || {});
 
   let systemPrompt = [
@@ -220,6 +356,9 @@ export function buildObserverPrompt(
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
+    eff.trackStage
+      ? `Stage/location detection (stageChange): If the active character clearly enters a DIFFERENT named/distinct location or the ambient setting materially changes, return { "name": "<Location Name>", "fields": { ... } }; otherwise null.${stageFieldLines.length ? `\nAllowed stage fields:\n${stageFieldLines.join('\n')}` : ''}`
+      : '',
     eff.suggestNewNpcs
       ? `New NPC detection (newNpc): If a brand-new named character or notable creature actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null.${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
       : '',
@@ -247,6 +386,7 @@ export function buildObserverPrompt(
     : '';
   let userPrompt = [
     actor ? `Active character: ${actor.name}` : '',
+    eff.trackStage && compiled.manifest.stage ? `Current stage: ${formatStageSummary(compiled, store)}` : '',
     castList ? `Cast in scene: ${castList}` : '',
     dedupeLine,
     prevContext ? `Previous context:\n${prevContext}` : '',
@@ -311,6 +451,7 @@ export function parseAndClampObserverJson(
   unlockAchievements: ParsedAchievementUnlock[];
   suggestedMode: string | null;
   suggestedNpc: { name: string; role?: string; concept?: string } | null;
+  stageChange: ParsedStageChange | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
 } {
@@ -338,6 +479,7 @@ export function parseAndClampObserverJson(
   const unlockAchievements: ParsedAchievementUnlock[] = [];
   let suggestedMode: string | null = null;
   let suggestedNpc: { name: string; role?: string; concept?: string } | null = null;
+  let stageChange: ParsedStageChange | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
 
@@ -346,10 +488,10 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -549,12 +691,16 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (eff.trackStage && parsed.stageChange) {
+    stageChange = sanitizeStageChange(compiled, store, parsed.stageChange, eff.trackStageFields);
+  }
+
   if (typeof parsed.intent === 'string') {
     const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -570,6 +716,7 @@ export function applyObserverResult(
   suggestedCheckId: string | null;
   suggestedMode: string | null;
   suggestedNpc: { name: string; role?: string; concept?: string } | null;
+  stageChange: ParsedStageChange | null;
   summary: string;
 } {
   const eff = resolveEffectiveObserverConfig(compiled, store);
@@ -765,6 +912,27 @@ export function applyObserverResult(
     cues.push(`New NPC spotted: ${suggestedNpc.name}`);
   }
 
+  const stageChange = parsed.stageChange || null;
+  if (stageChange && compiled.manifest.stage) {
+    const fieldBits = stageChange.fields
+      ? Object.entries(stageChange.fields).map(([k, v]) => `${k}=${String(v)}`).join(', ')
+      : '';
+    const desc = [stageChange.name, fieldBits].filter(Boolean).join(' · ');
+    if (eff.autoApplyStage) {
+      if (stageChange.name) setStageName(store, stageChange.name);
+      if (stageChange.fields) {
+        for (const [k, v] of Object.entries(stageChange.fields)) {
+          setStageField(compiled, store, k, v);
+        }
+      }
+      store.ui.suggestedStage = null;
+      changes.push(`stage → ${desc}`);
+    } else {
+      store.ui.suggestedStage = stageChange;
+      cues.push(`Suggested stage: ${desc}`);
+    }
+  }
+
   const suggestedCheckId = parsed.intentCheckId || null;
   if (suggestedCheckId) {
     cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
@@ -781,10 +949,12 @@ export function applyObserverResult(
         ? `Observer: suggested mode /mode ${suggestedMode}`
         : suggestedNpc
           ? `Observer: new NPC spotted (${suggestedNpc.name})`
-          : skippedDuplicates.length > 0
-            ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
-            : 'Observer: no state changes detected.';
-  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, summary };
+          : stageChange && !eff.autoApplyStage
+            ? `Observer: suggested stage ${stageChange.name || 'update'}`
+            : skippedDuplicates.length > 0
+              ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+              : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, stageChange, summary };
 }
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {

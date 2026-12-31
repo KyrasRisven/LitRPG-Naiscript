@@ -3,6 +3,7 @@ import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { getActorUnlockedAchievements } from '../engine/achievements.ts';
 import { computeSlotGroupPenalties, getItemGarmentState } from '../engine/bodyGear.ts';
 import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
+import { evalConditionFlag, resolveSettingsMap } from '../engine/settings.ts';
 import { getCurrentTurnInfo } from '../engine/turns.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import {
@@ -106,6 +107,20 @@ export function buildMemoryBlock(
   const maxChars = modeCtx?.maxMemoryChars ?? ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+  const settingsMap = resolveSettingsMap(compiled, store);
+  const flagCtx = {
+    actor,
+    self: actor,
+    attr: computed?.attr || {},
+    mod: computed?.mod || {},
+    derived: computed?.derived || {},
+    res: actor?.res || {},
+    resMax: actor?.resMax || {},
+    flags: actor?.flags || {},
+    world: store.world,
+    stage: store.stage,
+    settings: settingsMap,
+  };
   const omitMeta = ctxCfg?.omitMetaLabelsInMemory === true;
   const fullStats = ctxCfg?.useFullStatLabelsInMemory === true;
   const charLbEnabled = Boolean(
@@ -188,7 +203,9 @@ export function buildMemoryBlock(
     }
 
     const effAttrs = getEffectiveAttributes(compiled, actor);
-    const includeNumericStats = modeCtx?.includeNumericStatsInMemory ?? (ctxCfg?.includeNumericStatsInMemory !== false);
+    const includeNumericStats = modeCtx?.includeNumericStatsInMemory !== undefined
+      ? evalConditionFlag(modeCtx.includeNumericStatsInMemory, flagCtx, true)
+      : evalConditionFlag(ctxCfg?.includeNumericStatsInMemory, flagCtx, true);
     if (computed && effAttrs.length > 0 && includeNumericStats) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
@@ -204,11 +221,15 @@ export function buildMemoryBlock(
     }
 
     const appearance = buildCharacterAppearance(compiled, store, { actorId });
-    const includeAppearance = modeCtx?.includeAppearanceInMemory ?? (ctxCfg?.includeAppearanceInMemory !== false);
+    const includeAppearance = modeCtx?.includeAppearanceInMemory !== undefined
+      ? evalConditionFlag(modeCtx.includeAppearanceInMemory, flagCtx, true)
+      : evalConditionFlag(ctxCfg?.includeAppearanceInMemory, flagCtx, true);
     if (appearance.prose && includeAppearance) {
       lines.push({ text: `Appearance: ${appearance.prose}`, priority: prioOv?.appearance ?? 885 });
     }
-    const includeImageTags = modeCtx?.includeImageTagsInMemory ?? (ctxCfg?.includeImageTagsInMemory === true);
+    const includeImageTags = modeCtx?.includeImageTagsInMemory !== undefined
+      ? evalConditionFlag(modeCtx.includeImageTagsInMemory, flagCtx, false)
+      : evalConditionFlag(ctxCfg?.includeImageTagsInMemory, flagCtx, false);
     if (appearance.imageTags && includeImageTags) {
       const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Image Tags';
       lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
@@ -228,7 +249,7 @@ export function buildMemoryBlock(
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: prioOv?.behavior ?? 878 });
     }
 
-    const includeLoadout = modeCtx?.includeLoadoutInMemory !== false;
+    const includeLoadout = evalConditionFlag(modeCtx?.includeLoadoutInMemory, flagCtx, true);
     if (includeLoadout) {
       const loadoutParts: string[] = [];
       if (!charLbEnabled) {
@@ -388,7 +409,7 @@ export function buildMemoryBlock(
       });
     }
   }
-  if (compiled.featureFlags?.relationships !== false && modeCtx?.includeRelationsInMemory !== false) {
+  if (compiled.featureFlags?.relationships !== false && evalConditionFlag(modeCtx?.includeRelationsInMemory, flagCtx, true)) {
     for (const rel of view.inSceneRelations) {
       lines.push({ text: rel.text, priority: rel.priority });
     }
@@ -404,6 +425,7 @@ export function buildMemoryBlock(
       resMax: actor.resMax,
       world: store.world,
       stage: store.stage,
+      settings: settingsMap,
     };
     for (const ml of ctxCfg?.memoryLines || []) {
       if (ml.when && !evalExpr(ml.when, evalCtx).value) continue;
@@ -429,6 +451,20 @@ export function buildAuthorNoteBlock(
   const maxChars = modeCtx?.maxAnChars ?? ctxCfg?.maxAnChars ?? LIMITS.maxAnCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+  const settingsMap = resolveSettingsMap(compiled, store);
+  const flagCtx = {
+    actor,
+    self: actor,
+    attr: computed?.attr || {},
+    mod: computed?.mod || {},
+    derived: computed?.derived || {},
+    res: actor?.res || {},
+    resMax: actor?.resMax || {},
+    flags: actor?.flags || {},
+    world: store.world,
+    stage: store.stage,
+    settings: settingsMap,
+  };
 
   const lines: Array<{ text: string; priority: number }> = [];
   // Rule 4: Safety lines/veils at maximum priority
@@ -491,7 +527,7 @@ export function buildAuthorNoteBlock(
   for (const s of view.stateCues) lines.push(s);
   for (const z of view.damagedZones) lines.push(z);
 
-  if (actor && modeCtx?.includeUniformPenaltiesInAn !== false) {
+  if (actor && evalConditionFlag(modeCtx?.includeUniformPenaltiesInAn, flagCtx, true)) {
     const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
     if (slotPen.missingSlots.length > 0) {
       const penTag = slotPen.dieMod !== 0 ? `${slotPen.dieMod} die` : `${slotPen.resultMod} result`;
@@ -513,6 +549,7 @@ export function buildAuthorNoteBlock(
       resMax: actor.resMax,
       world: store.world,
       stage: store.stage,
+      settings: settingsMap,
     };
     for (const al of ctxCfg?.anLines || []) {
       if (al.when && !evalExpr(al.when, evalCtx).value) continue;

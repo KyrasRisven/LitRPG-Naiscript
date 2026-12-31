@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `16`
-> **Schema Fingerprint:** `791ff730d086bf0a`
+> **Schema Version:** `17`
+> **Schema Fingerprint:** `63b6817395934b03`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -911,6 +911,18 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 - **`StoryStartConfigDef`:** `enabled`, `autoRollStage`, `autoRollWeather`, `defaultLaunchMode` (`'ai_scene' | 'editor_generate' | 'manual'`), `defaultScenarioId`, `aiModel`, `aiMaxTokens`, `aiTemperature`, `openingSystemPrompt`, `openingUserPromptTemplate`, `scenarios`.
 - **`StoryStartScenarioDef`:** `id`, `label`, `summary`, `sceneMode`, `stageName`, `stageOverrides`, `rollStage`, `rollWeather`, `weather`, `worldOverrides`, `spawnPresetIds`, `encounterTemplateId`, `startTurns`, `primedCue`, `openingPrompt`, `openingProseTemplate`, `onStart`.
 - **Fired Hook Trigger:** `onStoryStart` (dispatched by `prepareStoryWorldAndCast` when starting a story).
+
+---
+
+## 18. Schema v17 Additions (Settings, Conditionals & Observer Stage Sync)
+
+- **`ConditionalFlag`:** `boolean | string` (safe expression evaluated against `actor`, `attr`, `mod`, `derived`, `res`, `resMax`, `flags`, `cond`, `world`, `stage`, and `settings`). Supported across `observer`, `sceneModes.*.observer`, `context`, `sceneModes.*.context`, and `storyStart` (`autoRollStage`, `autoRollWeather`).
+- **`SettingOptionDef`:** `value`, `label`.
+- **`SettingDef`:** `key`, `label`, `description`, `type` (`'boolean' | 'enum' | 'number'`), `default`, `options`, `min`, `max`, `step`, `group`, `when`.
+- **`RulesetManifest.settings`:** Array of manifest-defined user `settings` surfaced in the System tab (`Settings` collapsible section) and via `/settings` & `/setting <key> [value|toggle|reset]`.
+- **Stage/Location Detection (`ObserverConfigDef` & `SceneModeObserverOverrides`):** `trackStage` (`ConditionalFlag`), `autoApplyStage` (`ConditionalFlag`), `trackStageFields` (`string[]`).
+- **Conditionals:** `stage.fields[].when`, `spendActions[].when`, `HookAction.when`, `setting(key, fallback)` expression built-in, and `settings.*` bindings across all runtime expression contexts and `aiPrompts`.
+- **Fired Hook Trigger:** `onSettingChange` (dispatched when a user changes a setting via UI or `/setting`).
 - **`RelationshipDef`:** `edgeTypes[].conflictResourceKey`.
 - **`TableDef`:** `shardSuffix`, `rollTabPriority`.
 - **`StageDef`:** `weatherTables`, `defaultEventTableId`, `calendar` (`minutesPerHour`, `hoursPerDay`, `daysPerWeek`, `daysPerMonth`, `monthsPerYear`), `initialWorld`.
