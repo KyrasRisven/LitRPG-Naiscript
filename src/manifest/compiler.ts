@@ -132,7 +132,7 @@ export function compileRuleset(
   }
 
   const featureFlags: Record<string, boolean> = {};
-  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'hitLocations', 'deathSaves']) {
+  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'hitLocations', 'deathSaves']) {
     featureFlags[fk] = isFeatureEnabled(manifest, fk);
   }
 

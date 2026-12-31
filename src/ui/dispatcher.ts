@@ -23,7 +23,9 @@ import {
   formatStageSummary,
   generateStage,
   buildEncounterTable,
+  getActiveSceneMode,
   rollStageEncounter,
+  setSceneMode,
   setStageField,
   setStageName,
 } from '../engine/stage.ts';
@@ -295,6 +297,24 @@ export async function runSlashCommand(
   if (low === '/undo') {
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
+  }
+  if (low === '/mode' || low.startsWith('/mode ')) {
+    const arg = cmd.slice(5).trim();
+    const argLow = arg.toLowerCase();
+    const modes = compiled.manifest.sceneModes;
+    if (!modes || Object.keys(modes).length === 0) {
+      return { ok: false, message: 'No scene modes defined for this ruleset.' };
+    }
+    if (!arg || argLow === 'list') {
+      const cur = getActiveSceneMode(compiled, store);
+      const list = Object.entries(modes).map(([k, d]) => `${k} [${d.label}]`).join(', ');
+      return {
+        ok: true,
+        message: `Scene mode: ${cur ? cur.def.label : 'none'}. Available: ${list}`,
+      };
+    }
+    const res = setSceneMode(compiled, store, arg, { rng: deps.rng });
+    return { ok: res.ok, message: res.message };
   }
   if (low === '/sync') {
     if (typeof deps.onSyncMemoryAndAn === 'function') {

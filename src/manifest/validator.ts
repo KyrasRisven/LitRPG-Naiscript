@@ -313,6 +313,52 @@ export function validateManifest(
   for (const sf of m.stage?.fields || []) {
     checkAst(`stage.field.${sf.key}.rollExpr`, sf.rollExpr);
   }
+  if (m.sceneModes !== undefined) {
+    if (!m.sceneModes || typeof m.sceneModes !== 'object' || Array.isArray(m.sceneModes)) {
+      errors.push('sceneModes must be a plain object keyed by mode id.');
+    } else {
+      const roundScales = m.resolution?.roundScales;
+      for (const [mKey, mDef] of Object.entries(m.sceneModes)) {
+        if (!mDef || typeof mDef !== 'object' || Array.isArray(mDef)) {
+          errors.push(`sceneModes.${mKey} must be an object.`);
+          continue;
+        }
+        if (typeof mDef.label !== 'string' || !mDef.label.trim()) {
+          errors.push(`sceneModes.${mKey}.label must be a non-empty string.`);
+        }
+        if (mDef.turnsMode !== undefined && !['active', 'paused', 'unchanged'].includes(mDef.turnsMode)) {
+          errors.push(`sceneModes.${mKey}.turnsMode must be 'active', 'paused', or 'unchanged' (got '${String(mDef.turnsMode)}').`);
+        }
+        if (mDef.aiPlanner !== undefined && !['enabled', 'disabled', 'unchanged'].includes(mDef.aiPlanner)) {
+          errors.push(`sceneModes.${mKey}.aiPlanner must be 'enabled', 'disabled', or 'unchanged' (got '${String(mDef.aiPlanner)}').`);
+        }
+        if (mDef.roundScale !== undefined && roundScales && !(mDef.roundScale in roundScales)) {
+          errors.push(`sceneModes.${mKey}.roundScale references unknown roundScale '${mDef.roundScale}'.`);
+        }
+        for (const hookProp of ['onEnter', 'onExit'] as const) {
+          const list = mDef[hookProp];
+          if (list === undefined) continue;
+          if (!Array.isArray(list)) {
+            errors.push(`sceneModes.${mKey}.${hookProp} must be an array.`);
+            continue;
+          }
+          for (let j = 0; j < list.length; j++) {
+            if (!list[j] || typeof list[j].op !== 'string' || !list[j].op.trim()) {
+              errors.push(`sceneModes.${mKey}.${hookProp}[${j}].op must be a non-empty string.`);
+            }
+          }
+        }
+      }
+    }
+  }
+  if (m.defaultSceneMode !== undefined) {
+    const modeKeys = m.sceneModes && typeof m.sceneModes === 'object' && !Array.isArray(m.sceneModes)
+      ? Object.keys(m.sceneModes)
+      : [];
+    if (modeKeys.length > 0 && !(m.defaultSceneMode in m.sceneModes!)) {
+      errors.push(`defaultSceneMode '${m.defaultSceneMode}' references unknown sceneMode.`);
+    }
+  }
   const validateSubOptions = (owner: string, subOptions: any) => {
     if (subOptions === undefined) return;
     if (!Array.isArray(subOptions) || subOptions.length === 0) {

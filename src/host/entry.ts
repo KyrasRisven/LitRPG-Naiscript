@@ -30,7 +30,7 @@ import {
   validateChargenManualValues,
 } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
-import { formatStageSummary, generateStage, rollStageEncounter } from '../engine/stage.ts';
+import { formatStageSummary, generateStage, rollStageEncounter, setSceneMode } from '../engine/stage.ts';
 import { clearShardCache, drawCard, rollTable } from '../engine/tablesDecks.ts';
 import { advanceTimeMinutes, invokeSafetyOverride, rollWorldWeather } from '../engine/timeAndSafety.ts';
 import {
@@ -837,6 +837,13 @@ export async function registerInterpreterHost(
       toast(msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onSetSceneMode: async (modeKey: string) => {
+      pushSnapshot(store);
+      const res = setSceneMode(compiled, store, modeKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
     onRollEncounter: async () => {
       pushSnapshot(store);
       const res = rollStageEncounter(compiled, store);
@@ -1032,6 +1039,7 @@ export async function registerInterpreterHost(
           lowCmd.startsWith('/event') ||
           lowCmd.startsWith('/chargen') ||
           lowCmd.startsWith('/stage') ||
+          lowCmd.startsWith('/mode') ||
           lowCmd.startsWith('/time') ||
           lowCmd.startsWith('/weather')
         ) {

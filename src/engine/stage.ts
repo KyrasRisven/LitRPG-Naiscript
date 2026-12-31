@@ -1,8 +1,12 @@
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import type { CompiledRuleset, Rng, SceneModeDef, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getFacilityDef } from '../manifest/itemEffects.ts';
+import { getActorComputed } from '../state/cache.ts';
+import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { resolveMatrixCellSubOption, rollTable } from './tablesDecks.ts';
+import { applyResourceDelta } from './transactions.ts';
+import { endTurnTracker, startTurnTracker } from './turns.ts';
 
 function syncStageFacilitiesFromLabels(compiled: CompiledRuleset, store: StoreState, labels: any): void {
   const list = Array.isArray(labels) ? labels : (typeof labels === 'string' && labels.trim() ? [labels] : []);
@@ -243,6 +247,144 @@ export function setStageRoundScale(
   store.stage.roundScale = scale;
   store.stateRev++;
   return true;
+}
+
+function buildSceneModeHookCtx(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  prevMode: string,
+  nextMode: string
+): Record<string, any> {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) {
+    return { world: store.world, stage: store.stage, prevMode, nextMode };
+  }
+  const computed = getActorComputed(compiled, store, actor.id);
+  const condMap: Record<string, boolean> = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    capabilities: computed.capabilities,
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+    prevMode,
+    nextMode,
+  };
+}
+
+export function getActiveSceneMode(
+  compiled: CompiledRuleset,
+  store: StoreState
+): { key: string; def: SceneModeDef } | null {
+  if (compiled.featureFlags?.sceneModes === false) return null;
+  const modes = compiled.manifest.sceneModes;
+  if (!modes || typeof modes !== 'object') return null;
+  const keys = Object.keys(modes);
+  if (keys.length === 0) return null;
+  const cur = store.stage.mode;
+  if (cur && cur in modes) return { key: cur, def: modes[cur] };
+  const defKey = compiled.manifest.defaultSceneMode;
+  if (defKey && defKey in modes) return { key: defKey, def: modes[defKey] };
+  return { key: keys[0], def: modes[keys[0]] };
+}
+
+export function setSceneMode(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  modeKey: string,
+  opts: { rng?: Rng; force?: boolean } = {}
+): { ok: boolean; changed: boolean; mode: string; prevMode: string; label: string; message: string } {
+  const modes = compiled.manifest.sceneModes;
+  const prevMode = store.stage.mode || '';
+  if (!modes || typeof modes !== 'object' || Object.keys(modes).length === 0) {
+    return {
+      ok: false,
+      changed: false,
+      mode: prevMode,
+      prevMode,
+      label: '',
+      message: 'No scene modes defined for this ruleset.',
+    };
+  }
+  const query = String(modeKey || '').trim().toLowerCase();
+  const matchedEntry = Object.entries(modes).find(
+    ([k, d]) => k.toLowerCase() === query || String(d?.label || '').trim().toLowerCase() === query
+  );
+  if (!matchedEntry) {
+    return {
+      ok: false,
+      changed: false,
+      mode: prevMode,
+      prevMode,
+      label: '',
+      message: `Unknown scene mode '${String(modeKey || '').trim()}'. Available: ${Object.keys(modes).join(', ')}.`,
+    };
+  }
+  const [resolvedKey, nextDef] = matchedEntry;
+  if (prevMode === resolvedKey && !opts.force) {
+    return {
+      ok: true,
+      changed: false,
+      mode: resolvedKey,
+      prevMode,
+      label: nextDef.label,
+      message: `Scene mode is already ${nextDef.label}.`,
+    };
+  }
+
+  const rng = opts.rng ?? createRng();
+  const ctx = buildSceneModeHookCtx(compiled, store, prevMode, resolvedKey);
+
+  if (prevMode && modes[prevMode]) {
+    if (Array.isArray(modes[prevMode].onExit) && modes[prevMode].onExit!.length > 0) {
+      executeHookActions(compiled, store, modes[prevMode].onExit, ctx, { rng, applyResourceDelta });
+    }
+    dispatchHooks(compiled, store, 'onSceneModeExit', ctx, { rng, applyResourceDelta });
+  }
+
+  store.stage.mode = resolvedKey;
+
+  if (nextDef.roundScale) {
+    setStageRoundScale(compiled, store, nextDef.roundScale);
+  }
+  if (nextDef.turnsMode === 'active') {
+    if (!store.turns?.active && Object.keys(store.actors).length > 0) {
+      startTurnTracker(compiled, store, { rng });
+    }
+  } else if (nextDef.turnsMode === 'paused') {
+    if (store.turns?.active) {
+      endTurnTracker(store);
+    }
+  }
+  if (nextDef.aiPlanner === 'enabled') {
+    store.ui.aiPlannerEnabled = true;
+  } else if (nextDef.aiPlanner === 'disabled') {
+    store.ui.aiPlannerEnabled = false;
+    store.ui.pendingTurnPlan = null;
+  }
+
+  ctx.stage = store.stage;
+  if (Array.isArray(nextDef.onEnter) && nextDef.onEnter.length > 0) {
+    executeHookActions(compiled, store, nextDef.onEnter, ctx, { rng, applyResourceDelta });
+  }
+  dispatchHooks(compiled, store, 'onSceneModeEnter', ctx, { rng, applyResourceDelta });
+
+  store.stateRev++;
+  return {
+    ok: true,
+    changed: true,
+    mode: resolvedKey,
+    prevMode,
+    label: nextDef.label,
+    message: `Scene mode: ${nextDef.label}`,
+  };
 }
 
 export function formatStageSummary(compiled: CompiledRuleset, store: StoreState): string {

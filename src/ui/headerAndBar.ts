@@ -1,5 +1,6 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
+import { getActiveSceneMode } from '../engine/stage.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getEffectiveResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
@@ -43,6 +44,33 @@ export function renderSidebarHeader(
     uiRow([uiText(title, { fontSize: UI_FONT.title, fontWeight: '600', flex: '1' })], { marginBottom: '3px' }),
     tabRow,
   ];
+
+  if (compiled.featureFlags?.sceneModes) {
+    const modeEntries = Object.entries(compiled.manifest.sceneModes || {}).slice(
+      0,
+      compiled.manifest.ui?.nodeBudget?.maxModeButtons ?? 5
+    );
+    if (modeEntries.length > 0) {
+      const activeMode = getActiveSceneMode(compiled, store);
+      out.push(
+        uiRow(
+          modeEntries.map(([mKey, mDef]) =>
+            uiBtn(
+              mDef.label,
+              () => actions.onSetSceneMode?.(mKey),
+              {
+                ...(activeMode?.key === mKey ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }
+            )
+          ),
+          { marginBottom: '4px' }
+        )
+      );
+    }
+  }
 
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
@@ -135,6 +163,10 @@ export function renderBottomBar(
     : {};
 
   const statusBits: string[] = [];
+  const activeMode = getActiveSceneMode(compiled, store);
+  if (activeMode) {
+    statusBits.push(`[${activeMode.def.label}]`);
+  }
   const summaryExprs = compiled.manifest.ui?.bottomBar?.summaryExprs;
   if (actor && computed && Array.isArray(summaryExprs) && summaryExprs.length > 0) {
     for (const expr of summaryExprs.slice(0, 4)) {

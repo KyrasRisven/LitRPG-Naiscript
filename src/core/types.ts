@@ -239,6 +239,8 @@ export interface RulesetManifest {
   tables?: Record<string, TableDef>;
   decks?: Record<string, DeckDef>;
   stage?: StageDef;
+  sceneModes?: Record<string, SceneModeDef>;
+  defaultSceneMode?: string;
   safetyOverride?: SafetyOverrideDef;
   hookGuardrails: { maxDepth: number; defaultOncePerTx: boolean };
   hooks: RuleHook[];
@@ -1151,6 +1153,16 @@ export interface StageDef {
   memoryTemplate?: string;
 }
 
+export interface SceneModeDef {
+  label: string;
+  description?: string;
+  turnsMode?: 'active' | 'paused' | 'unchanged';
+  aiPlanner?: 'enabled' | 'disabled' | 'unchanged';
+  roundScale?: string;
+  onEnter?: HookAction[];
+  onExit?: HookAction[];
+}
+
 export interface SafetyOverrideDef {
   command?: string;
   lines?: string[];
@@ -1268,6 +1280,7 @@ export interface UiConfigDef {
     wizardPageSize?: number;
     maxActorButtons?: number;
     maxTabs?: number;
+    maxModeButtons?: number;
     maxBadges?: number;
     maxActionGroups?: number;
     maxActionButtons?: number;
@@ -1422,6 +1435,7 @@ export interface StoreState {
     name: string;
     ownerFaction?: string;
     roundScale: string;
+    mode?: string;
     fields: Record<string, any>;
     encounterTable?: Array<{ slot: number; actorId?: string; label: string }>;
     facilities?: string[];

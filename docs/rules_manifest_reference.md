@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `3`
-> **Schema Fingerprint:** `d6e8ac0db5537bc5`
+> **Schema Version:** `4`
+> **Schema Fingerprint:** `7932a081dfad22d4`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -54,6 +54,8 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `tables` | No | `Record<string, TableDef>` | 1D, 2D matrix, and sharded tables | Active |
 | `decks` | No | `Record<string, DeckDef>` | Finite card/tarot/oracle decks | Partial |
 | `stage` | No | `StageDef` | Mansion / location / dungeon state | Active |
+| `sceneModes` | No | `Record<string, SceneModeDef>` | Declarative scene modes (e.g., `combat`, `social`, `intimate`) | Active |
+| `defaultSceneMode` | No | `string` | Default mode key from `sceneModes` on store initialization | Active |
 | `safetyOverride` | No | `SafetyOverrideDef` | Safe word & lines/veils | Partial |
 | `hookGuardrails` | Yes | `{ maxDepth: number; defaultOncePerTx: boolean }` | Recursion guards | Active |
 | `hooks` | Yes | `RuleHook[]` | Global lifecycle hooks | Active |
@@ -547,6 +549,19 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `onRoundStart` | `src/engine/turns.ts` |
 | `onTurnStart` | `src/engine/turns.ts` |
 | `onTurnEnd` | `src/engine/turns.ts` |
+| `onSceneModeEnter` | `src/engine/stage.ts` (`setSceneMode`) |
+| `onSceneModeExit` | `src/engine/stage.ts` (`setSceneMode`) |
+
+### `SceneModeDef`
+| Property | Type | Status / Notes |
+| --- | --- | --- |
+| `label` | `string` | Active. Display label for mode switcher pill and bottom bar. |
+| `description` | `string` | Declared-Only. Optional human-readable description. |
+| `turnsMode` | `'active' \| 'paused' \| 'unchanged'` | Active. Starts or ends turn tracker on mode switch. |
+| `aiPlanner` | `'enabled' \| 'disabled' \| 'unchanged'` | Active. Enables/disables AI turn planner on mode switch (clears `pendingTurnPlan` when disabled). |
+| `roundScale` | `string` | Active. Optional `resolution.roundScales` key applied on enter. |
+| `onEnter` | `HookAction[]` | Active. Actions executed after switching into the mode. |
+| `onExit` | `HookAction[]` | Active. Actions executed before leaving the previous mode. |
 
 *(Target actor refs: `'self'`, `'target'`, `'source'`, `'partner'`, or literal actor ID. Choice tokens: `$choice.<key>` and `{{choice.<key>}}`.)*
 
@@ -738,7 +753,7 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 | `sheet` | `{ nameInput?: { enabled, label?, placeholder?, buttonLabel?, placement?, maxLength?, when? } }` | Active |
 | `quickActions` | `Array<{ id, label, command?, targetKind, targetId, when? }>` | Partial (`targetKind` & `targetId` Declared-Only; only `command` runs) |
 | `bottomBar` | `{ enabled?, summaryExprs?, maxQuickActions? }` | Active |
-| `nodeBudget` | `{ maxVisibleListRows?, maxLogEntries?, wizardPageSize?, maxActorButtons?, maxTabs?, maxBadges?, maxActionGroups?, maxActionButtons?, costumePageSize? }` | Active |
+| `nodeBudget` | `{ maxVisibleListRows?, maxLogEntries?, wizardPageSize?, maxActorButtons?, maxTabs?, maxModeButtons?, maxBadges?, maxActionGroups?, maxActionButtons?, costumePageSize? }` | Active |
 
 ---
 

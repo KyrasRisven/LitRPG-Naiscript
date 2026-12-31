@@ -213,6 +213,11 @@ export function buildPromptTemplateContext(
       name: store.stage.name || '',
       ownerFaction: store.stage.ownerFaction || '',
       roundScale: store.stage.roundScale || '',
+      mode: store.stage.mode || '',
+      modeLabel:
+        (store.stage.mode && compiled.manifest.sceneModes?.[store.stage.mode]?.label) ||
+        store.stage.mode ||
+        '',
       fields: store.stage.fields || {},
       summary: formatStageSummary(compiled, store),
     },

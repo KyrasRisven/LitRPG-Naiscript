@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.50
+version: 0.1.51
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798676774613
+updatedAt: 1798677350139
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798676774613
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.50';
-const MANIFEST_SCHEMA_VERSION = 3;
+const INTERPRETER_VERSION = '0.1.51';
+const MANIFEST_SCHEMA_VERSION = 4;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1385,6 +1385,7 @@ function mergeManifestPair(base                 , overlay                       
       k === 'tables' ||
       k === 'decks' ||
       k === 'compositeUnits' ||
+      k === 'sceneModes' ||
       k === 'aiPrompts'
     ) {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
@@ -1558,6 +1559,8 @@ function isFeatureEnabled(manifest                 , featureKey        )        
       return Boolean(manifest.compositeUnits && Object.keys(manifest.compositeUnits).length > 0);
     case 'safetyOverride':
       return Boolean(manifest.safetyOverride);
+    case 'sceneModes':
+      return Boolean(manifest.sceneModes && Object.keys(manifest.sceneModes).length > 0);
     case 'hitLocations':
       return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
     case 'deathSaves':
@@ -1875,6 +1878,52 @@ function validateManifest(
   }
   for (const sf of m.stage?.fields || []) {
     checkAst(`stage.field.${sf.key}.rollExpr`, sf.rollExpr);
+  }
+  if (m.sceneModes !== undefined) {
+    if (!m.sceneModes || typeof m.sceneModes !== 'object' || Array.isArray(m.sceneModes)) {
+      errors.push('sceneModes must be a plain object keyed by mode id.');
+    } else {
+      const roundScales = m.resolution?.roundScales;
+      for (const [mKey, mDef] of Object.entries(m.sceneModes)) {
+        if (!mDef || typeof mDef !== 'object' || Array.isArray(mDef)) {
+          errors.push(`sceneModes.${mKey} must be an object.`);
+          continue;
+        }
+        if (typeof mDef.label !== 'string' || !mDef.label.trim()) {
+          errors.push(`sceneModes.${mKey}.label must be a non-empty string.`);
+        }
+        if (mDef.turnsMode !== undefined && !['active', 'paused', 'unchanged'].includes(mDef.turnsMode)) {
+          errors.push(`sceneModes.${mKey}.turnsMode must be 'active', 'paused', or 'unchanged' (got '${String(mDef.turnsMode)}').`);
+        }
+        if (mDef.aiPlanner !== undefined && !['enabled', 'disabled', 'unchanged'].includes(mDef.aiPlanner)) {
+          errors.push(`sceneModes.${mKey}.aiPlanner must be 'enabled', 'disabled', or 'unchanged' (got '${String(mDef.aiPlanner)}').`);
+        }
+        if (mDef.roundScale !== undefined && roundScales && !(mDef.roundScale in roundScales)) {
+          errors.push(`sceneModes.${mKey}.roundScale references unknown roundScale '${mDef.roundScale}'.`);
+        }
+        for (const hookProp of ['onEnter', 'onExit']         ) {
+          const list = mDef[hookProp];
+          if (list === undefined) continue;
+          if (!Array.isArray(list)) {
+            errors.push(`sceneModes.${mKey}.${hookProp} must be an array.`);
+            continue;
+          }
+          for (let j = 0; j < list.length; j++) {
+            if (!list[j] || typeof list[j].op !== 'string' || !list[j].op.trim()) {
+              errors.push(`sceneModes.${mKey}.${hookProp}[${j}].op must be a non-empty string.`);
+            }
+          }
+        }
+      }
+    }
+  }
+  if (m.defaultSceneMode !== undefined) {
+    const modeKeys = m.sceneModes && typeof m.sceneModes === 'object' && !Array.isArray(m.sceneModes)
+      ? Object.keys(m.sceneModes)
+      : [];
+    if (modeKeys.length > 0 && !(m.defaultSceneMode in m.sceneModes )) {
+      errors.push(`defaultSceneMode '${m.defaultSceneMode}' references unknown sceneMode.`);
+    }
   }
   const validateSubOptions = (owner        , subOptions     ) => {
     if (subOptions === undefined) return;
@@ -2221,7 +2270,7 @@ function compileRuleset(
   }
 
   const featureFlags                          = {};
-  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'hitLocations', 'deathSaves']) {
+  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'hitLocations', 'deathSaves']) {
     featureFlags[fk] = isFeatureEnabled(manifest, fk);
   }
 
@@ -2975,6 +3024,16 @@ function aggregateActorItemMods(
 
 // ---- state/store.ts ----
 const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
+
+function resolveDefaultSceneMode(compiled                 )         {
+  const modes = compiled.manifest.sceneModes;
+  if (!modes || typeof modes !== 'object') return '';
+  const keys = Object.keys(modes);
+  if (keys.length === 0) return '';
+  const defKey = compiled.manifest.defaultSceneMode;
+  if (defKey && defKey in modes) return defKey;
+  return keys[0];
+}
 function createInitialActor(
   compiled                 ,
   id        ,
@@ -3105,7 +3164,12 @@ function createInitialStore(
     relationships: [],
     decks,
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
-    stage: { name: '', roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat', fields: {} },
+    stage: {
+      name: '',
+      roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat',
+      mode: resolveDefaultSceneMode(compiled),
+      fields: {},
+    },
     ui: {
       activeTab: 'play',
       pendingDecision: null,
@@ -3335,7 +3399,20 @@ function deserializeStoreFromStorage(
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
     world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
-    stage: parsed.stage && typeof parsed.stage === 'object' ? { ...base.stage, ...parsed.stage, fields: { ...(parsed.stage.fields || {}) } } : base.stage,
+    stage: parsed.stage && typeof parsed.stage === 'object'
+      ? {
+          ...base.stage,
+          ...parsed.stage,
+          mode:
+            typeof parsed.stage.mode === 'string' &&
+            (!compiled.manifest.sceneModes ||
+              Object.keys(compiled.manifest.sceneModes).length === 0 ||
+              parsed.stage.mode in compiled.manifest.sceneModes)
+              ? parsed.stage.mode
+              : base.stage.mode,
+          fields: { ...(parsed.stage.fields || {}) },
+        }
+      : base.stage,
     ui: parsed.ui && typeof parsed.ui === 'object'
       ? {
           ...base.ui,
@@ -8719,6 +8796,142 @@ function setStageRoundScale(
   store.stateRev++;
   return true;
 }
+
+function buildSceneModeHookCtx(
+  compiled                 ,
+  store            ,
+  prevMode        ,
+  nextMode
+)                      {
+  const actor = store.actors[store.activeActorId];
+  if (!actor) {
+    return { world: store.world, stage: store.stage, prevMode, nextMode };
+  }
+  const computed = getActorComputed(compiled, store, actor.id);
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    capabilities: computed.capabilities,
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+    prevMode,
+    nextMode,
+  };
+}
+function getActiveSceneMode(
+  compiled                 ,
+  store
+)                                            {
+  if (compiled.featureFlags?.sceneModes === false) return null;
+  const modes = compiled.manifest.sceneModes;
+  if (!modes || typeof modes !== 'object') return null;
+  const keys = Object.keys(modes);
+  if (keys.length === 0) return null;
+  const cur = store.stage.mode;
+  if (cur && cur in modes) return { key: cur, def: modes[cur] };
+  const defKey = compiled.manifest.defaultSceneMode;
+  if (defKey && defKey in modes) return { key: defKey, def: modes[defKey] };
+  return { key: keys[0], def: modes[keys[0]] };
+}
+function setSceneMode(
+  compiled                 ,
+  store            ,
+  modeKey        ,
+  opts                                 = {}
+)                                                                                                    {
+  const modes = compiled.manifest.sceneModes;
+  const prevMode = store.stage.mode || '';
+  if (!modes || typeof modes !== 'object' || Object.keys(modes).length === 0) {
+    return {
+      ok: false,
+      changed: false,
+      mode: prevMode,
+      prevMode,
+      label: '',
+      message: 'No scene modes defined for this ruleset.',
+    };
+  }
+  const query = String(modeKey || '').trim().toLowerCase();
+  const matchedEntry = Object.entries(modes).find(
+    ([k, d]) => k.toLowerCase() === query || String(d?.label || '').trim().toLowerCase() === query
+  );
+  if (!matchedEntry) {
+    return {
+      ok: false,
+      changed: false,
+      mode: prevMode,
+      prevMode,
+      label: '',
+      message: `Unknown scene mode '${String(modeKey || '').trim()}'. Available: ${Object.keys(modes).join(', ')}.`,
+    };
+  }
+  const [resolvedKey, nextDef] = matchedEntry;
+  if (prevMode === resolvedKey && !opts.force) {
+    return {
+      ok: true,
+      changed: false,
+      mode: resolvedKey,
+      prevMode,
+      label: nextDef.label,
+      message: `Scene mode is already ${nextDef.label}.`,
+    };
+  }
+
+  const rng = opts.rng ?? createRng();
+  const ctx = buildSceneModeHookCtx(compiled, store, prevMode, resolvedKey);
+
+  if (prevMode && modes[prevMode]) {
+    if (Array.isArray(modes[prevMode].onExit) && modes[prevMode].onExit .length > 0) {
+      executeHookActions(compiled, store, modes[prevMode].onExit, ctx, { rng, applyResourceDelta });
+    }
+    dispatchHooks(compiled, store, 'onSceneModeExit', ctx, { rng, applyResourceDelta });
+  }
+
+  store.stage.mode = resolvedKey;
+
+  if (nextDef.roundScale) {
+    setStageRoundScale(compiled, store, nextDef.roundScale);
+  }
+  if (nextDef.turnsMode === 'active') {
+    if (!store.turns?.active && Object.keys(store.actors).length > 0) {
+      startTurnTracker(compiled, store, { rng });
+    }
+  } else if (nextDef.turnsMode === 'paused') {
+    if (store.turns?.active) {
+      endTurnTracker(store);
+    }
+  }
+  if (nextDef.aiPlanner === 'enabled') {
+    store.ui.aiPlannerEnabled = true;
+  } else if (nextDef.aiPlanner === 'disabled') {
+    store.ui.aiPlannerEnabled = false;
+    store.ui.pendingTurnPlan = null;
+  }
+
+  ctx.stage = store.stage;
+  if (Array.isArray(nextDef.onEnter) && nextDef.onEnter.length > 0) {
+    executeHookActions(compiled, store, nextDef.onEnter, ctx, { rng, applyResourceDelta });
+  }
+  dispatchHooks(compiled, store, 'onSceneModeEnter', ctx, { rng, applyResourceDelta });
+
+  store.stateRev++;
+  return {
+    ok: true,
+    changed: true,
+    mode: resolvedKey,
+    prevMode,
+    label: nextDef.label,
+    message: `Scene mode: ${nextDef.label}`,
+  };
+}
 function formatStageSummary(compiled                 , store            )         {
   const def = compiled.manifest.stage;
   if (!def) return 'No stage defined.';
@@ -11611,6 +11824,11 @@ function buildPromptTemplateContext(
       name: store.stage.name || '',
       ownerFaction: store.stage.ownerFaction || '',
       roundScale: store.stage.roundScale || '',
+      mode: store.stage.mode || '',
+      modeLabel:
+        (store.stage.mode && compiled.manifest.sceneModes?.[store.stage.mode]?.label) ||
+        store.stage.mode ||
+        '',
       fields: store.stage.fields || {},
       summary: formatStageSummary(compiled, store),
     },
@@ -14063,6 +14281,33 @@ function renderSidebarHeader(
     tabRow,
   ];
 
+  if (compiled.featureFlags?.sceneModes) {
+    const modeEntries = Object.entries(compiled.manifest.sceneModes || {}).slice(
+      0,
+      compiled.manifest.ui?.nodeBudget?.maxModeButtons ?? 5
+    );
+    if (modeEntries.length > 0) {
+      const activeMode = getActiveSceneMode(compiled, store);
+      out.push(
+        uiRow(
+          modeEntries.map(([mKey, mDef]) =>
+            uiBtn(
+              mDef.label,
+              () => actions.onSetSceneMode?.(mKey),
+              {
+                ...(activeMode?.key === mKey ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+                flex: '1',
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }
+            )
+          ),
+          { marginBottom: '4px' }
+        )
+      );
+    }
+  }
+
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
     if (actors.length === 0) {
@@ -14153,6 +14398,10 @@ function renderBottomBar(
     : {};
 
   const statusBits           = [];
+  const activeMode = getActiveSceneMode(compiled, store);
+  if (activeMode) {
+    statusBits.push(`[${activeMode.def.label}]`);
+  }
   const summaryExprs = compiled.manifest.ui?.bottomBar?.summaryExprs;
   if (actor && computed && Array.isArray(summaryExprs) && summaryExprs.length > 0) {
     for (const expr of summaryExprs.slice(0, 4)) {
@@ -14428,6 +14677,24 @@ async function runSlashCommand(
   if (low === '/undo') {
     const ok = undoSnapshot(store);
     return { ok, message: ok ? 'Reverted snapshot.' : 'No snapshot available.' };
+  }
+  if (low === '/mode' || low.startsWith('/mode ')) {
+    const arg = cmd.slice(5).trim();
+    const argLow = arg.toLowerCase();
+    const modes = compiled.manifest.sceneModes;
+    if (!modes || Object.keys(modes).length === 0) {
+      return { ok: false, message: 'No scene modes defined for this ruleset.' };
+    }
+    if (!arg || argLow === 'list') {
+      const cur = getActiveSceneMode(compiled, store);
+      const list = Object.entries(modes).map(([k, d]) => `${k} [${d.label}]`).join(', ');
+      return {
+        ok: true,
+        message: `Scene mode: ${cur ? cur.def.label : 'none'}. Available: ${list}`,
+      };
+    }
+    const res = setSceneMode(compiled, store, arg, { rng: deps.rng });
+    return { ok: res.ok, message: res.message };
   }
   if (low === '/sync') {
     if (typeof deps.onSyncMemoryAndAn === 'function') {
@@ -15215,7 +15482,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',
@@ -16873,6 +17140,13 @@ async function registerInterpreterHost(
       toast(msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onSetSceneMode: async (modeKey        ) => {
+      pushSnapshot(store);
+      const res = setSceneMode(compiled, store, modeKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
     onRollEncounter: async () => {
       pushSnapshot(store);
       const res = rollStageEncounter(compiled, store);
@@ -17068,6 +17342,7 @@ async function registerInterpreterHost(
           lowCmd.startsWith('/event') ||
           lowCmd.startsWith('/chargen') ||
           lowCmd.startsWith('/stage') ||
+          lowCmd.startsWith('/mode') ||
           lowCmd.startsWith('/time') ||
           lowCmd.startsWith('/weather')
         ) {

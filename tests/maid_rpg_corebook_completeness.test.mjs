@@ -22,14 +22,15 @@ function addTestActor(createInitialActor, compiled, store, id, name, role) {
   return actor;
 }
 
-test('Maid RPG schema v3 validates with 0 errors and 0 warnings', async () => {
+test('Maid RPG manifest validates with 0 errors and 0 warnings at current schema version', async () => {
   const { compiled } = await loadMaid();
   const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { MANIFEST_SCHEMA_VERSION } = await loadSrc('core/limits.ts');
   const rep = validateManifest(compiled.manifest);
   assert.equal(rep.ok, true, rep.errors.join('; '));
   assert.equal(rep.errors.length, 0);
   assert.equal(rep.warnings.length, 0, `Unexpected warnings: ${rep.warnings.join('; ')}`);
-  assert.equal(compiled.manifest.schemaVersion, 3);
+  assert.equal(compiled.manifest.schemaVersion, MANIFEST_SCHEMA_VERSION);
 });
 
 test('Maid RPG includes all 6 Normal Event moods, all 9 World Random Event tables, Trauma, Complexes, Romantic Activities, Butler Colors, and Weather split', async () => {

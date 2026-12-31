@@ -12,6 +12,16 @@ import {
 
 export const STORE_STORAGE_KEY = 'litrpg_interpreter_state_v1';
 
+function resolveDefaultSceneMode(compiled: CompiledRuleset): string {
+  const modes = compiled.manifest.sceneModes;
+  if (!modes || typeof modes !== 'object') return '';
+  const keys = Object.keys(modes);
+  if (keys.length === 0) return '';
+  const defKey = compiled.manifest.defaultSceneMode;
+  if (defKey && defKey in modes) return defKey;
+  return keys[0];
+}
+
 export function createInitialActor(
   compiled: CompiledRuleset,
   id: string,
@@ -143,7 +153,12 @@ export function createInitialStore(
     relationships: [],
     decks,
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
-    stage: { name: '', roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat', fields: {} },
+    stage: {
+      name: '',
+      roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat',
+      mode: resolveDefaultSceneMode(compiled),
+      fields: {},
+    },
     ui: {
       activeTab: 'play',
       pendingDecision: null,
@@ -376,7 +391,20 @@ export function deserializeStoreFromStorage(
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
     world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
-    stage: parsed.stage && typeof parsed.stage === 'object' ? { ...base.stage, ...parsed.stage, fields: { ...(parsed.stage.fields || {}) } } : base.stage,
+    stage: parsed.stage && typeof parsed.stage === 'object'
+      ? {
+          ...base.stage,
+          ...parsed.stage,
+          mode:
+            typeof parsed.stage.mode === 'string' &&
+            (!compiled.manifest.sceneModes ||
+              Object.keys(compiled.manifest.sceneModes).length === 0 ||
+              parsed.stage.mode in compiled.manifest.sceneModes)
+              ? parsed.stage.mode
+              : base.stage.mode,
+          fields: { ...(parsed.stage.fields || {}) },
+        }
+      : base.stage,
     ui: parsed.ui && typeof parsed.ui === 'object'
       ? {
           ...base.ui,
