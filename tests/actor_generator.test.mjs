@@ -219,3 +219,117 @@ test('Actor Studio modal views and Cast Roster stay <= 120 nodes on Tri-State an
     }
   }
 });
+
+test('Generated actors get consistent slot-keyed baseAppearance with Option-1 anatomy occlusion, zero toy collision, and strict juvenile safety gate', async () => {
+  const { loaded } = await loadLorebook(TRI_LB_PATH);
+  const { generateActorFromSpec, parseAiActorJson } = await loadSrc('engine/actorGenerator.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { grantCatalogItem } = await loadSrc('engine/itemsFacilities.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Lead' });
+
+  // 1. Adult NPC receives all 8 frozen base appearance entries (including Option-1 anatomy_* slots)
+  const adult = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    {
+      name: 'Lyra',
+      role: 'npc',
+      level: 2,
+      axisValues: { roleTemplate: 'standard', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' },
+      extraAppearance: [{ slot: 'hair_color', prose: 'indigo hair', imageTags: 'indigo hair', priority: 35 }],
+    },
+    { rng: createRng(7), commit: true, switchTo: true }
+  );
+  const entries = adult.actor.profileMods?.appearanceEntries || [];
+  const bySlot = new Map(entries.map((e) => [e.slot, e]));
+  for (const s of ['build', 'skin', 'hair_color', 'hair_style', 'eye_color', 'anatomy_chest', 'anatomy_front', 'anatomy_rear']) {
+    assert.ok(bySlot.has(s), `Missing generated base appearance slot '${s}'`);
+  }
+  assert.equal(bySlot.get('hair_color').prose, 'indigo hair', 'Explicit extraAppearance should override pool roll');
+
+  // 2. While clothed in everyday_top + everyday_bottom, anatomy_* stays occluded while identity shows
+  grantCatalogItem(loaded.compiled, store, adult.actor.id, 'everyday_top', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, store, adult.actor.id, 'everyday_bottom', { autoEquip: true });
+  const clothedApp = buildCharacterAppearance(loaded.compiled, store, { actorId: adult.actor.id });
+  assert.ok(clothedApp.prose.includes('indigo hair'), clothedApp.prose);
+  assert.ok(clothedApp.prose.includes(bySlot.get('eye_color').prose), clothedApp.prose);
+  assert.ok(!clothedApp.prose.includes(bySlot.get('anatomy_chest').prose), `Clothed should occlude anatomy_chest: ${clothedApp.prose}`);
+  assert.ok(!clothedApp.prose.includes(bySlot.get('anatomy_front').prose), `Clothed should occlude anatomy_front: ${clothedApp.prose}`);
+  assert.ok(!clothedApp.prose.includes(bySlot.get('anatomy_rear').prose), `Clothed should occlude anatomy_rear: ${clothedApp.prose}`);
+
+  // 3. Unclothed + wearing plugs (intimate_front / intimate_rear): ZERO slot collision!
+  for (const inv of adult.actor.inventory) inv.equipped = false;
+  grantCatalogItem(loaded.compiled, store, adult.actor.id, 'vibrating_insert', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, store, adult.actor.id, 'tail_plug', { autoEquip: true });
+  store.stateRev++;
+  const nudeWithToys = buildCharacterAppearance(loaded.compiled, store, { actorId: adult.actor.id });
+  assert.ok(nudeWithToys.prose.includes(bySlot.get('anatomy_chest').prose), nudeWithToys.prose);
+  assert.ok(nudeWithToys.prose.includes(bySlot.get('anatomy_front').prose), `Missing anatomy_front alongside vibrating_insert: ${nudeWithToys.prose}`);
+  assert.ok(nudeWithToys.prose.includes(bySlot.get('anatomy_rear').prose), `Missing anatomy_rear alongside tail_plug: ${nudeWithToys.prose}`);
+  assert.ok(nudeWithToys.prose.includes('pulsing insert'), `Missing vibrating_insert prose: ${nudeWithToys.prose}`);
+  assert.ok(nudeWithToys.prose.includes('tail plug'), `Missing tail_plug prose: ${nudeWithToys.prose}`);
+
+  // 4. Equipping pelvis_gear (chastity_lock_belt) occludes anatomy_front, anatomy_rear, and both inserts together
+  grantCatalogItem(loaded.compiled, store, adult.actor.id, 'chastity_lock_belt', { autoEquip: true });
+  store.stateRev++;
+  const lockedApp = buildCharacterAppearance(loaded.compiled, store, { actorId: adult.actor.id });
+  assert.ok(lockedApp.prose.includes('chastity belt'), lockedApp.prose);
+  assert.ok(!lockedApp.prose.includes(bySlot.get('anatomy_front').prose), lockedApp.prose);
+  assert.ok(!lockedApp.prose.includes(bySlot.get('anatomy_rear').prose), lockedApp.prose);
+  assert.ok(!lockedApp.prose.includes('pulsing insert'), lockedApp.prose);
+  assert.ok(!lockedApp.prose.includes('tail plug'), lockedApp.prose);
+
+  // 5. Hard juvenile safety gate: child/teen NEVER receive anatomy_* or intimate_* slots even if injected
+  for (const ageCurve of ['child', 'teen']) {
+    const parsedJuv = parseAiActorJson(
+      JSON.stringify({
+        name: `Young ${ageCurve}`,
+        role: 'npc',
+        axisValues: { roleTemplate: 'civilian', ageCurve, size: ageCurve === 'child' ? 'small' : 'medium' },
+        appearance: [
+          { slot: 'eye_color', prose: 'bright hazel eyes' },
+          { slot: 'anatomy_chest', prose: 'SHOULD BE BLOCKED' },
+          { slot: 'anatomy_front', prose: 'SHOULD BE BLOCKED' },
+          { slot: 'intimate_front', prose: 'SHOULD BE BLOCKED' },
+        ],
+      }),
+      loaded.compiled,
+      { role: 'npc' }
+    );
+    assert.equal(parsedJuv.ok, true);
+    assert.ok(parsedJuv.spec.extraAppearance.every((e) => e.slot === 'eye_color'), `parseAiActorJson leaked adult slot for ${ageCurve}`);
+
+    const juv = generateActorFromSpec(
+      loaded.compiled,
+      store,
+      {
+        name: `Gen ${ageCurve}`,
+        role: 'npc',
+        axisValues: { roleTemplate: 'civilian', ageCurve, size: ageCurve === 'child' ? 'small' : 'medium' },
+        extraAppearance: [
+          { slot: 'anatomy_chest', prose: 'SHOULD BE BLOCKED' },
+          { slot: 'intimate_rear', prose: 'SHOULD BE BLOCKED' },
+        ],
+      },
+      { rng: createRng(11), commit: false }
+    );
+    const juvSlots = (juv.actor.profileMods?.appearanceEntries || []).map((e) => e.slot);
+    assert.ok(juvSlots.includes('hair_color') && juvSlots.includes('eye_color'));
+    for (const forbidden of ['anatomy_chest', 'anatomy_front', 'anatomy_rear', 'chest_under', 'intimate_front', 'intimate_rear']) {
+      assert.ok(!juvSlots.includes(forbidden), `Juvenile '${ageCurve}' must never receive slot '${forbidden}'`);
+    }
+  }
+
+  // 6. Creatures do not receive humanoid appearancePools
+  const creature = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Bog Drake', role: 'creature', axisValues: { roleTemplate: 'minion', apexAge: 'none', size: 'large', susceptibility: 'standard' } },
+    { rng: createRng(13), commit: false }
+  );
+  const cSlots = (creature.actor.profileMods?.appearanceEntries || []).map((e) => e.slot);
+  assert.ok(!cSlots.includes('hair_color') && !cSlots.includes('anatomy_chest'), `Creature should skip humanoid pools: ${cSlots}`);
+});

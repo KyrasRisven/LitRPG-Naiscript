@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.58
+version: 0.1.59
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798690454573
+updatedAt: 1798690829102
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798690454573
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.58';
-const MANIFEST_SCHEMA_VERSION = 11;
+const INTERPRETER_VERSION = '0.1.59';
+const MANIFEST_SCHEMA_VERSION = 12;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -67,18 +67,21 @@ const APPEARANCE_SLOT_DEFS                               = [
   { id: 'expression', order: 150, exclusive: true, occlusionDepth: 0 },
   { id: 'pose', order: 160, exclusive: true, occlusionDepth: 0 },
 
-  // Under-layers & Intimate (order 170-195)
+  // Under-layers & Intimate (order 164-195)
+  { id: 'anatomy_chest', order: 164, exclusive: true, occlusionDepth: 0 },
+  { id: 'anatomy_front', order: 166, exclusive: true, occlusionDepth: 0 },
+  { id: 'anatomy_rear', order: 168, exclusive: true, occlusionDepth: 0 },
   { id: 'chest_under', order: 170, exclusive: true, occlusionDepth: 0 },
   { id: 'intimate_front', order: 172, exclusive: true, occlusionDepth: 0 },
   { id: 'intimate_rear', order: 174, exclusive: true, occlusionDepth: 0 },
-  { id: 'underwear_top', order: 180, exclusive: true, occlusionDepth: 1, occludes: ['chest_under'] },
-  { id: 'underwear_bottom', order: 185, exclusive: true, occlusionDepth: 1, occludes: ['intimate_front', 'intimate_rear'] },
+  { id: 'underwear_top', order: 180, exclusive: true, occlusionDepth: 1, occludes: ['chest_under', 'anatomy_chest'] },
+  { id: 'underwear_bottom', order: 185, exclusive: true, occlusionDepth: 1, occludes: ['intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'] },
   {
     id: 'pelvis_gear',
     order: 195,
     exclusive: true,
     occlusionDepth: 2,
-    occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear'],
+    occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'],
   },
 
   // Legs & Feet (order 210-235)
@@ -174,6 +177,7 @@ const APPEARANCE_SLOT_DEFS                               = [
     occludes: [
       'device', 'full_enclosure', 'hood', 'outerwear', 'full_outfit',
       'restraints_arms', 'restraints_waist', 'restraints_legs',
+      'anatomy_chest', 'anatomy_front', 'anatomy_rear',
       'skin', 'markings', 'surface', 'ears', 'horns', 'wings', 'tail', 'held_main', 'held_off',
     ],
   },
@@ -2513,6 +2517,14 @@ function validateManifest(
         if (preset?.role && !(preset.role in roles)) {
           errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
         }
+      }
+    }
+    for (const pool of m.actorGenerator.appearancePools || []) {
+      if (!isValidAppearanceSlot(pool?.slot)) {
+        errors.push(`actorGenerator.appearancePools references invalid appearance slot '${pool?.slot}'.`);
+      }
+      if (!pool?.tableId || !(pool.tableId in tables)) {
+        errors.push(`actorGenerator.appearancePools slot '${pool?.slot}' references unknown tableId '${pool?.tableId}'.`);
       }
     }
   }
@@ -8738,6 +8750,54 @@ function cancelChargenWizard(store            )       {
 
 // ---- engine/actorGenerator.ts ----
 const ACTOR_GEN_IMAGE_RATINGS                         = ['general', 'sensitive', 'questionable', 'explicit'];
+
+const ADULT_ONLY_ANATOMY_SLOTS                              = new Set([
+  'anatomy_chest',
+  'anatomy_front',
+  'anatomy_rear',
+  'chest_under',
+  'intimate_front',
+  'intimate_rear',
+]);
+
+function rollAppearancePoolEntry(
+  tDef                      ,
+  slot                ,
+  priority        ,
+  rng
+)                       {
+  const entries = Array.isArray(tDef?.entries) ? tDef .entries  : [];
+  if (entries.length === 0) return null;
+  const entry = entries[rng.rollDie(entries.length) - 1];
+  if (!entry) return null;
+  if (entry.appearance && typeof entry.appearance === 'object') {
+    return {
+      ...entry.appearance,
+      slot,
+      priority: typeof entry.appearance.priority === 'number' && Number.isFinite(entry.appearance.priority)
+        ? entry.appearance.priority
+        : priority,
+    };
+  }
+  const vals = entry.values || {};
+  const prose = String(vals.prose ?? entry.label ?? '').trim();
+  const imageTags = vals.imageTags !== undefined && String(vals.imageTags).trim()
+    ? String(vals.imageTags).trim()
+    : undefined;
+  let imageRating                         ;
+  if (vals.imageRating !== undefined) {
+    const r = String(vals.imageRating).trim().toLowerCase().replace(/^rating:/, '');
+    if (ACTOR_GEN_IMAGE_RATINGS.includes(r               )) imageRating = r               ;
+  }
+  if (!prose && !imageTags && !imageRating) return null;
+  return {
+    slot,
+    priority,
+    ...(prose ? { prose } : {}),
+    ...(imageTags ? { imageTags } : {}),
+    ...(imageRating ? { imageRating } : {}),
+  };
+}
 function getActorGeneratorRoles(compiled                 )           {
   const m = compiled.manifest;
   if (m.roles && Object.keys(m.roles).length > 0) return Object.keys(m.roles);
@@ -9151,17 +9211,48 @@ function generateActorFromSpec(
     });
   }
 
-  // Traits & extra appearance & AI behavior
+  // Traits & extra appearance & deterministic appearancePools & AI behavior
   for (const t of spec.traits || []) {
     if (t && !actor.traits.includes(t)) actor.traits.push(t);
   }
+  const isJuvenile =
+    actor.flags.allowIntimate === 0 ||
+    actor.flags.adult === false ||
+    actor.flags.ageCurve === 'child' ||
+    actor.flags.ageCurve === 'teen';
+  const isMindless = Number(actor.flags.mindless) > 0 || actor.flags.susceptibility === 'immune';
+  if (isJuvenile) {
+    profileMods.appearanceEntries = profileMods.appearanceEntries .filter(
+      (e) => !e.slot || !ADULT_ONLY_ANATOMY_SLOTS.has(e.slot)
+    );
+  }
   for (const app of spec.extraAppearance || []) {
     if (!app || typeof app !== 'object') continue;
+    const slot                 = isValidAppearanceSlot(app.slot) ? app.slot : 'other';
+    if (isJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
     profileMods.appearanceEntries .push({
       ...app,
-      slot: isValidAppearanceSlot(app.slot) ? app.slot : 'other',
+      slot,
       priority: typeof app.priority === 'number' && Number.isFinite(app.priority) ? app.priority : 40,
     });
+  }
+  const coveredSlots = new Set                (
+    profileMods.appearanceEntries
+      .map((e) => e.slot)
+      .filter((s)                      => isValidAppearanceSlot(s))
+  );
+  for (const pool of ag?.appearancePools || []) {
+    if (!pool || !isValidAppearanceSlot(pool.slot)) continue;
+    if (coveredSlots.has(pool.slot)) continue;
+    if (Array.isArray(pool.appliesToRoles) && pool.appliesToRoles.length > 0 && !pool.appliesToRoles.includes(role)) {
+      continue;
+    }
+    if (pool.adultOnly && (isJuvenile || isMindless)) continue;
+    const rolled = rollAppearancePoolEntry(m.tables?.[pool.tableId], pool.slot, pool.priority ?? 32, rng);
+    if (rolled && (rolled.prose || rolled.imageTags)) {
+      profileMods.appearanceEntries .push(rolled);
+      coveredSlots.add(pool.slot);
+    }
   }
   if (spec.notes && spec.notes.trim()) {
     actor.flags.notes = spec.notes.trim();
@@ -9358,6 +9449,7 @@ function buildAiActorPrompt(
     ...(axisLines.length > 0 ? [`Valid axisValues:\n${axisLines.join('\n')}`] : []),
     `Valid items (optional starter gear): ${items || 'none'}`,
     `Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}): ${slots}`,
+    `Appearance guidance: keep each slot's prose to 3-6 words (noun/modifier phrase). Prefer visible identity slots (subject, build, skin, hair_color, hair_style, eye_color). For consenting adult characters only (never child/teen), you may optionally include auto-occluded base anatomy slots (anatomy_chest, anatomy_front, anatomy_rear with imageRating); omitted base slots are filled deterministically and stay hidden while clothed.`,
     `The deterministic engine computes final stats, HP, shields, and skill bonuses from role, level, archetype, and axisValues.`,
     ...(ag?.aiPromptHint ? [`Ruleset guidance: ${ag.aiPromptHint}`] : []),
     ...(ag?.aiExample ? [`Example valid JSON: ${JSON.stringify(ag.aiExample)}`] : []),
@@ -9443,11 +9535,13 @@ function parseAiActorJson(
     }
   }
 
+  const parsedJuvenile = axisValues.ageCurve === 'child' || axisValues.ageCurve === 'teen';
   const extraAppearance                  = [];
   if (Array.isArray(parsed.appearance)) {
     for (const raw of parsed.appearance) {
       if (!raw || typeof raw !== 'object') continue;
       const slot                 = isValidAppearanceSlot(raw.slot) ? raw.slot : 'other';
+      if (parsedJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
       const entry                = {
         slot,
         priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority) ? raw.priority : 40,
@@ -13709,6 +13803,9 @@ const DEFERRED_TEMPLATE_KEYS = new Set([
 const PRIMARY_OUTFIT_COLOR_TOKEN_RE = /\{\{\s*(?:outfit_color|outfit_color_prefix|outfit_color_1|outfit_color_1_prefix)\s*\}\}/;
 
 const UNDERLAYER_THROUGH_SLOTS = new Set                ([
+  'anatomy_chest',
+  'anatomy_front',
+  'anatomy_rear',
   'chest_under',
   'intimate_front',
   'intimate_rear',
@@ -19548,7 +19645,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 11,
+  schemaVersion: 12,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',

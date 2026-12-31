@@ -21,6 +21,9 @@ export type AppearanceSlot =
   | 'tail'
   | 'expression'
   | 'pose'
+  | 'anatomy_chest'
+  | 'anatomy_front'
+  | 'anatomy_rear'
   | 'chest_under'
   | 'intimate_front'
   | 'intimate_rear'
@@ -333,6 +336,14 @@ export interface ActorGeneratorPresetDef {
   runChargen?: boolean;
 }
 
+export interface ActorGeneratorAppearancePoolDef {
+  slot: AppearanceSlot;
+  tableId: string;
+  appliesToRoles?: string[];
+  adultOnly?: boolean;
+  priority?: number;
+}
+
 export interface ActorGeneratorConfigDef {
   enabled?: boolean;
   defaultLevel?: number;
@@ -340,6 +351,7 @@ export interface ActorGeneratorConfigDef {
   axes?: ActorGeneratorAxisDef[];
   levelScaling?: ActorGeneratorLevelScalingDef;
   presets?: ActorGeneratorPresetDef[];
+  appearancePools?: ActorGeneratorAppearancePoolDef[];
   nameTablesByRole?: Record<string, string>;
   aiDraftEnabled?: boolean;
   aiDraftModel?: string;

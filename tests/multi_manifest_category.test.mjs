@@ -145,11 +145,15 @@ test('multi-manifest: loading a new lorebook clears existing characters and show
     'Character bar must show create-character prompt'
   );
 
-  // Switch to Play tab and click 'Create Character' from empty state
+  // Switch to Play tab and click 'Create Character' from empty state (opens Actor Studio picker modal)
   await getLastPanel().find((n) => n.type === 'button' && n.text === 'Play').callback();
   const emptyPlayNodes = getLastPanel();
   await emptyPlayNodes.find((n) => n.type === 'button' && n.text === 'Create Character').callback();
+  assert.equal(host.getState().store.ui.pendingDecision?.kind, 'actor_gen', 'Create Character should open Actor Studio picker');
+  const quickRoleBtn = getLastPanel().find((n) => n.type === 'button' && n.text !== '+ Create' && String(n.text || '').startsWith('+ '));
+  assert.ok(quickRoleBtn, 'Actor Studio picker should show quick-add role buttons');
+  await quickRoleBtn.callback();
   const afterCreate = host.getState();
-  assert.equal(Object.keys(afterCreate.store.actors).length, 1, '+ Create button should create a fresh character');
+  assert.equal(Object.keys(afterCreate.store.actors).length, 1, 'Quick-add button should create a fresh character');
   assert.ok(afterCreate.store.activeActorId.length > 0);
 });

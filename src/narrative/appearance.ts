@@ -70,6 +70,9 @@ const DEFERRED_TEMPLATE_KEYS = new Set([
 const PRIMARY_OUTFIT_COLOR_TOKEN_RE = /\{\{\s*(?:outfit_color|outfit_color_prefix|outfit_color_1|outfit_color_1_prefix)\s*\}\}/;
 
 const UNDERLAYER_THROUGH_SLOTS = new Set<AppearanceSlot>([
+  'anatomy_chest',
+  'anatomy_front',
+  'anatomy_rear',
   'chest_under',
   'intimate_front',
   'intimate_rear',

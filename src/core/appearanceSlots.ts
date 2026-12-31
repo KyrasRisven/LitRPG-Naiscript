@@ -21,18 +21,21 @@ export const APPEARANCE_SLOT_DEFS: readonly AppearanceSlotDef[] = [
   { id: 'expression', order: 150, exclusive: true, occlusionDepth: 0 },
   { id: 'pose', order: 160, exclusive: true, occlusionDepth: 0 },
 
-  // Under-layers & Intimate (order 170-195)
+  // Under-layers & Intimate (order 164-195)
+  { id: 'anatomy_chest', order: 164, exclusive: true, occlusionDepth: 0 },
+  { id: 'anatomy_front', order: 166, exclusive: true, occlusionDepth: 0 },
+  { id: 'anatomy_rear', order: 168, exclusive: true, occlusionDepth: 0 },
   { id: 'chest_under', order: 170, exclusive: true, occlusionDepth: 0 },
   { id: 'intimate_front', order: 172, exclusive: true, occlusionDepth: 0 },
   { id: 'intimate_rear', order: 174, exclusive: true, occlusionDepth: 0 },
-  { id: 'underwear_top', order: 180, exclusive: true, occlusionDepth: 1, occludes: ['chest_under'] },
-  { id: 'underwear_bottom', order: 185, exclusive: true, occlusionDepth: 1, occludes: ['intimate_front', 'intimate_rear'] },
+  { id: 'underwear_top', order: 180, exclusive: true, occlusionDepth: 1, occludes: ['chest_under', 'anatomy_chest'] },
+  { id: 'underwear_bottom', order: 185, exclusive: true, occlusionDepth: 1, occludes: ['intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'] },
   {
     id: 'pelvis_gear',
     order: 195,
     exclusive: true,
     occlusionDepth: 2,
-    occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear'],
+    occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'],
   },
 
   // Legs & Feet (order 210-235)
@@ -128,6 +131,7 @@ export const APPEARANCE_SLOT_DEFS: readonly AppearanceSlotDef[] = [
     occludes: [
       'device', 'full_enclosure', 'hood', 'outerwear', 'full_outfit',
       'restraints_arms', 'restraints_waist', 'restraints_legs',
+      'anatomy_chest', 'anatomy_front', 'anatomy_rear',
       'skin', 'markings', 'surface', 'ears', 'horns', 'wings', 'tail', 'held_main', 'held_off',
     ],
   },

@@ -27,6 +27,54 @@ import { buildEncounterTable } from './stage.ts';
 
 const ACTOR_GEN_IMAGE_RATINGS: readonly ImageRating[] = ['general', 'sensitive', 'questionable', 'explicit'];
 
+const ADULT_ONLY_ANATOMY_SLOTS: ReadonlySet<AppearanceSlot> = new Set([
+  'anatomy_chest',
+  'anatomy_front',
+  'anatomy_rear',
+  'chest_under',
+  'intimate_front',
+  'intimate_rear',
+]);
+
+function rollAppearancePoolEntry(
+  tDef: TableDef | undefined,
+  slot: AppearanceSlot,
+  priority: number,
+  rng: Rng
+): AppearanceDef | null {
+  const entries = Array.isArray(tDef?.entries) ? tDef!.entries! : [];
+  if (entries.length === 0) return null;
+  const entry = entries[rng.rollDie(entries.length) - 1];
+  if (!entry) return null;
+  if (entry.appearance && typeof entry.appearance === 'object') {
+    return {
+      ...entry.appearance,
+      slot,
+      priority: typeof entry.appearance.priority === 'number' && Number.isFinite(entry.appearance.priority)
+        ? entry.appearance.priority
+        : priority,
+    };
+  }
+  const vals = entry.values || {};
+  const prose = String(vals.prose ?? entry.label ?? '').trim();
+  const imageTags = vals.imageTags !== undefined && String(vals.imageTags).trim()
+    ? String(vals.imageTags).trim()
+    : undefined;
+  let imageRating: ImageRating | undefined;
+  if (vals.imageRating !== undefined) {
+    const r = String(vals.imageRating).trim().toLowerCase().replace(/^rating:/, '');
+    if (ACTOR_GEN_IMAGE_RATINGS.includes(r as ImageRating)) imageRating = r as ImageRating;
+  }
+  if (!prose && !imageTags && !imageRating) return null;
+  return {
+    slot,
+    priority,
+    ...(prose ? { prose } : {}),
+    ...(imageTags ? { imageTags } : {}),
+    ...(imageRating ? { imageRating } : {}),
+  };
+}
+
 export interface ActorGenSpec {
   name?: string;
   role?: string;
@@ -489,17 +537,48 @@ export function generateActorFromSpec(
     });
   }
 
-  // Traits & extra appearance & AI behavior
+  // Traits & extra appearance & deterministic appearancePools & AI behavior
   for (const t of spec.traits || []) {
     if (t && !actor.traits.includes(t)) actor.traits.push(t);
   }
+  const isJuvenile =
+    actor.flags.allowIntimate === 0 ||
+    actor.flags.adult === false ||
+    actor.flags.ageCurve === 'child' ||
+    actor.flags.ageCurve === 'teen';
+  const isMindless = Number(actor.flags.mindless) > 0 || actor.flags.susceptibility === 'immune';
+  if (isJuvenile) {
+    profileMods.appearanceEntries = profileMods.appearanceEntries!.filter(
+      (e) => !e.slot || !ADULT_ONLY_ANATOMY_SLOTS.has(e.slot)
+    );
+  }
   for (const app of spec.extraAppearance || []) {
     if (!app || typeof app !== 'object') continue;
+    const slot: AppearanceSlot = isValidAppearanceSlot(app.slot) ? app.slot : 'other';
+    if (isJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
     profileMods.appearanceEntries!.push({
       ...app,
-      slot: isValidAppearanceSlot(app.slot) ? app.slot : 'other',
+      slot,
       priority: typeof app.priority === 'number' && Number.isFinite(app.priority) ? app.priority : 40,
     });
+  }
+  const coveredSlots = new Set<AppearanceSlot>(
+    profileMods.appearanceEntries!
+      .map((e) => e.slot)
+      .filter((s): s is AppearanceSlot => isValidAppearanceSlot(s))
+  );
+  for (const pool of ag?.appearancePools || []) {
+    if (!pool || !isValidAppearanceSlot(pool.slot)) continue;
+    if (coveredSlots.has(pool.slot)) continue;
+    if (Array.isArray(pool.appliesToRoles) && pool.appliesToRoles.length > 0 && !pool.appliesToRoles.includes(role)) {
+      continue;
+    }
+    if (pool.adultOnly && (isJuvenile || isMindless)) continue;
+    const rolled = rollAppearancePoolEntry(m.tables?.[pool.tableId], pool.slot, pool.priority ?? 32, rng);
+    if (rolled && (rolled.prose || rolled.imageTags)) {
+      profileMods.appearanceEntries!.push(rolled);
+      coveredSlots.add(pool.slot);
+    }
   }
   if (spec.notes && spec.notes.trim()) {
     actor.flags.notes = spec.notes.trim();
@@ -702,6 +781,7 @@ export function buildAiActorPrompt(
     ...(axisLines.length > 0 ? [`Valid axisValues:\n${axisLines.join('\n')}`] : []),
     `Valid items (optional starter gear): ${items || 'none'}`,
     `Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}): ${slots}`,
+    `Appearance guidance: keep each slot's prose to 3-6 words (noun/modifier phrase). Prefer visible identity slots (subject, build, skin, hair_color, hair_style, eye_color). For consenting adult characters only (never child/teen), you may optionally include auto-occluded base anatomy slots (anatomy_chest, anatomy_front, anatomy_rear with imageRating); omitted base slots are filled deterministically and stay hidden while clothed.`,
     `The deterministic engine computes final stats, HP, shields, and skill bonuses from role, level, archetype, and axisValues.`,
     ...(ag?.aiPromptHint ? [`Ruleset guidance: ${ag.aiPromptHint}`] : []),
     ...(ag?.aiExample ? [`Example valid JSON: ${JSON.stringify(ag.aiExample)}`] : []),
@@ -788,11 +868,13 @@ export function parseAiActorJson(
     }
   }
 
+  const parsedJuvenile = axisValues.ageCurve === 'child' || axisValues.ageCurve === 'teen';
   const extraAppearance: AppearanceDef[] = [];
   if (Array.isArray(parsed.appearance)) {
     for (const raw of parsed.appearance) {
       if (!raw || typeof raw !== 'object') continue;
       const slot: AppearanceSlot = isValidAppearanceSlot(raw.slot) ? raw.slot : 'other';
+      if (parsedJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
       const entry: AppearanceDef = {
         slot,
         priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority) ? raw.priority : 40,

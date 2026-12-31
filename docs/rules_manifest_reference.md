@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `11`
-> **Schema Fingerprint:** `0d7ed4ab726e6bf0`
+> **Schema Version:** `12`
+> **Schema Fingerprint:** `d5e20c079352a595`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -426,12 +426,13 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ContentCreatorConfigDef`: `enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`.
 - `RulesetOverlay`: `overlaySchemaVersion`, `targetRulesetId`, `updatedAt`, `items`, `facilities`, `powers`, `conditions`, `restraints`, `tableAdditions`, `meta`.
 
-### `ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorAxisEffectsDef` / `ActorGeneratorLevelScalingDef` / `ActorGeneratorPresetDef`
+### `ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorAxisEffectsDef` / `ActorGeneratorLevelScalingDef` / `ActorGeneratorPresetDef` / `ActorGeneratorAppearancePoolDef`
 - `ActorGeneratorAxisEffectsDef`: `attrArrayKey`, `attrDeltas`, `attrBaselines`, `levelFromKey`, `resourceMults`, `shieldPool` (`resource`, `ratioKey`, `label`), `derivedMods`, `skillMods`, `trainedSkillCountKey`, `flagKeys`, `appearanceSlot`, `omitResourcesWhenKey` (`flagKey`, `resources`).
 - `ActorGeneratorAxisDef`: `key`, `label`, `tableId`, `appliesToRoles`, `defaultEntryKey`, `optional`, `effects`.
 - `ActorGeneratorLevelScalingDef`: `evenLevelAttrStep`, `asiLevels`, `attrCap`, `grantClassFeaturesToLevel`, `tierTableId`.
 - `ActorGeneratorPresetDef`: `id`, `label`, `role`, `level`, `playerControlled`, `archetype`, `axisValues`, `grantItems`, `runChargen`.
-- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `presets`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
+- `ActorGeneratorAppearancePoolDef`: `slot`, `tableId`, `appliesToRoles`, `adultOnly`, `priority`.
+- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `presets`, `appearancePools`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
 
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.
@@ -750,12 +751,15 @@ Properties: `id`, `order`, `exclusive`, `occlusionDepth`, `occludes`.
 | `tail` | 140 | Yes | 0 | — |
 | `expression` | 150 | Yes | 0 | — |
 | `pose` | 160 | Yes | 0 | — |
+| `anatomy_chest` | 164 | Yes | 0 | — |
+| `anatomy_front` | 166 | Yes | 0 | — |
+| `anatomy_rear` | 168 | Yes | 0 | — |
 | `chest_under` | 170 | Yes | 0 | — |
 | `intimate_front` | 172 | Yes | 0 | — |
 | `intimate_rear` | 174 | Yes | 0 | — |
-| `underwear_top` | 180 | Yes | 1 | `chest_under` |
-| `underwear_bottom` | 185 | Yes | 1 | `intimate_front`, `intimate_rear` |
-| `pelvis_gear` | 195 | Yes | 2 | `underwear_bottom`, `intimate_front`, `intimate_rear` |
+| `underwear_top` | 180 | Yes | 1 | `chest_under`, `anatomy_chest` |
+| `underwear_bottom` | 185 | Yes | 1 | `intimate_front`, `intimate_rear`, `anatomy_front`, `anatomy_rear` |
+| `pelvis_gear` | 195 | Yes | 2 | `underwear_bottom`, `intimate_front`, `intimate_rear`, `anatomy_front`, `anatomy_rear` |
 | `legwear` | 210 | Yes | 0 | — |
 | `ankles` | 215 | Yes | 0 | — |
 | `footwear` | 225 | Yes | 2 | `ankles` |

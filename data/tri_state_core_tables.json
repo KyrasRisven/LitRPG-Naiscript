@@ -1012,5 +1012,125 @@
         }
       }
     ]
+  },
+  "appearance_build": {
+    "id": "appearance_build",
+    "label": "Appearance — Build",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Slender", "values": { "key": "slender", "prose": "slender and lithe", "imageTags": "slender, lithe" } },
+      { "range": "2", "label": "Athletic", "values": { "key": "athletic", "prose": "lean and athletic", "imageTags": "athletic, toned" } },
+      { "range": "3", "label": "Wiry", "values": { "key": "wiry", "prose": "wiry and agile", "imageTags": "lean, wiry" } },
+      { "range": "4", "label": "Curvy", "values": { "key": "curvy", "prose": "softly curved figure", "imageTags": "curvy" } },
+      { "range": "5", "label": "Broad", "values": { "key": "broad", "prose": "broad-shouldered and solid", "imageTags": "broad shoulders, muscular" } },
+      { "range": "6", "label": "Sturdy", "values": { "key": "sturdy", "prose": "sturdy, compact frame", "imageTags": "sturdy build" } }
+    ]
+  },
+  "appearance_skin": {
+    "id": "appearance_skin",
+    "label": "Appearance — Skin",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Pale Freckled", "values": { "key": "pale_freckled", "prose": "pale freckled skin", "imageTags": "pale skin, freckles" } },
+      { "range": "2", "label": "Fair Warm", "values": { "key": "fair_warm", "prose": "fair warm skin", "imageTags": "fair skin" } },
+      { "range": "3", "label": "Golden", "values": { "key": "golden", "prose": "sunlit golden skin", "imageTags": "light tan skin" } },
+      { "range": "4", "label": "Olive", "values": { "key": "olive", "prose": "warm olive skin", "imageTags": "olive skin" } },
+      { "range": "5", "label": "Bronze", "values": { "key": "bronze", "prose": "rich bronze skin", "imageTags": "dark skin, bronze skin" } },
+      { "range": "6", "label": "Umber", "values": { "key": "umber", "prose": "deep umber skin", "imageTags": "dark skin" } }
+    ]
+  },
+  "appearance_hair_color": {
+    "id": "appearance_hair_color",
+    "label": "Appearance — Hair Color",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Raven", "values": { "key": "raven", "prose": "raven-black hair", "imageTags": "black hair" } },
+      { "range": "2", "label": "Chestnut", "values": { "key": "chestnut", "prose": "chestnut-brown hair", "imageTags": "brown hair" } },
+      { "range": "3", "label": "Auburn", "values": { "key": "auburn", "prose": "warm auburn hair", "imageTags": "auburn hair" } },
+      { "range": "4", "label": "Blonde", "values": { "key": "blonde", "prose": "golden-blonde hair", "imageTags": "blonde hair" } },
+      { "range": "5", "label": "Copper", "values": { "key": "copper", "prose": "copper-red hair", "imageTags": "red hair" } },
+      { "range": "6", "label": "Silver", "values": { "key": "silver", "prose": "ash-silver hair", "imageTags": "silver hair" } },
+      { "range": "7", "label": "Honey", "values": { "key": "honey", "prose": "honey-brown hair", "imageTags": "light brown hair" } },
+      { "range": "8", "label": "Espresso", "values": { "key": "espresso", "prose": "dark espresso hair", "imageTags": "dark brown hair" } }
+    ]
+  },
+  "appearance_hair_style": {
+    "id": "appearance_hair_style",
+    "label": "Appearance — Hair Style",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Loose Long", "values": { "key": "loose_long", "prose": "worn loose past the shoulders", "imageTags": "long hair, loose hair" } },
+      { "range": "2", "label": "Low Bun", "values": { "key": "low_bun", "prose": "gathered in a neat low bun", "imageTags": "hair bun, low bun" } },
+      { "range": "3", "label": "Side Braid", "values": { "key": "side_braid", "prose": "in a loose side braid", "imageTags": "side braid, long hair" } },
+      { "range": "4", "label": "Cropped", "values": { "key": "cropped", "prose": "cropped short and tousled", "imageTags": "short hair, messy hair" } },
+      { "range": "5", "label": "High Ponytail", "values": { "key": "high_ponytail", "prose": "tied back in a high ponytail", "imageTags": "high ponytail" } },
+      { "range": "6", "label": "Sleek Bob", "values": { "key": "sleek_bob", "prose": "cut in a sleek chin-length bob", "imageTags": "bob cut, short hair" } },
+      { "range": "7", "label": "Soft Waves", "values": { "key": "soft_waves", "prose": "falling in soft shoulder-length waves", "imageTags": "medium hair, wavy hair" } },
+      { "range": "8", "label": "Twin Braids", "values": { "key": "twin_braids", "prose": "woven into twin braids", "imageTags": "twin braids" } }
+    ]
+  },
+  "appearance_eye_color": {
+    "id": "appearance_eye_color",
+    "label": "Appearance — Eye Color",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Amber", "values": { "key": "amber", "prose": "warm amber eyes", "imageTags": "amber eyes" } },
+      { "range": "2", "label": "Emerald", "values": { "key": "emerald", "prose": "clear emerald eyes", "imageTags": "green eyes" } },
+      { "range": "3", "label": "Slate Blue", "values": { "key": "slate_blue", "prose": "cool slate-blue eyes", "imageTags": "blue eyes" } },
+      { "range": "4", "label": "Hazel", "values": { "key": "hazel", "prose": "deep hazel eyes", "imageTags": "hazel eyes" } },
+      { "range": "5", "label": "Espresso", "values": { "key": "espresso", "prose": "dark espresso eyes", "imageTags": "brown eyes" } },
+      { "range": "6", "label": "Silver-Grey", "values": { "key": "silver_grey", "prose": "pale silver-grey eyes", "imageTags": "grey eyes" } },
+      { "range": "7", "label": "Violet", "values": { "key": "violet", "prose": "bright violet eyes", "imageTags": "purple eyes" } },
+      { "range": "8", "label": "Golden", "values": { "key": "golden", "prose": "sharp golden eyes", "imageTags": "yellow eyes" } }
+    ]
+  },
+  "appearance_anatomy_chest": {
+    "id": "appearance_anatomy_chest",
+    "label": "Appearance — Base Chest Anatomy (Adult Only)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Modest", "values": { "key": "modest", "prose": "a slender, modest bare chest", "imageTags": "small breasts, nude", "imageRating": "explicit" } },
+      { "range": "2", "label": "Balanced", "values": { "key": "balanced", "prose": "a balanced, softly rounded bare chest", "imageTags": "medium breasts, nude", "imageRating": "explicit" } },
+      { "range": "3", "label": "Full", "values": { "key": "full", "prose": "a full, softly contoured bare chest", "imageTags": "large breasts, nude", "imageRating": "explicit" } },
+      { "range": "4", "label": "Toned", "values": { "key": "toned", "prose": "a lean, toned bare chest", "imageTags": "toned chest, nude", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_front": {
+    "id": "appearance_anatomy_front",
+    "label": "Appearance — Base Front Anatomy (Adult Only)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Smooth", "values": { "key": "smooth", "prose": "smooth bare skin along the lower hips", "imageTags": "nude, bare hips", "imageRating": "explicit" } },
+      { "range": "2", "label": "Trimmed", "values": { "key": "trimmed", "prose": "neatly kept bare lower contour", "imageTags": "nude, bare hips", "imageRating": "explicit" } },
+      { "range": "3", "label": "Toned", "values": { "key": "toned", "prose": "lean, defined bare hips and waist", "imageTags": "nude, toned abdomen", "imageRating": "explicit" } },
+      { "range": "4", "label": "Soft", "values": { "key": "soft", "prose": "softly curved bare hips and waist", "imageTags": "nude, wide hips", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_rear": {
+    "id": "appearance_anatomy_rear",
+    "label": "Appearance — Base Rear Anatomy (Adult Only)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Firm", "values": { "key": "firm", "prose": "a firm, athletic bare silhouette", "imageTags": "toned rear, nude", "imageRating": "questionable" } },
+      { "range": "2", "label": "Slender", "values": { "key": "slender", "prose": "a slender, tapered bare silhouette", "imageTags": "slender rear, nude", "imageRating": "questionable" } },
+      { "range": "3", "label": "Curved", "values": { "key": "curved", "prose": "a plush, rounded bare silhouette", "imageTags": "curvy rear, nude", "imageRating": "questionable" } },
+      { "range": "4", "label": "Broad", "values": { "key": "broad", "prose": "a solid, sculpted bare silhouette", "imageTags": "sculpted rear, nude", "imageRating": "questionable" } }
+    ]
   }
 }

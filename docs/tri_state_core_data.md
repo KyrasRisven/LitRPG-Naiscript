@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.2` · **Schema:** `v11`
+> **ID:** `tri_state_core` · **Version:** `v1.0.3` · **Schema:** `v12`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -18,7 +18,7 @@
 - [Roles, Core Paths, Powers & Traits](#roles-core-paths-powers-traits)
 - [Achievements (12)](#achievements-12)
 - [Checks, Spend Actions, Defeat Conditions & Chargen](#checks-spend-actions-defeat-conditions-chargen)
-- [Scaling & Reference Tables (10)](#scaling-reference-tables-10)
+- [Scaling & Reference Tables (18)](#scaling-reference-tables-18)
 - [Hooks, Observer Routing & Context Summary](#hooks-observer-routing-context-summary)
 
 ---
@@ -367,7 +367,7 @@
 
 ---
 
-## Scaling & Reference Tables (10)
+## Scaling & Reference Tables (18)
 
 ### Age Curves — Mortal / Humanoid (`age_mortal_modifiers`)
 
@@ -474,6 +474,110 @@ Kind: `list_1d` · Dice: `1d5`
 | `3` | T2 (Lv. 6–10) | T2 | `6` | `10` | `75` | `150` | `250` | `400` | `1000` | `300` | `800` | `1` | `2` | `300` | `600` | `2` | `2` |
 | `4` | T3 (Lv. 10–15) | T3 | `10` | `15` | `140` | `280` | `450` | `1500` | `3500` | `1000` | `2500` | `2` | `3` | `1000` | `2000` | `2` | `3` |
 | `5` | T4 (Lv. 15–20) | T4 | `15` | `20` | `225` | `450` | `750` | `5000` | `10000` | `5000` | `10000` | `4` | `6` | `5000` | `10000` | `4` | `6` |
+
+### Appearance — Build (`appearance_build`)
+
+Kind: `list_1d` · Dice: `1d6`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Slender | slender | slender and lithe | slender, lithe |
+| `2` | Athletic | athletic | lean and athletic | athletic, toned |
+| `3` | Wiry | wiry | wiry and agile | lean, wiry |
+| `4` | Curvy | curvy | softly curved figure | curvy |
+| `5` | Broad | broad | broad-shouldered and solid | broad shoulders, muscular |
+| `6` | Sturdy | sturdy | sturdy, compact frame | sturdy build |
+
+### Appearance — Skin (`appearance_skin`)
+
+Kind: `list_1d` · Dice: `1d6`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Pale Freckled | pale_freckled | pale freckled skin | pale skin, freckles |
+| `2` | Fair Warm | fair_warm | fair warm skin | fair skin |
+| `3` | Golden | golden | sunlit golden skin | light tan skin |
+| `4` | Olive | olive | warm olive skin | olive skin |
+| `5` | Bronze | bronze | rich bronze skin | dark skin, bronze skin |
+| `6` | Umber | umber | deep umber skin | dark skin |
+
+### Appearance — Hair Color (`appearance_hair_color`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Raven | raven | raven-black hair | black hair |
+| `2` | Chestnut | chestnut | chestnut-brown hair | brown hair |
+| `3` | Auburn | auburn | warm auburn hair | auburn hair |
+| `4` | Blonde | blonde | golden-blonde hair | blonde hair |
+| `5` | Copper | copper | copper-red hair | red hair |
+| `6` | Silver | silver | ash-silver hair | silver hair |
+| `7` | Honey | honey | honey-brown hair | light brown hair |
+| `8` | Espresso | espresso | dark espresso hair | dark brown hair |
+
+### Appearance — Hair Style (`appearance_hair_style`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Loose Long | loose_long | worn loose past the shoulders | long hair, loose hair |
+| `2` | Low Bun | low_bun | gathered in a neat low bun | hair bun, low bun |
+| `3` | Side Braid | side_braid | in a loose side braid | side braid, long hair |
+| `4` | Cropped | cropped | cropped short and tousled | short hair, messy hair |
+| `5` | High Ponytail | high_ponytail | tied back in a high ponytail | high ponytail |
+| `6` | Sleek Bob | sleek_bob | cut in a sleek chin-length bob | bob cut, short hair |
+| `7` | Soft Waves | soft_waves | falling in soft shoulder-length waves | medium hair, wavy hair |
+| `8` | Twin Braids | twin_braids | woven into twin braids | twin braids |
+
+### Appearance — Eye Color (`appearance_eye_color`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Amber | amber | warm amber eyes | amber eyes |
+| `2` | Emerald | emerald | clear emerald eyes | green eyes |
+| `3` | Slate Blue | slate_blue | cool slate-blue eyes | blue eyes |
+| `4` | Hazel | hazel | deep hazel eyes | hazel eyes |
+| `5` | Espresso | espresso | dark espresso eyes | brown eyes |
+| `6` | Silver-Grey | silver_grey | pale silver-grey eyes | grey eyes |
+| `7` | Violet | violet | bright violet eyes | purple eyes |
+| `8` | Golden | golden | sharp golden eyes | yellow eyes |
+
+### Appearance — Base Chest Anatomy (Adult Only) (`appearance_anatomy_chest`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Modest | modest | a slender, modest bare chest | small breasts, nude | explicit |
+| `2` | Balanced | balanced | a balanced, softly rounded bare chest | medium breasts, nude | explicit |
+| `3` | Full | full | a full, softly contoured bare chest | large breasts, nude | explicit |
+| `4` | Toned | toned | a lean, toned bare chest | toned chest, nude | explicit |
+
+### Appearance — Base Front Anatomy (Adult Only) (`appearance_anatomy_front`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Smooth | smooth | smooth bare skin along the lower hips | nude, bare hips | explicit |
+| `2` | Trimmed | trimmed | neatly kept bare lower contour | nude, bare hips | explicit |
+| `3` | Toned | toned | lean, defined bare hips and waist | nude, toned abdomen | explicit |
+| `4` | Soft | soft | softly curved bare hips and waist | nude, wide hips | explicit |
+
+### Appearance — Base Rear Anatomy (Adult Only) (`appearance_anatomy_rear`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Firm | firm | a firm, athletic bare silhouette | toned rear, nude | questionable |
+| `2` | Slender | slender | a slender, tapered bare silhouette | slender rear, nude | questionable |
+| `3` | Curved | curved | a plush, rounded bare silhouette | curvy rear, nude | questionable |
+| `4` | Broad | broad | a solid, sculpted bare silhouette | sculpted rear, nude | questionable |
 
 ### Tri-State Character Names (`tri_state_names`)
 

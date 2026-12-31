@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 11,
+  schemaVersion: 12,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.2',
+  version: '1.0.3',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1667,6 +1667,16 @@ const TRI_STATE_CORE_MANIFEST = {
       { id: 'elite_rival', label: 'Elite Rival', role: 'npc', level: 4, archetype: 'random', axisValues: { roleTemplate: 'elite', ageCurve: 'adult', size: 'medium', susceptibility: 'stoic' } },
       { id: 'apex_boss', label: 'Apex Boss', role: 'creature', level: 9, axisValues: { roleTemplate: 'boss', apexAge: 'young', size: 'large', susceptibility: 'imperious' } },
     ],
+    appearancePools: [
+      { slot: 'build', tableId: 'appearance_build', appliesToRoles: ['pc', 'companion', 'npc'], priority: 30 },
+      { slot: 'skin', tableId: 'appearance_skin', appliesToRoles: ['pc', 'companion', 'npc'], priority: 30 },
+      { slot: 'hair_color', tableId: 'appearance_hair_color', appliesToRoles: ['pc', 'companion', 'npc'], priority: 30 },
+      { slot: 'hair_style', tableId: 'appearance_hair_style', appliesToRoles: ['pc', 'companion', 'npc'], priority: 30 },
+      { slot: 'eye_color', tableId: 'appearance_eye_color', appliesToRoles: ['pc', 'companion', 'npc'], priority: 30 },
+      { slot: 'anatomy_chest', tableId: 'appearance_anatomy_chest', appliesToRoles: ['pc', 'companion', 'npc'], adultOnly: true, priority: 30 },
+      { slot: 'anatomy_front', tableId: 'appearance_anatomy_front', appliesToRoles: ['pc', 'companion', 'npc'], adultOnly: true, priority: 30 },
+      { slot: 'anatomy_rear', tableId: 'appearance_anatomy_rear', appliesToRoles: ['pc', 'companion', 'npc'], adultOnly: true, priority: 30 },
+    ],
     nameTablesByRole: {
       pc: 'tri_state_names',
       companion: 'tri_state_names',
@@ -1685,7 +1695,11 @@ const TRI_STATE_CORE_MANIFEST = {
       axisValues: { roleTemplate: 'elite', ageCurve: 'mature', size: 'medium', susceptibility: 'stoic' },
       attrPriorities: ['might', 'vigor', 'resolve'],
       grantItems: ['balanced_blade', 'reinforced_vest'],
-      appearance: [{ slot: 'skin', priority: 35, prose: 'scarred weathered veteran', imageTags: 'scar, mature male, stern' }],
+      appearance: [
+        { slot: 'skin', priority: 35, prose: 'scarred weathered skin', imageTags: 'scar, mature male, stern' },
+        { slot: 'hair_color', priority: 35, prose: 'iron-grey hair', imageTags: 'grey hair' },
+        { slot: 'eye_color', priority: 35, prose: 'steel-blue eyes', imageTags: 'blue eyes' },
+      ],
       aiBehaviorHint: 'Presses the front line methodically while probing for weaknesses in composure.',
     },
   },

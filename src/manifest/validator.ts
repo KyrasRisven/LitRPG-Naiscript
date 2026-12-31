@@ -856,6 +856,14 @@ export function validateManifest(
         }
       }
     }
+    for (const pool of m.actorGenerator.appearancePools || []) {
+      if (!isValidAppearanceSlot(pool?.slot)) {
+        errors.push(`actorGenerator.appearancePools references invalid appearance slot '${pool?.slot}'.`);
+      }
+      if (!pool?.tableId || !(pool.tableId in tables)) {
+        errors.push(`actorGenerator.appearancePools slot '${pool?.slot}' references unknown tableId '${pool?.tableId}'.`);
+      }
+    }
   }
 
   // Cycle checks on derivedStats & biometrics
