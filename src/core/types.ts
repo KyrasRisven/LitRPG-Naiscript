@@ -1940,6 +1940,7 @@ export interface StoreState {
       manifestName?: string;
       categoryId?: string | null;
     } | null;
+    pendingDeleteActorId?: string | null;
     storyEditMissing?: boolean;
     documentEditMissing?: boolean;
     lorebookEditMissing?: boolean;

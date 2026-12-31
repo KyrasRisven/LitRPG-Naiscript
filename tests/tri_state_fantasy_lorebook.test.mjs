@@ -786,3 +786,46 @@ test('Tri-State Fantasy routes character creation purely through Actor Studio wi
   assert.ok(gen.actor.inventory.some((i) => i.key === 'everyday_top'));
   assert.ok((gen.actor.profileMods?.appearanceEntries || []).some((e) => e.slot === 'hair_color'));
 });
+
+test('Cast Roster delete button requires two-step confirmation', async () => {
+  const { core, fantasy } = await loadFantasyWithCore();
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createInitialActor } = await loadSrc('state/store.ts');
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  const { compiled, store } = host.getState();
+  const hero = store.actors[store.activeActorId];
+  const ally = createInitialActor(compiled, 'ally_1', 'Lyra', { role: 'companion', faction: 'party', seed: 9 });
+  store.actors[ally.id] = ally;
+  store.ui.activeTab = 'sheet';
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+
+  // First click on Lyra's ✕ opens confirmation without deleting
+  let nodes = getLastPanel();
+  const xBtns = nodes.filter((n) => n.type === 'button' && n.text === '✕');
+  assert.ok(xBtns.length >= 2, 'Expected delete buttons for hero and ally');
+  await xBtns[1].callback();
+  nodes = getLastPanel();
+  assert.ok(nodes.length <= 120, `Sheet tab exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(store.actors[ally.id], 'First click must not delete actor');
+  assert.ok(nodes.some((n) => n.type === 'text' && String(n.text).includes('Delete Lyra?')));
+
+  // Cancel keeps actor and clears confirmation
+  await nodes.find((n) => n.type === 'button' && n.text === 'Cancel').callback();
+  nodes = getLastPanel();
+  assert.ok(store.actors[ally.id], 'Cancel must keep actor');
+  assert.ok(!nodes.some((n) => n.type === 'text' && String(n.text).includes('Delete Lyra?')));
+
+  // Click ✕ then Confirm removes actor
+  await nodes.filter((n) => n.type === 'button' && n.text === '✕')[1].callback();
+  nodes = getLastPanel();
+  await nodes.find((n) => n.type === 'button' && n.text === 'Confirm').callback();
+  assert.equal(host.getState().store.actors[ally.id], undefined, 'Confirm must remove actor');
+  assert.ok(host.getState().store.actors[hero.id], 'Other actors must remain intact');
+});

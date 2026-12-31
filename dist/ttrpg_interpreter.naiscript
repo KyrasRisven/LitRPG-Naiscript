@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.88
+version: 0.1.89
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798734396062
+updatedAt: 1798734444401
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798734396062
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.88';
+const INTERPRETER_VERSION = '0.1.89';
 const MANIFEST_SCHEMA_VERSION = 19;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -20212,13 +20212,35 @@ function renderSheetTab(compiled                 , store            , actions   
           fontSize: UI_FONT.xxs,
           padding: '1px 4px',
         }),
-        uiBtn('✕', () => actions.onRemoveActor?.(a.id), {
+        uiBtn('✕', () => actions.onRequestRemoveActor?.(a.id), {
           ...UI_THEME.dangerBtn,
+          ...(store.ui.pendingDeleteActorId === a.id ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
           fontSize: UI_FONT.xxs,
           padding: '1px 4px',
         }),
       ], { alignItems: 'center', marginBottom: '2px' })
     );
+    const delTarget = store.ui.pendingDeleteActorId ? store.actors[store.ui.pendingDeleteActorId] : undefined;
+    if (delTarget) {
+      rosterRows.push(
+        uiRow(
+          [
+            uiText(`Delete ${delTarget.name.slice(0, 14)}?`, { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+            uiBtn('Confirm', () => actions.onRemoveActor?.(delTarget.id), {
+              ...UI_THEME.dangerBtn,
+              fontSize: UI_FONT.xxs,
+              padding: '1px 5px',
+            }),
+            uiBtn('Cancel', () => actions.onCancelRemoveActor?.(), {
+              ...UI_THEME.secondaryBtn,
+              fontSize: UI_FONT.xxs,
+              padding: '1px 5px',
+            }),
+          ],
+          { alignItems: 'center', marginTop: '2px' }
+        )
+      );
+    }
     if (allActors.length > 6) {
       rosterRows.push(uiText(`+${allActors.length - 6} more (use /actor switch or /actor remove)`, { fontSize: UI_FONT.xxs, opacity: '0.8' }));
     }
@@ -25025,6 +25047,7 @@ async function registerInterpreterHost(
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
     store.ui.pendingLorebookConfirm = null;
+    store.ui.pendingDeleteActorId = null;
     store.activeCategoryId = null;
     store.activeCategoryName = '';
     try {
@@ -25044,6 +25067,9 @@ async function registerInterpreterHost(
       if (tab !== 'system') {
         store.ui.clearDataConfirmStep = 0;
         store.ui.pendingLorebookConfirm = null;
+      }
+      if (tab !== 'sheet') {
+        store.ui.pendingDeleteActorId = null;
       }
       store.ui.activeTab = tab;
       await commitMutation(false);
@@ -25593,7 +25619,16 @@ async function registerInterpreterHost(
       appendLog(store, `${target.name} is now ${target.inScene ? 'In Scene' : 'Offstage'}.`);
       await commitMutation(true);
     },
+    onRequestRemoveActor: async (actorId        ) => {
+      store.ui.pendingDeleteActorId = actorId;
+      await dispatcher.requestUpdate();
+    },
+    onCancelRemoveActor: async () => {
+      store.ui.pendingDeleteActorId = null;
+      await dispatcher.requestUpdate();
+    },
     onRemoveActor: async (actorId        ) => {
+      store.ui.pendingDeleteActorId = null;
       const target = store.actors[actorId];
       if (!target) return;
       pushSnapshot(store);

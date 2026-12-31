@@ -724,13 +724,35 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
           fontSize: UI_FONT.xxs,
           padding: '1px 4px',
         }),
-        uiBtn('✕', () => actions.onRemoveActor?.(a.id), {
+        uiBtn('✕', () => actions.onRequestRemoveActor?.(a.id), {
           ...UI_THEME.dangerBtn,
+          ...(store.ui.pendingDeleteActorId === a.id ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
           fontSize: UI_FONT.xxs,
           padding: '1px 4px',
         }),
       ], { alignItems: 'center', marginBottom: '2px' })
     );
+    const delTarget = store.ui.pendingDeleteActorId ? store.actors[store.ui.pendingDeleteActorId] : undefined;
+    if (delTarget) {
+      rosterRows.push(
+        uiRow(
+          [
+            uiText(`Delete ${delTarget.name.slice(0, 14)}?`, { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+            uiBtn('Confirm', () => actions.onRemoveActor?.(delTarget.id), {
+              ...UI_THEME.dangerBtn,
+              fontSize: UI_FONT.xxs,
+              padding: '1px 5px',
+            }),
+            uiBtn('Cancel', () => actions.onCancelRemoveActor?.(), {
+              ...UI_THEME.secondaryBtn,
+              fontSize: UI_FONT.xxs,
+              padding: '1px 5px',
+            }),
+          ],
+          { alignItems: 'center', marginTop: '2px' }
+        )
+      );
+    }
     if (allActors.length > 6) {
       rosterRows.push(uiText(`+${allActors.length - 6} more (use /actor switch or /actor remove)`, { fontSize: UI_FONT.xxs, opacity: '0.8' }));
     }

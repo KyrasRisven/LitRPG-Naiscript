@@ -1174,6 +1174,7 @@ export async function registerInterpreterHost(
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
     store.ui.pendingLorebookConfirm = null;
+    store.ui.pendingDeleteActorId = null;
     store.activeCategoryId = null;
     store.activeCategoryName = '';
     try {
@@ -1193,6 +1194,9 @@ export async function registerInterpreterHost(
       if (tab !== 'system') {
         store.ui.clearDataConfirmStep = 0;
         store.ui.pendingLorebookConfirm = null;
+      }
+      if (tab !== 'sheet') {
+        store.ui.pendingDeleteActorId = null;
       }
       store.ui.activeTab = tab;
       await commitMutation(false);
@@ -1742,7 +1746,16 @@ export async function registerInterpreterHost(
       appendLog(store, `${target.name} is now ${target.inScene ? 'In Scene' : 'Offstage'}.`);
       await commitMutation(true);
     },
+    onRequestRemoveActor: async (actorId: string) => {
+      store.ui.pendingDeleteActorId = actorId;
+      await dispatcher.requestUpdate();
+    },
+    onCancelRemoveActor: async () => {
+      store.ui.pendingDeleteActorId = null;
+      await dispatcher.requestUpdate();
+    },
     onRemoveActor: async (actorId: string) => {
+      store.ui.pendingDeleteActorId = null;
       const target = store.actors[actorId];
       if (!target) return;
       pushSnapshot(store);
