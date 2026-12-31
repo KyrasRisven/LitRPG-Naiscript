@@ -13,6 +13,7 @@ import type {
   ImageRating,
   Rng,
   StoreState,
+  SuggestedHostileGroup,
   TableDef,
 } from '../core/types.ts';
 import { getItemDef } from '../manifest/itemEffects.ts';
@@ -26,6 +27,7 @@ import {
 } from '../manifest/rolesClasses.ts';
 import { createInitialActor } from '../state/store.ts';
 import { buildEncounterTable, setSceneMode } from './stage.ts';
+import { resolveSettingsMap } from './settings.ts';
 import { endTurnTracker, startTurnTracker } from './turns.ts';
 
 const ACTOR_GEN_IMAGE_RATINGS: readonly ImageRating[] = ['general', 'sensitive', 'questionable', 'explicit'];
@@ -1053,6 +1055,414 @@ export function resolveSpawnEpithetPool(
   return DEFAULT_SPAWN_EPITHETS;
 }
 
+export function getActivePartyMetrics(store: StoreState): { partySize: number; partyAvgLevel: number } {
+  const partyActors = Object.values(store.actors).filter(
+    (a) => a.inScene && (a.playerControlled || a.faction === 'party') && (a.res?.hp ?? 1) > 0
+  );
+  if (partyActors.length === 0) {
+    const active = store.actors[store.activeActorId];
+    return { partySize: 1, partyAvgLevel: Math.max(1, active?.level || 1) };
+  }
+  const avg = partyActors.reduce((sum, a) => sum + Math.max(1, a.level || 1), 0) / partyActors.length;
+  return { partySize: partyActors.length, partyAvgLevel: Math.max(1, Math.round(avg)) };
+}
+
+const THREAT_WEIGHTS: Record<'minion' | 'standard' | 'elite' | 'boss', number> = {
+  minion: 0.5,
+  standard: 1.0,
+  elite: 1.5,
+  boss: 2.5,
+};
+
+function normalizeMonsterToken(raw: string): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.length <= 3) return s;
+  if (s.endsWith('ies') && s.length > 4) return `${s.slice(0, -3)}y`;
+  if (s.endsWith('ves') && s.length > 4) return `${s.slice(0, -3)}f`;
+  if (s.endsWith('ses') || s.endsWith('xes') || s.endsWith('ches') || s.endsWith('shes')) return s.slice(0, -2);
+  if (s.endsWith('s') && !s.endsWith('ss')) return s.slice(0, -1);
+  return s;
+}
+
+function tokenizeMonsterPhrase(raw: string): string[] {
+  return String(raw || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2)
+    .map(normalizeMonsterToken);
+}
+
+export interface BestiaryMatchResult {
+  key: string;
+  label: string;
+  type: string;
+  baseLevel: number;
+  minLevel: number;
+  maxLevel: number;
+  size: string;
+  roleTemplate: 'minion' | 'standard' | 'elite' | 'boss';
+  susceptibility: string;
+  presetId?: string;
+  score: number;
+}
+
+export function matchBestiaryEntry(
+  compiled: CompiledRuleset,
+  query: string,
+  targetLevel: number
+): BestiaryMatchResult | null {
+  const qLow = String(query || '').trim().toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!qLow) return null;
+  const qNorm = qLow.split(' ').map(normalizeMonsterToken).join(' ');
+  const qTokens = new Set(tokenizeMonsterPhrase(qLow));
+  if (qTokens.size === 0) return null;
+
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const findPresetId = (key: string): string | undefined => {
+    const low = key.toLowerCase();
+    const hit = presets.find((p) => p.id.toLowerCase() === low || p.id.toLowerCase().startsWith(`${low}_`));
+    return hit?.id;
+  };
+
+  const validThreat = (raw: any): 'minion' | 'standard' | 'elite' | 'boss' => {
+    const s = String(raw || '').toLowerCase();
+    if (s === 'minion' || s === 'standard' || s === 'elite' || s === 'boss') return s;
+    return 'standard';
+  };
+
+  const scoreCandidate = (cand: {
+    key: string;
+    label: string;
+    aliases: string[];
+    baseLevel: number;
+    minLevel: number;
+    maxLevel: number;
+  }): number => {
+    const keyLow = cand.key.toLowerCase().replace(/_/g, ' ');
+    const keyNorm = keyLow.split(' ').map(normalizeMonsterToken).join(' ');
+    const labelLow = cand.label.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const labelNorm = labelLow.split(' ').map(normalizeMonsterToken).join(' ');
+    const aliasNorms = cand.aliases.map((a) =>
+      a.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').map(normalizeMonsterToken).join(' ')
+    );
+
+    let textScore = 0;
+    if (
+      qLow === keyLow ||
+      qNorm === keyNorm ||
+      qLow === labelLow ||
+      qNorm === labelNorm ||
+      aliasNorms.some((a) => a && (a === qLow || a === qNorm))
+    ) {
+      textScore = 100;
+    } else {
+      const labelTokens = new Set(tokenizeMonsterPhrase(labelLow));
+      const keyTokens = new Set(tokenizeMonsterPhrase(keyLow));
+      const aliasTokenSet = new Set<string>();
+      for (const a of cand.aliases) {
+        for (const tk of tokenizeMonsterPhrase(a)) aliasTokenSet.add(tk);
+      }
+      let hasAliasWord = false;
+      let hasLabelWord = false;
+      for (const qt of qTokens) {
+        if (aliasTokenSet.has(qt) || keyTokens.has(qt)) hasAliasWord = true;
+        if (labelTokens.has(qt)) hasLabelWord = true;
+      }
+      if (hasAliasWord || hasLabelWord) {
+        textScore = 75 + (hasAliasWord && hasLabelWord ? 10 : 0);
+      } else {
+        const subHit =
+          (labelNorm.length >= 4 && qNorm.length >= 4 && (labelNorm.includes(qNorm) || qNorm.includes(labelNorm))) ||
+          aliasNorms.some((a) => a.length >= 4 && qNorm.length >= 4 && (a.includes(qNorm) || qNorm.includes(a)));
+        if (subHit) textScore = 40;
+      }
+    }
+
+    if (textScore <= 0) return -999;
+
+    const inRange = targetLevel >= cand.minLevel && targetLevel <= cand.maxLevel;
+    const levelScore = inRange
+      ? 30 - Math.min(20, Math.abs(targetLevel - cand.baseLevel))
+      : -Math.min(35, (targetLevel < cand.minLevel ? cand.minLevel - targetLevel : targetLevel - cand.maxLevel) * 4);
+    return textScore + levelScore;
+  };
+
+  let best: BestiaryMatchResult | null = null;
+  const maxLvCap = compiled.manifest.actorGenerator?.maxLevel ?? 20;
+
+  for (const [tKey, tDef] of Object.entries(compiled.manifest.tables || {})) {
+    const cols = tDef.columns || [];
+    const isBestiary = tKey.toLowerCase().includes('bestiary') || (cols.includes('level') && (cols.includes('roleTemplate') || cols.includes('key')));
+    if (!isBestiary || !Array.isArray(tDef.entries)) continue;
+    for (const entry of tDef.entries) {
+      const vals = entry.values || {};
+      const key = String(vals.key || entry.label || '').trim();
+      if (!key) continue;
+      const baseLevel = Math.max(1, Math.min(maxLvCap, Math.round(Number(vals.level || 1))));
+      const minLevel = Math.max(1, Math.round(Number(vals.minLevel ?? Math.max(1, baseLevel - 2))));
+      const maxLevel = Math.min(maxLvCap, Math.max(minLevel, Math.round(Number(vals.maxLevel ?? Math.min(maxLvCap, baseLevel + 3)))));
+      const aliases = typeof vals.aliases === 'string'
+        ? vals.aliases.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      const score = scoreCandidate({ key, label: String(entry.label || key), aliases, baseLevel, minLevel, maxLevel });
+      if (score <= 0) continue;
+      if (!best || score > best.score) {
+        best = {
+          key,
+          label: String(entry.label || key),
+          type: String(vals.type || 'monster'),
+          baseLevel,
+          minLevel,
+          maxLevel,
+          size: String(vals.size || 'medium'),
+          roleTemplate: validThreat(vals.roleTemplate),
+          susceptibility: String(vals.susceptibility || 'standard'),
+          presetId: findPresetId(key),
+          score,
+        };
+      }
+    }
+  }
+
+  if (!best) {
+    for (const p of presets) {
+      if (p.role !== 'creature' && p.faction !== 'hostile') continue;
+      const baseLevel = Math.max(1, Math.min(maxLvCap, Math.round(p.level || 1)));
+      const minLevel = Math.max(1, baseLevel - 2);
+      const maxLevel = Math.min(maxLvCap, baseLevel + 3);
+      const score = scoreCandidate({ key: p.id, label: p.label, aliases: [], baseLevel, minLevel, maxLevel });
+      if (score <= 0) continue;
+      if (!best || score > best.score) {
+        best = {
+          key: p.id,
+          label: p.label.replace(/\s*\(Lv\.\s*\d+\)\s*$/i, '').trim(),
+          type: p.role === 'npc' ? 'human' : 'monster',
+          baseLevel,
+          minLevel,
+          maxLevel,
+          size: String(p.axisValues?.size || 'medium'),
+          roleTemplate: validThreat(p.axisValues?.roleTemplate),
+          susceptibility: String(p.axisValues?.susceptibility || 'standard'),
+          presetId: p.id,
+          score,
+        };
+      }
+    }
+  }
+
+  return best;
+}
+
+export function planNarrativeHostiles(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  rawHostiles: Array<{ name: string; type?: string; count?: number; threat?: string; concept?: string }>,
+  opts: { forceScaleToParty?: boolean } = {}
+): SuggestedHostileGroup[] {
+  const { partySize, partyAvgLevel } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const maxLvCap = compiled.manifest.actorGenerator?.maxLevel ?? 20;
+  const maxBudget = Math.max(1.5, Number((effectivePartySize * 1.5).toFixed(2)));
+  const maxActors = Math.min(6, effectivePartySize + 2);
+  let usedBudget = 0;
+  let usedActors = 0;
+
+  const out: SuggestedHostileGroup[] = [];
+  for (const raw of (rawHostiles || []).slice(0, 3)) {
+    const cleanName = String(raw?.name || '').trim();
+    if (!cleanName) continue;
+    const match = matchBestiaryEntry(compiled, `${raw.type || ''} ${cleanName}`.trim(), partyAvgLevel);
+
+    const rawThreat = String(raw.threat || '').toLowerCase();
+    let threat: 'minion' | 'standard' | 'elite' | 'boss' =
+      rawThreat === 'minion' || rawThreat === 'standard' || rawThreat === 'elite' || rawThreat === 'boss'
+        ? rawThreat
+        : match?.roleTemplate || 'standard';
+    if (match && match.maxLevel <= 9 && threat === 'boss') {
+      threat = 'elite';
+    }
+
+    const band: [number, number] =
+      threat === 'minion'
+        ? [Math.max(1, partyAvgLevel - 1), partyAvgLevel]
+        : threat === 'elite'
+          ? [partyAvgLevel, Math.min(maxLvCap, partyAvgLevel + 2)]
+          : threat === 'boss'
+            ? [Math.min(maxLvCap, partyAvgLevel + 1), Math.min(maxLvCap, partyAvgLevel + 3)]
+            : [Math.max(1, partyAvgLevel - 1), Math.min(maxLvCap, partyAvgLevel + 1)];
+
+    const baseTarget = match ? match.baseLevel : partyAvgLevel;
+    const idealLevel = Math.max(band[0], Math.min(band[1], baseTarget));
+    let level = idealLevel;
+    let outOfTier: 'above' | 'below' | null = null;
+    if (match) {
+      if (!opts.forceScaleToParty) {
+        if (idealLevel < match.minLevel) {
+          level = match.minLevel;
+          outOfTier = 'above';
+        } else if (idealLevel > match.maxLevel) {
+          level = match.maxLevel;
+          outOfTier = 'below';
+        }
+      } else {
+        level = Math.min(match.maxLevel, Math.max(1, idealLevel));
+        if (idealLevel > match.maxLevel) outOfTier = 'below';
+      }
+    }
+
+    const weight = THREAT_WEIGHTS[threat];
+    const requestedCount = Math.max(1, Math.min(12, Math.round(Number(raw.count || 1))));
+    const remActors = Math.max(0, maxActors - usedActors);
+    const remBudgetCount = Math.floor((maxBudget - usedBudget + 0.001) / weight);
+    let count = Math.min(requestedCount, remActors, remBudgetCount);
+    if (count <= 0 && usedActors === 0) count = 1;
+    if (count <= 0) continue;
+
+    usedBudget += count * weight;
+    usedActors += count;
+
+    out.push({
+      name: cleanName,
+      ...(raw.type ? { type: raw.type } : {}),
+      ...(raw.concept ? { concept: raw.concept } : {}),
+      requestedCount,
+      count,
+      ...(requestedCount > count ? { omittedCount: requestedCount - count } : {}),
+      threat,
+      level,
+      idealLevel,
+      ...(match ? { minLevel: match.minLevel, maxLevel: match.maxLevel, matchedKey: match.key, matchedLabel: match.label } : {}),
+      outOfTier,
+      ...(match?.presetId ? { presetId: match.presetId } : {}),
+      role: match?.type === 'human' ? 'npc' : 'creature',
+      size: match?.size || 'medium',
+      susceptibility: match?.susceptibility || 'standard',
+    });
+  }
+  return out;
+}
+
+export function spawnNarrativeHostiles(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  groups: SuggestedHostileGroup[],
+  opts: { forceScaleToParty?: boolean; startCombat?: boolean; rng?: Rng } = {}
+): { ok: boolean; spawned: ActorRuntimeState[]; summary: string } {
+  const rng = opts.rng ?? createRng();
+  const effectiveGroups = opts.forceScaleToParty
+    ? planNarrativeHostiles(
+        compiled,
+        store,
+        groups.map((g) => ({
+          name: g.name,
+          type: g.type,
+          count: g.count,
+          threat: g.threat,
+          concept: g.concept,
+        })),
+        { forceScaleToParty: true }
+      )
+    : groups;
+
+  const { partySize } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
+  const spawned: ActorRuntimeState[] = [];
+
+  for (const g of effectiveGroups) {
+    const preset = g.presetId ? presets.find((p) => p.id === g.presetId) : undefined;
+    const baseSpec = preset ? applyPresetToSpec(preset) : {};
+    const role = g.role || baseSpec.role || 'creature';
+    const baseName = g.name.trim() || g.matchedLabel || 'Hostile';
+    const mergedAxisValues: Record<string, string> = {
+      ...(baseSpec.axisValues || {}),
+      roleTemplate: g.threat,
+      apexAge: 'none',
+      size: g.size || baseSpec.axisValues?.size || 'medium',
+      susceptibility: g.susceptibility || baseSpec.axisValues?.susceptibility || 'standard',
+      ...(role === 'npc' ? { ageCurve: baseSpec.axisValues?.ageCurve || 'adult' } : {}),
+    };
+    const epithetPool = resolveSpawnEpithetPool(compiled, {
+      preset,
+      role,
+      baseName,
+      axisValues: mergedAxisValues,
+      archetype: baseSpec.archetype,
+    });
+    const startOffset = Math.floor(rng.nextFloat() * epithetPool.length) % epithetPool.length;
+    const count = Math.max(1, Math.min(6, Math.round(g.count || 1)));
+
+    for (let i = 0; i < count; i++) {
+      let name = baseName;
+      if (count > 1 || usedNames.has(baseName.toLowerCase())) {
+        let picked = '';
+        for (let k = 0; k < epithetPool.length; k++) {
+          const candidate = `${epithetPool[(startOffset + k) % epithetPool.length]} ${baseName}`;
+          if (!usedNames.has(candidate.toLowerCase())) {
+            picked = candidate;
+            break;
+          }
+        }
+        name = picked || `${baseName} ${i + 1}`;
+      }
+      usedNames.add(name.toLowerCase());
+      const gen = generateActorFromSpec(
+        compiled,
+        store,
+        {
+          ...baseSpec,
+          name,
+          role,
+          faction: 'hostile',
+          level: g.level,
+          playerControlled: false,
+          axisValues: { ...mergedAxisValues },
+          ...(g.concept ? { notes: g.concept } : {}),
+        },
+        { rng, commit: true, switchTo: false }
+      );
+      if (partyScaling && effectivePartySize >= 3 && g.threat === 'boss') {
+        const mult = 1 + 0.25 * (effectivePartySize - 2);
+        gen.actor.profileMods = gen.actor.profileMods || {};
+        gen.actor.profileMods.resourceMults = gen.actor.profileMods.resourceMults || {};
+        gen.actor.profileMods.resourceMults.hp = Number(((gen.actor.profileMods.resourceMults.hp ?? 1) * mult).toFixed(4));
+        recalcActorResources(compiled, gen.actor, { resetToStart: true, rng });
+        if (gen.actor.shields?.ward && gen.actor.shields.ward.max > 0) {
+          const scaledMax = Math.max(1, Math.round(gen.actor.shields.ward.max * mult));
+          gen.actor.shields.ward.max = scaledMax;
+          gen.actor.shields.ward.cur = scaledMax;
+        }
+      }
+      spawned.push(gen.actor);
+    }
+  }
+
+  if (spawned.length === 0) {
+    return { ok: false, spawned: [], summary: 'No hostiles spawned.' };
+  }
+  store.ui.actionTargetId = spawned[0].id;
+  if (opts.startCombat !== false) {
+    if (compiled.manifest.sceneModes?.combat && store.stage.mode !== 'combat') {
+      setSceneMode(compiled, store, 'combat', { rng });
+    }
+    if (!store.turns?.active) {
+      startTurnTracker(compiled, store, { rng });
+    } else {
+      for (const a of spawned) {
+        if (!store.turns.order.some((e) => e.actorId === a.id)) {
+          store.turns.order.push({ actorId: a.id, pass: 1, init: 1 });
+        }
+      }
+    }
+  }
+  store.stateRev++;
+  const summary = `Hostiles entered: ${spawned.map((a) => `${a.name} Lv.${a.level}`).join(', ')}`;
+  return { ok: true, spawned, summary };
+}
+
 export function spawnEncounter(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -1082,15 +1492,27 @@ export function spawnEncounter(
   }
 
   const activeActor = store.actors[store.activeActorId];
-  const baseLevel = Math.max(1, activeActor?.level || 1);
+  const { partySize, partyAvgLevel } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const baseLevel = Math.max(1, partyAvgLevel || activeActor?.level || 1);
   const presets = compiled.manifest.actorGenerator?.presets || [];
   const spawned: ActorRuntimeState[] = [];
   const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
 
   for (const sp of template.spawns || []) {
     const preset = sp.presetId ? presets.find((p) => p.id === sp.presetId) : undefined;
-    const rawCount = sp.countExpr ? Number(evalExpr(sp.countExpr, { actor: activeActor, stage: store.stage, world: store.world }, { rng }).value ?? 1) : 1;
-    const count = Math.max(1, Math.min(6, Math.round(rawCount)));
+    const rawCount = sp.countExpr
+      ? Number(
+          evalExpr(
+            sp.countExpr,
+            { actor: activeActor, stage: store.stage, world: store.world, partySize: effectivePartySize, partyAvgLevel: baseLevel },
+            { rng }
+          ).value ?? 1
+        )
+      : 1;
+    const count = Math.max(0, Math.min(8, Math.round(rawCount)));
+    if (count === 0) continue;
     const baseSpec = preset ? applyPresetToSpec(preset) : {};
     const role = sp.role || baseSpec.role || 'creature';
     const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
@@ -1137,6 +1559,23 @@ export function spawnEncounter(
         },
         { rng, commit: true, switchTo: false }
       );
+      if (
+        partyScaling &&
+        effectivePartySize >= 3 &&
+        faction === 'hostile' &&
+        (mergedAxisValues.roleTemplate === 'boss' || gen.actor.flags.roleTemplate === 'boss')
+      ) {
+        const mult = 1 + 0.25 * (effectivePartySize - 2);
+        gen.actor.profileMods = gen.actor.profileMods || {};
+        gen.actor.profileMods.resourceMults = gen.actor.profileMods.resourceMults || {};
+        gen.actor.profileMods.resourceMults.hp = Number(((gen.actor.profileMods.resourceMults.hp ?? 1) * mult).toFixed(4));
+        recalcActorResources(compiled, gen.actor, { resetToStart: true, rng });
+        if (gen.actor.shields?.ward && gen.actor.shields.ward.max > 0) {
+          const scaledMax = Math.max(1, Math.round(gen.actor.shields.ward.max * mult));
+          gen.actor.shields.ward.max = scaledMax;
+          gen.actor.shields.ward.cur = scaledMax;
+        }
+      }
       spawned.push(gen.actor);
     }
   }

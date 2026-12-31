@@ -170,7 +170,7 @@ test('prepareStoryWorldAndCast auto-rolls generic stage/weather, runs hooks, and
   });
   assert.equal(fPrep1.ok, true);
   assert.equal(fStore.stage.name, 'Crossroads Tavern');
-  assert.equal(fStore.stage.fields.realmRegion, 'High Kingdom');
+  assert.equal(fStore.stage.fields.realmRegion, 'Settled Lands');
   assert.equal(fStore.stage.mode, 'social');
   assert.equal(Object.keys(fStore.actors).length, 2, 'Expected PC + Velvet Duelist');
 

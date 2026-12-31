@@ -16,6 +16,8 @@ export interface ResourceTxInput {
   sourceTag?: string;
   damageType?: string;
   causedBy?: string;
+  maxTarget?: number;
+  minTarget?: number;
 }
 
 export interface ResourceTxResult {
@@ -184,6 +186,10 @@ export function applyResourceDelta(
           }
         }
       }
+      if (typeof txInput.maxTarget === 'number' && Number.isFinite(txInput.maxTarget) && remaining > 0) {
+        const curPool = actor.res[tx.resource] ?? 0;
+        remaining = Math.max(0, Math.min(remaining, txInput.maxTarget - curPool));
+      }
       const capExpr = itemMods.resourceCapExpr[tx.resource] || (isDamagePool ? itemMods.stressCapExpr : null);
       if (capExpr && remaining > 0) {
         const capVal = Number(evalExpr(capExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
@@ -260,6 +266,10 @@ export function applyResourceDelta(
     }
   } else if (remaining < 0 && itemMods.blockResourceLoss.has(tx.resource)) {
     remaining = 0;
+  }
+  if (typeof txInput.minTarget === 'number' && Number.isFinite(txInput.minTarget) && remaining < 0) {
+    const curPool = actor.res[tx.resource] ?? 0;
+    remaining = Math.min(0, Math.max(remaining, txInput.minTarget - curPool));
   }
 
   // Step 2: absorptionChain redirection for negative deltas (e.g. tempHp -> hp)

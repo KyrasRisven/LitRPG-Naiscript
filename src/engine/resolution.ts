@@ -6,6 +6,7 @@ import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { computeSlotGroupPenalties } from './bodyGear.ts';
 import { lookup1d, lookup2d } from './tablesDecks.ts';
+import { resolveSettingsMap } from './settings.ts';
 import { applyResourceDelta } from './transactions.ts';
 
 export interface CheckResult {
@@ -615,12 +616,29 @@ export function rollInitiativeOrder(
   const rng = deps.rng ?? createRng();
   const src = compiled.manifest.resolution?.initiativeSource;
   const entries: Array<{ actorId: string; pass: number; init: number }> = [];
+  const allInScene = Object.values(store.actors).filter((a) => a.inScene && (a.res?.hp ?? 1) > 0);
+  const partySize = Math.max(1, allInScene.filter((a) => a.playerControlled || a.faction === 'party').length);
+  const hostileCount = allInScene.filter((a) => a.faction === 'hostile').length;
+  const settings = resolveSettingsMap(compiled, store);
 
   for (const actorId of actorIds) {
     const actor = store.actors[actorId];
     if (!actor) continue;
     const computed = getActorComputed(compiled, store, actorId);
-    const ctx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res };
+    const ctx = {
+      actor,
+      self: actor,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      flags: actor.flags || {},
+      partySize,
+      hostileCount,
+      world: store.world,
+      stage: store.stage,
+      settings,
+    };
     const passes = Math.max(1, Math.floor(Number(src?.passesPerRoundExpr ? evalExpr(src.passesPerRoundExpr, ctx, { rng }).value : 1)));
     const spacing = Number(src?.passSpacingExpr ? evalExpr(src.passSpacingExpr, ctx, { rng }).value : 0);
 

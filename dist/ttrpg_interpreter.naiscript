@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.79
+version: 0.1.84
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798701062450
+updatedAt: 1798733052544
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798701062450
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.79';
-const MANIFEST_SCHEMA_VERSION = 18;
+const INTERPRETER_VERSION = '0.1.84';
+const MANIFEST_SCHEMA_VERSION = 19;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1906,8 +1906,41 @@ function validateManifest(
             if (!md.dotResource || typeof md.dotResource.resource !== 'string' || !md.dotResource.resource.trim()) {
               errors.push(`${owner}.mode.${md.id}.dotResource.resource must be a non-empty string.`);
             }
-            if (typeof md.dotResource?.perMinute !== 'number' || !Number.isFinite(md.dotResource.perMinute)) {
-              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute must be a finite number.`);
+            const hasRateNum = typeof md.dotResource?.perMinute === 'number' && Number.isFinite(md.dotResource.perMinute);
+            const hasRateExpr = typeof md.dotResource?.perMinuteExpr === 'string' && md.dotResource.perMinuteExpr.trim().length > 0;
+            if (!hasRateNum && !hasRateExpr) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute (or perMinuteExpr) must be provided.`);
+            }
+            if (md.dotResource?.perMinuteExpr !== undefined) {
+              checkAst(`${owner}.mode.${md.id}.dotResource.perMinuteExpr`, md.dotResource.perMinuteExpr);
+            }
+            if (md.dotResource?.when !== undefined) {
+              checkAst(`${owner}.mode.${md.id}.dotResource.when`, md.dotResource.when);
+            }
+            for (const bKey of ['maxTarget', 'minTarget']         ) {
+              const val = (md.dotResource       )?.[bKey];
+              if (val !== undefined && (typeof val !== 'number' || !Number.isFinite(val))) {
+                errors.push(`${owner}.mode.${md.id}.dotResource.${bKey} must be a finite number.`);
+              }
+            }
+          }
+          if (md.hooks !== undefined) {
+            if (!Array.isArray(md.hooks)) {
+              errors.push(`${owner}.mode.${md.id}.hooks must be an array.`);
+            } else {
+              for (let j = 0; j < md.hooks.length; j++) {
+                const mh = md.hooks[j];
+                if (!mh || typeof mh.id !== 'string' || !mh.id.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].id must be a non-empty string.`);
+                }
+                if (!mh || typeof mh.trigger !== 'string' || !mh.trigger.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].trigger must be a non-empty string.`);
+                }
+                if (mh?.when !== undefined) checkAst(`${owner}.mode.${md.id}.hooks[${j}].when`, mh.when);
+                if (!Array.isArray(mh?.actions)) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].actions must be an array.`);
+                }
+              }
             }
           }
           if (md.narrative?.modes !== undefined) {
@@ -3080,6 +3113,11 @@ function compileRuleset(
       precompile(astCache, tm.when);
       precompile(astCache, tm.intervalExpr);
     }
+    for (const md of iDef.modes || []) {
+      precompile(astCache, md.dotResource?.when);
+      precompile(astCache, md.dotResource?.perMinuteExpr);
+      for (const mh of md.hooks || []) precompile(astCache, mh.when);
+    }
     for (const h of iDef.hooks || []) precompile(astCache, h.when);
   }
   for (const fDef of Object.values(manifest.facilities || {})) {
@@ -3742,6 +3780,11 @@ function getActorItemAndFacilityHooks(
   if (actor) {
     for (const def of getActiveActorItemDefs(compiled, store, actor)) {
       if (Array.isArray(def.hooks)) out.push(...def.hooks);
+      if (def.modes?.length) {
+        const modeId = actor.itemModes?.[def.key] || def.modes[0].id;
+        const activeMode = def.modes.find((m) => m.id === modeId);
+        if (Array.isArray(activeMode?.hooks)) out.push(...activeMode.hooks);
+      }
     }
     for (const pDef of getActiveActorPowerDefs(compiled, store, actor)) {
       if (Array.isArray(pDef.hooks)) out.push(...pDef.hooks);
@@ -5277,11 +5320,28 @@ function executeHookActions(
         const resKey = act.resource === '$weapon.damageResource' ? (ctx.weapon?.damageResource || 'hp') : act.resource;
         const dmgType = act.damageType === '$weapon.damageType' ? (ctx.weapon?.damageType || '') : act.damageType;
         const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
+        const maxTarget =
+          act.maxTargetExpr !== undefined
+            ? Number(evalExpr(act.maxTargetExpr, ctx, evalOpts).value)
+            : undefined;
+        const minTarget =
+          act.minTargetExpr !== undefined
+            ? Number(evalExpr(act.minTargetExpr, ctx, evalOpts).value)
+            : undefined;
         if (deps.applyResourceDelta) {
           const sub = deps.applyResourceDelta(
             compiled,
             store,
-            { targetId, resource: resKey, delta, sourceTag: act.sourceTag, damageType: dmgType, causedBy: ctx.actor?.id || ctx.self?.id },
+            {
+              targetId,
+              resource: resKey,
+              delta,
+              sourceTag: act.sourceTag,
+              damageType: dmgType,
+              causedBy: ctx.actor?.id || ctx.self?.id,
+              ...(maxTarget !== undefined && Number.isFinite(maxTarget) ? { maxTarget } : {}),
+              ...(minTarget !== undefined && Number.isFinite(minTarget) ? { minTarget } : {}),
+            },
             { ...deps, depth: depth + 1 }
           );
           if (sub?.cues) out.cues.push(...sub.cues);
@@ -6184,6 +6244,10 @@ function applyResourceDelta(
           }
         }
       }
+      if (typeof txInput.maxTarget === 'number' && Number.isFinite(txInput.maxTarget) && remaining > 0) {
+        const curPool = actor.res[tx.resource] ?? 0;
+        remaining = Math.max(0, Math.min(remaining, txInput.maxTarget - curPool));
+      }
       const capExpr = itemMods.resourceCapExpr[tx.resource] || (isDamagePool ? itemMods.stressCapExpr : null);
       if (capExpr && remaining > 0) {
         const capVal = Number(evalExpr(capExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
@@ -6260,6 +6324,10 @@ function applyResourceDelta(
     }
   } else if (remaining < 0 && itemMods.blockResourceLoss.has(tx.resource)) {
     remaining = 0;
+  }
+  if (typeof txInput.minTarget === 'number' && Number.isFinite(txInput.minTarget) && remaining < 0) {
+    const curPool = actor.res[tx.resource] ?? 0;
+    remaining = Math.min(0, Math.max(remaining, txInput.minTarget - curPool));
   }
 
   // Step 2: absorptionChain redirection for negative deltas (e.g. tempHp -> hp)
@@ -7207,12 +7275,29 @@ function rollInitiativeOrder(
   const rng = deps.rng ?? createRng();
   const src = compiled.manifest.resolution?.initiativeSource;
   const entries                                                         = [];
+  const allInScene = Object.values(store.actors).filter((a) => a.inScene && (a.res?.hp ?? 1) > 0);
+  const partySize = Math.max(1, allInScene.filter((a) => a.playerControlled || a.faction === 'party').length);
+  const hostileCount = allInScene.filter((a) => a.faction === 'hostile').length;
+  const settings = resolveSettingsMap(compiled, store);
 
   for (const actorId of actorIds) {
     const actor = store.actors[actorId];
     if (!actor) continue;
     const computed = getActorComputed(compiled, store, actorId);
-    const ctx = { actor, self: actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res };
+    const ctx = {
+      actor,
+      self: actor,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      flags: actor.flags || {},
+      partySize,
+      hostileCount,
+      world: store.world,
+      stage: store.stage,
+      settings,
+    };
     const passes = Math.max(1, Math.floor(Number(src?.passesPerRoundExpr ? evalExpr(src.passesPerRoundExpr, ctx, { rng }).value : 1)));
     const spacing = Number(src?.passSpacingExpr ? evalExpr(src.passSpacingExpr, ctx, { rng }).value : 0);
 
@@ -9884,20 +9969,30 @@ function advanceTimeMinutes(
       for (const iDef of activeItems) {
         const curModeId = iDef.modes?.length ? (actor.itemModes?.[iDef.key] || iDef.modes[0].id) : '';
         const curMode = iDef.modes?.length ? iDef.modes.find((m) => m.id === curModeId) : undefined;
-        if (curMode?.dotResource && curMode.dotResource.perMinute !== 0) {
-          const delta = Math.trunc(curMode.dotResource.perMinute * dt);
-          if (delta !== 0) {
-            applyResourceDelta(
-              compiled,
-              store,
-              {
-                targetId: actor.id,
-                resource: curMode.dotResource.resource,
-                delta,
-                sourceTag: curMode.dotResource.sourceTag || `${iDef.key}:${curMode.id}`,
-              },
-              { rng }
-            );
+        if (curMode?.dotResource) {
+          const dr = curMode.dotResource;
+          const condOk = !dr.when || Boolean(evalExpr(compiled.astCache.get(dr.when) ?? dr.when, ctx, { rng }).value);
+          if (condOk) {
+            const rate =
+              typeof dr.perMinuteExpr === 'string' && dr.perMinuteExpr.trim()
+                ? Number(evalExpr(compiled.astCache.get(dr.perMinuteExpr) ?? dr.perMinuteExpr, ctx, { rng }).value ?? 0)
+                : Number(dr.perMinute ?? 0);
+            const delta = Number.isFinite(rate) ? Math.trunc(rate * dt) : 0;
+            if (delta !== 0) {
+              applyResourceDelta(
+                compiled,
+                store,
+                {
+                  targetId: actor.id,
+                  resource: dr.resource,
+                  delta,
+                  sourceTag: dr.sourceTag || `${iDef.key}:${curMode.id}`,
+                  ...(typeof dr.maxTarget === 'number' && Number.isFinite(dr.maxTarget) ? { maxTarget: dr.maxTarget } : {}),
+                  ...(typeof dr.minTarget === 'number' && Number.isFinite(dr.minTarget) ? { minTarget: dr.minTarget } : {}),
+                },
+                { rng }
+              );
+            }
           }
         }
         if (Array.isArray(iDef.timers) && iDef.timers.length > 0) {
@@ -10125,6 +10220,7 @@ function getConsecutiveAiTurnActorIds(
   if (!info.active || !info.currentActor || info.currentActor.playerControlled) return [];
   const cap = Math.max(1, Math.min(info.order.length, Math.floor(maxCount)));
   const out           = [];
+  const seen = new Set        ();
   for (let offset = 0; offset < info.order.length && out.length < cap; offset++) {
     const idx = (info.index + offset) % info.order.length;
     if (offset > 0 && idx === info.index) break;
@@ -10133,6 +10229,8 @@ function getConsecutiveAiTurnActorIds(
     if (!actor || !actor.inScene) continue;
     if (actor.playerControlled) break;
     if (shouldSkipActorTurn(compiled, store, actor.id)) continue;
+    if (seen.has(actor.id)) break;
+    seen.add(actor.id);
     out.push(actor.id);
   }
   return out;
@@ -10209,7 +10307,8 @@ function startTurnTracker(
 
   const orderNames = order.map((e) => {
     const a = store.actors[e.actorId];
-    return mode === 'roll' ? `${a?.name || e.actorId}(${e.init})` : (a?.name || e.actorId);
+    const pTag = e.pass > 1 ? ` · P${e.pass}` : '';
+    return mode === 'roll' ? `${a?.name || e.actorId}(${e.init}${pTag})` : `${a?.name || e.actorId}${pTag ? ` (P${e.pass})` : ''}`;
   });
   return {
     ok: true,
@@ -10258,13 +10357,15 @@ function advanceTurn(
   const endingActor = store.actors[endingId];
   if (endingActor) {
     dispatchHooks(compiled, store, 'onTurnEnd', { ...buildHookCtx(compiled, store, endingId), round: store.turns.round }, { rng, applyResourceDelta });
-    endingActor.conditions = (endingActor.conditions || []).filter((c) => {
-      if (c.unit === 'turns' && typeof c.remaining === 'number') {
-        c.remaining -= 1;
-        return c.remaining > 0;
-      }
-      return true;
-    });
+    if ((order[curIdx].pass ?? 1) <= 1) {
+      endingActor.conditions = (endingActor.conditions || []).filter((c) => {
+        if (c.unit === 'turns' && typeof c.remaining === 'number') {
+          c.remaining -= 1;
+          return c.remaining > 0;
+        }
+        return true;
+      });
+    }
   }
 
   let nextIdx = curIdx + 1;
@@ -11704,6 +11805,391 @@ function resolveSpawnEpithetPool(
   // 6. Default engine fallback
   return DEFAULT_SPAWN_EPITHETS;
 }
+function getActivePartyMetrics(store            )                                               {
+  const partyActors = Object.values(store.actors).filter(
+    (a) => a.inScene && (a.playerControlled || a.faction === 'party') && (a.res?.hp ?? 1) > 0
+  );
+  if (partyActors.length === 0) {
+    const active = store.actors[store.activeActorId];
+    return { partySize: 1, partyAvgLevel: Math.max(1, active?.level || 1) };
+  }
+  const avg = partyActors.reduce((sum, a) => sum + Math.max(1, a.level || 1), 0) / partyActors.length;
+  return { partySize: partyActors.length, partyAvgLevel: Math.max(1, Math.round(avg)) };
+}
+
+const THREAT_WEIGHTS                                                           = {
+  minion: 0.5,
+  standard: 1.0,
+  elite: 1.5,
+  boss: 2.5,
+};
+
+function normalizeMonsterToken(raw        )         {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.length <= 3) return s;
+  if (s.endsWith('ies') && s.length > 4) return `${s.slice(0, -3)}y`;
+  if (s.endsWith('ves') && s.length > 4) return `${s.slice(0, -3)}f`;
+  if (s.endsWith('ses') || s.endsWith('xes') || s.endsWith('ches') || s.endsWith('shes')) return s.slice(0, -2);
+  if (s.endsWith('s') && !s.endsWith('ss')) return s.slice(0, -1);
+  return s;
+}
+
+function tokenizeMonsterPhrase(raw        )           {
+  return String(raw || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2)
+    .map(normalizeMonsterToken);
+}
+function matchBestiaryEntry(
+  compiled                 ,
+  query        ,
+  targetLevel
+)                             {
+  const qLow = String(query || '').trim().toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!qLow) return null;
+  const qNorm = qLow.split(' ').map(normalizeMonsterToken).join(' ');
+  const qTokens = new Set(tokenizeMonsterPhrase(qLow));
+  if (qTokens.size === 0) return null;
+
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const findPresetId = (key        )                     => {
+    const low = key.toLowerCase();
+    const hit = presets.find((p) => p.id.toLowerCase() === low || p.id.toLowerCase().startsWith(`${low}_`));
+    return hit?.id;
+  };
+
+  const validThreat = (raw     )                                           => {
+    const s = String(raw || '').toLowerCase();
+    if (s === 'minion' || s === 'standard' || s === 'elite' || s === 'boss') return s;
+    return 'standard';
+  };
+
+  const scoreCandidate = (cand
+
+   )         => {
+    const keyLow = cand.key.toLowerCase().replace(/_/g, ' ');
+    const keyNorm = keyLow.split(' ').map(normalizeMonsterToken).join(' ');
+    const labelLow = cand.label.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const labelNorm = labelLow.split(' ').map(normalizeMonsterToken).join(' ');
+    const aliasNorms = cand.aliases.map((a) =>
+      a.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').map(normalizeMonsterToken).join(' ')
+    );
+
+    let textScore = 0;
+    if (
+      qLow === keyLow ||
+      qNorm === keyNorm ||
+      qLow === labelLow ||
+      qNorm === labelNorm ||
+      aliasNorms.some((a) => a && (a === qLow || a === qNorm))
+    ) {
+      textScore = 100;
+    } else {
+      const labelTokens = new Set(tokenizeMonsterPhrase(labelLow));
+      const keyTokens = new Set(tokenizeMonsterPhrase(keyLow));
+      const aliasTokenSet = new Set        ();
+      for (const a of cand.aliases) {
+        for (const tk of tokenizeMonsterPhrase(a)) aliasTokenSet.add(tk);
+      }
+      let hasAliasWord = false;
+      let hasLabelWord = false;
+      for (const qt of qTokens) {
+        if (aliasTokenSet.has(qt) || keyTokens.has(qt)) hasAliasWord = true;
+        if (labelTokens.has(qt)) hasLabelWord = true;
+      }
+      if (hasAliasWord || hasLabelWord) {
+        textScore = 75 + (hasAliasWord && hasLabelWord ? 10 : 0);
+      } else {
+        const subHit =
+          (labelNorm.length >= 4 && qNorm.length >= 4 && (labelNorm.includes(qNorm) || qNorm.includes(labelNorm))) ||
+          aliasNorms.some((a) => a.length >= 4 && qNorm.length >= 4 && (a.includes(qNorm) || qNorm.includes(a)));
+        if (subHit) textScore = 40;
+      }
+    }
+
+    if (textScore <= 0) return -999;
+
+    const inRange = targetLevel >= cand.minLevel && targetLevel <= cand.maxLevel;
+    const levelScore = inRange
+      ? 30 - Math.min(20, Math.abs(targetLevel - cand.baseLevel))
+      : -Math.min(35, (targetLevel < cand.minLevel ? cand.minLevel - targetLevel : targetLevel - cand.maxLevel) * 4);
+    return textScore + levelScore;
+  };
+
+  let best                             = null;
+  const maxLvCap = compiled.manifest.actorGenerator?.maxLevel ?? 20;
+
+  for (const [tKey, tDef] of Object.entries(compiled.manifest.tables || {})) {
+    const cols = tDef.columns || [];
+    const isBestiary = tKey.toLowerCase().includes('bestiary') || (cols.includes('level') && (cols.includes('roleTemplate') || cols.includes('key')));
+    if (!isBestiary || !Array.isArray(tDef.entries)) continue;
+    for (const entry of tDef.entries) {
+      const vals = entry.values || {};
+      const key = String(vals.key || entry.label || '').trim();
+      if (!key) continue;
+      const baseLevel = Math.max(1, Math.min(maxLvCap, Math.round(Number(vals.level || 1))));
+      const minLevel = Math.max(1, Math.round(Number(vals.minLevel ?? Math.max(1, baseLevel - 2))));
+      const maxLevel = Math.min(maxLvCap, Math.max(minLevel, Math.round(Number(vals.maxLevel ?? Math.min(maxLvCap, baseLevel + 3)))));
+      const aliases = typeof vals.aliases === 'string'
+        ? vals.aliases.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      const score = scoreCandidate({ key, label: String(entry.label || key), aliases, baseLevel, minLevel, maxLevel });
+      if (score <= 0) continue;
+      if (!best || score > best.score) {
+        best = {
+          key,
+          label: String(entry.label || key),
+          type: String(vals.type || 'monster'),
+          baseLevel,
+          minLevel,
+          maxLevel,
+          size: String(vals.size || 'medium'),
+          roleTemplate: validThreat(vals.roleTemplate),
+          susceptibility: String(vals.susceptibility || 'standard'),
+          presetId: findPresetId(key),
+          score,
+        };
+      }
+    }
+  }
+
+  if (!best) {
+    for (const p of presets) {
+      if (p.role !== 'creature' && p.faction !== 'hostile') continue;
+      const baseLevel = Math.max(1, Math.min(maxLvCap, Math.round(p.level || 1)));
+      const minLevel = Math.max(1, baseLevel - 2);
+      const maxLevel = Math.min(maxLvCap, baseLevel + 3);
+      const score = scoreCandidate({ key: p.id, label: p.label, aliases: [], baseLevel, minLevel, maxLevel });
+      if (score <= 0) continue;
+      if (!best || score > best.score) {
+        best = {
+          key: p.id,
+          label: p.label.replace(/\s*\(Lv\.\s*\d+\)\s*$/i, '').trim(),
+          type: p.role === 'npc' ? 'human' : 'monster',
+          baseLevel,
+          minLevel,
+          maxLevel,
+          size: String(p.axisValues?.size || 'medium'),
+          roleTemplate: validThreat(p.axisValues?.roleTemplate),
+          susceptibility: String(p.axisValues?.susceptibility || 'standard'),
+          presetId: p.id,
+          score,
+        };
+      }
+    }
+  }
+
+  return best;
+}
+function planNarrativeHostiles(
+  compiled                 ,
+  store            ,
+  rawHostiles                                                                                           ,
+  opts                                  = {}
+)                          {
+  const { partySize, partyAvgLevel } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const maxLvCap = compiled.manifest.actorGenerator?.maxLevel ?? 20;
+  const maxBudget = Math.max(1.5, Number((effectivePartySize * 1.5).toFixed(2)));
+  const maxActors = Math.min(6, effectivePartySize + 2);
+  let usedBudget = 0;
+  let usedActors = 0;
+
+  const out                          = [];
+  for (const raw of (rawHostiles || []).slice(0, 3)) {
+    const cleanName = String(raw?.name || '').trim();
+    if (!cleanName) continue;
+    const match = matchBestiaryEntry(compiled, `${raw.type || ''} ${cleanName}`.trim(), partyAvgLevel);
+
+    const rawThreat = String(raw.threat || '').toLowerCase();
+    let threat                                           =
+      rawThreat === 'minion' || rawThreat === 'standard' || rawThreat === 'elite' || rawThreat === 'boss'
+        ? rawThreat
+        : match?.roleTemplate || 'standard';
+    if (match && match.maxLevel <= 9 && threat === 'boss') {
+      threat = 'elite';
+    }
+
+    const band                   =
+      threat === 'minion'
+        ? [Math.max(1, partyAvgLevel - 1), partyAvgLevel]
+        : threat === 'elite'
+          ? [partyAvgLevel, Math.min(maxLvCap, partyAvgLevel + 2)]
+          : threat === 'boss'
+            ? [Math.min(maxLvCap, partyAvgLevel + 1), Math.min(maxLvCap, partyAvgLevel + 3)]
+            : [Math.max(1, partyAvgLevel - 1), Math.min(maxLvCap, partyAvgLevel + 1)];
+
+    const baseTarget = match ? match.baseLevel : partyAvgLevel;
+    const idealLevel = Math.max(band[0], Math.min(band[1], baseTarget));
+    let level = idealLevel;
+    let outOfTier                           = null;
+    if (match) {
+      if (!opts.forceScaleToParty) {
+        if (idealLevel < match.minLevel) {
+          level = match.minLevel;
+          outOfTier = 'above';
+        } else if (idealLevel > match.maxLevel) {
+          level = match.maxLevel;
+          outOfTier = 'below';
+        }
+      } else {
+        level = Math.min(match.maxLevel, Math.max(1, idealLevel));
+        if (idealLevel > match.maxLevel) outOfTier = 'below';
+      }
+    }
+
+    const weight = THREAT_WEIGHTS[threat];
+    const requestedCount = Math.max(1, Math.min(12, Math.round(Number(raw.count || 1))));
+    const remActors = Math.max(0, maxActors - usedActors);
+    const remBudgetCount = Math.floor((maxBudget - usedBudget + 0.001) / weight);
+    let count = Math.min(requestedCount, remActors, remBudgetCount);
+    if (count <= 0 && usedActors === 0) count = 1;
+    if (count <= 0) continue;
+
+    usedBudget += count * weight;
+    usedActors += count;
+
+    out.push({
+      name: cleanName,
+      ...(raw.type ? { type: raw.type } : {}),
+      ...(raw.concept ? { concept: raw.concept } : {}),
+      requestedCount,
+      count,
+      ...(requestedCount > count ? { omittedCount: requestedCount - count } : {}),
+      threat,
+      level,
+      idealLevel,
+      ...(match ? { minLevel: match.minLevel, maxLevel: match.maxLevel, matchedKey: match.key, matchedLabel: match.label } : {}),
+      outOfTier,
+      ...(match?.presetId ? { presetId: match.presetId } : {}),
+      role: match?.type === 'human' ? 'npc' : 'creature',
+      size: match?.size || 'medium',
+      susceptibility: match?.susceptibility || 'standard',
+    });
+  }
+  return out;
+}
+function spawnNarrativeHostiles(
+  compiled                 ,
+  store            ,
+  groups                         ,
+  opts                                                                    = {}
+)                                                                 {
+  const rng = opts.rng ?? createRng();
+  const effectiveGroups = opts.forceScaleToParty
+    ? planNarrativeHostiles(
+        compiled,
+        store,
+        groups.map((g) => ({
+          name: g.name,
+          type: g.type,
+          count: g.count,
+          threat: g.threat,
+          concept: g.concept,
+        })),
+        { forceScaleToParty: true }
+      )
+    : groups;
+
+  const { partySize } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
+  const spawned                      = [];
+
+  for (const g of effectiveGroups) {
+    const preset = g.presetId ? presets.find((p) => p.id === g.presetId) : undefined;
+    const baseSpec = preset ? applyPresetToSpec(preset) : {};
+    const role = g.role || baseSpec.role || 'creature';
+    const baseName = g.name.trim() || g.matchedLabel || 'Hostile';
+    const mergedAxisValues                         = {
+      ...(baseSpec.axisValues || {}),
+      roleTemplate: g.threat,
+      apexAge: 'none',
+      size: g.size || baseSpec.axisValues?.size || 'medium',
+      susceptibility: g.susceptibility || baseSpec.axisValues?.susceptibility || 'standard',
+      ...(role === 'npc' ? { ageCurve: baseSpec.axisValues?.ageCurve || 'adult' } : {}),
+    };
+    const epithetPool = resolveSpawnEpithetPool(compiled, {
+      preset,
+      role,
+      baseName,
+      axisValues: mergedAxisValues,
+      archetype: baseSpec.archetype,
+    });
+    const startOffset = Math.floor(rng.nextFloat() * epithetPool.length) % epithetPool.length;
+    const count = Math.max(1, Math.min(6, Math.round(g.count || 1)));
+
+    for (let i = 0; i < count; i++) {
+      let name = baseName;
+      if (count > 1 || usedNames.has(baseName.toLowerCase())) {
+        let picked = '';
+        for (let k = 0; k < epithetPool.length; k++) {
+          const candidate = `${epithetPool[(startOffset + k) % epithetPool.length]} ${baseName}`;
+          if (!usedNames.has(candidate.toLowerCase())) {
+            picked = candidate;
+            break;
+          }
+        }
+        name = picked || `${baseName} ${i + 1}`;
+      }
+      usedNames.add(name.toLowerCase());
+      const gen = generateActorFromSpec(
+        compiled,
+        store,
+        {
+          ...baseSpec,
+          name,
+          role,
+          faction: 'hostile',
+          level: g.level,
+          playerControlled: false,
+          axisValues: { ...mergedAxisValues },
+          ...(g.concept ? { notes: g.concept } : {}),
+        },
+        { rng, commit: true, switchTo: false }
+      );
+      if (partyScaling && effectivePartySize >= 3 && g.threat === 'boss') {
+        const mult = 1 + 0.25 * (effectivePartySize - 2);
+        gen.actor.profileMods = gen.actor.profileMods || {};
+        gen.actor.profileMods.resourceMults = gen.actor.profileMods.resourceMults || {};
+        gen.actor.profileMods.resourceMults.hp = Number(((gen.actor.profileMods.resourceMults.hp ?? 1) * mult).toFixed(4));
+        recalcActorResources(compiled, gen.actor, { resetToStart: true, rng });
+        if (gen.actor.shields?.ward && gen.actor.shields.ward.max > 0) {
+          const scaledMax = Math.max(1, Math.round(gen.actor.shields.ward.max * mult));
+          gen.actor.shields.ward.max = scaledMax;
+          gen.actor.shields.ward.cur = scaledMax;
+        }
+      }
+      spawned.push(gen.actor);
+    }
+  }
+
+  if (spawned.length === 0) {
+    return { ok: false, spawned: [], summary: 'No hostiles spawned.' };
+  }
+  store.ui.actionTargetId = spawned[0].id;
+  if (opts.startCombat !== false) {
+    if (compiled.manifest.sceneModes?.combat && store.stage.mode !== 'combat') {
+      setSceneMode(compiled, store, 'combat', { rng });
+    }
+    if (!store.turns?.active) {
+      startTurnTracker(compiled, store, { rng });
+    } else {
+      for (const a of spawned) {
+        if (!store.turns.order.some((e) => e.actorId === a.id)) {
+          store.turns.order.push({ actorId: a.id, pass: 1, init: 1 });
+        }
+      }
+    }
+  }
+  store.stateRev++;
+  const summary = `Hostiles entered: ${spawned.map((a) => `${a.name} Lv.${a.level}`).join(', ')}`;
+  return { ok: true, spawned, summary };
+}
 function spawnEncounter(
   compiled                 ,
   store            ,
@@ -11733,15 +12219,27 @@ function spawnEncounter(
   }
 
   const activeActor = store.actors[store.activeActorId];
-  const baseLevel = Math.max(1, activeActor?.level || 1);
+  const { partySize, partyAvgLevel } = getActivePartyMetrics(store);
+  const partyScaling = resolveSettingsMap(compiled, store).partyScaling !== false;
+  const effectivePartySize = partyScaling ? partySize : 1;
+  const baseLevel = Math.max(1, partyAvgLevel || activeActor?.level || 1);
   const presets = compiled.manifest.actorGenerator?.presets || [];
   const spawned                      = [];
   const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
 
   for (const sp of template.spawns || []) {
     const preset = sp.presetId ? presets.find((p) => p.id === sp.presetId) : undefined;
-    const rawCount = sp.countExpr ? Number(evalExpr(sp.countExpr, { actor: activeActor, stage: store.stage, world: store.world }, { rng }).value ?? 1) : 1;
-    const count = Math.max(1, Math.min(6, Math.round(rawCount)));
+    const rawCount = sp.countExpr
+      ? Number(
+          evalExpr(
+            sp.countExpr,
+            { actor: activeActor, stage: store.stage, world: store.world, partySize: effectivePartySize, partyAvgLevel: baseLevel },
+            { rng }
+          ).value ?? 1
+        )
+      : 1;
+    const count = Math.max(0, Math.min(8, Math.round(rawCount)));
+    if (count === 0) continue;
     const baseSpec = preset ? applyPresetToSpec(preset) : {};
     const role = sp.role || baseSpec.role || 'creature';
     const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
@@ -11788,6 +12286,23 @@ function spawnEncounter(
         },
         { rng, commit: true, switchTo: false }
       );
+      if (
+        partyScaling &&
+        effectivePartySize >= 3 &&
+        faction === 'hostile' &&
+        (mergedAxisValues.roleTemplate === 'boss' || gen.actor.flags.roleTemplate === 'boss')
+      ) {
+        const mult = 1 + 0.25 * (effectivePartySize - 2);
+        gen.actor.profileMods = gen.actor.profileMods || {};
+        gen.actor.profileMods.resourceMults = gen.actor.profileMods.resourceMults || {};
+        gen.actor.profileMods.resourceMults.hp = Number(((gen.actor.profileMods.resourceMults.hp ?? 1) * mult).toFixed(4));
+        recalcActorResources(compiled, gen.actor, { resetToStart: true, rng });
+        if (gen.actor.shields?.ward && gen.actor.shields.ward.max > 0) {
+          const scaledMax = Math.max(1, Math.round(gen.actor.shields.ward.max * mult));
+          gen.actor.shields.ward.max = scaledMax;
+          gen.actor.shields.ward.cur = scaledMax;
+        }
+      }
       spawned.push(gen.actor);
     }
   }
@@ -12843,6 +13358,12 @@ function setItemMode(
     }
     if (!actor.itemModes) actor.itemModes = {};
     actor.itemModes[def.key] = mode.id;
+    if (actor.itemTimers) {
+      const prefix = `${def.key}:`;
+      for (const tk of Object.keys(actor.itemTimers)) {
+        if (tk.startsWith(prefix)) delete actor.itemTimers[tk];
+      }
+    }
     if (Array.isArray(mode.onEnter) && mode.onEnter.length > 0) {
       executeHookActions(compiled, store, mode.onEnter, mCtx, { rng, applyResourceDelta });
     }
@@ -14072,6 +14593,10 @@ function aiTurnPickAttrKey(
   return [...pool].sort((a, b) => (computedAttr[b] ?? 0) - (computedAttr[a] ?? 0))[0];
 }
 
+function isNeutralFaction(f         )          {
+  return String(f || '').trim().toLowerCase() === 'neutral';
+}
+
 function aiTurnEligibleTargets(
   compiled                 ,
   store            ,
@@ -14083,10 +14608,13 @@ function aiTurnEligibleTargets(
   if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
     pool = pool.filter((a) => def.targetRoles .includes(a.role));
   }
-  if (def.targetFaction === 'enemy' && actor.faction) {
-    pool = pool.filter((a) => !a.faction || a.faction !== actor.faction);
+  if (def.targetFaction === 'enemy') {
+    if (isNeutralFaction(actor.faction)) return [];
+    if (actor.faction) {
+      pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+    }
   } else if (def.targetFaction === 'ally' && actor.faction) {
-    pool = pool.filter((a) => !a.faction || a.faction === actor.faction);
+    pool = pool.filter((a) => a.faction === actor.faction);
   }
   if (def.targetWhen) {
     pool = pool.filter((a) => Boolean(evalExpr(def.targetWhen , aiTurnBuildEvalCtx(compiled, store, a), { rng }).value));
@@ -14929,8 +15457,17 @@ function projectStorytellerView(
     }
   }
 
-  // Active item mode narrative cues
+  // Active item & item mode narrative cues
   for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    if (iDef.narrative?.proseCue && iDef.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.narrative.modes, modeKey)) {
+      const blocked = Boolean(iDef.narrative.secretUntilRevealed) && !actor.revealedCurses.includes(iDef.key);
+      if (!blocked) {
+        view.activeConstraints.push({
+          text: iDef.narrative.proseCue,
+          priority: prioOv?.constraints ?? iDef.narrative.priority ?? 76,
+        });
+      }
+    }
     if (!iDef.modes?.length) continue;
     const modeId = actor.itemModes?.[iDef.key] || iDef.modes[0].id;
     const mode = iDef.modes.find((m) => m.id === modeId);
@@ -16949,6 +17486,7 @@ function buildObserverPrompt(
   }
   if (eff.suggestNewNpcs) {
     schemaFields.push('"newNpc": null');
+    schemaFields.push('"newHostiles": []');
   }
   const stageFieldLines = eff.trackStage ? buildStageFieldSchemaLines(compiled, eff.trackStageFields) : [];
   if (eff.trackStage) {
@@ -16969,7 +17507,10 @@ function buildObserverPrompt(
       ? `Stage/location detection (stageChange): If the active character clearly enters a DIFFERENT named/distinct location or the ambient setting materially changes, return { "name": "<Location Name>", "fields": { ... } }; otherwise null.${stageFieldLines.length ? `\nAllowed stage fields:\n${stageFieldLines.join('\n')}` : ''}`
       : '',
     eff.suggestNewNpcs
-      ? `New NPC detection (newNpc): If a brand-new named character or notable creature actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null.${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      ? `New NPC detection (newNpc): If a brand-new peaceful/neutral named character actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null (report active attackers in newHostiles instead).${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      : '',
+    eff.suggestNewNpcs
+      ? `Hostile encounter detection (newHostiles): ONLY if brand-new hostile creatures or attackers physically confront, threaten, or attack the party in the new passage (NOT already in Cast in scene; ignore rumors, distant sightings, memories, or peaceful crowds), return [{ "name": "<singular name>", "type": "<creature/archetype keyword>", "count": 1, "threat": "minion|standard|elite|boss", "concept": "<brief 1-sentence note>" }]; otherwise []. Never invent hostiles not explicitly confronting the party.`
       : '',
     achCandidates.length
       ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
@@ -17050,6 +17591,7 @@ function parseAndClampObserverJson(
   const unlockAchievements                            = [];
   let suggestedMode                = null;
   let suggestedNpc                                                           = null;
+  const newHostiles                                                                                           = [];
   let stageChange                           = null;
   const extras                      = {};
   let intentCheckId                = null;
@@ -17059,10 +17601,10 @@ function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -17262,6 +17804,36 @@ function parseAndClampObserverJson(
     }
   }
 
+  if (eff.suggestNewNpcs && Array.isArray(parsed.newHostiles)) {
+    const existingHostiles = Object.values(store.actors).filter(
+      (a) => a.inScene && (a.faction === 'hostile' || a.faction === 'enemy' || a.faction === 'monsters')
+    );
+    for (const rawH of parsed.newHostiles.slice(0, 3)) {
+      if (!rawH || typeof rawH !== 'object') continue;
+      const rawName = String(rawH.name || '').trim().replace(/[\r\n]+/g, ' ').slice(0, 40);
+      if (rawName.length < 2) continue;
+      const hLow = rawName.toLowerCase();
+      if (existingHostiles.some((a) => a.name.toLowerCase() === hLow || a.id.toLowerCase() === hLow)) continue;
+      const rawType = typeof rawH.type === 'string' ? rawH.type.trim().slice(0, 30) : undefined;
+      const rawCount = Math.max(1, Math.min(12, Math.round(Number(rawH.count || 1))));
+      const rawThreat = String(rawH.threat || '').trim().toLowerCase();
+      const threat = rawThreat === 'minion' || rawThreat === 'standard' || rawThreat === 'elite' || rawThreat === 'boss'
+        ? rawThreat
+        : undefined;
+      const concept = typeof rawH.concept === 'string' ? rawH.concept.trim().slice(0, 160) : undefined;
+      newHostiles.push({
+        name: rawName,
+        ...(rawType ? { type: rawType } : {}),
+        count: rawCount,
+        ...(threat ? { threat } : {}),
+        ...(concept ? { concept } : {}),
+      });
+    }
+    if (suggestedNpc && newHostiles.some((h) => h.name.toLowerCase() === suggestedNpc .name.toLowerCase())) {
+      suggestedNpc = null;
+    }
+  }
+
   if (eff.trackStage && parsed.stageChange) {
     stageChange = sanitizeStageChange(compiled, store, parsed.stageChange, eff.trackStageFields);
   }
@@ -17271,7 +17843,7 @@ function parseAndClampObserverJson(
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
 }
 function applyObserverResult(
   compiled                 ,
@@ -17474,6 +18046,24 @@ function applyObserverResult(
     cues.push(`New NPC spotted: ${suggestedNpc.name}`);
   }
 
+  let suggestedHostiles                                 = null;
+  if (Array.isArray(parsed.newHostiles) && parsed.newHostiles.length > 0) {
+    const planned = planNarrativeHostiles(compiled, store, parsed.newHostiles);
+    if (planned.length > 0) {
+      const autoTrack = Boolean(resolveSettingsMap(compiled, store).autoTrackHostiles);
+      const hasAboveTier = planned.some((g) => g.outOfTier === 'above');
+      if (autoTrack && !hasAboveTier) {
+        const sp = spawnNarrativeHostiles(compiled, store, planned, { startCombat: true, rng: opts.rng });
+        store.ui.suggestedHostiles = null;
+        if (sp.ok) changes.push(sp.summary);
+      } else {
+        suggestedHostiles = planned;
+        store.ui.suggestedHostiles = planned;
+        cues.push(`Hostiles spotted: ${planned.map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name} (Lv.${g.level})`).join(', ')}`);
+      }
+    }
+  }
+
   const stageChange = parsed.stageChange || null;
   if (stageChange && compiled.manifest.stage) {
     const fieldBits = stageChange.fields
@@ -17511,12 +18101,14 @@ function applyObserverResult(
         ? `Observer: suggested mode /mode ${suggestedMode}`
         : suggestedNpc
           ? `Observer: new NPC spotted (${suggestedNpc.name})`
-          : stageChange && !eff.autoApplyStage
-            ? `Observer: suggested stage ${stageChange.name || 'update'}`
-            : skippedDuplicates.length > 0
-              ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
-              : 'Observer: no state changes detected.';
-  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, stageChange, summary };
+          : suggestedHostiles && suggestedHostiles.length > 0
+            ? `Observer: hostiles spotted (${suggestedHostiles.map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name} Lv.${g.level}`).join(', ')})`
+            : stageChange && !eff.autoApplyStage
+              ? `Observer: suggested stage ${stageChange.name || 'update'}`
+              : skippedDuplicates.length > 0
+                ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+                : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, suggestedHostiles, stageChange, summary };
 }
 function createAutoStopGuard(compiled                 )                                         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
@@ -18305,16 +18897,10 @@ function renderPlayTab(compiled                 , store            , actions    
       const cur = info.currentActor;
       const ctrl = cur.playerControlled ? 'Player' : 'AI';
       const initBit = info.mode === 'roll' && info.currentEntry ? ` [Init ${info.currentEntry.init}]` : '';
-      const strip = info.order.slice(0, 4).map((entry, idx) => {
-        const a = store.actors[entry.actorId];
-        const label = a ? a.name.slice(0, 10) : entry.actorId;
-        return idx === info.index ? `▶ ${label}` : label;
-      }).join(' · ');
       return [
         uiBox(
           [
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
-            uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
               ? [
                   store.ui.pendingTurnPlan.batchedPlans && store.ui.pendingTurnPlan.batchedPlans.length > 1
@@ -20451,6 +21037,12 @@ function renderSystemTab(compiled                 , store            , actions  
 }
 
 // ---- ui/headerAndBar.ts ----
+function isEnemyActor(actor                   )          {
+  const fac = String(actor.faction || '').trim().toLowerCase();
+  if (fac === 'hostile' || fac === 'enemy' || fac === 'monsters') return true;
+  if (fac === 'party' || fac === 'ally' || fac === 'neutral') return false;
+  return !actor.playerControlled && actor.role === 'creature';
+}
 function renderSidebarHeader(
   compiled                 ,
   store            ,
@@ -20576,6 +21168,55 @@ function renderSidebarHeader(
     );
   }
 
+  const sugHostiles = store.ui.suggestedHostiles;
+  if (Array.isArray(sugHostiles) && sugHostiles.length > 0) {
+    const firstAbove = sugHostiles.find((g) => g.outOfTier === 'above');
+    const desc = sugHostiles
+      .map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name.slice(0, 12)} (Lv.${g.level})${g.omittedCount ? ` +${g.omittedCount} bg` : ''}`)
+      .join(', ');
+    const btns        = firstAbove
+      ? [
+          uiBtn(`Fight Lv.${firstAbove.level}`, () => actions.onAcceptSuggestedHostiles?.(false), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }),
+          uiBtn(`Scale Lv.${firstAbove.idealLevel}`, () => actions.onAcceptSuggestedHostiles?.(true), {
+            ...UI_THEME.accentBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }),
+        ]
+      : [
+          uiBtn('Fight', () => actions.onAcceptSuggestedHostiles?.(false), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+        ];
+    btns.push(
+      uiBtn('✕', () => actions.onDismissSuggestedHostiles?.(), {
+        ...UI_THEME.secondaryBtn,
+        fontSize: UI_FONT.xxs,
+        padding: '1px 4px',
+      })
+    );
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText(firstAbove ? `⚠ Out-of-tier: ${desc}` : `Foes: ${desc}`, { fontSize: UI_FONT.xs, flex: '1' }),
+              ...btns,
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   const sugStage = store.ui.suggestedStage;
   if (sugStage && (sugStage.name || (sugStage.fields && Object.keys(sugStage.fields).length > 0))) {
     const label = sugStage.name
@@ -20607,8 +21248,22 @@ function renderSidebarHeader(
   }
 
   if (compiled.manifest.ui?.actorSwitcher) {
-    const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
-    if (actors.length === 0) {
+    const maxBtns = compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4;
+    const allActors = Object.values(store.actors);
+    const alliedActors = allActors
+      .filter((a) => !isEnemyActor(a))
+      .sort((a, b) => {
+        const aParty = a.playerControlled || a.faction === 'party' ? 0 : 1;
+        const bParty = b.playerControlled || b.faction === 'party' ? 0 : 1;
+        return aParty - bParty;
+      })
+      .slice(0, maxBtns);
+    const sceneEnemies = allActors
+      .filter((a) => isEnemyActor(a) && (a.inScene || a.id === store.activeActorId))
+      .sort((a, b) => ((a.res?.hp ?? 1) > 0 ? 0 : 1) - ((b.res?.hp ?? 1) > 0 ? 0 : 1))
+      .slice(0, maxBtns);
+
+    if (alliedActors.length === 0 && sceneEnemies.length === 0) {
       const emptyBtns        = [
         uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
         uiBtn('+ Create', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
@@ -20621,7 +21276,7 @@ function renderSidebarHeader(
       out.push(uiRow(emptyBtns, { marginBottom: '4px', alignItems: 'center' }));
     } else {
       const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
-      const switcherBtns = actors.map((a) =>
+      const switcherBtns = alliedActors.map((a) =>
         uiBtn(
           `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
           () => actions.onSwitchActor?.(a.id),
@@ -20635,8 +21290,57 @@ function renderSidebarHeader(
       switcherBtns.push(
         uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
       );
-      out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+      out.push(uiRow(switcherBtns, { marginBottom: sceneEnemies.length > 0 ? '2px' : '4px' }));
+
+      if (sceneEnemies.length > 0) {
+        const foeBtns = sceneEnemies.map((a) => {
+          const hpTag = a.resMax?.hp > 0 ? ((a.res?.hp ?? 0) <= 0 ? ' ✕' : ` ${a.res?.hp ?? 0}`) : '';
+          return uiBtn(
+            `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 9)}${hpTag}`,
+            () => actions.onSwitchActor?.(a.id),
+            {
+              ...UI_THEME.dangerBtn,
+              ...(a.id === store.activeActorId ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
+              fontSize: UI_FONT.xxs,
+              padding: '1px 4px',
+            }
+          );
+        });
+        out.push(
+          uiRow(
+            [uiText('Foes:', { fontSize: UI_FONT.xxs, opacity: '0.8', marginRight: '2px' }), ...foeBtns],
+            { marginBottom: '4px', alignItems: 'center' }
+          )
+        );
+      }
     }
+  }
+
+  const turnInfo = getCurrentTurnInfo(compiled, store);
+  if (turnInfo.active && turnInfo.order.length > 0) {
+    const orderText = turnInfo.order
+      .slice(0, 8)
+      .map((entry, idx) => {
+        const a = store.actors[entry.actorId];
+        const name = a ? a.name.slice(0, 11) : entry.actorId;
+        const passTag = entry.pass > 1 ? ` (P${entry.pass})` : '';
+        const deadTag = a && a.resMax?.hp > 0 && (a.res?.hp ?? 0) <= 0 ? ' ✕' : '';
+        const label = `${name}${passTag}${deadTag}`;
+        return idx === turnInfo.index ? `▶ ${label}` : label;
+      })
+      .join(' → ');
+    out.push(
+      uiBox(
+        [uiText(`Turn Order (R${turnInfo.round}): ${orderText}`, { fontSize: UI_FONT.xxs, opacity: '0.95' })],
+        {
+          backgroundColor: 'bg1',
+          borderLeft: '3px solid textHeadings',
+          borderRadius: '4px',
+          padding: '3px 6px',
+          marginBottom: '4px',
+        }
+      )
+    );
   }
 
   if (store.ui.pendingDecision) {
@@ -24023,6 +24727,7 @@ async function registerInterpreterHost(
         parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.suggestedNpc) ||
+        (parsed.newHostiles?.length || 0) > 0 ||
         Boolean(parsed.stageChange) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
@@ -24921,6 +25626,24 @@ async function registerInterpreterHost(
     },
     onDismissSuggestedNpc: async () => {
       store.ui.suggestedNpc = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onAcceptSuggestedHostiles: async (forceScaleToParty = false) => {
+      const groups = store.ui.suggestedHostiles;
+      if (!Array.isArray(groups) || groups.length === 0) return;
+      store.ui.suggestedHostiles = null;
+      pushSnapshot(store);
+      const sp = spawnNarrativeHostiles(compiled, store, groups, {
+        forceScaleToParty: Boolean(forceScaleToParty),
+        startCombat: true,
+      });
+      appendLog(store, sp.summary);
+      toast(sp.summary, sp.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onDismissSuggestedHostiles: async () => {
+      store.ui.suggestedHostiles = null;
       store.stateRev++;
       await commitMutation(false);
     },

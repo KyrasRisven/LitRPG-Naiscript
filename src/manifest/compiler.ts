@@ -96,6 +96,11 @@ export function compileRuleset(
       precompile(astCache, tm.when);
       precompile(astCache, tm.intervalExpr);
     }
+    for (const md of iDef.modes || []) {
+      precompile(astCache, md.dotResource?.when);
+      precompile(astCache, md.dotResource?.perMinuteExpr);
+      for (const mh of md.hooks || []) precompile(astCache, mh.when);
+    }
     for (const h of iDef.hooks || []) precompile(astCache, h.when);
   }
   for (const fDef of Object.values(manifest.facilities || {})) {

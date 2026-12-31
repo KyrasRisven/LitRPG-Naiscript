@@ -106,8 +106,17 @@ export function projectStorytellerView(
     }
   }
 
-  // Active item mode narrative cues
+  // Active item & item mode narrative cues
   for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    if (iDef.narrative?.proseCue && iDef.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.narrative.modes, modeKey)) {
+      const blocked = Boolean(iDef.narrative.secretUntilRevealed) && !actor.revealedCurses.includes(iDef.key);
+      if (!blocked) {
+        view.activeConstraints.push({
+          text: iDef.narrative.proseCue,
+          priority: prioOv?.constraints ?? iDef.narrative.priority ?? 76,
+        });
+      }
+    }
     if (!iDef.modes?.length) continue;
     const modeId = actor.itemModes?.[iDef.key] || iDef.modes[0].id;
     const mode = iDef.modes.find((m) => m.id === modeId);

@@ -150,19 +150,19 @@ test('Tri-State Fantasy inherits Observer stageChange, respects autoApplyStage s
   // Prompt includes current stage & realmRegion enum options
   const prompt = buildObserverPrompt(compiled, store, '', 'Lyra ducks into The Silver Stag tavern.');
   assert.ok(prompt.systemPrompt.includes('stageChange'));
-  assert.ok(prompt.systemPrompt.includes('realmRegion: High Kingdom|Border Wilds'));
+  assert.ok(prompt.systemPrompt.includes('realmRegion: Settled Lands|Frontier Wilds'));
   assert.ok(prompt.userPrompt.includes('Current stage:'));
 
   // Default autoApplyStage is false -> suggests stage banner instead of mutating
   const raw = JSON.stringify({
     stageChange: {
       name: 'The Silver Stag',
-      fields: { venueType: 'public_venue', realmRegion: 'Gilded Court', lighting: 'BOGUS_LIGHT' },
+      fields: { venueType: 'public_venue', realmRegion: 'Noble Court', lighting: 'BOGUS_LIGHT' },
     },
   });
   const parsed = parseAndClampObserverJson(compiled, store, raw);
   assert.equal(parsed.stageChange.name, 'The Silver Stag');
-  assert.equal(parsed.stageChange.fields.realmRegion, 'Gilded Court');
+  assert.equal(parsed.stageChange.fields.realmRegion, 'Noble Court');
   assert.equal(parsed.stageChange.fields.lighting, undefined, 'Invalid enum must be stripped');
 
   applyObserverResult(compiled, store, parsed);
@@ -173,7 +173,7 @@ test('Tri-State Fantasy inherits Observer stageChange, respects autoApplyStage s
   setSettingValue(compiled, store, 'autoApplyStage', true);
   applyObserverResult(compiled, store, parsed);
   assert.equal(store.stage.name, 'The Silver Stag');
-  assert.equal(store.stage.fields.realmRegion, 'Gilded Court');
+  assert.equal(store.stage.fields.realmRegion, 'Noble Court');
   assert.equal(store.ui.suggestedStage, null);
 
   // /setting command toggles setting cleanly
@@ -183,9 +183,9 @@ test('Tri-State Fantasy inherits Observer stageChange, respects autoApplyStage s
 
   // Live host: on-demand From Story extracts scene even when Observer is off
   const mock = createMockApi({
-    document: 'They left the tavern and entered the misty Sylvan Grove shrine at dusk.',
+    document: 'They left the tavern and entered the misty Enchanted Woods shrine at dusk.',
     onGenerate: async () => JSON.stringify({
-      stageChange: { name: 'Sylvan Shrine', fields: { realmRegion: 'Sylvan Grove', lighting: 'dim' } },
+      stageChange: { name: 'Sylvan Shrine', fields: { realmRegion: 'Enchanted Woods', lighting: 'dim' } },
     }),
   });
   const host = await registerInterpreterHost(mock.api, {
@@ -201,7 +201,7 @@ test('Tri-State Fantasy inherits Observer stageChange, respects autoApplyStage s
   assert.ok(fromStoryBtn, 'Expected From Story button in Stage & World');
   await fromStoryBtn.callback();
   assert.equal(host.getState().store.stage.name, 'Sylvan Shrine');
-  assert.equal(host.getState().store.stage.fields.realmRegion, 'Sylvan Grove');
+  assert.equal(host.getState().store.stage.fields.realmRegion, 'Enchanted Woods');
   assert.equal(host.getState().store.stage.fields.lighting, 'dim');
   assert.ok(mock.state.memory.includes('Sylvan Shrine'));
   void actions;

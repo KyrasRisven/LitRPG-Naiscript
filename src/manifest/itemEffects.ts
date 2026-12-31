@@ -205,6 +205,11 @@ export function getActorItemAndFacilityHooks(
   if (actor) {
     for (const def of getActiveActorItemDefs(compiled, store, actor)) {
       if (Array.isArray(def.hooks)) out.push(...def.hooks);
+      if (def.modes?.length) {
+        const modeId = actor.itemModes?.[def.key] || def.modes[0].id;
+        const activeMode = def.modes.find((m) => m.id === modeId);
+        if (Array.isArray(activeMode?.hooks)) out.push(...activeMode.hooks);
+      }
     }
     for (const pDef of getActiveActorPowerDefs(compiled, store, actor)) {
       if (Array.isArray(pDef.hooks)) out.push(...pDef.hooks);

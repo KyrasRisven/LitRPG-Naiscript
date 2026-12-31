@@ -199,11 +199,28 @@ export function executeHookActions(
         const resKey = act.resource === '$weapon.damageResource' ? (ctx.weapon?.damageResource || 'hp') : act.resource;
         const dmgType = act.damageType === '$weapon.damageType' ? (ctx.weapon?.damageType || '') : act.damageType;
         const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
+        const maxTarget =
+          act.maxTargetExpr !== undefined
+            ? Number(evalExpr(act.maxTargetExpr, ctx, evalOpts).value)
+            : undefined;
+        const minTarget =
+          act.minTargetExpr !== undefined
+            ? Number(evalExpr(act.minTargetExpr, ctx, evalOpts).value)
+            : undefined;
         if (deps.applyResourceDelta) {
           const sub = deps.applyResourceDelta(
             compiled,
             store,
-            { targetId, resource: resKey, delta, sourceTag: act.sourceTag, damageType: dmgType, causedBy: ctx.actor?.id || ctx.self?.id },
+            {
+              targetId,
+              resource: resKey,
+              delta,
+              sourceTag: act.sourceTag,
+              damageType: dmgType,
+              causedBy: ctx.actor?.id || ctx.self?.id,
+              ...(maxTarget !== undefined && Number.isFinite(maxTarget) ? { maxTarget } : {}),
+              ...(minTarget !== undefined && Number.isFinite(minTarget) ? { minTarget } : {}),
+            },
             { ...deps, depth: depth + 1 }
           );
           if (sub?.cues) out.cues.push(...sub.cues);

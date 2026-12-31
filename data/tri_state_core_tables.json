@@ -1141,5 +1141,22 @@
       { "range": "3", "label": "Curved", "values": { "key": "curved", "prose": "a plush, rounded bare silhouette", "imageTags": "curvy rear, nude", "imageRating": "questionable" } },
       { "range": "4", "label": "Broad", "values": { "key": "broad", "prose": "a solid, sculpted bare silhouette", "imageTags": "sculpted rear, nude", "imageRating": "questionable" } }
     ]
+  },
+  "toy_vibration_profiles": {
+    "id": "toy_vibration_profiles",
+    "label": "Toy Vibration Frequency, Strength & Reactive Mode Profiles",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "intervalMin", "strengthMin", "strengthMax", "cap", "trigger"],
+    "entries": [
+      { "range": "1", "label": "Light Frequent", "values": { "key": "light_frequent", "intervalMin": 2, "strengthMin": 1, "strengthMax": 3, "cap": 100, "trigger": "timer" }, "proseCue": "Frequent soft flutters that tease attention without immediately overwhelming." },
+      { "range": "2", "label": "Steady Moderate", "values": { "key": "steady_moderate", "intervalMin": 5, "strengthMin": 4, "strengthMax": 6, "cap": 100, "trigger": "timer" }, "proseCue": "Predictable moderate pulses that steadily build pressure." },
+      { "range": "3", "label": "Rare Strong", "values": { "key": "rare_strong", "intervalMin": 20, "strengthMin": 12, "strengthMax": 18, "cap": 100, "trigger": "timer" }, "proseCue": "Long quiet stretches punctuated by jarring, breathless surges." },
+      { "range": "4", "label": "Erratic Burst", "values": { "key": "erratic_burst", "intervalMin": 8, "strengthMin": 6, "strengthMax": 14, "cap": 100, "trigger": "interval_expr" }, "proseCue": "Unpredictable randomized intervals keep the wearer constantly braced." },
+      { "range": "5", "label": "Edging Cap", "values": { "key": "edging_cap", "intervalMin": 1, "strengthMin": 2, "strengthMax": 3, "cap": 75, "trigger": "max_target" }, "proseCue": "Automatically tapers off before crossing its arousal ceiling." },
+      { "range": "6", "label": "Rapid Warmup", "values": { "key": "rapid_warmup", "intervalMin": 1, "strengthMin": 1, "strengthMax": 4, "cap": 100, "trigger": "per_minute_expr" }, "proseCue": "Surges eagerly when arousal is low, then eases into a steady simmer." },
+      { "range": "7", "label": "Combat-Triggered", "values": { "key": "combat_triggered", "intervalMin": 0, "strengthMin": 6, "strengthMax": 10, "cap": 100, "trigger": "on_check" }, "proseCue": "Quiet at rest, spiking sharply whenever the wearer attacks in combat." },
+      { "range": "8", "label": "Composure Hunter", "values": { "key": "composure_hunter", "intervalMin": 1, "strengthMin": 3, "strengthMax": 5, "cap": 100, "trigger": "when_expr" }, "proseCue": "Activates only once composure cracks or fluster sets in." }
+    ]
   }
 }

@@ -265,20 +265,30 @@ export function advanceTimeMinutes(
       for (const iDef of activeItems) {
         const curModeId = iDef.modes?.length ? (actor.itemModes?.[iDef.key] || iDef.modes[0].id) : '';
         const curMode = iDef.modes?.length ? iDef.modes.find((m) => m.id === curModeId) : undefined;
-        if (curMode?.dotResource && curMode.dotResource.perMinute !== 0) {
-          const delta = Math.trunc(curMode.dotResource.perMinute * dt);
-          if (delta !== 0) {
-            applyResourceDelta(
-              compiled,
-              store,
-              {
-                targetId: actor.id,
-                resource: curMode.dotResource.resource,
-                delta,
-                sourceTag: curMode.dotResource.sourceTag || `${iDef.key}:${curMode.id}`,
-              },
-              { rng }
-            );
+        if (curMode?.dotResource) {
+          const dr = curMode.dotResource;
+          const condOk = !dr.when || Boolean(evalExpr(compiled.astCache.get(dr.when) ?? dr.when, ctx, { rng }).value);
+          if (condOk) {
+            const rate =
+              typeof dr.perMinuteExpr === 'string' && dr.perMinuteExpr.trim()
+                ? Number(evalExpr(compiled.astCache.get(dr.perMinuteExpr) ?? dr.perMinuteExpr, ctx, { rng }).value ?? 0)
+                : Number(dr.perMinute ?? 0);
+            const delta = Number.isFinite(rate) ? Math.trunc(rate * dt) : 0;
+            if (delta !== 0) {
+              applyResourceDelta(
+                compiled,
+                store,
+                {
+                  targetId: actor.id,
+                  resource: dr.resource,
+                  delta,
+                  sourceTag: dr.sourceTag || `${iDef.key}:${curMode.id}`,
+                  ...(typeof dr.maxTarget === 'number' && Number.isFinite(dr.maxTarget) ? { maxTarget: dr.maxTarget } : {}),
+                  ...(typeof dr.minTarget === 'number' && Number.isFinite(dr.minTarget) ? { minTarget: dr.minTarget } : {}),
+                },
+                { rng }
+              );
+            }
           }
         }
         if (Array.isArray(iDef.timers) && iDef.timers.length > 0) {

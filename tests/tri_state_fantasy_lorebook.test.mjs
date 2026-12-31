@@ -260,3 +260,495 @@ test('data/tri_state_fantasy_tables.json and docs/tri_state_fantasy_data.md stay
   assert.ok(actualMd.includes('`fantasy_species`'));
   assert.ok(actualMd.includes('`fantasy_bestiary`'));
 });
+
+test('Tri-State Fantasy expanded toys, pony/pet play sets, petsuits, ring/dildo gags, and magic curios work end-to-end', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { grantCatalogItem, setItemMode, useItemAction } = await loadSrc('engine/itemsFacilities.ts');
+  const { advanceTimeMinutes } = await loadSrc('engine/timeAndSafety.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { setSceneMode } = await loadSrc('engine/stage.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { projectStorytellerView } = await loadSrc('narrative/spoilerFirewall.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Sylvie' });
+  const a = store.actors[store.activeActorId];
+  const rng = createRng(9);
+
+  // 1. Rare Strong (thunderstone_orb) vs Light Frequent (faerie_flutter_bead)
+  grantCatalogItem(loaded.compiled, store, a.id, 'thunderstone_orb', { autoEquip: true });
+  setItemMode(loaded.compiled, store, a.id, 'thunderstone_orb', 'rare_thunder');
+  setSceneMode(loaded.compiled, store, 'intimate');
+  a.res.arousal = 0;
+  advanceTimeMinutes(loaded.compiled, store, 10, { rng });
+  assert.equal(a.res.arousal, 0, 'thunderstone rare_thunder must stay quiet at 10m');
+  advanceTimeMinutes(loaded.compiled, store, 15, { rng });
+  assert.equal(a.res.arousal, 16, 'thunderstone rare_thunder must deliver +16 surge at 25m');
+
+  // Switch to faerie_flutter_bead (edging_veil caps strictly at 75 even under x2.5 mult)
+  grantCatalogItem(loaded.compiled, store, a.id, 'faerie_flutter_bead', { autoEquip: true });
+  setItemMode(loaded.compiled, store, a.id, 'faerie_flutter_bead', 'edging_veil');
+  a.res.arousal = 65;
+  a.res.climax_count = 4;
+  a.conditions = [{ key: 'flustered', unit: 'permanent' }, { key: 'exposed', unit: 'permanent' }];
+  store.stateRev++;
+  advanceTimeMinutes(loaded.compiled, store, 10, { rng });
+  assert.equal(a.res.arousal, 75, 'faerie_flutter_bead edging_veil must cap at 75');
+
+  // 2. Combat-triggered battle_hymn_plug (vanguard_pulse)
+  a.conditions = [];
+  a.res.climax_count = 0;
+  a.res.arousal = 10;
+  grantCatalogItem(loaded.compiled, store, a.id, 'battle_hymn_plug', { autoEquip: true });
+  setItemMode(loaded.compiled, store, a.id, 'battle_hymn_plug', 'vanguard_pulse');
+  setSceneMode(loaded.compiled, store, 'combat');
+  runCheck(loaded.compiled, store, 'attack', { actorId: a.id, dc: 10 }, { rng });
+  assert.equal(a.res.arousal, 16, 'battle_hymn_plug vanguard_pulse should add +6 arousal on combat attack');
+
+  // 3. Fluster-triggered teasing_siren_clamps (isolated on a fresh actor so earlier toys don't tick)
+  const fStore = createInitialStore(loaded.compiled, { actorName: 'Nyx' });
+  const f = fStore.actors[fStore.activeActorId];
+  grantCatalogItem(loaded.compiled, fStore, f.id, 'teasing_siren_clamps', { autoEquip: true });
+  setItemMode(loaded.compiled, fStore, f.id, 'teasing_siren_clamps', 'fluster_surge');
+  setSceneMode(loaded.compiled, fStore, 'intimate');
+  f.res.arousal = 10;
+  f.res.composure = 10;
+  f.conditions = [];
+  fStore.stateRev++;
+  advanceTimeMinutes(loaded.compiled, fStore, 2, { rng });
+  assert.equal(f.res.arousal, 10, 'fluster_surge must stay dormant while composed');
+  f.conditions = [{ key: 'flustered', unit: 'permanent' }];
+  fStore.stateRev++;
+  advanceTimeMinutes(loaded.compiled, fStore, 2, { rng });
+  assert.ok(f.res.arousal > 10, 'fluster_surge must activate when flustered');
+
+  // 4. Pony gear, pet play gear, petsuit, ring gag, dildo gag capability blocking & appearance prose
+  const gStore = createInitialStore(loaded.compiled, { actorName: 'Elara' });
+  const g = gStore.actors[gStore.activeActorId];
+  grantCatalogItem(loaded.compiled, gStore, g.id, 'sculpted_dildo_gag', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, gStore, g.id, 'equine_hoof_mittens', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, gStore, g.id, 'dressage_pony_boots', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, gStore, g.id, 'hound_leather_petsuit', { autoEquip: true });
+  gStore.stateRev++;
+  const caps = getActorComputed(loaded.compiled, gStore, g.id).capabilities;
+  assert.equal(caps.has('speech'), false);
+  assert.equal(caps.has('weapon_use'), false);
+  assert.equal(caps.has('sprint'), false);
+  assert.equal(caps.has('flee'), false);
+  const gApp = buildCharacterAppearance(loaded.compiled, gStore, { actorId: g.id });
+  assert.ok(gApp.prose.includes('petsuit'), `Expected petsuit prose, got: ${gApp.prose}`);
+
+  // 5. Magic curios: stat mods, arousal decay boost, Spoiler Firewall narrative cue, active action
+  const mStore = createInitialStore(loaded.compiled, { actorName: 'Seraphina' });
+  const m = mStore.actors[mStore.activeActorId];
+  const baseComp = getActorComputed(loaded.compiled, mStore, m.id);
+  grantCatalogItem(loaded.compiled, mStore, m.id, 'whisperstep_slippers', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, mStore, m.id, 'signet_of_iron_decorum', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, mStore, m.id, 'amulet_of_transparent_hearts', { autoEquip: true });
+  grantCatalogItem(loaded.compiled, mStore, m.id, 'chalice_of_velvet_truth', { autoEquip: false });
+  mStore.stateRev++;
+  const modComp = getActorComputed(loaded.compiled, mStore, m.id);
+  assert.equal(modComp.derived.evasion, baseComp.derived.evasion + 2);
+  assert.equal(modComp.derived.tempo, baseComp.derived.tempo + 1);
+  assert.equal(modComp.derived.poise, baseComp.derived.poise + 1); // +2 signet -1 amulet
+
+  // signet_of_iron_decorum boosts arousal decay (1.5x -> floor(1.5 * 2) = 3 for 2 min)
+  m.res.arousal = 20;
+  advanceTimeMinutes(loaded.compiled, mStore, 2, { rng });
+  assert.equal(m.res.arousal, 17, 'signet_of_iron_decorum should speed arousal decay by 1.5x');
+
+  // Spoiler Firewall surfaces ItemDef.narrative.proseCue
+  const view = projectStorytellerView(loaded.compiled, mStore, { actorId: m.id });
+  assert.ok(view.activeConstraints.some((c) => c.text.includes('rose-quartz amulet')), 'ItemDef narrative proseCue missing from Spoiler Firewall');
+
+  // chalice_of_velvet_truth active action works
+  m.res.composure = 10;
+  const sipRes = useItemAction(loaded.compiled, mStore, m.id, 'chalice_of_velvet_truth', 'sip', { rng });
+  assert.equal(sipRes.ok, true, sipRes.message);
+  assert.ok(m.res.composure > 10, 'chalice_of_velvet_truth should restore composure');
+});
+
+test('Tri-State Fantasy 30 new achievements (Combat/Social/Lewd) and 15 special perks unlock cleanly and apply stat modifiers', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { setSceneMode } = await loadSrc('engine/stage.ts');
+  const { evaluateDeterministicAchievements, unlockAchievement } = await loadSrc('engine/achievements.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { aggregateActorItemMods } = await loadSrc('manifest/itemEffects.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const fantasyLb = JSON.parse(fs.readFileSync(FANTASY_LB_PATH, 'utf8'));
+  const manifestJson = fantasyLb.entries[0].text.match(/<!-- LITRPG_DATA_START -->\n([\s\S]*?)\n<!-- LITRPG_DATA_END -->/)[1];
+  const rawManifest = JSON.parse(manifestJson);
+
+  const achKeys = Object.keys(rawManifest.achievements || {});
+  assert.ok(achKeys.length >= 36, `Expected >= 36 fantasy achievements, got ${achKeys.length}`);
+  for (const [k, def] of Object.entries(rawManifest.achievements)) {
+    assert.ok(typeof def.title === 'string' && def.title.trim().length > 0, `${k}.title missing`);
+    assert.ok(typeof def.criteria === 'string' && def.criteria.trim().length > 0, `${k}.criteria missing`);
+    assert.ok(Array.isArray(def.onUnlock) && def.onUnlock.length > 0, `${k}.onUnlock must reward at least one action`);
+  }
+
+  const expectedPerks = [
+    'titan_breaker', 'untouchable_footwork', 'aegis_of_grit', 'spellbreaker_edge', 'pack_hunter_tempo',
+    'silver_envoy', 'gilded_broker', 'velvet_alibi', 'oathbound_gravitas', 'peacemaker_aura',
+    'velvet_edge_mastery', 'show_pony_gait', 'devoted_pet_charm', 'silent_poise', 'crimson_stamina',
+  ];
+  for (const pk of expectedPerks) {
+    assert.ok(loaded.compiled.manifest.powers[pk], `Missing perk power '${pk}'`);
+  }
+
+  const rng = createRng(11);
+
+  // Combat deterministic unlock: iron_bulwark_stand -> aegis_of_grit (+1 vigor, +1 poise)
+  const cStore = createInitialStore(loaded.compiled, { actorName: 'Garrick' });
+  const cActor = cStore.actors[cStore.activeActorId];
+  const cBase = getActorComputed(loaded.compiled, cStore, cActor.id);
+  const cBaseVigor = cBase.attr.vigor;
+  const cBasePoise = cBase.derived.poise;
+  setSceneMode(loaded.compiled, cStore, 'combat');
+  cActor.conditions.push({ key: 'arcane_warded', unit: 'permanent' });
+  cStore.stateRev++;
+  const cWithWard = getActorComputed(loaded.compiled, cStore, cActor.id);
+  const cUnlocked = evaluateDeterministicAchievements(loaded.compiled, cStore, { actorId: cActor.id, rng });
+  assert.ok(cUnlocked.some((u) => u.key === 'iron_bulwark_stand'), 'Expected iron_bulwark_stand to unlock');
+  assert.ok(cActor.traits.includes('aegis_of_grit'), 'Expected aegis_of_grit trait to be granted');
+  assert.ok(cActor.res.xp >= 60, `Expected >= 60 XP, got ${cActor.res.xp}`);
+  const cAfter = getActorComputed(loaded.compiled, cStore, cActor.id);
+  assert.equal(cAfter.attr.vigor, cBaseVigor + 1);
+  assert.equal(cAfter.derived.poise, cWithWard.derived.poise + 1);
+  assert.equal(cAfter.derived.poise, cBasePoise + 2); // +1 arcane_warded +1 aegis_of_grit
+
+  // Social deterministic unlock: patron_of_the_realm -> 120 XP + 250 coin
+  const sStore = createInitialStore(loaded.compiled, { actorName: 'Isolde' });
+  const sActor = sStore.actors[sStore.activeActorId];
+  const sStartCoin = sActor.res.coin;
+  setSceneMode(loaded.compiled, sStore, 'social');
+  sActor.res.favor = 5;
+  sStore.stateRev++;
+  const sUnlocked = evaluateDeterministicAchievements(loaded.compiled, sStore, { actorId: sActor.id, rng });
+  assert.ok(sUnlocked.some((u) => u.key === 'patron_of_the_realm'), 'Expected patron_of_the_realm to unlock');
+  assert.equal(sActor.res.xp, 120);
+  assert.equal(sActor.res.coin, sStartCoin + 250);
+
+  // Lewd deterministic unlock: edging_virtuoso -> velvet_edge_mastery (+1 poise, 1.25x arousal decay)
+  const lStore = createInitialStore(loaded.compiled, { actorName: 'Veyra' });
+  const lActor = lStore.actors[lStore.activeActorId];
+  const lBasePoise = getActorComputed(loaded.compiled, lStore, lActor.id).derived.poise;
+  setSceneMode(loaded.compiled, lStore, 'intimate');
+  lActor.res.arousal = 77;
+  lStore.stateRev++;
+  const lUnlocked = evaluateDeterministicAchievements(loaded.compiled, lStore, { actorId: lActor.id, rng });
+  assert.ok(lUnlocked.some((u) => u.key === 'edging_virtuoso'), 'Expected edging_virtuoso to unlock');
+  assert.ok(lActor.traits.includes('velvet_edge_mastery'), 'Expected velvet_edge_mastery trait');
+  assert.equal(lActor.res.xp, 75);
+  assert.equal(getActorComputed(loaded.compiled, lStore, lActor.id).derived.poise, lBasePoise + 1);
+  const lMods = aggregateActorItemMods(loaded.compiled, lStore, lActor);
+  assert.equal(lMods.decayRateMult.arousal, 1.25);
+
+  // Narrative perk unlocks: silver_tongued_envoy & giant_slayer
+  const nStore = createInitialStore(loaded.compiled, { actorName: 'Cassian' });
+  const nActor = nStore.actors[nStore.activeActorId];
+  const nBase = getActorComputed(loaded.compiled, nStore, nActor.id);
+  unlockAchievement(loaded.compiled, nStore, 'silver_tongued_envoy', { actorId: nActor.id, rng });
+  unlockAchievement(loaded.compiled, nStore, 'giant_slayer', { actorId: nActor.id, rng });
+  const nAfter = getActorComputed(loaded.compiled, nStore, nActor.id);
+  assert.ok(nActor.traits.includes('silver_envoy'));
+  assert.ok(nActor.traits.includes('titan_breaker'));
+  assert.equal(nAfter.derived.magnetism, nBase.derived.magnetism + 1);
+  assert.equal(nAfter.derived.force, nBase.derived.force + 1);
+  assert.equal(nActor.res.xp, 175);
+});
+
+test('Tri-State Fantasy expanded 30-entry Bestiary covers Lv. 1–20 across T0–T4 and new monster presets generate cleanly', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { generateActorFromSpec, applyPresetToSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { getEffectiveResources } = await loadSrc('manifest/rolesClasses.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const bestiary = loaded.compiled.manifest.tables.fantasy_bestiary;
+  const creatureNames = loaded.compiled.manifest.tables.fantasy_creature_names;
+  assert.equal(bestiary.entries.length, 30);
+  assert.equal(bestiary.dice, '1d30');
+  assert.equal(creatureNames.entries.length, 20);
+
+  const levelsSet = new Set();
+  const tiersSet = new Set();
+  let monsterCount = 0;
+  for (const e of bestiary.entries) {
+    levelsSet.add(e.values.level);
+    tiersSet.add(e.values.tier);
+    if (e.values.type === 'monster') monsterCount++;
+  }
+  for (let lv = 1; lv <= 20; lv++) {
+    assert.ok(levelsSet.has(lv), `Bestiary missing level ${lv}`);
+  }
+  for (const t of ['T0', 'T1', 'T2', 'T3', 'T4']) {
+    assert.ok(tiersSet.has(t), `Bestiary missing tier ${t}`);
+  }
+  assert.ok(monsterCount >= 20, `Expected >= 20 monster entries, got ${monsterCount}`);
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hunter' });
+  const presets = loaded.compiled.manifest.actorGenerator.presets;
+  const makeFromPreset = (id, name, seed) => {
+    const p = presets.find((x) => x.id === id);
+    assert.ok(p, `Missing preset '${id}'`);
+    return generateActorFromSpec(loaded.compiled, store, applyPresetToSpec(p, name), { rng: createRng(seed), commit: false });
+  };
+
+  const goblin = makeFromPreset('goblin_pilferer_t0', 'Goblin Pilferer', 21);
+  assert.equal(goblin.actor.level, 1);
+  assert.equal(goblin.actor.flags.size, 'small');
+
+  const mimic = makeFromPreset('velvet_mimic_t0', 'Velvet Mimic', 22);
+  const mimicRes = getEffectiveResources(loaded.compiled, mimic.actor).map((r) => r.key);
+  assert.ok(!mimicRes.includes('composure'));
+  assert.ok(!mimicRes.includes('arousal'));
+
+  const golem = makeFromPreset('runic_brass_golem_t3', 'Brass Golem', 23);
+  assert.equal(golem.actor.level, 12);
+  const golemRes = getEffectiveResources(loaded.compiled, golem.actor).map((r) => r.key);
+  assert.ok(!golemRes.includes('composure'));
+  assert.ok(!golemRes.includes('arousal'));
+
+  const alraune = makeFromPreset('nectar_alraune_t1', 'Nectar Alraune', 24);
+  assert.equal(alraune.actor.level, 6);
+
+  const lamia = makeFromPreset('gilded_lamia_t2', 'Gilded Lamia', 25);
+  assert.equal(lamia.actor.level, 7);
+  assert.equal(lamia.actor.flags.size, 'large');
+
+  const archfiend = makeFromPreset('eclipse_archfiend_t4', 'Eclipse Archfiend', 26);
+  assert.equal(archfiend.actor.level, 20);
+  assert.equal(archfiend.actor.flags.size, 'large');
+  assert.ok(archfiend.actor.shields?.ward?.max > 0);
+  assert.ok(archfiend.actor.resMax.hp >= 150, `Expected high archfiend HP, got ${archfiend.actor.resMax.hp}`);
+});
+
+test('Tri-State Fantasy adds 4 new starting classes and 4 new starting scenarios cleanly', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { getStoryStartScenarios, prepareStoryWorldAndCast } = await loadSrc('engine/storyStart.ts');
+  const { renderStoryStartModal } = await loadSrc('ui/tabs/playTab.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const expectedClasses = [
+    'knight_errant', 'arcanist', 'blade_dancer', 'sylvan_warden',
+    'dawn_cleric', 'shadow_rogue', 'runic_alchemist', 'court_minstrel',
+  ];
+  for (const ck of expectedClasses) {
+    assert.ok(loaded.compiled.manifest.classes[ck], `Missing class '${ck}'`);
+  }
+
+  const newClassChecks = [
+    { key: 'dawn_cleric', item: 'sunlit_mace', skill: 'discipline', power: 'dawn_blessing' },
+    { key: 'shadow_rogue', item: 'shadow_leathers', skill: 'stealth', power: 'cutpurse_feint' },
+    { key: 'runic_alchemist', item: 'alchemist_bandolier', skill: 'lore', power: 'volatile_flask' },
+    { key: 'court_minstrel', item: 'gilded_lute', skill: 'persuasion', power: 'velvet_ballad' },
+  ];
+  const cStore = createInitialStore(loaded.compiled, { actorName: 'Tester' });
+  for (const [idx, chk] of newClassChecks.entries()) {
+    const gen = generateActorFromSpec(
+      loaded.compiled,
+      cStore,
+      {
+        name: `Hero_${chk.key}`,
+        role: 'pc',
+        level: 1,
+        archetype: chk.key,
+        axisValues: { roleTemplate: 'standard', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' },
+      },
+      { rng: createRng(40 + idx), commit: false }
+    );
+    assert.ok(gen.actor.inventory.some((i) => i.key === chk.item), `${chk.key} missing starter item '${chk.item}'`);
+    assert.ok((gen.actor.skillState?.[chk.skill]?.pts ?? 0) >= 1, `${chk.key} missing skill '${chk.skill}'`);
+    assert.ok((gen.actor.flags?.powers || []).includes(chk.power), `${chk.key} missing Lv.1 power '${chk.power}'`);
+  }
+
+  const scenarioIds = getStoryStartScenarios(loaded.compiled).map((s) => s.id);
+  for (const sid of [
+    'tavern_wager', 'border_patrol', 'gilded_court_parlor',
+    'sylvan_grove_shrine', 'arcane_spire_archive', 'under_crypt_delve', 'alraune_conservatory',
+  ]) {
+    assert.ok(scenarioIds.includes(sid), `Missing scenario '${sid}'`);
+  }
+
+  // Under-Crypt delve spawns 2 creatures, switches to combat, sets Under-Crypt region, and starts turns
+  const cryptStore = createInitialStore(loaded.compiled, { actorName: 'Delver' });
+  const cryptRes = await prepareStoryWorldAndCast(loaded.compiled, cryptStore, {
+    scenarioId: 'under_crypt_delve',
+    rng: createRng(50),
+  });
+  assert.equal(cryptRes.ok, true);
+  assert.equal(cryptStore.stage.mode, 'combat');
+  assert.equal(cryptStore.stage.fields.realmRegion, 'Subterranean Ruins');
+  assert.equal(cryptRes.spawnedNames.length, 2);
+  assert.equal(cryptStore.turns.active, true);
+
+  // Sylvan Grove shrine switches to social, sets Sylvan Grove region, spawns Briar Dryad
+  const groveStore = createInitialStore(loaded.compiled, { actorName: 'Wanderer' });
+  const groveRes = await prepareStoryWorldAndCast(loaded.compiled, groveStore, {
+    scenarioId: 'sylvan_grove_shrine',
+    rng: createRng(51),
+  });
+  assert.equal(groveRes.ok, true);
+  assert.equal(groveStore.stage.mode, 'social');
+  assert.equal(groveStore.stage.fields.realmRegion, 'Enchanted Woods');
+  assert.equal(groveRes.spawnedNames.length, 1);
+
+  // Story Start modal renders cleanly within 120 nodes across paginated scenarios
+  groveStore.ui.pendingDecision = { kind: 'story_start', draft: { scenarioPage: 1 } };
+  const modalNodes = collectUiNodes(renderStoryStartModal(loaded.compiled, groveStore, {}));
+  assert.ok(modalNodes.length <= 120, `Story start modal exceeded 120 nodes: ${modalNodes.length}`);
+  for (const n of modalNodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+});
+
+test('Ecological bestiary fuzzy matching clamps monster level ranges appropriately across Lv. 1–20', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { matchBestiaryEntry, planNarrativeHostiles } = await loadSrc('engine/actorGenerator.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+
+  // Every bestiary entry has valid minLevel <= level <= maxLevel and non-empty aliases
+  const bestiary = loaded.compiled.manifest.tables.fantasy_bestiary;
+  for (const entry of bestiary.entries) {
+    const v = entry.values;
+    assert.ok(typeof v.minLevel === 'number' && typeof v.maxLevel === 'number', `${v.key} missing min/maxLevel`);
+    assert.ok(v.minLevel >= 1 && v.minLevel <= v.level && v.level <= v.maxLevel && v.maxLevel <= 20, `${v.key} bad range ${v.minLevel}-${v.level}-${v.maxLevel}`);
+    assert.ok(typeof v.aliases === 'string' && v.aliases.trim().length > 0, `${v.key} missing aliases`);
+  }
+
+  // Helper to build a store with a PC at a given level
+  const makeStoreAt = (lv) => {
+    const s = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+    s.actors[s.activeActorId].faction = 'party';
+    s.actors[s.activeActorId].level = lv;
+    return s;
+  };
+
+  // Goblins across level spectrum: Lv.1 ok, Lv.7 ok, Lv.18 capped at 9 (never Lv.20 apex goblin)
+  const gobLv1 = planNarrativeHostiles(loaded.compiled, makeStoreAt(1), [{ name: 'Goblins', count: 2, threat: 'minion' }]);
+  assert.equal(gobLv1[0].matchedKey, 'goblin_pilferer');
+  assert.equal(gobLv1[0].level, 1);
+  assert.equal(gobLv1[0].outOfTier, null);
+
+  const gobLv7 = planNarrativeHostiles(loaded.compiled, makeStoreAt(7), [{ name: 'Goblin Raiders', type: 'goblin', count: 2 }]);
+  assert.equal(gobLv7[0].matchedKey, 'goblin_pilferer');
+  assert.ok(gobLv7[0].level >= 6 && gobLv7[0].level <= 7, `Expected mid-level goblin, got Lv.${gobLv7[0].level}`);
+  assert.equal(gobLv7[0].outOfTier, null);
+
+  const gobLv18 = planNarrativeHostiles(loaded.compiled, makeStoreAt(18), [{ name: 'Goblins', count: 2, threat: 'boss' }]);
+  assert.equal(gobLv18[0].matchedKey, 'goblin_pilferer');
+  assert.ok(gobLv18[0].level <= 9, `Goblin exceeded ecological cap: Lv.${gobLv18[0].level}`);
+  assert.equal(gobLv18[0].outOfTier, 'below');
+  assert.notEqual(gobLv18[0].threat, 'boss', 'Low-tier goblin must not become boss');
+
+  // Dragon at Lv.2 is floored at minLevel 8 (outOfTier: above), forceScaleToParty scales down to Lv.2..5
+  const dragLv2 = planNarrativeHostiles(loaded.compiled, makeStoreAt(2), [{ name: 'Dragon', count: 1, threat: 'boss' }]);
+  assert.equal(dragLv2[0].matchedKey, 'abyssal_dragon');
+  assert.equal(dragLv2[0].level, 8);
+  assert.equal(dragLv2[0].outOfTier, 'above');
+
+  const dragScaled = planNarrativeHostiles(loaded.compiled, makeStoreAt(2), [{ name: 'Dragon', count: 1, threat: 'boss' }], { forceScaleToParty: true });
+  assert.ok(dragScaled[0].level >= 2 && dragScaled[0].level <= 5, `Expected scaled dragon Lv.2-5, got ${dragScaled[0].level}`);
+
+  // Multi-tier family matching
+  assert.equal(matchBestiaryEntry(loaded.compiled, 'demon', 6)?.key, 'fiend_infiltrator');
+  assert.equal(matchBestiaryEntry(loaded.compiled, 'demon', 16)?.key, 'eclipse_archfiend');
+  assert.equal(matchBestiaryEntry(loaded.compiled, 'fae', 2)?.key, 'briar_pixie');
+  assert.equal(matchBestiaryEntry(loaded.compiled, 'fae', 5)?.key, 'briar_dryad');
+  assert.equal(matchBestiaryEntry(loaded.compiled, 'fae', 14)?.key, 'unseelie_regent');
+});
+
+test('Reactive observer newHostiles clamps count to threat budget, avoids pink-elephanting, and honors autoTrackHostiles', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { createInitialStore, createInitialActor } = await loadSrc('state/store.ts');
+  const { setSceneMode } = await loadSrc('engine/stage.ts');
+  const { buildMemoryBlock, buildAuthorNoteBlock } = await loadSrc('narrative/contextBuilder.ts');
+  const { parseAndClampObserverJson, applyObserverResult } = await loadSrc('narrative/observer.ts');
+  const { spawnNarrativeHostiles } = await loadSrc('engine/actorGenerator.ts');
+  const { renderSidebarHeader } = await loadSrc('ui/headerAndBar.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const soloStore = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+  soloStore.actors[soloStore.activeActorId].faction = 'party';
+  setSceneMode(loaded.compiled, soloStore, 'social');
+
+  // Storyteller Memory/AN stay free of enemy-spawning instructions (no pink-elephanting)
+  const mem = buildMemoryBlock(loaded.compiled, soloStore);
+  const an = buildAuthorNoteBlock(loaded.compiled, soloStore);
+  for (const txt of [mem, an]) {
+    assert.ok(!txt.includes('newHostiles'), 'Storyteller context must not mention newHostiles');
+    assert.ok(!txt.includes('fantasy_bestiary'), 'Storyteller context must not mention fantasy_bestiary');
+    assert.ok(!txt.toLowerCase().includes('spawn enemies'), 'Storyteller context must not instruct spawning enemies');
+  }
+
+  // Solo Lv.1 PC facing "20 goblins" -> clamped to 3 minions (omittedCount: 17)
+  const parsed20 = parseAndClampObserverJson(
+    loaded.compiled,
+    soloStore,
+    JSON.stringify({
+      newHostiles: [{ name: 'Goblin', type: 'goblin', count: 20, threat: 'minion', concept: 'Rushing from the shadows.' }],
+    })
+  );
+  assert.equal(parsed20.newHostiles.length, 1);
+  assert.equal(parsed20.newHostiles[0].count, 12); // parser pre-cap
+  const applied = applyObserverResult(loaded.compiled, soloStore, parsed20, { rng: createRng(7) });
+  assert.equal(applied.suggestedHostiles.length, 1);
+  assert.equal(applied.suggestedHostiles[0].count, 3);
+  assert.equal(applied.suggestedHostiles[0].omittedCount, 9);
+
+  // Header shows confirmation banner within node budget
+  const hdrNodes = collectUiNodes({ type: 'column', content: renderSidebarHeader(loaded.compiled, soloStore, {}) });
+  assert.ok(JSON.stringify(hdrNodes).includes('Foes: 3× Goblin (Lv.1)'));
+  assert.ok(hdrNodes.length <= 60);
+
+  // Spawning starts combat and turns with 3 distinct goblins
+  const spawnedRes = spawnNarrativeHostiles(loaded.compiled, soloStore, applied.suggestedHostiles, { rng: createRng(8) });
+  assert.equal(spawnedRes.ok, true);
+  assert.equal(spawnedRes.spawned.length, 3);
+  assert.equal(soloStore.stage.mode, 'combat');
+  assert.equal(soloStore.turns.active, true);
+
+  // 4-person Lv.7 party facing 20 goblins -> up to 6 mid-level goblins
+  const p4Store = createInitialStore(loaded.compiled, { actorName: 'Lead' });
+  p4Store.actors[p4Store.activeActorId].faction = 'party';
+  p4Store.actors[p4Store.activeActorId].level = 7;
+  for (let i = 1; i <= 3; i++) {
+    const c = createInitialActor(loaded.compiled, `c_${i}`, `Ally ${i}`, { role: 'companion', faction: 'party', seed: 30 + i });
+    c.level = 7;
+    p4Store.actors[c.id] = c;
+  }
+  const p4Applied = applyObserverResult(loaded.compiled, p4Store, parsed20, { rng: createRng(9) });
+  assert.equal(p4Applied.suggestedHostiles[0].count, 6);
+  assert.ok(p4Applied.suggestedHostiles[0].level >= 6 && p4Applied.suggestedHostiles[0].level <= 7);
+
+  // autoTrackHostiles: true auto-spawns in-tier foes, but pauses on out-of-tier above (Dragon at Lv.2)
+  const autoStore = createInitialStore(loaded.compiled, { actorName: 'Adventurer' });
+  autoStore.actors[autoStore.activeActorId].faction = 'party';
+  autoStore.actors[autoStore.activeActorId].level = 2;
+  autoStore.settings = { autoTrackHostiles: true };
+  const autoGob = applyObserverResult(
+    loaded.compiled,
+    autoStore,
+    parseAndClampObserverJson(loaded.compiled, autoStore, JSON.stringify({ newHostiles: [{ name: 'Goblin', count: 2, threat: 'minion' }] })),
+    { rng: createRng(10) }
+  );
+  assert.equal(autoStore.ui.suggestedHostiles, null);
+  assert.ok(autoGob.changes.some((c) => c.includes('Hostiles entered:')));
+
+  const autoDrag = applyObserverResult(
+    loaded.compiled,
+    autoStore,
+    parseAndClampObserverJson(loaded.compiled, autoStore, JSON.stringify({ newHostiles: [{ name: 'Dragon', count: 1, threat: 'boss' }] })),
+    { rng: createRng(11) }
+  );
+  assert.equal(autoDrag.suggestedHostiles?.[0].outOfTier, 'above');
+  assert.ok(Array.isArray(autoStore.ui.suggestedHostiles) && autoStore.ui.suggestedHostiles.length === 1);
+  const outHdr = collectUiNodes({ type: 'column', content: renderSidebarHeader(loaded.compiled, autoStore, {}) });
+  assert.ok(JSON.stringify(outHdr).includes('Out-of-tier:'));
+  assert.ok(JSON.stringify(outHdr).includes('Scale Lv.'));
+});

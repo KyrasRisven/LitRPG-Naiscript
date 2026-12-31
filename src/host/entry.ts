@@ -48,6 +48,7 @@ import {
   getAxisOptions,
   parseAiActorJson,
   spawnEncounter,
+  spawnNarrativeHostiles,
   syncDraftAxesForRole,
 } from '../engine/actorGenerator.ts';
 import {
@@ -866,6 +867,7 @@ export async function registerInterpreterHost(
         parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.suggestedNpc) ||
+        (parsed.newHostiles?.length || 0) > 0 ||
         Boolean(parsed.stageChange) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
@@ -1764,6 +1766,24 @@ export async function registerInterpreterHost(
     },
     onDismissSuggestedNpc: async () => {
       store.ui.suggestedNpc = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onAcceptSuggestedHostiles: async (forceScaleToParty = false) => {
+      const groups = store.ui.suggestedHostiles;
+      if (!Array.isArray(groups) || groups.length === 0) return;
+      store.ui.suggestedHostiles = null;
+      pushSnapshot(store);
+      const sp = spawnNarrativeHostiles(compiled, store, groups, {
+        forceScaleToParty: Boolean(forceScaleToParty),
+        startCombat: true,
+      });
+      appendLog(store, sp.summary);
+      toast(sp.summary, sp.ok ? 'success' : 'warning');
+      await commitMutation(true);
+    },
+    onDismissSuggestedHostiles: async () => {
+      store.ui.suggestedHostiles = null;
       store.stateRev++;
       await commitMutation(false);
     },

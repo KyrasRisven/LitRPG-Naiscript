@@ -84,7 +84,7 @@
     "id": "fantasy_creature_names",
     "label": "Fantasy Creature Names",
     "kind": "list_1d",
-    "dice": "1d10",
+    "dice": "1d20",
     "entries": [
       { "range": "1", "label": "Briarwhisper" },
       { "range": "2", "label": "Mirecoil" },
@@ -95,26 +95,56 @@
       { "range": "7", "label": "Gloomweaver" },
       { "range": "8", "label": "Cindercrest" },
       { "range": "9", "label": "Nightbloom" },
-      { "range": "10", "label": "Crystallis" }
+      { "range": "10", "label": "Crystallis" },
+      { "range": "11", "label": "Galeclaw" },
+      { "range": "12", "label": "Spirefang" },
+      { "range": "13", "label": "Nectarbloom" },
+      { "range": "14", "label": "Goldcoil" },
+      { "range": "15", "label": "Moonwhisker" },
+      { "range": "16", "label": "Brassheart" },
+      { "range": "17", "label": "Tidesong" },
+      { "range": "18", "label": "Thorncrown" },
+      { "range": "19", "label": "Emberplume" },
+      { "range": "20", "label": "Eclipsion" }
     ]
   },
   "fantasy_bestiary": {
     "id": "fantasy_bestiary",
-    "label": "Fantasy Starter Bestiary (Lv. 1–19)",
+    "label": "Fantasy Bestiary (Lv. 1–20, 30 Entries)",
     "kind": "list_1d",
-    "dice": "1d10",
-    "columns": ["key", "type", "tier", "level", "size", "roleTemplate", "susceptibility", "xp", "coinMinSp", "coinMaxSp"],
+    "dice": "1d30",
+    "columns": ["key", "type", "tier", "level", "minLevel", "maxLevel", "size", "roleTemplate", "susceptibility", "xp", "coinMinSp", "coinMaxSp", "aliases"],
     "entries": [
-      { "range": "1", "label": "Back-Alley Cutpurse", "values": { "key": "cutpurse", "type": "human", "tier": "T0", "level": 1, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 35, "coinMinSp": 25, "coinMaxSp": 45 }, "proseCue": "Quick mugger who panics when bound and yields to bribes or blades." },
-      { "range": "2", "label": "Mire Slime", "values": { "key": "mire_slime", "type": "monster", "tier": "T0", "level": 2, "size": "medium", "roleTemplate": "minion", "susceptibility": "immune", "xp": 45, "coinMinSp": 35, "coinMaxSp": 35 }, "proseCue": "Mindless engulfing ooze that wears down outer attire." },
-      { "range": "3", "label": "Corrupt City Watchman", "values": { "key": "watchman", "type": "human", "tier": "T1", "level": 4, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 75, "coinMinSp": 100, "coinMaxSp": 200 }, "proseCue": "Carries iron wrist cuffs, a watch whistle, and a price for looking away." },
-      { "range": "4", "label": "Briar Dryad", "values": { "key": "briar_dryad", "type": "monster", "tier": "T1", "level": 5, "size": "medium", "roleTemplate": "standard", "susceptibility": "vulnerable", "xp": 95, "coinMinSp": 100, "coinMaxSp": 200 }, "proseCue": "Territorial grove spirit favoring snaring vines and perfumed mist." },
-      { "range": "5", "label": "Velvet Duelist", "values": { "key": "velvet_duelist", "type": "human", "tier": "T2", "level": 7, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 150, "coinMinSp": 500, "coinMaxSp": 800 }, "proseCue": "Flamboyant fencer drawn to wagers, whip snares, and breathless rivalries." },
-      { "range": "6", "label": "Incubus / Succubus Infiltrator", "values": { "key": "fiend_infiltrator", "type": "monster", "tier": "T2", "level": 8, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 180, "coinMinSp": 600, "coinMaxSp": 1000 }, "proseCue": "Courtly fiend favoring subtle touches, glamour, and sensual contests." },
-      { "range": "7", "label": "Iron Warden / Inquisitor Captain", "values": { "key": "iron_warden", "type": "human", "tier": "T3", "level": 11, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 280, "coinMinSp": 2000, "coinMaxSp": 3000 }, "proseCue": "Armored enforcer wielding runic halberd and cut-resistant manacles." },
-      { "range": "8", "label": "Arachne Weaver / Silk Matriarch", "values": { "key": "arachne_weaver", "type": "monster", "tier": "T3", "level": 13, "size": "large", "roleTemplate": "boss", "susceptibility": "standard", "xp": 350, "coinMinSp": 2500, "coinMaxSp": 4000 }, "proseCue": "Calculating silk predator who wraps intruders in living cocoons." },
-      { "range": "9", "label": "Grand Court Archmage / Velvet Sovereign", "values": { "key": "velvet_sovereign", "type": "human", "tier": "T4", "level": 16, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 500, "coinMinSp": 6000, "coinMaxSp": 10000 }, "proseCue": "Master manipulator commanding arcane lances, glamour, and bonded collars." },
-      { "range": "10", "label": "Abyssal Dragon / Crystalline Empress", "values": { "key": "abyssal_dragon", "type": "monster", "tier": "T4", "level": 19, "size": "gargantuan", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 750, "coinMinSp": 10000, "coinMaxSp": 20000 }, "proseCue": "Apex sovereign who shifts between gargantuan wyrm and commanding humanoid." }
+      { "range": "1", "label": "Back-Alley Cutpurse", "values": { "key": "cutpurse", "type": "human", "tier": "T0", "level": 1, "minLevel": 1, "maxLevel": 6, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 35, "coinMinSp": 25, "coinMaxSp": 45, "aliases": "cutpurse,thief,mugger,bandit,brigand,highwayman,rogue,pickpocket" }, "proseCue": "Quick mugger who panics when bound and yields to bribes or blades." },
+      { "range": "2", "label": "Mire Slime", "values": { "key": "mire_slime", "type": "monster", "tier": "T0", "level": 2, "minLevel": 1, "maxLevel": 10, "size": "medium", "roleTemplate": "minion", "susceptibility": "immune", "xp": 45, "coinMinSp": 35, "coinMaxSp": 35, "aliases": "slime,ooze,gel,jelly,blob,pudding,acid slime,mire slime" }, "proseCue": "Mindless engulfing ooze that wears down outer attire." },
+      { "range": "3", "label": "Corrupt City Watchman", "values": { "key": "watchman", "type": "human", "tier": "T1", "level": 4, "minLevel": 2, "maxLevel": 10, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 75, "coinMinSp": 100, "coinMaxSp": 200, "aliases": "watchman,guard,guardsman,soldier,sentry,patrol,mercenary,constable" }, "proseCue": "Carries iron wrist cuffs, a watch whistle, and a price for looking away." },
+      { "range": "4", "label": "Briar Dryad", "values": { "key": "briar_dryad", "type": "monster", "tier": "T1", "level": 5, "minLevel": 2, "maxLevel": 12, "size": "medium", "roleTemplate": "standard", "susceptibility": "vulnerable", "xp": 95, "coinMinSp": 100, "coinMaxSp": 200, "aliases": "dryad,nymph,wood spirit,forest spirit,treant,sylvan,briar,fae" }, "proseCue": "Territorial grove spirit favoring snaring vines and perfumed mist." },
+      { "range": "5", "label": "Velvet Duelist", "values": { "key": "velvet_duelist", "type": "human", "tier": "T2", "level": 7, "minLevel": 4, "maxLevel": 14, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 150, "coinMinSp": 500, "coinMaxSp": 800, "aliases": "duelist,fencer,swordsman,swashbuckler,knight,noble,rival,blade dancer" }, "proseCue": "Flamboyant fencer drawn to wagers, whip snares, and breathless rivalries." },
+      { "range": "6", "label": "Incubus / Succubus Infiltrator", "values": { "key": "fiend_infiltrator", "type": "monster", "tier": "T2", "level": 8, "minLevel": 4, "maxLevel": 15, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 180, "coinMinSp": 600, "coinMaxSp": 1000, "aliases": "incubus,succubus,fiend,demon,cambion,lesser demon,imp,temptress" }, "proseCue": "Courtly fiend favoring subtle touches, glamour, and sensual contests." },
+      { "range": "7", "label": "Iron Warden / Inquisitor Captain", "values": { "key": "iron_warden", "type": "human", "tier": "T3", "level": 11, "minLevel": 7, "maxLevel": 17, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 280, "coinMinSp": 2000, "coinMaxSp": 3000, "aliases": "warden,inquisitor,captain,paladin,templar,knight commander,enforcer,jailer" }, "proseCue": "Armored enforcer wielding runic halberd and cut-resistant manacles." },
+      { "range": "8", "label": "Arachne Weaver / Silk Matriarch", "values": { "key": "arachne_weaver", "type": "monster", "tier": "T3", "level": 13, "minLevel": 3, "maxLevel": 17, "size": "large", "roleTemplate": "boss", "susceptibility": "standard", "xp": 350, "coinMinSp": 2500, "coinMaxSp": 4000, "aliases": "arachne,spider,giant spider,weaver,drider,broodmother,silk matriarch,web" }, "proseCue": "Calculating silk predator who wraps intruders in living cocoons." },
+      { "range": "9", "label": "Grand Court Archmage / Velvet Sovereign", "values": { "key": "velvet_sovereign", "type": "human", "tier": "T4", "level": 16, "minLevel": 10, "maxLevel": 20, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 500, "coinMinSp": 6000, "coinMaxSp": 10000, "aliases": "archmage,mage,sorcerer,warlock,wizard,sovereign,lord,lady,necromancer,enchantress" }, "proseCue": "Master manipulator commanding arcane lances, glamour, and bonded collars." },
+      { "range": "10", "label": "Abyssal Dragon / Crystalline Empress", "values": { "key": "abyssal_dragon", "type": "monster", "tier": "T4", "level": 19, "minLevel": 8, "maxLevel": 20, "size": "gargantuan", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 750, "coinMinSp": 10000, "coinMaxSp": 20000, "aliases": "dragon,wyrm,drake,wyvern,dragoness,empress,elder dragon" }, "proseCue": "Apex sovereign who shifts between gargantuan wyrm and commanding humanoid." },
+      { "range": "11", "label": "Goblin Pilferer", "values": { "key": "goblin_pilferer", "type": "monster", "tier": "T0", "level": 1, "minLevel": 1, "maxLevel": 9, "size": "small", "roleTemplate": "minion", "susceptibility": "standard", "xp": 30, "coinMinSp": 15, "coinMaxSp": 35, "aliases": "goblin,goblinoid,hobgoblin,bugbear,impkin,pilferer,goblin raider,goblin chieftain" }, "proseCue": "Skittish purse-snatching goblin who darts for ankles and shiny buckles." },
+      { "range": "12", "label": "Briar Pixie", "values": { "key": "briar_pixie", "type": "monster", "tier": "T0", "level": 2, "minLevel": 1, "maxLevel": 8, "size": "tiny", "roleTemplate": "minion", "susceptibility": "vulnerable", "xp": 45, "coinMinSp": 25, "coinMaxSp": 50, "aliases": "pixie,sprite,fairy,faerie,fae,wisp,nixie,gremlin,trickster" }, "proseCue": "Giggling winged prankster dusting travelers with sweet pollen and untying laces." },
+      { "range": "13", "label": "Trap-Slinger Kobold", "values": { "key": "trap_kobold", "type": "monster", "tier": "T0", "level": 3, "minLevel": 1, "maxLevel": 10, "size": "small", "roleTemplate": "standard", "susceptibility": "standard", "xp": 60, "coinMinSp": 40, "coinMaxSp": 75, "aliases": "kobold,lizardfolk,scalekin,slinger,trapper,tunnel crawler" }, "proseCue": "Cunning cavern scavenger deploying tripwires, net snares, and pepper-flasks." },
+      { "range": "14", "label": "Velvet Chest Mimic", "values": { "key": "velvet_mimic", "type": "monster", "tier": "T0", "level": 3, "minLevel": 2, "maxLevel": 12, "size": "medium", "roleTemplate": "standard", "susceptibility": "immune", "xp": 65, "coinMinSp": 55, "coinMaxSp": 95, "aliases": "mimic,living chest,shapeshifter,trap chest,ambush chest" }, "proseCue": "Ambush shapeshifter disguised as gilded luggage with adhesive tendrils." },
+      { "range": "15", "label": "Gale-Crest Harpy", "values": { "key": "gale_harpy", "type": "monster", "tier": "T1", "level": 4, "minLevel": 2, "maxLevel": 12, "size": "medium", "roleTemplate": "standard", "susceptibility": "vulnerable", "xp": 80, "coinMinSp": 90, "coinMaxSp": 180, "aliases": "harpy,birdfolk,avian,roc,griffin,wind hunter,talon" }, "proseCue": "Feather-crested cliff hunter whose lilting battle-song rattles resolve." },
+      { "range": "16", "label": "Shadowfang Dire Wolf", "values": { "key": "shadowfang_wolf", "type": "monster", "tier": "T1", "level": 5, "minLevel": 2, "maxLevel": 12, "size": "large", "roleTemplate": "standard", "susceptibility": "immune", "xp": 100, "coinMinSp": 80, "coinMaxSp": 160, "aliases": "wolf,dire wolf,hound,hellhound,warg,beast,panther,stalker,werewolf" }, "proseCue": "Silent timberline predator that pins quarry by the cloak before lunging." },
+      { "range": "17", "label": "Nectar Alraune", "values": { "key": "nectar_alraune", "type": "monster", "tier": "T1", "level": 6, "minLevel": 3, "maxLevel": 14, "size": "medium", "roleTemplate": "elite", "susceptibility": "vulnerable", "xp": 125, "coinMinSp": 150, "coinMaxSp": 280, "aliases": "alraune,mandragora,plant,vine monster,flower spirit,flora,blossom,tentacle plant" }, "proseCue": "Lush blossom-spirit radiating intoxicating mist and supple creeping vines." },
+      { "range": "18", "label": "Spire Gargoyle", "values": { "key": "spire_gargoyle", "type": "monster", "tier": "T1", "level": 6, "minLevel": 3, "maxLevel": 14, "size": "medium", "roleTemplate": "standard", "susceptibility": "stoic", "xp": 120, "coinMinSp": 160, "coinMaxSp": 300, "aliases": "gargoyle,stone sentinel,living statue,sentinel,construct,stone fiend" }, "proseCue": "Chiseled slate sentinel perched over arcane parapets, slow to stir and hard to dent." },
+      { "range": "19", "label": "Gilded Coil Lamia", "values": { "key": "gilded_lamia", "type": "monster", "tier": "T2", "level": 7, "minLevel": 4, "maxLevel": 15, "size": "large", "roleTemplate": "elite", "susceptibility": "standard", "xp": 155, "coinMinSp": 450, "coinMaxSp": 750, "aliases": "lamia,naga,serpent,snake,yuan-ti,gorgon,medusa,basilisk,viper" }, "proseCue": "Sun-scaled serpent-folk grappler who coils silk-smooth holds around rivals." },
+      { "range": "20", "label": "Three-Tailed Kitsune", "values": { "key": "moonlit_kitsune", "type": "monster", "tier": "T2", "level": 8, "minLevel": 4, "maxLevel": 16, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 185, "coinMinSp": 550, "coinMaxSp": 950, "aliases": "kitsune,fox,fox spirit,nine-tails,foxfire,trickster spirit,yokai" }, "proseCue": "Foxfire trickster weaving courtly illusions, sly wagers, and velvet glamour." },
+      { "range": "21", "label": "Labyrinth Minotaur", "values": { "key": "labyrinth_minotaur", "type": "monster", "tier": "T2", "level": 9, "minLevel": 4, "maxLevel": 16, "size": "large", "roleTemplate": "elite", "susceptibility": "stoic", "xp": 210, "coinMinSp": 650, "coinMaxSp": 1100, "aliases": "minotaur,ogre,troll,giant,orc,orc warlord,brute,bull,berserker" }, "proseCue": "Horned vault-guardian who shatters shields with thunderous charges." },
+      { "range": "22", "label": "Velvet-Court Vampire", "values": { "key": "velvet_vampire", "type": "monster", "tier": "T2", "level": 10, "minLevel": 5, "maxLevel": 18, "size": "medium", "roleTemplate": "elite", "susceptibility": "stoic", "xp": 240, "coinMinSp": 850, "coinMaxSp": 1400, "aliases": "vampire,vampire spawn,dhampir,bloodsucker,nosferatu,night stalker,crimson lord" }, "proseCue": "Aristocratic night-stalker blending hypnotic gaze, fencing grace, and crimson hunger." },
+      { "range": "23", "label": "Ashen Dullahan", "values": { "key": "ashen_dullahan", "type": "monster", "tier": "T3", "level": 11, "minLevel": 3, "maxLevel": 18, "size": "large", "roleTemplate": "elite", "susceptibility": "stoic", "xp": 290, "coinMinSp": 1600, "coinMaxSp": 2600, "aliases": "dullahan,wraith,specter,ghost,death knight,undead,skeleton,zombie,ghoul,revenant,lich" }, "proseCue": "Headless spectral rider wielding a spine-whip and relentless border-road dread." },
+      { "range": "24", "label": "Runic Brass Golem", "values": { "key": "runic_brass_golem", "type": "monster", "tier": "T3", "level": 12, "minLevel": 6, "maxLevel": 19, "size": "large", "roleTemplate": "boss", "susceptibility": "immune", "xp": 320, "coinMinSp": 2000, "coinMaxSp": 3200, "aliases": "golem,automaton,clockwork,iron golem,colossus,mechanical,arcane construct" }, "proseCue": "Clockwork arcane colossus etched with anti-magic seals and crushing gauntlets." },
+      { "range": "25", "label": "Tide-Song Siren Matriarch", "values": { "key": "siren_matriarch", "type": "monster", "tier": "T3", "level": 14, "minLevel": 6, "maxLevel": 18, "size": "medium", "roleTemplate": "boss", "susceptibility": "standard", "xp": 400, "coinMinSp": 2800, "coinMaxSp": 4500, "aliases": "siren,mermaid,merfolk,selkie,sea witch,kelpie,water spirit,undine" }, "proseCue": "Pearl-draped sea enchantress whose resonant chorus unravels composure and footing." },
+      { "range": "26", "label": "Unseelie Briar Regent", "values": { "key": "unseelie_regent", "type": "monster", "tier": "T3", "level": 15, "minLevel": 7, "maxLevel": 19, "size": "medium", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 450, "coinMinSp": 3500, "coinMaxSp": 5500, "aliases": "unseelie,fae,fey,fae lord,fae noble,sidhe,winter court,archfey,elf lord" }, "proseCue": "Winter-court fae noble trading ironbound oaths, thorny snares, and perilous hospitality." },
+      { "range": "27", "label": "Obsidian Storm Manticore", "values": { "key": "obsidian_manticore", "type": "monster", "tier": "T4", "level": 16, "minLevel": 8, "maxLevel": 20, "size": "huge", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 520, "coinMinSp": 5500, "coinMaxSp": 9000, "aliases": "manticore,chimera,sphinx,hydra,behemoth,thunder beast,apex beast" }, "proseCue": "Thunder-maned apex beast loosing volleyed tail-spines and pinning prey with brutal cunning." },
+      { "range": "28", "label": "Sovereign Ember Phoenix", "values": { "key": "ember_phoenix", "type": "monster", "tier": "T4", "level": 17, "minLevel": 10, "maxLevel": 20, "size": "huge", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 600, "coinMinSp": 7000, "coinMaxSp": 12000, "aliases": "phoenix,firebird,elemental,fire elemental,ifrit,efreet,solar spirit" }, "proseCue": "Radiant solar immortal wreathed in purifying flame that respects only unyielding will." },
+      { "range": "29", "label": "Abyssal Trench Kraken", "values": { "key": "trench_kraken", "type": "monster", "tier": "T4", "level": 18, "minLevel": 10, "maxLevel": 20, "size": "gargantuan", "roleTemplate": "boss", "susceptibility": "immune", "xp": 680, "coinMinSp": 8500, "coinMaxSp": 15000, "aliases": "kraken,leviathan,sea monster,tentacle,aboleth,elder squid,deep one" }, "proseCue": "Colossal deep-sea leviathan whose crushing tentacles engulf whole ships and piers." },
+      { "range": "30", "label": "Velvet Eclipse Archfiend", "values": { "key": "eclipse_archfiend", "type": "monster", "tier": "T4", "level": 20, "minLevel": 12, "maxLevel": 20, "size": "large", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 900, "coinMinSp": 14000, "coinMaxSp": 25000, "aliases": "archfiend,demon,demon lord,devil,balor,abyssal lord,overlord,archdevil,fiend" }, "proseCue": "Crowned abyssal sovereign commanding soul-contracts, dark glamour, and world-shaking wrath." }
     ]
   },
   "fantasy_encounters_wilds": {
@@ -149,7 +179,7 @@
   },
   "fantasy_encounters_court": {
     "id": "fantasy_encounters_court",
-    "label": "Fantasy Encounters — Gilded Court",
+    "label": "Fantasy Encounters — Noble Court",
     "kind": "list_1d",
     "dice": "1d6",
     "columns": ["tier", "suggestedMode"],
@@ -191,6 +221,25 @@
       { "range": "4", "label": "Steady Rain" },
       { "range": "5", "label": "Arcane Squall" },
       { "range": "6", "label": "Moonlit Calm" }
+    ]
+  },
+  "fantasy_magic_curios": {
+    "id": "fantasy_magic_curios",
+    "label": "Fantasy Magic Curios & Specialty Gear",
+    "kind": "list_1d",
+    "dice": "1d10",
+    "columns": ["key", "tier", "category"],
+    "entries": [
+      { "range": "1", "label": "Amulet of Transparent Hearts", "values": { "key": "amulet_of_transparent_hearts", "tier": "T1", "category": "magic_accessory" }, "proseCue": "Soft rose-quartz charm that amplifies attraction while thinning emotional armor." },
+      { "range": "2", "label": "Whisperstep Slippers", "values": { "key": "whisperstep_slippers", "tier": "T2", "category": "magic_footwear" }, "proseCue": "Enchanted suede slippers that silence every footfall." },
+      { "range": "3", "label": "Cloak of Lantern Moths", "values": { "key": "cloak_of_lantern_moths", "tier": "T1", "category": "magic_outerwear" }, "proseCue": "Shifting golden moth-wing motes drift lazily along its hem." },
+      { "range": "4", "label": "Signet of Iron Decorum", "values": { "key": "signet_of_iron_decorum", "tier": "T2", "category": "magic_ring" }, "proseCue": "Cool iron signet that steadies composure and drains heat faster." },
+      { "range": "5", "label": "Chalice of Velvet Truth", "values": { "key": "chalice_of_velvet_truth", "tier": "T2", "category": "magic_tool" }, "proseCue": "Silver goblet restoring composure while loosening whispered confessions." },
+      { "range": "6", "label": "Ribbon of Untying", "values": { "key": "ribbon_of_untying", "tier": "T1", "category": "magic_tool" }, "proseCue": "Silk ribbon that tugs gently toward knots, buckles, and hidden clasps." },
+      { "range": "7", "label": "Emberglass Warming Brooch", "values": { "key": "emberglass_warming_brooch", "tier": "T1", "category": "magic_accessory" }, "proseCue": "Radiates a gentle hearth-warm glow against chill and damp." },
+      { "range": "8", "label": "Moonspun Illusion Veil", "values": { "key": "moonspun_illusion_veil", "tier": "T2", "category": "magic_facewear" }, "proseCue": "Pale shimmering veil shifting between demure mystery and radiant allure." },
+      { "range": "9", "label": "Circlet of Audacious Poise", "values": { "key": "circlet_of_audacious_poise", "tier": "T2", "category": "magic_headwear" }, "proseCue": "Gilded circlet that trades careful caution for commanding charm." },
+      { "range": "10", "label": "Phantom Feather Charm", "values": { "key": "phantom_feather_charm", "tier": "T1", "category": "magic_toy" }, "proseCue": "Summons a mischievous spectral plume that teases skin through light fabric." }
     ]
   }
 }

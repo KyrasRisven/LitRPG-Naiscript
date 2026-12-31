@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `18`
-> **Schema Fingerprint:** `5be37710669c8fb9`
+> **Schema Version:** `19`
+> **Schema Fingerprint:** `179b5cbe6b1dd5b7`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -698,7 +698,7 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `when` | `string` | Active. Optional AST guard checked when firing. |
 | `actions` | `HookAction[]` | Active. Non-empty hook actions executed when the timer fires. |
 
-*(Extended `ItemModeDef`: supports `appearance`, `dotResource` (`resource`, `perMinute`, `sourceTag`), `narrative`, `onEnter`, and `onExit` in addition to `ModifierBundle`.)*
+*(Extended `ItemModeDef`: supports `appearance`, `dotResource` (`resource`, `perMinute`, `perMinuteExpr`, `when`, `maxTarget`, `minTarget`, `sourceTag`), `narrative`, `onEnter`, `onExit`, and `hooks` in addition to `ModifierBundle`.)*
 
 ---
 

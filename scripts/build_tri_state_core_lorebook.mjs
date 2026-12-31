@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 18,
+  schemaVersion: 19,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.12',
+  version: '1.0.15',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -497,6 +497,30 @@ const TRI_STATE_CORE_MANIFEST = {
           { key: 'mouth_inner', label: 'Bit-Gag' },
         ],
       },
+      {
+        id: 'pet_play_kit',
+        label: 'Pet Play Kit',
+        penaltiesApplyTo: 'none',
+        memorySummaryWhenIntact: 'wearing full pet-play gear',
+        slots: [
+          { key: 'ears_accessory', label: 'Pet Ears' },
+          { key: 'neck_restraint', label: 'Pet Collar' },
+          { key: 'hands', label: 'Paw Mittens' },
+          { key: 'intimate_rear', label: 'Tail Plug' },
+          { key: 'ankles', label: 'Anklets' },
+        ],
+      },
+      {
+        id: 'petsuit_enclosure',
+        label: 'Petsuit',
+        penaltiesApplyTo: 'none',
+        memorySummaryWhenIntact: 'sealed in a fitted petsuit',
+        slots: [
+          { key: 'full_enclosure', label: 'Petsuit Body' },
+          { key: 'headwear', label: 'Hood / Ears' },
+          { key: 'mouth_outer', label: 'Muzzle / Gag' },
+        ],
+      },
     ],
     capabilities: ALL_CAPABILITIES,
     defaultWearModel: {
@@ -685,6 +709,48 @@ const TRI_STATE_CORE_MANIFEST = {
         ],
         appearance: { prose: 'silenced behind a buckled ball gag', imageTags: 'ball gag, gagged', slot: 'mouth_outer', priority: 87 },
         narrative: { exposeTo: 'an', proseCue: 'Silenced behind a buckled ball gag; only muffled sounds can escape and speech is impossible.', priority: 87 },
+      },
+      ring_gag: {
+        zones: ['mouth'],
+        layerId: 'gear_and_bonds',
+        tightness: 1,
+        maxTightness: 3,
+        wear: 45,
+        blocksCapabilities: ['clear_speech', 'verbal_focus'],
+        escapeMethods: [
+          { method: 'slip', checkId: 'escape_restraint', dcExpr: '13', costResource: 'stamina', costExpr: '2' },
+          { method: 'ally_rescue' },
+        ],
+        appearance: { prose: 'mouth held open by a buckled O-ring gag', imageTags: 'ring gag, gagged, open mouth', slot: 'mouth_outer', priority: 86 },
+        narrative: { exposeTo: 'an', proseCue: 'A buckled metal O-ring gag stretches the jaw open; words slur into breathless vowels.', priority: 86 },
+      },
+      dildo_gag: {
+        zones: ['mouth'],
+        layerId: 'gear_and_bonds',
+        tightness: 2,
+        maxTightness: 3,
+        wear: 50,
+        blocksCapabilities: ['speech', 'clear_speech', 'verbal_focus'],
+        escapeMethods: [
+          { method: 'slip', checkId: 'escape_restraint', dcExpr: '15', costResource: 'stamina', costExpr: '2' },
+          { method: 'ally_rescue' },
+        ],
+        appearance: { prose: 'silenced by a deep buckled sculpted gag', imageTags: 'dildo gag, gag, gagged', slot: 'mouth_outer', priority: 88 },
+        narrative: { exposeTo: 'an', proseCue: 'A buckled sculpted gag fills the mouth completely, silencing speech into muffled hums.', priority: 88 },
+      },
+      pet_muzzle: {
+        zones: ['mouth'],
+        layerId: 'gear_and_bonds',
+        tightness: 1,
+        maxTightness: 3,
+        wear: 45,
+        blocksCapabilities: ['clear_speech', 'verbal_focus'],
+        escapeMethods: [
+          { method: 'slip', checkId: 'escape_restraint', dcExpr: '13', costResource: 'stamina', costExpr: '2' },
+          { method: 'ally_rescue' },
+        ],
+        appearance: { prose: 'wearing a strapped leather pet muzzle', imageTags: 'muzzle, leather straps, pet play', slot: 'mouth_outer', priority: 85 },
+        narrative: { exposeTo: 'an', proseCue: 'A strapped leather pet muzzle frames the lower face, muffling speech and lending an unmistakable pet silhouette.', priority: 85 },
       },
       blindfold: {
         zones: ['eyes'],
@@ -938,7 +1004,7 @@ const TRI_STATE_CORE_MANIFEST = {
     },
     vibrating_insert: {
       key: 'vibrating_insert', name: 'Active Pulsing Insert', kind: 'equipment', slot: 'intimate_front', layerId: 'skin_and_inserts',
-      summary: 'T2 toggleable toy: Off (static insert, cap 40), Low (+1/min), High (+2/min + pulse +6/10m).',
+      summary: 'T2 multi-mode toy: Off (static cap 40), Low, High, Light Flutter, Rare Heavy Surge, Edging Cap (75), Rapid Warmup, and Combat-Triggered.',
       appearance: { slot: 'intimate_front', prose: 'wearing a concealed pulsing insert', imageTags: 'concealed vibrator' },
       modes: [
         { id: 'off', label: 'Off (Idle)' },
@@ -955,6 +1021,44 @@ const TRI_STATE_CORE_MANIFEST = {
           appearance: { slot: 'aura', prose: 'trembling faintly from an intense hidden pulse', imageTags: 'vibrating, trembling, blush' },
           narrative: { exposeTo: 'an', proseCue: 'A sharp pulsing rhythm vibrates incessantly beneath clothing.', modes: ['combat', 'social', 'intimate'] },
         },
+        {
+          id: 'light_frequent',
+          label: 'Light Flutter',
+          narrative: { exposeTo: 'an', proseCue: 'Quick, featherlight flutters tease every couple of minutes beneath outer layers.', modes: ['social', 'intimate'] },
+        },
+        {
+          id: 'rare_strong',
+          label: 'Rare Heavy Surge',
+          narrative: { exposeTo: 'an', proseCue: 'Long stretches of stillness hide a brutal, breathless surge waiting to strike without warning.', modes: ['combat', 'social', 'intimate'] },
+        },
+        {
+          id: 'edging_cap',
+          label: 'Edging Cap (75)',
+          dotResource: { resource: 'arousal', perMinute: 2, maxTarget: 75, sourceTag: 'active_toy_edging' },
+          narrative: { exposeTo: 'an', proseCue: 'A teasing pulse holds arousal taut just beneath 75%, easing off whenever it nears the edge.', modes: ['social', 'intimate'] },
+        },
+        {
+          id: 'rapid_warmup',
+          label: 'Rapid Warmup',
+          dotResource: { resource: 'arousal', perMinuteExpr: 'res.arousal < 45 ? 4 : 1', sourceTag: 'active_toy_warmup' },
+          narrative: { exposeTo: 'an', proseCue: 'The insert surges eagerly while cool, then settles into a steady warm hum once flushed.', modes: ['social', 'intimate'] },
+        },
+        {
+          id: 'combat_pulse',
+          label: 'Combat-Triggered',
+          hooks: [
+            {
+              id: 'vibrating_insert_combat_pulse',
+              trigger: 'onCheck',
+              when: "stage.mode == 'combat' && (checkId == 'attack' || checkId == 'heavy_strike' || checkId == 'tactical_strike')",
+              actions: [
+                { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '7', sourceTag: 'active_toy_combat' },
+                { op: 'prime_cue', textExpr: "'The concealed insert surges sharply with the momentum of the strike.'" },
+              ],
+            },
+          ],
+          narrative: { exposeTo: 'an', proseCue: 'Silent at rest, the concealed insert jolts powerfully on every attack swing in combat.', modes: ['combat'] },
+        },
       ],
       timers: [
         {
@@ -970,6 +1074,23 @@ const TRI_STATE_CORE_MANIFEST = {
           repeating: true,
           activeModes: ['high'],
           actions: [{ op: 'delta_resource', target: 'self', resource: 'arousal', expr: '6', sourceTag: 'active_toy_pulse' }],
+        },
+        {
+          id: 'light_flutter',
+          intervalMinutes: 2,
+          repeating: true,
+          activeModes: ['light_frequent'],
+          actions: [{ op: 'delta_resource', target: 'self', resource: 'arousal', expr: '2', sourceTag: 'active_toy_light_freq' }],
+        },
+        {
+          id: 'rare_heavy_surge',
+          intervalMinutes: 20,
+          repeating: true,
+          activeModes: ['rare_strong'],
+          actions: [
+            { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '14', sourceTag: 'active_toy_rare_heavy' },
+            { op: 'prime_cue', textExpr: "'After a long stretch of deceptive quiet, the concealed insert erupts in a sudden heavy surge.'" },
+          ],
         },
       ],
     },
@@ -1363,7 +1484,13 @@ const TRI_STATE_CORE_MANIFEST = {
       combat: { label: 'Combat (6s)', secondsPerRound: 6 },
       narrative: { label: 'Narrative Beat (5m)', secondsPerRound: 300 },
     },
-    initiativeSource: { mode: 'roll', checkId: 'initiative', skipTurnWhen: 'res.hp <= 0' },
+    initiativeSource: {
+      mode: 'roll',
+      checkId: 'initiative',
+      skipTurnWhen: 'res.hp <= 0',
+      passesPerRoundExpr: "(settings.partyScaling != false && flags.roleTemplate == 'boss' && actor.faction == 'hostile' && partySize >= 3) ? 2 : 1",
+      passSpacingExpr: '10',
+    },
     checks: {
       skill_check: {
         id: 'skill_check',
@@ -1833,14 +1960,17 @@ const TRI_STATE_CORE_MANIFEST = {
         label: 'Ambush Squad',
         mode: 'combat',
         startTurns: true,
-        spawns: [{ presetId: 'minion', role: 'creature', faction: 'hostile', countExpr: '1d2 + 1', levelOffset: 0, namePrefix: 'Raider' }],
+        spawns: [{ presetId: 'minion', role: 'creature', faction: 'hostile', countExpr: 'min(6, partySize + 1d2)', levelOffset: 0, namePrefix: 'Raider' }],
       },
       {
         id: 'rival_duel',
         label: 'Rival Duel',
         mode: 'combat',
         startTurns: true,
-        spawns: [{ presetId: 'elite_rival', role: 'npc', faction: 'hostile', countExpr: '1', levelOffset: 1, namePrefix: 'Rival' }],
+        spawns: [
+          { presetId: 'elite_rival', role: 'npc', faction: 'hostile', countExpr: '1', levelOffset: 1, namePrefix: 'Rival' },
+          { presetId: 'minion', role: 'creature', faction: 'hostile', countExpr: 'max(0, partySize - 1)', levelOffset: 0, namePrefix: 'Bodyguard' },
+        ],
       },
       {
         id: 'social_gathering',
@@ -1856,7 +1986,7 @@ const TRI_STATE_CORE_MANIFEST = {
         startTurns: true,
         spawns: [
           { presetId: 'apex_boss', role: 'creature', faction: 'hostile', countExpr: '1', levelOffset: 2, namePrefix: 'Apex' },
-          { presetId: 'minion', role: 'creature', faction: 'hostile', countExpr: '1', levelOffset: 0, namePrefix: 'Escort' },
+          { presetId: 'minion', role: 'creature', faction: 'hostile', countExpr: 'max(1, partySize - 1)', levelOffset: 0, namePrefix: 'Escort' },
         ],
       },
     ],
@@ -1994,6 +2124,14 @@ const TRI_STATE_CORE_MANIFEST = {
       group: 'Observer',
     },
     {
+      key: 'autoTrackHostiles',
+      label: 'Auto-Track Hostiles',
+      description: 'Automatically spawn Observer-detected hostile encounters (clamped to party budget & ecological level range) without confirmation.',
+      type: 'boolean',
+      default: false,
+      group: 'Observer',
+    },
+    {
       key: 'autoSwitchMode',
       label: 'Auto-Switch Mode',
       description: 'Automatically switch Combat/Social/Intimate mode when the Observer detects a shift.',
@@ -2013,6 +2151,14 @@ const TRI_STATE_CORE_MANIFEST = {
       key: 'batchAiTurns',
       label: 'Batch AI Turns',
       description: 'Combine consecutive AI enemy turns into one cohesive wave before the next player turn.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
+    },
+    {
+      key: 'partyScaling',
+      label: 'Party Encounter Scaling',
+      description: 'Automatically scale encounter enemy counts, boss durability, and boss multi-pass turns to match active party size.',
       type: 'boolean',
       default: true,
       group: 'Combat',

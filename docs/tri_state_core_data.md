@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.12` · **Schema:** `v18`
+> **ID:** `tri_state_core` · **Version:** `v1.0.15` · **Schema:** `v19`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -14,11 +14,11 @@
 - [Conditions](#conditions)
 - [Equipment Layers, Slot Groups & Wear Model](#equipment-layers-slot-groups-wear-model)
 - [Items Catalog (28)](#items-catalog-28)
-- [Restraints Catalog (17)](#restraints-catalog-17)
+- [Restraints Catalog (20)](#restraints-catalog-20)
 - [Roles, Core Paths, Powers & Traits](#roles-core-paths-powers-traits)
 - [Achievements (12)](#achievements-12)
 - [Checks, Spend Actions, Defeat Conditions & Chargen](#checks-spend-actions-defeat-conditions-chargen)
-- [Scaling & Reference Tables (18)](#scaling-reference-tables-18)
+- [Scaling & Reference Tables (19)](#scaling-reference-tables-19)
 - [Hooks, Observer Routing & Context Summary](#hooks-observer-routing-context-summary)
 
 ---
@@ -175,6 +175,8 @@
 | --- | --- | --- | --- |
 | `everyday_attire` | Attire | `top`, `bottom`, `footwear` | — |
 | `pony_tack` | Pony Tack | `intimate_rear`, `pelvis_gear`, `footwear`, `hands`, `restraints_waist`, `headwear`, `mouth_inner` | wearing full pony-gear tack |
+| `pet_play_kit` | Pet Play Kit | `ears_accessory`, `neck_restraint`, `hands`, `intimate_rear`, `ankles` | wearing full pet-play gear |
+| `petsuit_enclosure` | Petsuit | `full_enclosure`, `headwear`, `mouth_outer` | sealed in a fitted petsuit |
 
 ### Default Wear Model
 
@@ -205,7 +207,7 @@
 | `underwear_top` | Fitted Underlayer Top | `equipment` | `underwear_top` (`underlayer`) | — | — | Layer 2 underlayer. |
 | `underwear_bottom` | Fitted Underlayer Bottom | `equipment` | `underwear_bottom` (`underlayer`) | — | — | Layer 2 underlayer. |
 | `tail_plug` | Tail Plug | `equipment` | `intimate_rear` (`skin_and_inserts`) | — | Timers: `static_floor` (q5m) | Static internal insert with attached tail (soft ceiling 40 arousal). |
-| `vibrating_insert` | Active Pulsing Insert | `equipment` | `intimate_front` (`skin_and_inserts`) | — | Modes: `off`, `low` (+1/m arousal), `high` (+2/m arousal); Timers: `idle_static` (q5m [off]), `high_pulse` (q10m [high]) | T2 toggleable toy: Off (static insert, cap 40), Low (+1/min), High (+2/min + pulse +6/10m). |
+| `vibrating_insert` | Active Pulsing Insert | `equipment` | `intimate_front` (`skin_and_inserts`) | — | Modes: `off`, `low` (+1/m arousal), `high` (+2/m arousal), `light_frequent`, `rare_strong`, `edging_cap` (+2/m arousal), `rapid_warmup` (+undefined/m arousal), `combat_pulse`; Timers: `idle_static` (q5m [off]), `high_pulse` (q10m [high]), `light_flutter` (q2m [light_frequent]), `rare_heavy_surge` (q20m [rare_strong]) | T2 multi-mode toy: Off (static cap 40), Low, High, Light Flutter, Rare Heavy Surge, Edging Cap (75), Rapid Warmup, and Combat-Triggered. |
 | `chastity_lock_belt` | Locked Chastity Belt | `equipment` | `pelvis_gear` (`underlayer`) | locked | — | Layer 2 locked containment belt; occludes Layer 1 inserts and prevents shifting them. |
 | `pony_boots` | Pony Boots | `equipment` | `footwear` (`clothing`) | evasion -1, tempo -2; blocks: `sprint` | — | Restrictive heeled boots (-1 evasion, -2 tempo, blocks sprint). |
 | `hoof_mittens` | Hoof Mittens | `equipment` | `hands` (`gear_and_bonds`) | blocks: `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | — | Padded enclosures blocking weapon_use, two_handed, fine_manipulation, and somatic_focus. |
@@ -218,7 +220,7 @@
 
 ---
 
-## Restraints Catalog (17)
+## Restraints Catalog (20)
 
 **Tightness Penalty / Step:** `2` · **Default Escape DC:** `12` · **Outer Layer Occlusion:** Yes
 
@@ -235,6 +237,9 @@
 | `frogtie` | `legs`, `ankles` | `gear_and_bonds` | `2/3` | `40` | No | — | `walk`, `sprint`, `flee` | `struggle` (15), `slip` (14), `cut` (12), `ally_rescue` |
 | `bit_gag` | `mouth` | `gear_and_bonds` | `1/3` | `40` | No | — | `clear_speech`, `verbal_focus` | `slip` (13), `ally_rescue` |
 | `ball_gag` | `mouth` | `gear_and_bonds` | `2/3` | `45` | No | — | `speech`, `clear_speech`, `verbal_focus` | `slip` (14), `ally_rescue` |
+| `ring_gag` | `mouth` | `gear_and_bonds` | `1/3` | `45` | No | — | `clear_speech`, `verbal_focus` | `slip` (13), `ally_rescue` |
+| `dildo_gag` | `mouth` | `gear_and_bonds` | `2/3` | `50` | No | — | `speech`, `clear_speech`, `verbal_focus` | `slip` (15), `ally_rescue` |
+| `pet_muzzle` | `mouth` | `gear_and_bonds` | `1/3` | `45` | No | — | `clear_speech`, `verbal_focus` | `slip` (13), `ally_rescue` |
 | `blindfold` | `eyes` | `gear_and_bonds` | `1/3` | `30` | No | — | `sight` | `slip` (12), `ally_rescue` |
 | `sensory_hood` | `head`, `eyes` | `gear_and_bonds` | `2/3` | `50` | No | — | `sight`, `hearing` | `struggle` (14), `unlock`, `ally_rescue` |
 | `leashed_collar` | `neck` | `gear_and_bonds` | `1/3` | `55` | No | — | `flee` | `struggle` (14), `unlock`, `ally_rescue` |
@@ -371,7 +376,7 @@
 
 ---
 
-## Scaling & Reference Tables (18)
+## Scaling & Reference Tables (19)
 
 ### Age Curves — Mortal / Humanoid (`age_mortal_modifiers`)
 
@@ -582,6 +587,21 @@ Kind: `list_1d` · Dice: `1d4`
 | `2` | Slender | slender | a slender, tapered bare silhouette | slender rear, nude | questionable |
 | `3` | Curved | curved | a plush, rounded bare silhouette | curvy rear, nude | questionable |
 | `4` | Broad | broad | a solid, sculpted bare silhouette | sculpted rear, nude | questionable |
+
+### Toy Vibration Frequency, Strength & Reactive Mode Profiles (`toy_vibration_profiles`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `intervalMin` | `strengthMin` | `strengthMax` | `cap` | `trigger` | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Light Frequent | light_frequent | `2` | `1` | `3` | `100` | timer | Frequent soft flutters that tease attention without immediately overwhelming. |
+| `2` | Steady Moderate | steady_moderate | `5` | `4` | `6` | `100` | timer | Predictable moderate pulses that steadily build pressure. |
+| `3` | Rare Strong | rare_strong | `20` | `12` | `18` | `100` | timer | Long quiet stretches punctuated by jarring, breathless surges. |
+| `4` | Erratic Burst | erratic_burst | `8` | `6` | `14` | `100` | interval_expr | Unpredictable randomized intervals keep the wearer constantly braced. |
+| `5` | Edging Cap | edging_cap | `1` | `2` | `3` | `75` | max_target | Automatically tapers off before crossing its arousal ceiling. |
+| `6` | Rapid Warmup | rapid_warmup | `1` | `1` | `4` | `100` | per_minute_expr | Surges eagerly when arousal is low, then eases into a steady simmer. |
+| `7` | Combat-Triggered | combat_triggered | `0` | `6` | `10` | `100` | on_check | Quiet at rest, spiking sharply whenever the wearer attacks in combat. |
+| `8` | Composure Hunter | composure_hunter | `1` | `3` | `5` | `100` | when_expr | Activates only once composure cracks or fluster sets in. |
 
 ### Tri-State Character Names (`tri_state_names`)
 

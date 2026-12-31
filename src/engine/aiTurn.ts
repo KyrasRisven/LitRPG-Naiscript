@@ -105,6 +105,10 @@ function aiTurnPickAttrKey(
   return [...pool].sort((a, b) => (computedAttr[b] ?? 0) - (computedAttr[a] ?? 0))[0];
 }
 
+function isNeutralFaction(f?: string): boolean {
+  return String(f || '').trim().toLowerCase() === 'neutral';
+}
+
 function aiTurnEligibleTargets(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -116,10 +120,13 @@ function aiTurnEligibleTargets(
   if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
     pool = pool.filter((a) => def.targetRoles!.includes(a.role));
   }
-  if (def.targetFaction === 'enemy' && actor.faction) {
-    pool = pool.filter((a) => !a.faction || a.faction !== actor.faction);
+  if (def.targetFaction === 'enemy') {
+    if (isNeutralFaction(actor.faction)) return [];
+    if (actor.faction) {
+      pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+    }
   } else if (def.targetFaction === 'ally' && actor.faction) {
-    pool = pool.filter((a) => !a.faction || a.faction === actor.faction);
+    pool = pool.filter((a) => a.faction === actor.faction);
   }
   if (def.targetWhen) {
     pool = pool.filter((a) => Boolean(evalExpr(def.targetWhen!, aiTurnBuildEvalCtx(compiled, store, a), { rng }).value));

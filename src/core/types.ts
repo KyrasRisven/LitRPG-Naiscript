@@ -896,10 +896,19 @@ export interface ItemModeDef extends ModifierBundle {
   id: string;
   label: string;
   appearance?: AppearanceDef;
-  dotResource?: { resource: string; perMinute: number; sourceTag?: string };
+  dotResource?: {
+    resource: string;
+    perMinute?: number;
+    perMinuteExpr?: string;
+    when?: string;
+    maxTarget?: number;
+    minTarget?: number;
+    sourceTag?: string;
+  };
   narrative?: NarrativeHook;
   onEnter?: HookAction[];
   onExit?: HookAction[];
+  hooks?: RuleHook[];
 }
 
 export interface ItemChoiceOptionDef {
@@ -1860,6 +1869,27 @@ export interface StoryStartState {
   startedAtMinutes?: number;
 }
 
+export interface SuggestedHostileGroup {
+  name: string;
+  type?: string;
+  concept?: string;
+  requestedCount: number;
+  count: number;
+  omittedCount?: number;
+  threat: 'minion' | 'standard' | 'elite' | 'boss';
+  level: number;
+  idealLevel: number;
+  minLevel?: number;
+  maxLevel?: number;
+  outOfTier?: 'above' | 'below' | null;
+  matchedKey?: string;
+  matchedLabel?: string;
+  presetId?: string;
+  role?: string;
+  size?: string;
+  susceptibility?: string;
+}
+
 export interface StoreState {
   schemaVersion: 1;
   rulesetId: string;
@@ -1894,6 +1924,7 @@ export interface StoreState {
     suggestedSceneMode?: string | null;
     suggestedStage?: { name?: string; fields?: Record<string, any> } | null;
     suggestedNpc?: { name: string; role?: string; concept?: string } | null;
+    suggestedHostiles?: SuggestedHostileGroup[] | null;
     recentDeterministicEvents?: Array<{
       kind: 'resource' | 'relationship' | 'track' | 'check' | 'spend';
       actorId?: string;

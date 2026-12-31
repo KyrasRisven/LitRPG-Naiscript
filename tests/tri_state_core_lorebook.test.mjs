@@ -361,4 +361,82 @@ test('data/tri_state_core_tables.json compiles cleanly into manifest.tables and 
   const staticInsert = byKey('intimate_gear_profiles', 'key', 'static_insert');
   assert.equal(staticInsert.sourceTag, 'static_insert');
   assert.equal(staticInsert.softCeiling, 40);
+
+  // Verify toy_vibration_profiles table exists and has expected modes
+  assert.ok(manifestTables.toy_vibration_profiles);
+  assert.equal(byKey('toy_vibration_profiles', 'key', 'rare_strong').intervalMin, 20);
+  assert.equal(byKey('toy_vibration_profiles', 'key', 'light_frequent').intervalMin, 2);
+  assert.equal(byKey('toy_vibration_profiles', 'key', 'edging_cap').cap, 75);
+});
+
+test('Tri-State Core expanded toy modes: light_frequent, rare_strong, edging_cap under x2.5 mult, rapid_warmup, combat_pulse, and timer reset', async () => {
+  const { loaded } = await loadTriState();
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { grantCatalogItem, setItemMode } = await loadSrc('engine/itemsFacilities.ts');
+  const { advanceTimeMinutes } = await loadSrc('engine/timeAndSafety.ts');
+  const { runCheck } = await loadSrc('engine/resolution.ts');
+  const { setSceneMode } = await loadSrc('engine/stage.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Lyra' });
+  const a = store.actors[store.activeActorId];
+  const rng = createRng(42);
+
+  grantCatalogItem(loaded.compiled, store, a.id, 'vibrating_insert', { autoEquip: true });
+
+  // 1. light_frequent: ticks every 2 minutes (+2 arousal each; decay -1/min)
+  setItemMode(loaded.compiled, store, a.id, 'vibrating_insert', 'light_frequent');
+  a.res.arousal = 10;
+  advanceTimeMinutes(loaded.compiled, store, 6, { rng });
+  // 3 ticks of +2 = +6 (minus 6 decay) -> 10 (verify timer advanced and recorded)
+  assert.ok(typeof a.itemTimers['vibrating_insert:light_flutter'] === 'number');
+
+  // 2. Switching mode clears stale itemTimers for that item
+  setItemMode(loaded.compiled, store, a.id, 'vibrating_insert', 'rare_strong');
+  assert.equal(a.itemTimers['vibrating_insert:light_flutter'], undefined);
+
+  // 3. rare_strong: 0 fires at 10m, heavy +14 surge at 20m
+  a.res.arousal = 0;
+  store.ui.primedCue = '';
+  advanceTimeMinutes(loaded.compiled, store, 10, { rng });
+  assert.equal(a.res.arousal, 0, 'rare_strong should not fire at 10m');
+  advanceTimeMinutes(loaded.compiled, store, 10, { rng });
+  assert.ok(a.res.arousal >= 10, `rare_strong should surge at 20m (got ${a.res.arousal})`);
+  assert.ok(store.ui.primedCue.includes('heavy surge'), `Expected rare_strong prime_cue, got: ${store.ui.primedCue}`);
+
+  // 4. edging_cap (75): never exceeds 75 even with x2.5 arousal multiplier active
+  a.res.arousal = 60;
+  a.res.climax_count = 4;
+  a.conditions = [{ key: 'flustered', unit: 'permanent' }, { key: 'exposed', unit: 'permanent' }];
+  a.activeRestraints = [{ key: 'blindfold', tightness: 1, wear: 30 }, { key: 'ball_gag', tightness: 2, wear: 45 }];
+  setItemMode(loaded.compiled, store, a.id, 'vibrating_insert', 'edging_cap');
+  setSceneMode(loaded.compiled, store, 'intimate');
+  store.stateRev++;
+  advanceTimeMinutes(loaded.compiled, store, 10, { rng });
+  assert.equal(a.res.arousal, 75, 'edging_cap must hold strictly at 75 even under x2.5 multiplier');
+
+  // 5. rapid_warmup: faster below 45 (+4/min), slower at/above 45 (+1/min)
+  a.conditions = [];
+  a.activeRestraints = [];
+  a.res.climax_count = 0;
+  setItemMode(loaded.compiled, store, a.id, 'vibrating_insert', 'rapid_warmup');
+  a.res.arousal = 20;
+  store.stateRev++;
+  advanceTimeMinutes(loaded.compiled, store, 1, { rng });
+  assert.equal(a.res.arousal, 24, 'rapid_warmup should add +4/min below 45 (decay blocked in intimate)');
+  a.res.arousal = 50;
+  store.stateRev++;
+  advanceTimeMinutes(loaded.compiled, store, 1, { rng });
+  assert.equal(a.res.arousal, 51, 'rapid_warmup should add +1/min at/above 45');
+
+  // 6. combat_pulse: does not fire in social mode, fires on attack in combat mode
+  setItemMode(loaded.compiled, store, a.id, 'vibrating_insert', 'combat_pulse');
+  setSceneMode(loaded.compiled, store, 'social');
+  a.res.arousal = 10;
+  runCheck(loaded.compiled, store, 'attack', { actorId: a.id, dc: 10 }, { rng });
+  assert.equal(a.res.arousal, 10, 'combat_pulse must not fire outside combat mode');
+
+  setSceneMode(loaded.compiled, store, 'combat');
+  runCheck(loaded.compiled, store, 'attack', { actorId: a.id, dc: 10 }, { rng });
+  assert.equal(a.res.arousal, 17, 'combat_pulse should add +7 arousal on combat attack');
 });

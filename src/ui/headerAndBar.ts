@@ -1,11 +1,19 @@
-import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import type { ActorRuntimeState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
 import { getActiveSceneMode } from '../engine/stage.ts';
 import { resolveSettingsMap } from '../engine/settings.ts';
+import { getCurrentTurnInfo } from '../engine/turns.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getEffectiveResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { uiBox, uiBtn, uiCol, uiRow, uiText, UI_FONT, UI_THEME } from './primitives.ts';
+
+export function isEnemyActor(actor: ActorRuntimeState): boolean {
+  const fac = String(actor.faction || '').trim().toLowerCase();
+  if (fac === 'hostile' || fac === 'enemy' || fac === 'monsters') return true;
+  if (fac === 'party' || fac === 'ally' || fac === 'neutral') return false;
+  return !actor.playerControlled && actor.role === 'creature';
+}
 
 export function renderSidebarHeader(
   compiled: CompiledRuleset,
@@ -132,6 +140,55 @@ export function renderSidebarHeader(
     );
   }
 
+  const sugHostiles = store.ui.suggestedHostiles;
+  if (Array.isArray(sugHostiles) && sugHostiles.length > 0) {
+    const firstAbove = sugHostiles.find((g) => g.outOfTier === 'above');
+    const desc = sugHostiles
+      .map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name.slice(0, 12)} (Lv.${g.level})${g.omittedCount ? ` +${g.omittedCount} bg` : ''}`)
+      .join(', ');
+    const btns: any[] = firstAbove
+      ? [
+          uiBtn(`Fight Lv.${firstAbove.level}`, () => actions.onAcceptSuggestedHostiles?.(false), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }),
+          uiBtn(`Scale Lv.${firstAbove.idealLevel}`, () => actions.onAcceptSuggestedHostiles?.(true), {
+            ...UI_THEME.accentBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 4px',
+          }),
+        ]
+      : [
+          uiBtn('Fight', () => actions.onAcceptSuggestedHostiles?.(false), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+        ];
+    btns.push(
+      uiBtn('✕', () => actions.onDismissSuggestedHostiles?.(), {
+        ...UI_THEME.secondaryBtn,
+        fontSize: UI_FONT.xxs,
+        padding: '1px 4px',
+      })
+    );
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText(firstAbove ? `⚠ Out-of-tier: ${desc}` : `Foes: ${desc}`, { fontSize: UI_FONT.xs, flex: '1' }),
+              ...btns,
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   const sugStage = store.ui.suggestedStage;
   if (sugStage && (sugStage.name || (sugStage.fields && Object.keys(sugStage.fields).length > 0))) {
     const label = sugStage.name
@@ -163,8 +220,22 @@ export function renderSidebarHeader(
   }
 
   if (compiled.manifest.ui?.actorSwitcher) {
-    const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
-    if (actors.length === 0) {
+    const maxBtns = compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4;
+    const allActors = Object.values(store.actors);
+    const alliedActors = allActors
+      .filter((a) => !isEnemyActor(a))
+      .sort((a, b) => {
+        const aParty = a.playerControlled || a.faction === 'party' ? 0 : 1;
+        const bParty = b.playerControlled || b.faction === 'party' ? 0 : 1;
+        return aParty - bParty;
+      })
+      .slice(0, maxBtns);
+    const sceneEnemies = allActors
+      .filter((a) => isEnemyActor(a) && (a.inScene || a.id === store.activeActorId))
+      .sort((a, b) => ((a.res?.hp ?? 1) > 0 ? 0 : 1) - ((b.res?.hp ?? 1) > 0 ? 0 : 1))
+      .slice(0, maxBtns);
+
+    if (alliedActors.length === 0 && sceneEnemies.length === 0) {
       const emptyBtns: any[] = [
         uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
         uiBtn('+ Create', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
@@ -177,7 +248,7 @@ export function renderSidebarHeader(
       out.push(uiRow(emptyBtns, { marginBottom: '4px', alignItems: 'center' }));
     } else {
       const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
-      const switcherBtns = actors.map((a) =>
+      const switcherBtns = alliedActors.map((a) =>
         uiBtn(
           `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 10)}`,
           () => actions.onSwitchActor?.(a.id),
@@ -191,8 +262,57 @@ export function renderSidebarHeader(
       switcherBtns.push(
         uiBtn('+', () => actions.onAddActor?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
       );
-      out.push(uiRow(switcherBtns, { marginBottom: '4px' }));
+      out.push(uiRow(switcherBtns, { marginBottom: sceneEnemies.length > 0 ? '2px' : '4px' }));
+
+      if (sceneEnemies.length > 0) {
+        const foeBtns = sceneEnemies.map((a) => {
+          const hpTag = a.resMax?.hp > 0 ? ((a.res?.hp ?? 0) <= 0 ? ' ✕' : ` ${a.res?.hp ?? 0}`) : '';
+          return uiBtn(
+            `${activeTurnActorId === a.id ? '▶ ' : ''}${a.name.slice(0, 9)}${hpTag}`,
+            () => actions.onSwitchActor?.(a.id),
+            {
+              ...UI_THEME.dangerBtn,
+              ...(a.id === store.activeActorId ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
+              fontSize: UI_FONT.xxs,
+              padding: '1px 4px',
+            }
+          );
+        });
+        out.push(
+          uiRow(
+            [uiText('Foes:', { fontSize: UI_FONT.xxs, opacity: '0.8', marginRight: '2px' }), ...foeBtns],
+            { marginBottom: '4px', alignItems: 'center' }
+          )
+        );
+      }
     }
+  }
+
+  const turnInfo = getCurrentTurnInfo(compiled, store);
+  if (turnInfo.active && turnInfo.order.length > 0) {
+    const orderText = turnInfo.order
+      .slice(0, 8)
+      .map((entry, idx) => {
+        const a = store.actors[entry.actorId];
+        const name = a ? a.name.slice(0, 11) : entry.actorId;
+        const passTag = entry.pass > 1 ? ` (P${entry.pass})` : '';
+        const deadTag = a && a.resMax?.hp > 0 && (a.res?.hp ?? 0) <= 0 ? ' ✕' : '';
+        const label = `${name}${passTag}${deadTag}`;
+        return idx === turnInfo.index ? `▶ ${label}` : label;
+      })
+      .join(' → ');
+    out.push(
+      uiBox(
+        [uiText(`Turn Order (R${turnInfo.round}): ${orderText}`, { fontSize: UI_FONT.xxs, opacity: '0.95' })],
+        {
+          backgroundColor: 'bg1',
+          borderLeft: '3px solid textHeadings',
+          borderRadius: '4px',
+          padding: '3px 6px',
+          marginBottom: '4px',
+        }
+      )
+    );
   }
 
   if (store.ui.pendingDecision) {

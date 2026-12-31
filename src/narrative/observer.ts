@@ -1,9 +1,10 @@
-import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/types.ts';
+import type { CompiledRuleset, GarmentState, Rng, StoreState, SuggestedHostileGroup } from '../core/types.ts';
 import { getEligibleAchievements, unlockAchievement } from '../engine/achievements.ts';
+import { planNarrativeHostiles, spawnNarrativeHostiles } from '../engine/actorGenerator.ts';
 import { GARMENT_STATES, setSlotDamaged, setSlotGarmentState } from '../engine/bodyGear.ts';
 import { executeHookActions } from '../engine/hooks.ts';
 import { formatStageSummary, getActiveSceneMode, setSceneMode, setStageField, setStageName } from '../engine/stage.ts';
-import { buildSettingsEvalContext, evalConditionFlag } from '../engine/settings.ts';
+import { buildSettingsEvalContext, evalConditionFlag, resolveSettingsMap } from '../engine/settings.ts';
 import { deltaRelationshipEdge, tickTrack } from '../engine/tracksSocial.ts';
 import { applyResourceDelta } from '../engine/transactions.ts';
 import { resolveAiPrompt } from './prompts.ts';
@@ -340,6 +341,7 @@ export function buildObserverPrompt(
   }
   if (eff.suggestNewNpcs) {
     schemaFields.push('"newNpc": null');
+    schemaFields.push('"newHostiles": []');
   }
   const stageFieldLines = eff.trackStage ? buildStageFieldSchemaLines(compiled, eff.trackStageFields) : [];
   if (eff.trackStage) {
@@ -360,7 +362,10 @@ export function buildObserverPrompt(
       ? `Stage/location detection (stageChange): If the active character clearly enters a DIFFERENT named/distinct location or the ambient setting materially changes, return { "name": "<Location Name>", "fields": { ... } }; otherwise null.${stageFieldLines.length ? `\nAllowed stage fields:\n${stageFieldLines.join('\n')}` : ''}`
       : '',
     eff.suggestNewNpcs
-      ? `New NPC detection (newNpc): If a brand-new named character or notable creature actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null.${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      ? `New NPC detection (newNpc): If a brand-new peaceful/neutral named character actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null (report active attackers in newHostiles instead).${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      : '',
+    eff.suggestNewNpcs
+      ? `Hostile encounter detection (newHostiles): ONLY if brand-new hostile creatures or attackers physically confront, threaten, or attack the party in the new passage (NOT already in Cast in scene; ignore rumors, distant sightings, memories, or peaceful crowds), return [{ "name": "<singular name>", "type": "<creature/archetype keyword>", "count": 1, "threat": "minion|standard|elite|boss", "concept": "<brief 1-sentence note>" }]; otherwise []. Never invent hostiles not explicitly confronting the party.`
       : '',
     achCandidates.length
       ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
@@ -451,6 +456,7 @@ export function parseAndClampObserverJson(
   unlockAchievements: ParsedAchievementUnlock[];
   suggestedMode: string | null;
   suggestedNpc: { name: string; role?: string; concept?: string } | null;
+  newHostiles: Array<{ name: string; type?: string; count: number; threat?: string; concept?: string }>;
   stageChange: ParsedStageChange | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
@@ -479,6 +485,7 @@ export function parseAndClampObserverJson(
   const unlockAchievements: ParsedAchievementUnlock[] = [];
   let suggestedMode: string | null = null;
   let suggestedNpc: { name: string; role?: string; concept?: string } | null = null;
+  const newHostiles: Array<{ name: string; type?: string; count: number; threat?: string; concept?: string }> = [];
   let stageChange: ParsedStageChange | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
@@ -488,10 +495,10 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -691,6 +698,36 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (eff.suggestNewNpcs && Array.isArray(parsed.newHostiles)) {
+    const existingHostiles = Object.values(store.actors).filter(
+      (a) => a.inScene && (a.faction === 'hostile' || a.faction === 'enemy' || a.faction === 'monsters')
+    );
+    for (const rawH of parsed.newHostiles.slice(0, 3)) {
+      if (!rawH || typeof rawH !== 'object') continue;
+      const rawName = String(rawH.name || '').trim().replace(/[\r\n]+/g, ' ').slice(0, 40);
+      if (rawName.length < 2) continue;
+      const hLow = rawName.toLowerCase();
+      if (existingHostiles.some((a) => a.name.toLowerCase() === hLow || a.id.toLowerCase() === hLow)) continue;
+      const rawType = typeof rawH.type === 'string' ? rawH.type.trim().slice(0, 30) : undefined;
+      const rawCount = Math.max(1, Math.min(12, Math.round(Number(rawH.count || 1))));
+      const rawThreat = String(rawH.threat || '').trim().toLowerCase();
+      const threat = rawThreat === 'minion' || rawThreat === 'standard' || rawThreat === 'elite' || rawThreat === 'boss'
+        ? rawThreat
+        : undefined;
+      const concept = typeof rawH.concept === 'string' ? rawH.concept.trim().slice(0, 160) : undefined;
+      newHostiles.push({
+        name: rawName,
+        ...(rawType ? { type: rawType } : {}),
+        count: rawCount,
+        ...(threat ? { threat } : {}),
+        ...(concept ? { concept } : {}),
+      });
+    }
+    if (suggestedNpc && newHostiles.some((h) => h.name.toLowerCase() === suggestedNpc!.name.toLowerCase())) {
+      suggestedNpc = null;
+    }
+  }
+
   if (eff.trackStage && parsed.stageChange) {
     stageChange = sanitizeStageChange(compiled, store, parsed.stageChange, eff.trackStageFields);
   }
@@ -700,7 +737,7 @@ export function parseAndClampObserverJson(
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, stageChange, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, newHostiles, stageChange, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -716,6 +753,7 @@ export function applyObserverResult(
   suggestedCheckId: string | null;
   suggestedMode: string | null;
   suggestedNpc: { name: string; role?: string; concept?: string } | null;
+  suggestedHostiles: SuggestedHostileGroup[] | null;
   stageChange: ParsedStageChange | null;
   summary: string;
 } {
@@ -912,6 +950,24 @@ export function applyObserverResult(
     cues.push(`New NPC spotted: ${suggestedNpc.name}`);
   }
 
+  let suggestedHostiles: SuggestedHostileGroup[] | null = null;
+  if (Array.isArray(parsed.newHostiles) && parsed.newHostiles.length > 0) {
+    const planned = planNarrativeHostiles(compiled, store, parsed.newHostiles);
+    if (planned.length > 0) {
+      const autoTrack = Boolean(resolveSettingsMap(compiled, store).autoTrackHostiles);
+      const hasAboveTier = planned.some((g) => g.outOfTier === 'above');
+      if (autoTrack && !hasAboveTier) {
+        const sp = spawnNarrativeHostiles(compiled, store, planned, { startCombat: true, rng: opts.rng });
+        store.ui.suggestedHostiles = null;
+        if (sp.ok) changes.push(sp.summary);
+      } else {
+        suggestedHostiles = planned;
+        store.ui.suggestedHostiles = planned;
+        cues.push(`Hostiles spotted: ${planned.map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name} (Lv.${g.level})`).join(', ')}`);
+      }
+    }
+  }
+
   const stageChange = parsed.stageChange || null;
   if (stageChange && compiled.manifest.stage) {
     const fieldBits = stageChange.fields
@@ -949,12 +1005,14 @@ export function applyObserverResult(
         ? `Observer: suggested mode /mode ${suggestedMode}`
         : suggestedNpc
           ? `Observer: new NPC spotted (${suggestedNpc.name})`
-          : stageChange && !eff.autoApplyStage
-            ? `Observer: suggested stage ${stageChange.name || 'update'}`
-            : skippedDuplicates.length > 0
-              ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
-              : 'Observer: no state changes detected.';
-  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, stageChange, summary };
+          : suggestedHostiles && suggestedHostiles.length > 0
+            ? `Observer: hostiles spotted (${suggestedHostiles.map((g) => `${g.count > 1 ? `${g.count}× ` : ''}${g.name} Lv.${g.level}`).join(', ')})`
+            : stageChange && !eff.autoApplyStage
+              ? `Observer: suggested stage ${stageChange.name || 'update'}`
+              : skippedDuplicates.length > 0
+                ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+                : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, suggestedHostiles, stageChange, summary };
 }
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {

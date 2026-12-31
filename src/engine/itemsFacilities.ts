@@ -738,6 +738,12 @@ export function setItemMode(
     }
     if (!actor.itemModes) actor.itemModes = {};
     actor.itemModes[def.key] = mode.id;
+    if (actor.itemTimers) {
+      const prefix = `${def.key}:`;
+      for (const tk of Object.keys(actor.itemTimers)) {
+        if (tk.startsWith(prefix)) delete actor.itemTimers[tk];
+      }
+    }
     if (Array.isArray(mode.onEnter) && mode.onEnter.length > 0) {
       executeHookActions(compiled, store, mode.onEnter, mCtx, { rng, applyResourceDelta });
     }

@@ -350,16 +350,10 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       const cur = info.currentActor;
       const ctrl = cur.playerControlled ? 'Player' : 'AI';
       const initBit = info.mode === 'roll' && info.currentEntry ? ` [Init ${info.currentEntry.init}]` : '';
-      const strip = info.order.slice(0, 4).map((entry, idx) => {
-        const a = store.actors[entry.actorId];
-        const label = a ? a.name.slice(0, 10) : entry.actorId;
-        return idx === info.index ? `▶ ${label}` : label;
-      }).join(' · ');
       return [
         uiBox(
           [
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
-            uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
               ? [
                   store.ui.pendingTurnPlan.batchedPlans && store.ui.pendingTurnPlan.batchedPlans.length > 1

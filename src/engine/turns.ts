@@ -95,6 +95,7 @@ export function getConsecutiveAiTurnActorIds(
   if (!info.active || !info.currentActor || info.currentActor.playerControlled) return [];
   const cap = Math.max(1, Math.min(info.order.length, Math.floor(maxCount)));
   const out: string[] = [];
+  const seen = new Set<string>();
   for (let offset = 0; offset < info.order.length && out.length < cap; offset++) {
     const idx = (info.index + offset) % info.order.length;
     if (offset > 0 && idx === info.index) break;
@@ -103,6 +104,8 @@ export function getConsecutiveAiTurnActorIds(
     if (!actor || !actor.inScene) continue;
     if (actor.playerControlled) break;
     if (shouldSkipActorTurn(compiled, store, actor.id)) continue;
+    if (seen.has(actor.id)) break;
+    seen.add(actor.id);
     out.push(actor.id);
   }
   return out;
@@ -180,7 +183,8 @@ export function startTurnTracker(
 
   const orderNames = order.map((e) => {
     const a = store.actors[e.actorId];
-    return mode === 'roll' ? `${a?.name || e.actorId}(${e.init})` : (a?.name || e.actorId);
+    const pTag = e.pass > 1 ? ` · P${e.pass}` : '';
+    return mode === 'roll' ? `${a?.name || e.actorId}(${e.init}${pTag})` : `${a?.name || e.actorId}${pTag ? ` (P${e.pass})` : ''}`;
   });
   return {
     ok: true,
@@ -231,13 +235,15 @@ export function advanceTurn(
   const endingActor = store.actors[endingId];
   if (endingActor) {
     dispatchHooks(compiled, store, 'onTurnEnd', { ...buildHookCtx(compiled, store, endingId), round: store.turns.round }, { rng, applyResourceDelta });
-    endingActor.conditions = (endingActor.conditions || []).filter((c) => {
-      if (c.unit === 'turns' && typeof c.remaining === 'number') {
-        c.remaining -= 1;
-        return c.remaining > 0;
-      }
-      return true;
-    });
+    if ((order[curIdx].pass ?? 1) <= 1) {
+      endingActor.conditions = (endingActor.conditions || []).filter((c) => {
+        if (c.unit === 'turns' && typeof c.remaining === 'number') {
+          c.remaining -= 1;
+          return c.remaining > 0;
+        }
+        return true;
+      });
+    }
   }
 
   let nextIdx = curIdx + 1;

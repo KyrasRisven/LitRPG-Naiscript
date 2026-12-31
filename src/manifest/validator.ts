@@ -207,8 +207,41 @@ export function validateManifest(
             if (!md.dotResource || typeof md.dotResource.resource !== 'string' || !md.dotResource.resource.trim()) {
               errors.push(`${owner}.mode.${md.id}.dotResource.resource must be a non-empty string.`);
             }
-            if (typeof md.dotResource?.perMinute !== 'number' || !Number.isFinite(md.dotResource.perMinute)) {
-              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute must be a finite number.`);
+            const hasRateNum = typeof md.dotResource?.perMinute === 'number' && Number.isFinite(md.dotResource.perMinute);
+            const hasRateExpr = typeof md.dotResource?.perMinuteExpr === 'string' && md.dotResource.perMinuteExpr.trim().length > 0;
+            if (!hasRateNum && !hasRateExpr) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute (or perMinuteExpr) must be provided.`);
+            }
+            if (md.dotResource?.perMinuteExpr !== undefined) {
+              checkAst(`${owner}.mode.${md.id}.dotResource.perMinuteExpr`, md.dotResource.perMinuteExpr);
+            }
+            if (md.dotResource?.when !== undefined) {
+              checkAst(`${owner}.mode.${md.id}.dotResource.when`, md.dotResource.when);
+            }
+            for (const bKey of ['maxTarget', 'minTarget'] as const) {
+              const val = (md.dotResource as any)?.[bKey];
+              if (val !== undefined && (typeof val !== 'number' || !Number.isFinite(val))) {
+                errors.push(`${owner}.mode.${md.id}.dotResource.${bKey} must be a finite number.`);
+              }
+            }
+          }
+          if (md.hooks !== undefined) {
+            if (!Array.isArray(md.hooks)) {
+              errors.push(`${owner}.mode.${md.id}.hooks must be an array.`);
+            } else {
+              for (let j = 0; j < md.hooks.length; j++) {
+                const mh = md.hooks[j];
+                if (!mh || typeof mh.id !== 'string' || !mh.id.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].id must be a non-empty string.`);
+                }
+                if (!mh || typeof mh.trigger !== 'string' || !mh.trigger.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].trigger must be a non-empty string.`);
+                }
+                if (mh?.when !== undefined) checkAst(`${owner}.mode.${md.id}.hooks[${j}].when`, mh.when);
+                if (!Array.isArray(mh?.actions)) {
+                  errors.push(`${owner}.mode.${md.id}.hooks[${j}].actions must be an array.`);
+                }
+              }
             }
           }
           if (md.narrative?.modes !== undefined) {
