@@ -133,10 +133,10 @@ const DEFAULT_DELVER_OUTFIT = [
 ];
 
 const VELVET_LABYRINTH_MANIFEST = {
-  schemaVersion: 12,
+  schemaVersion: 13,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.18',
+  version: '1.5.19',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -656,6 +656,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       {
         id: 'delver_attire',
         label: 'Delver Attire',
+        clothingStateEnabled: true,
         penaltiesApplyTo: 'resultMod',
         penaltiesActiveWhen: "actor.role == 'delver'",
         memorySummaryWhenIntact: 'wearing an intact hooded delver outfit',
@@ -1367,6 +1368,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       key: 'delver',
       label: 'Delver',
       defaultName: 'Delver',
+      defaultPlayerControlled: true,
       description: 'Adventurer braving the Velvet Labyrinth while managing escalating status ladders.',
       allowClasses: true,
       classCount: 1,

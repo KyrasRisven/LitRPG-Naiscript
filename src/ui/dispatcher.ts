@@ -321,15 +321,27 @@ export async function runSlashCommand(
         if (eq > 0) kv[tok.slice(0, eq).toLowerCase()] = tok.slice(eq + 1);
       }
       const axisValues: Record<string, string> = {};
-      if (kv.template) axisValues.roleTemplate = kv.template;
-      if (kv.roletemplate) axisValues.roleTemplate = kv.roletemplate;
-      if (kv.age) axisValues.ageCurve = kv.age;
-      if (kv.agecurve) axisValues.ageCurve = kv.agecurve;
-      if (kv.apex) axisValues.apexAge = kv.apex;
-      if (kv.apexage) axisValues.apexAge = kv.apexage;
-      if (kv.size) axisValues.size = kv.size;
-      if (kv.susc) axisValues.susceptibility = kv.susc;
-      if (kv.susceptibility) axisValues.susceptibility = kv.susceptibility;
+      const axisAliasMap: Record<string, string> = {};
+      for (const ax of compiled.manifest.actorGenerator?.axes || []) {
+        axisAliasMap[ax.key.toLowerCase()] = ax.key;
+        for (const al of ax.cliAliases || []) axisAliasMap[al.toLowerCase()] = ax.key;
+      }
+      if (Object.keys(axisAliasMap).length > 0) {
+        for (const [k, v] of Object.entries(kv)) {
+          if (axisAliasMap[k]) axisValues[axisAliasMap[k]] = v;
+        }
+      }
+      if (Object.keys(axisValues).length === 0) {
+        if (kv.template) axisValues.roleTemplate = kv.template;
+        if (kv.roletemplate) axisValues.roleTemplate = kv.roletemplate;
+        if (kv.age) axisValues.ageCurve = kv.age;
+        if (kv.agecurve) axisValues.ageCurve = kv.agecurve;
+        if (kv.apex) axisValues.apexAge = kv.apex;
+        if (kv.apexage) axisValues.apexAge = kv.apexage;
+        if (kv.size) axisValues.size = kv.size;
+        if (kv.susc) axisValues.susceptibility = kv.susc;
+        if (kv.susceptibility) axisValues.susceptibility = kv.susceptibility;
+      }
       const spec = {
         role,
         name: kv.name ? kv.name.replace(/_/g, ' ') : undefined,
@@ -600,7 +612,7 @@ export async function runSlashCommand(
   if (low === '/weather' || low.startsWith('/weather ')) {
     const mode = cmd.slice(8).trim().toLowerCase();
     const res = await rollWorldWeather(compiled, store, {
-      mode: mode === 'normal' || mode === 'severe' ? mode : undefined,
+      mode: mode || undefined,
       readShard: deps.readShard,
       rng: deps.rng,
     });
@@ -659,7 +671,7 @@ export async function runSlashCommand(
       });
       return { ok: res.ok, message: res.message };
     }
-    const eventTable = undefined;
+    const eventTable = compiled.manifest.stage?.defaultEventTableId;
     if (eventTable) {
       const rolled = await rollTable(compiled, store, eventTable, {}, { readShard: deps.readShard, rng: deps.rng });
       store.ui.primedCue = `[${rolled.roll}] ${rolled.label}`;

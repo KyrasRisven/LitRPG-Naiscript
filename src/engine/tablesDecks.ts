@@ -192,7 +192,7 @@ function resolveShardEntryName(tDef: TableDef, rollVal: number): string {
   const size = Math.max(1, tDef.shardSize || 500);
   const start = Math.floor((rollVal - 1) / size) * size + 1;
   const end = Math.min(tDef.totalEntries || start + size - 1, start + size - 1);
-  return `${tDef.shardPrefix || ''}${start}-${end}]`;
+  return `${tDef.shardPrefix || ''}${start}-${end}${tDef.shardSuffix ?? ']'}`;
 }
 
 export async function rollTable(

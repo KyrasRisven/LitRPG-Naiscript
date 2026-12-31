@@ -161,8 +161,9 @@ export function applyResourceDelta(
           }
         }
       }
-      if (isDamagePool && itemMods.stressCapExpr && remaining > 0) {
-        const capVal = Number(evalExpr(itemMods.stressCapExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
+      const capExpr = itemMods.resourceCapExpr[tx.resource] || (isDamagePool ? itemMods.stressCapExpr : null);
+      if (capExpr && remaining > 0) {
+        const capVal = Number(evalExpr(capExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
         const curPool = actor.res[tx.resource] ?? 0;
         if (Number.isFinite(capVal) && curPool + remaining > capVal) {
           remaining = Math.max(0, capVal - curPool);
@@ -220,7 +221,16 @@ export function applyResourceDelta(
               biometrics: {},
               hands: {},
             };
-            out.cues.push(`${sp.promoteName || 'Companion'} reached ${nextCnt} ${tx.resource} and became a full ${sp.promoteRole || 'maid'}!`);
+            const pRole = sp.promoteRole || fallbackPromoteRole;
+            const cueTpl = sp.promoteCueTemplate;
+            const cueText = cueTpl
+              ? cueTpl
+                  .replace(/\{\{\s*name\s*\}\}/g, promoteName)
+                  .replace(/\{\{\s*count\s*\}\}/g, String(nextCnt))
+                  .replace(/\{\{\s*resource\s*\}\}/g, tx.resource)
+                  .replace(/\{\{\s*role\s*\}\}/g, pRole)
+              : `${promoteName} reached ${nextCnt} ${tx.resource} and became a full ${pRole}!`;
+            out.cues.push(cueText);
           }
         }
       }

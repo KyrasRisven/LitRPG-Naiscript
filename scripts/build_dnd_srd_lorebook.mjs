@@ -25,10 +25,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const DND55_FULL_MANIFEST = {
-  schemaVersion: 12,
+  schemaVersion: 13,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.28',
+  version: '1.5.29',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -101,6 +101,7 @@ const DND55_FULL_MANIFEST = {
   ],
   skills: {
     defaultCheckId: 'check',
+    defaultStartingPts: 2,
     skills: {
       acrobatics: { key: 'acrobatics', label: 'Acrobatics', relatedAttrs: [{ attr: 'DEX' }], attrCombine: 'sum' },
       animal_handling: { key: 'animal_handling', label: 'Animal Handling', relatedAttrs: [{ attr: 'WIS' }], attrCombine: 'sum' },
@@ -232,6 +233,7 @@ const DND55_FULL_MANIFEST = {
       death_save: {
         id: 'death_save',
         label: 'Death Save',
+        moduleFlag: 'deathSaves',
         mode: 'target_number',
         channels: { main: { diceExpr: '1d20' } },
         totalExpr: 'ch.main.sum',
@@ -257,6 +259,7 @@ const DND55_FULL_MANIFEST = {
       key: 'pc',
       label: 'Player Character',
       defaultName: 'Adventurer',
+      defaultPlayerControlled: true,
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp', 'hitDice', 'coins'],
       derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],

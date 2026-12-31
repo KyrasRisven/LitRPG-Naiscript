@@ -23,6 +23,7 @@ export interface AggregatedItemMods {
   stressTakenMod: number;
   stressTakenMult: number;
   stressCapExpr: string | null;
+  resourceCapExpr: Record<string, string>;
   damageTypeImmunities: Set<string>;
   resourceGainMod: Record<string, number>;
   resourceGainMult: Record<string, number>;
@@ -33,6 +34,8 @@ export interface AggregatedItemMods {
   decayRateMult: Record<string, number>;
   immuneUniformPenalty: boolean;
   actsAsUniform: boolean;
+  immuneSlotGroupIds: Set<string>;
+  actsAsSlotGroupIds: Set<string>;
   sidelined: boolean;
   combatMods: ItemCombatModDef[];
   spendDieRemap: Record<string, Record<string, number>>;
@@ -173,14 +176,21 @@ export function getActiveActorItemDefs(
   actor: ActorRuntimeState
 ): ItemDef[] {
   const facs = getActiveStageFacilities(compiled, store);
-  const petsBlocked = facs.some((f) => Array.isArray(f.tags) && f.tags.includes('no_pets'));
+  const blockedTags = new Set<string>();
+  for (const f of facs) {
+    if (Array.isArray(f.blocksItemTags)) {
+      for (const bt of f.blocksItemTags) blockedTags.add(bt);
+    }
+    if (Array.isArray(f.tags) && f.tags.includes('no_pets')) blockedTags.add('pet');
+  }
   const out: ItemDef[] = [];
   for (const inv of actor.inventory || []) {
     const def = getItemDef(compiled, inv.key || inv.name);
     if (!def) continue;
-    const isAlwaysActive = def.kind === 'technique' || def.kind === 'curse' || def.kind === 'pet';
+    const isAlwaysActive = def.alwaysActive === true || def.kind === 'technique' || def.kind === 'curse' || def.kind === 'pet';
     if (!inv.equipped && !isAlwaysActive) continue;
-    if (petsBlocked && (def.kind === 'pet' || def.tags?.includes('pet'))) continue;
+    if (blockedTags.has('pet') && def.kind === 'pet') continue;
+    if (Array.isArray(def.tags) && def.tags.some((t) => blockedTags.has(t))) continue;
     out.push(def);
   }
   return out;
@@ -273,9 +283,18 @@ function applyItemOrFacilityMods(
 
   if (def.immuneUniformPenalty) agg.immuneUniformPenalty = true;
   if (def.actsAsUniform) agg.actsAsUniform = true;
+  for (const gid of def.immuneSlotGroupIds || []) agg.immuneSlotGroupIds.add(gid);
+  for (const gid of def.actsAsSlotGroupIds || []) agg.actsAsSlotGroupIds.add(gid);
   if (typeof def.stressTakenMod === 'number') agg.stressTakenMod += def.stressTakenMod;
+  if (typeof def.damagePoolGainMod === 'number') agg.stressTakenMod += def.damagePoolGainMod;
   if (typeof def.stressTakenMult === 'number') agg.stressTakenMult *= def.stressTakenMult;
+  if (typeof def.damagePoolGainMult === 'number') agg.stressTakenMult *= def.damagePoolGainMult;
   if (def.stressCapExpr) agg.stressCapExpr = def.stressCapExpr;
+  if (def.resourceCapExpr) {
+    for (const [rk, expr] of Object.entries(def.resourceCapExpr)) {
+      if (typeof expr === 'string' && expr.trim()) agg.resourceCapExpr[rk] = expr;
+    }
+  }
   for (const dt of def.damageTypeImmunities || []) agg.damageTypeImmunities.add(dt);
   for (const r of def.blockResourceGain || []) agg.blockResourceGain.add(r);
   for (const r of def.blockResourceSpend || []) agg.blockResourceSpend.add(r);
@@ -309,6 +328,7 @@ export function aggregateActorItemMods(
     stressTakenMod: 0,
     stressTakenMult: 1,
     stressCapExpr: null,
+    resourceCapExpr: {},
     damageTypeImmunities: new Set<string>(),
     resourceGainMod: {},
     resourceGainMult: {},
@@ -319,6 +339,8 @@ export function aggregateActorItemMods(
     decayRateMult: {},
     immuneUniformPenalty: false,
     actsAsUniform: false,
+    immuneSlotGroupIds: new Set<string>(),
+    actsAsSlotGroupIds: new Set<string>(),
     sidelined: false,
     combatMods: [],
     spendDieRemap: {},

@@ -169,6 +169,9 @@ export function validateManifest(
   const validateItemOrFacilityDef = (owner: string, def: any) => {
     checkAst(`${owner}.dieModWhen`, def.dieModWhen);
     checkAst(`${owner}.stressCapExpr`, def.stressCapExpr);
+    for (const [rk, expr] of Object.entries(def.resourceCapExpr || {})) {
+      checkAst(`${owner}.resourceCapExpr.${rk}`, String(expr));
+    }
     checkAst(`${owner}.equipCostExpr`, def.equipCostExpr);
     checkAst(`${owner}.equipRequiresExpr`, def.equipRequiresExpr);
     for (const [dk, ov] of Object.entries(def.derivedStatOverrides || {})) {
@@ -291,7 +294,12 @@ export function validateManifest(
     checkAst(`power.${pKey}.disabledWhen`, pDef.disabledWhen);
   }
   const validImageRatings = new Set(['general', 'sensitive', 'questionable', 'explicit']);
-  const validSlotList = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
+  const customSlotIds = new Set<string>(
+    Array.isArray(m.appearanceConfig?.slots) ? m.appearanceConfig!.slots.map((s) => String(s.id)).filter(Boolean) : []
+  );
+  const isAllowedSlot = (slot: unknown): boolean =>
+    typeof slot === 'string' && (isValidAppearanceSlot(slot) || customSlotIds.has(slot));
+  const validSlotList = [...APPEARANCE_SLOT_DEFS.map((d) => d.id), ...customSlotIds].join(', ');
   const validateAppearancePart = (owner: string, part: any, requireSlot: boolean) => {
     if (!part || typeof part !== 'object') {
       errors.push(`${owner} must be an object.`);
@@ -314,10 +322,10 @@ export function validateManifest(
       }
     }
     if (requireSlot) {
-      if (!isValidAppearanceSlot(part.slot)) {
+      if (!isAllowedSlot(part.slot)) {
         errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
       }
-    } else if (part.slot !== undefined && !isValidAppearanceSlot(part.slot)) {
+    } else if (part.slot !== undefined && !isAllowedSlot(part.slot)) {
       errors.push(`${owner}.slot '${String(part.slot)}' is not a valid canonical appearance slot. Valid slots: ${validSlotList}`);
     }
     if (part.priority !== undefined && (typeof part.priority !== 'number' || !Number.isFinite(part.priority))) {
@@ -334,7 +342,7 @@ export function validateManifest(
         errors.push(`${owner}.coversSlots must be an array of canonical appearance slot ids.`);
       } else {
         for (const s of part.coversSlots) {
-          if (!isValidAppearanceSlot(s)) {
+          if (!isAllowedSlot(s)) {
             errors.push(`${owner}.coversSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
           }
         }
@@ -345,7 +353,7 @@ export function validateManifest(
         errors.push(`${owner}.occludesSlots must be an array of canonical appearance slot ids.`);
       } else {
         for (const s of part.occludesSlots) {
-          if (!isValidAppearanceSlot(s)) {
+          if (!isAllowedSlot(s)) {
             errors.push(`${owner}.occludesSlots contains unknown slot '${String(s)}'. Valid slots: ${validSlotList}`);
           }
         }
@@ -856,13 +864,28 @@ export function validateManifest(
         }
       }
     }
+    checkAst('actorGenerator.juvenileWhenExpr', m.actorGenerator.juvenileWhenExpr);
+    checkAst('actorGenerator.suppressAdultAppearanceWhenExpr', m.actorGenerator.suppressAdultAppearanceWhenExpr);
     for (const pool of m.actorGenerator.appearancePools || []) {
-      if (!isValidAppearanceSlot(pool?.slot)) {
+      if (!isAllowedSlot(pool?.slot)) {
         errors.push(`actorGenerator.appearancePools references invalid appearance slot '${pool?.slot}'.`);
       }
       if (!pool?.tableId || !(pool.tableId in tables)) {
         errors.push(`actorGenerator.appearancePools slot '${pool?.slot}' references unknown tableId '${pool?.tableId}'.`);
       }
+    }
+  }
+  if (m.stage?.weatherTables) {
+    const stageTables = m.tables || {};
+    for (const [wm, tid] of Object.entries(m.stage.weatherTables)) {
+      if (tid && !(tid in stageTables)) {
+        errors.push(`stage.weatherTables.${wm} references unknown tableId '${tid}'.`);
+      }
+    }
+  }
+  for (const g of m.equipment?.slotGroups || []) {
+    for (const s of g.slots || []) {
+      checkAst(`equipment.slotGroups.${g.id}.${s.key}.skipPenaltyWhen`, s.skipPenaltyWhen);
     }
   }
 

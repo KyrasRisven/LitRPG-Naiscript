@@ -152,8 +152,10 @@ export function getEffectiveResources(compiled: CompiledRuleset, actorOrRole: Ac
 }
 
 export function getEffectiveChecks(compiled: CompiledRuleset, actor: ActorOrRoleRef): CheckDef[] {
-  const all = Object.values(compiled.manifest.resolution?.checks || {})
-    .filter((c) => compiled.featureFlags?.deathSaves !== false || c.id !== 'death_save');
+  const all = Object.values(compiled.manifest.resolution?.checks || {}).filter((c) => {
+    if (c.moduleFlag) return compiled.featureFlags?.[c.moduleFlag] !== false;
+    return compiled.featureFlags?.deathSaves !== false || c.id !== 'death_save';
+  });
   const roleDef = getRoleDef(compiled, actor.role);
   if (!Array.isArray(roleDef?.checks) || roleDef!.checks.length === 0) return all;
   const allowed = new Set(roleDef!.checks);
@@ -401,8 +403,9 @@ export function applyClassToActor(
       actor.inventory.push({ ...itm });
     }
   }
+  const startSkillPts = cls.startingSkillPts ?? compiled.manifest.skills?.defaultStartingPts ?? 2;
   for (const sk of cls.startingSkills || []) {
-    if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+    if (!actor.skillState[sk]) actor.skillState[sk] = { pts: startSkillPts };
   }
 
   recalcActorResources(compiled, actor, { resetToStart: Boolean(opts.resetResources), rng: opts.rng });

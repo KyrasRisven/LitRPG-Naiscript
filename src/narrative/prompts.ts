@@ -83,6 +83,8 @@ export function summarizeActor(
         world: store.world,
         stage: store.stage,
         uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+        slotPenaltyDie: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+        slotPenaltyResult: computeSlotGroupPenalties(compiled, store, actor.id).resultMod,
       };
       for (const sl of summaryLines) {
         if (sl.when && !evalExpr(sl.when, evalCtx).value) continue;

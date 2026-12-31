@@ -1125,7 +1125,8 @@ export async function registerInterpreterHost(
       const roles = getActorGeneratorRoles(compiled);
       const idx = roles.indexOf(draft.role);
       draft.role = roles[(idx + 1) % roles.length] || roles[0] || 'npc';
-      draft.playerControlled = draft.role === 'pc';
+      const rolePc = compiled.manifest.roles?.[draft.role]?.defaultPlayerControlled;
+      draft.playerControlled = typeof rolePc === 'boolean' ? rolePc : draft.role === 'pc';
       syncDraftAxesForRole(compiled, draft);
       store.stateRev++;
       await commitMutation(false);

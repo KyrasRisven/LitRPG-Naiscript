@@ -4,7 +4,7 @@ export type ImageRating = 'general' | 'sensitive' | 'questionable' | 'explicit';
 
 export type GarmentState = 'intact' | 'disheveled' | 'shifted' | 'removed';
 
-export type AppearanceSlot =
+export type CanonicalAppearanceSlot =
   | 'style'
   | 'subject'
   | 'species'
@@ -72,6 +72,8 @@ export type AppearanceSlot =
   | 'device'
   | 'visibility'
   | 'other';
+
+export type AppearanceSlot = CanonicalAppearanceSlot | (string & {});
 
 export interface AppearanceSlotDef {
   id: AppearanceSlot;
@@ -209,6 +211,9 @@ export interface AppearanceConfigDef {
   underlayerThroughSlots?: AppearanceSlot[];
   throughTagSuffix?: string;
   imageTagsLabel?: string;
+  slots?: AppearanceSlotDef[];
+  adultOnlySlots?: string[];
+  garmentStateFallbacks?: Record<string, { proseSuffix?: string; imageTagsSuffix?: string }>;
 }
 
 export interface RulesetManifest {
@@ -289,6 +294,7 @@ export interface ContentCreatorConfigDef {
   aiDraftMaxTokens?: number;
   aiDraftTemperature?: number;
   types?: ContentCreatorTypeDef[];
+  appearanceSlots?: AppearanceSlot[];
 }
 
 export interface ActorGeneratorAxisEffectsDef {
@@ -297,7 +303,7 @@ export interface ActorGeneratorAxisEffectsDef {
   attrBaselines?: string[];
   levelFromKey?: string;
   resourceMults?: Record<string, string>;
-  shieldPool?: { resource: string; ratioKey: string; label?: string };
+  shieldPool?: { key?: string; resource: string; ratioKey: string; label?: string };
   derivedMods?: Record<string, string>;
   skillMods?: Record<string, string>;
   trainedSkillCountKey?: string;
@@ -313,15 +319,22 @@ export interface ActorGeneratorAxisDef {
   appliesToRoles?: string[];
   defaultEntryKey?: string;
   optional?: boolean;
+  cliAliases?: string[];
+  neutralEntryKeys?: string[];
+  appearancePriority?: number;
   effects: ActorGeneratorAxisEffectsDef;
 }
 
 export interface ActorGeneratorLevelScalingDef {
   evenLevelAttrStep?: number;
   asiLevels?: number[];
+  asiStep?: number;
   attrCap?: number;
   grantClassFeaturesToLevel?: boolean;
   tierTableId?: string;
+  tierFlagKey?: string;
+  currencyResourceKey?: string;
+  currencyColumnKey?: string;
 }
 
 export interface ActorGeneratorPresetDef {
@@ -346,8 +359,12 @@ export interface ActorGeneratorAppearancePoolDef {
 
 export interface ActorGeneratorConfigDef {
   enabled?: boolean;
+  defaultRole?: string;
   defaultLevel?: number;
   maxLevel?: number;
+  trainedSkillPts?: number;
+  juvenileWhenExpr?: string;
+  suppressAdultAppearanceWhenExpr?: string;
   axes?: ActorGeneratorAxisDef[];
   levelScaling?: ActorGeneratorLevelScalingDef;
   presets?: ActorGeneratorPresetDef[];
@@ -647,6 +664,7 @@ export interface CheckDef {
   id: string;
   label: string;
   mode: 'target_number' | 'opposed' | 'attack_vs_derived' | 'multi_axis' | 'deck_draw' | 'chained' | 'simulation';
+  moduleFlag?: string;
   defaultDc?: number;
   inputs?: Array<{
     key: string;
@@ -834,15 +852,23 @@ export interface ItemDef extends ModifierBundle {
   equipRequiresExpr?: string;
   equipRequiresSummary?: string;
   revertsToUniform?: boolean;
+  alwaysActive?: boolean;
+  equippable?: boolean;
   cursed?: boolean;
   locked?: boolean;
   autoEquip?: boolean;
   actsAsUniform?: boolean;
   immuneUniformPenalty?: boolean;
+  immuneSlotGroupIds?: string[];
+  actsAsSlotGroupIds?: string[];
+  blocksItemTags?: string[];
   autoFailFaces?: number[];
   stressTakenMod?: number;
   stressTakenMult?: number;
   stressCapExpr?: string;
+  damagePoolGainMod?: number;
+  damagePoolGainMult?: number;
+  resourceCapExpr?: Record<string, string>;
   damageTypeImmunities?: string[];
   resourceGainMod?: Record<string, number>;
   resourceGainMult?: Record<string, number>;
@@ -851,9 +877,9 @@ export interface ItemDef extends ModifierBundle {
   blockResourceLoss?: string[];
   blockSpendActions?: string[];
   decayRateMult?: Record<string, number>;
-  shieldPool?: { key: string; max: number; onBreak?: HookAction[] };
-  splitResourceGain?: { resource: string; ratio: number; counterKey: string; promoteAt?: number; promoteRole?: string; promoteName?: string; promoteTraits?: string[] };
-  petTemplate?: { name: string; role?: string; attrs?: Record<string, number>; traits?: string[]; spirit?: number };
+  shieldPool?: { key: string; max: number; label?: string; onBreak?: HookAction[] };
+  splitResourceGain?: { resource: string; ratio: number; counterKey: string; promoteAt?: number; promoteRole?: string; promoteName?: string; promoteTraits?: string[]; promoteCueTemplate?: string };
+  petTemplate?: { name: string; role?: string; attrs?: Record<string, number>; traits?: string[]; spirit?: number; resources?: Record<string, number> };
   combat?: ItemCombatModDef;
   modes?: ItemModeDef[];
   timers?: ItemTimerDef[];
@@ -902,6 +928,7 @@ export interface ClassDef extends ActorTemplateBase {
   statMods?: Record<string, number>;
   savingThrows?: string[];
   startingSkills?: string[];
+  startingSkillPts?: number;
   skillChoices?: { count: number; pool?: string[] };
   spellcasting?: { ability?: string; spellPool?: string[]; startingSpellCount?: number };
   startingItems?: Array<Record<string, any>>;
@@ -913,6 +940,7 @@ export interface ClassDef extends ActorTemplateBase {
 export interface RoleDef extends ActorTemplateBase {
   uniqueInStage?: boolean;
   defaultName?: string;
+  defaultPlayerControlled?: boolean;
   allowClasses?: boolean;
   classCount?: number;
   archetypeLabel?: string;
@@ -999,14 +1027,17 @@ export interface WearModelDef {
 }
 
 export interface EquipmentDef {
+  defaultLayerId?: string;
   slotGroups: Array<{
     id: string;
     label: string;
-    slots: Array<{ key: string; label: string; missingPenalty?: number; pairedWith?: string; appearance?: AppearanceDef }>;
+    slots: Array<{ key: string; label: string; missingPenalty?: number; skipPenaltyWhen?: string; pairedWith?: string; appearance?: AppearanceDef }>;
     penaltiesApplyTo?: 'dieMod' | 'resultMod' | 'none';
     penaltiesActiveWhen?: string;
     memorySummaryWhenIntact?: string;
     isUniformGroup?: boolean;
+    clothingStateEnabled?: boolean;
+    tidyActionLabel?: string;
     hideFromSimpleInventory?: boolean;
   }>;
   costumeConfig?: {
@@ -1059,6 +1090,7 @@ export interface CurseDef {
   removalRules: Array<{
     kind: 'spell' | 'item' | 'shrine' | 'quota' | 'check' | 'actor_command' | 'duration';
     tagOrExpr: string;
+    proseCue?: string;
   }>;
   tickIntervalExpr?: string;
   narrative?: NarrativeHook;
@@ -1128,6 +1160,7 @@ export interface SkillDef {
 
 export interface SkillSystemDef {
   defaultCheckId?: string;
+  defaultStartingPts?: number;
   skills: Record<string, SkillDef>;
 }
 
@@ -1209,6 +1242,7 @@ export interface RelationshipDef {
     priority?: number;
     modes?: string[];
     conflictCheckId?: string;
+    conflictResourceKey?: string;
     conflictStressRecipient?: 'target' | 'loser';
     hooks: RuleHook[];
   }>;
@@ -1231,7 +1265,9 @@ export interface TableDef {
   dice?: string;
   totalEntries?: number;
   shardPrefix?: string;
+  shardSuffix?: string;
   shardSize?: number;
+  rollTabPriority?: number;
   shardIndex?: Array<{ min: number; max: number; entryName: string }>;
   shardFormat?: 'json' | 'compact_tsv';
   memoizeScope?: 'none' | 'actor' | 'world';
@@ -1282,6 +1318,10 @@ export interface StageDef {
   encounterFillRole?: string;
   encounterFillLabel?: string;
   worldWeatherTableId?: string;
+  weatherTables?: Record<string, string>;
+  defaultEventTableId?: string;
+  calendar?: { minutesPerHour?: number; hoursPerDay?: number; daysPerWeek?: number; daysPerMonth?: number; monthsPerYear?: number };
+  initialWorld?: { timeMinutes?: number; period?: string; day?: number; month?: number; weather?: string };
   fields: Array<{
     key: string;
     label: string;
@@ -1427,6 +1467,7 @@ export interface UiConfigDef {
       | 'relationships'
       | 'conditions'
       | 'powers'
+      | 'inventory'
       | 'status_badges'
       | 'action_groups'
       | 'stage_world'
@@ -1460,9 +1501,11 @@ export interface UiConfigDef {
   rollBuilder?: {
     showAttrPicker?: boolean;
     showDcPicker?: boolean;
+    dcLabel?: string;
     dcPresets?: number[];
     showBoostToggle?: boolean;
     boostSpendId?: string;
+    boostCommand?: string;
     boostLabel?: string;
   };
   timeAdvanceButtons?: Array<{ label: string; minutes: number }>;

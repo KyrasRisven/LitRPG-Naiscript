@@ -1,5 +1,6 @@
 import { APPEARANCE_SLOT_DEFS, isValidAppearanceSlot } from '../core/appearanceSlots.ts';
 import { createRng } from '../core/rng.ts';
+import { evalExpr } from '../expr/evaluator.ts';
 import type {
   ActorGeneratorAxisDef,
   ActorGeneratorPresetDef,
@@ -237,6 +238,7 @@ export function generateActorFromSpec(
   const roleReq = String(spec.role || '').trim().toLowerCase();
   const role =
     roles.find((rk) => rk.toLowerCase() === roleReq || getRoleLabel(compiled, rk).toLowerCase() === roleReq) ||
+    (ag?.defaultRole && roles.includes(ag.defaultRole) ? ag.defaultRole : undefined) ||
     roles[0] ||
     'npc';
 
@@ -245,7 +247,11 @@ export function generateActorFromSpec(
     ? Math.max(1, Math.min(maxLevel, Math.trunc(spec.level)))
     : undefined;
   let level = explicitLevel ?? Math.max(1, Math.min(maxLevel, ag?.defaultLevel ?? 1));
-  const playerControlled = spec.playerControlled !== undefined ? Boolean(spec.playerControlled) : role === 'pc';
+  const roleDefPc = m.roles?.[role]?.defaultPlayerControlled;
+  const playerControlled =
+    spec.playerControlled !== undefined
+      ? Boolean(spec.playerControlled)
+      : (typeof roleDefPc === 'boolean' ? roleDefPc : role === 'pc');
 
   const count = Object.keys(store.actors).length + 1;
   const nameTblId = ag?.nameTablesByRole?.[role];
@@ -292,7 +298,7 @@ export function generateActorFromSpec(
   let hasBaseline = false;
   let pendingAttrArray: number[] = [];
   let targetTrainedSkills = 0;
-  let shieldSpec: { resource: string; ratio: number; label?: string } | null = null;
+  let shieldSpec: { key?: string; resource: string; ratio: number; label?: string } | null = null;
   const omittedSet = new Set<string>();
   const axisSummaryParts: string[] = [];
 
@@ -366,7 +372,7 @@ export function generateActorFromSpec(
     if (eff.shieldPool) {
       const ratio = Number(vals[eff.shieldPool.ratioKey]);
       if (Number.isFinite(ratio) && ratio > 0) {
-        shieldSpec = { resource: eff.shieldPool.resource, ratio, label: eff.shieldPool.label };
+        shieldSpec = { key: eff.shieldPool.key, resource: eff.shieldPool.resource, ratio, label: eff.shieldPool.label };
       }
     }
     if (Array.isArray(eff.flagKeys)) {
@@ -387,16 +393,13 @@ export function generateActorFromSpec(
           slot: isValidAppearanceSlot(picked.entry.appearance.slot) ? picked.entry.appearance.slot : eff.appearanceSlot,
         });
       } else {
-        const isNeutral =
-          picked.key === axis.defaultEntryKey ||
-          picked.key === 'medium' ||
-          picked.key === 'adult' ||
-          picked.key === 'standard';
+        const neutralSet = new Set(axis.neutralEntryKeys || ['medium', 'adult', 'standard']);
+        const isNeutral = picked.key === axis.defaultEntryKey || neutralSet.has(picked.key);
         if (!isNeutral) {
           const cleanLabel = picked.label.replace(/\s*\([^)]*\)\s*/g, '').trim();
           profileMods.appearanceEntries!.push({
             slot: eff.appearanceSlot,
-            priority: 35,
+            priority: axis.appearancePriority ?? 35,
             prose: cleanLabel.toLowerCase(),
             imageTags: cleanLabel.toLowerCase(),
           });
@@ -457,6 +460,7 @@ export function generateActorFromSpec(
       }
     }
   }
+  const asiStep = ls?.asiStep ?? 2;
   if (Array.isArray(ls?.asiLevels) && priorityAttrs.length > 0) {
     for (const mile of ls!.asiLevels!) {
       if (actor.level >= mile) {
@@ -464,7 +468,7 @@ export function generateActorFromSpec(
         const def = attrMap.get(ak);
         const cap = def ? Math.min(def.max, attrCap) : attrCap;
         if ((actor.attr[ak] ?? 0) < cap) {
-          actor.attr[ak] = Math.min(cap, (actor.attr[ak] ?? 0) + 2);
+          actor.attr[ak] = Math.min(cap, (actor.attr[ak] ?? 0) + asiStep);
         }
       }
     }
@@ -482,20 +486,24 @@ export function generateActorFromSpec(
   }
 
   let startingCoin: number | undefined;
+  const tierFlagKey = ls?.tierFlagKey || 'gearTier';
+  const currencyColKey = ls?.currencyColumnKey || 'priceMinSp';
+  const currencyResKey = ls?.currencyResourceKey || 'coin';
   if (ls?.tierTableId && m.tables?.[ls.tierTableId]) {
     const tierRow = findTierRow(m.tables[ls.tierTableId], actor.level);
     if (tierRow?.values) {
-      if (tierRow.values.tier) actor.flags.gearTier = String(tierRow.values.tier);
-      if (typeof tierRow.values.priceMinSp === 'number') startingCoin = tierRow.values.priceMinSp;
+      if (tierRow.values.tier) actor.flags[tierFlagKey] = String(tierRow.values.tier);
+      if (typeof tierRow.values[currencyColKey] === 'number') startingCoin = tierRow.values[currencyColKey];
     }
   }
 
   // Trained skills
   const skillDefs = m.skills?.skills || {};
+  const trainedPts = ag?.trainedSkillPts ?? m.skills?.defaultStartingPts ?? 1;
   const grantedSkills: string[] = [];
   for (const sk of chosenCls?.startingSkills || []) {
     if (sk in skillDefs && !grantedSkills.includes(sk)) {
-      actor.skillState[sk] = { pts: Math.max(actor.skillState[sk]?.pts ?? 0, 1) };
+      actor.skillState[sk] = { pts: Math.max(actor.skillState[sk]?.pts ?? 0, trainedPts) };
       grantedSkills.push(sk);
     }
   }
@@ -509,7 +517,7 @@ export function generateActorFromSpec(
       });
     for (const [sk] of candidates) {
       if (grantedSkills.length >= targetTrainedSkills) break;
-      actor.skillState[sk] = { pts: 1 };
+      actor.skillState[sk] = { pts: trainedPts };
       grantedSkills.push(sk);
     }
   }
@@ -542,21 +550,30 @@ export function generateActorFromSpec(
   for (const t of spec.traits || []) {
     if (t && !actor.traits.includes(t)) actor.traits.push(t);
   }
-  const isJuvenile =
-    actor.flags.allowIntimate === 0 ||
-    actor.flags.adult === false ||
-    actor.flags.ageCurve === 'child' ||
-    actor.flags.ageCurve === 'teen';
-  const isMindless = Number(actor.flags.mindless) > 0 || actor.flags.susceptibility === 'immune';
+  const adultOnlySlots = Array.isArray(m.appearanceConfig?.adultOnlySlots)
+    ? new Set<string>(m.appearanceConfig!.adultOnlySlots)
+    : ADULT_ONLY_ANATOMY_SLOTS;
+  const gateCtx = { actor, self: actor, flags: actor.flags || {}, attr: actor.attr, res: actor.res };
+  const isJuvenile = ag?.juvenileWhenExpr
+    ? Boolean(evalExpr(ag.juvenileWhenExpr, gateCtx).value)
+    : (
+        actor.flags.allowIntimate === 0 ||
+        actor.flags.adult === false ||
+        actor.flags.ageCurve === 'child' ||
+        actor.flags.ageCurve === 'teen'
+      );
+  const isMindless = ag?.suppressAdultAppearanceWhenExpr
+    ? Boolean(evalExpr(ag.suppressAdultAppearanceWhenExpr, gateCtx).value)
+    : (Number(actor.flags.mindless) > 0 || actor.flags.susceptibility === 'immune');
   if (isJuvenile) {
     profileMods.appearanceEntries = profileMods.appearanceEntries!.filter(
-      (e) => !e.slot || !ADULT_ONLY_ANATOMY_SLOTS.has(e.slot)
+      (e) => !e.slot || !adultOnlySlots.has(e.slot)
     );
   }
   for (const app of spec.extraAppearance || []) {
     if (!app || typeof app !== 'object') continue;
     const slot: AppearanceSlot = isValidAppearanceSlot(app.slot) ? app.slot : 'other';
-    if (isJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
+    if (isJuvenile && adultOnlySlots.has(slot)) continue;
     profileMods.appearanceEntries!.push({
       ...app,
       slot,
@@ -604,15 +621,16 @@ export function generateActorFromSpec(
   }
 
   recalcActorResources(compiled, actor, { resetToStart: true, rng });
-  if (startingCoin !== undefined && 'coin' in actor.res && actor.res.coin < startingCoin) {
-    actor.res.coin = startingCoin;
+  if (startingCoin !== undefined && currencyResKey in actor.res && actor.res[currencyResKey] < startingCoin) {
+    actor.res[currencyResKey] = startingCoin;
   }
 
   if (shieldSpec && actor.resMax[shieldSpec.resource] > 0) {
     const maxShield = Math.max(1, Math.round(actor.resMax[shieldSpec.resource] * shieldSpec.ratio));
+    const sKey = shieldSpec.key || 'ward';
     actor.shields = {
       ...(actor.shields || {}),
-      ward: { cur: maxShield, max: maxShield, sourceKey: 'actor_generator_ward' },
+      [sKey]: { cur: maxShield, max: maxShield, sourceKey: `actor_generator_${sKey}` },
     };
   }
 
@@ -635,12 +653,16 @@ export function createActorGenDraft(
   overrides: Partial<ActorGenDraft> = {}
 ): ActorGenDraft {
   const roles = getActorGeneratorRoles(compiled);
+  const agDefaultRole = compiled.manifest.actorGenerator?.defaultRole;
   const role =
     overrides.role && roles.includes(overrides.role)
       ? overrides.role
-      : roles.includes('npc')
-        ? 'npc'
-        : roles[0] || 'pc';
+      : agDefaultRole && roles.includes(agDefaultRole)
+        ? agDefaultRole
+        : roles.includes('npc')
+          ? 'npc'
+          : roles[0] || 'pc';
+  const draftRolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
   const axisValues: Record<string, string> = {};
   for (const ax of getApplicableAxes(compiled, role)) {
     axisValues[ax.key] = overrides.axisValues?.[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
@@ -650,7 +672,7 @@ export function createActorGenDraft(
     name: overrides.name || '',
     role,
     level: overrides.level ?? (compiled.manifest.actorGenerator?.defaultLevel ?? 1),
-    playerControlled: overrides.playerControlled ?? role === 'pc',
+    playerControlled: overrides.playerControlled ?? (typeof draftRolePc === 'boolean' ? draftRolePc : role === 'pc'),
     archetype: overrides.archetype || 'none',
     axisValues,
     concept: overrides.concept || '',
@@ -872,13 +894,18 @@ export function parseAiActorJson(
     }
   }
 
-  const parsedJuvenile = axisValues.ageCurve === 'child' || axisValues.ageCurve === 'teen';
+  const parsedAdultOnlySlots = Array.isArray(m.appearanceConfig?.adultOnlySlots)
+    ? new Set<string>(m.appearanceConfig!.adultOnlySlots)
+    : ADULT_ONLY_ANATOMY_SLOTS;
+  const parsedJuvenile = m.actorGenerator?.juvenileWhenExpr
+    ? Boolean(evalExpr(m.actorGenerator.juvenileWhenExpr, { flags: axisValues, actor: { flags: axisValues } }).value)
+    : (axisValues.ageCurve === 'child' || axisValues.ageCurve === 'teen');
   const extraAppearance: AppearanceDef[] = [];
   if (Array.isArray(parsed.appearance)) {
     for (const raw of parsed.appearance) {
       if (!raw || typeof raw !== 'object') continue;
       const slot: AppearanceSlot = isValidAppearanceSlot(raw.slot) ? raw.slot : 'other';
-      if (parsedJuvenile && ADULT_ONLY_ANATOMY_SLOTS.has(slot)) continue;
+      if (parsedJuvenile && parsedAdultOnlySlots.has(slot)) continue;
       const entry: AppearanceDef = {
         slot,
         priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority) ? raw.priority : 40,
@@ -903,7 +930,7 @@ export function parseAiActorJson(
       name,
       role,
       level,
-      playerControlled: fallback.playerControlled ?? role === 'pc',
+      playerControlled: fallback.playerControlled ?? (typeof m.roles?.[role]?.defaultPlayerControlled === 'boolean' ? m.roles[role].defaultPlayerControlled : role === 'pc'),
       archetype,
       axisValues,
       attrPriorities: attrPriorities.length > 0 ? attrPriorities : undefined,

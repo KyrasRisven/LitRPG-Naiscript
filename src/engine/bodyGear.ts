@@ -65,7 +65,11 @@ export function isSlotOccluded(
   if (!actor) return false;
   if (!compiled.manifest.restraints?.enforceOuterLayerOcclusion) return false;
   const targetItem = actor.inventory.find((i) => i.equipped && (i.slot === slot || i.key === slot));
-  const targetOrder = getLayerOrder(compiled, targetItem?.layerId || 'clothing');
+  const defaultLayerId =
+    compiled.manifest.equipment?.defaultLayerId ||
+    compiled.manifest.equipment?.layers?.[0]?.id ||
+    'clothing';
+  const targetOrder = getLayerOrder(compiled, targetItem?.layerId || defaultLayerId);
 
   for (const ar of actor.activeRestraints || []) {
     const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
@@ -477,7 +481,11 @@ export function computeSlotGroupPenalties(
     const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (!hasPenaltySlots && applyTo === 'none') continue;
 
-    if ((group.isUniformGroup ?? group.id === 'uniform') && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform)) {
+    const isGroupImmune =
+      itemMods.immuneSlotGroupIds.has(group.id) ||
+      itemMods.actsAsSlotGroupIds.has(group.id) ||
+      ((group.isUniformGroup ?? group.id === 'uniform') && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform));
+    if (isGroupImmune) {
       out.activeGroups.push({ id: group.id, label: group.label, active: false, penalty: 0, applyTo });
       continue;
     }
@@ -491,7 +499,8 @@ export function computeSlotGroupPenalties(
       for (const slot of group.slots || []) {
         const pen = slot.missingPenalty;
         if (typeof pen !== 'number' || pen === 0) continue;
-        if (slot.key === 'underwear' && actor.flags?.noUnderwearDefault === true) continue;
+        if (slot.skipPenaltyWhen && Boolean(evalExpr(slot.skipPenaltyWhen, ctx).value)) continue;
+        if (!slot.skipPenaltyWhen && slot.key === 'underwear' && actor.flags?.noUnderwearDefault === true) continue;
         const equipped = (actor.inventory || []).find((i) => i.slot === slot.key && i.equipped);
         if (!equipped) {
           out.missingSlots.push({ groupId: group.id, slotKey: slot.key, label: slot.label, penalty: pen, reason: 'missing' });

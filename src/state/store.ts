@@ -159,7 +159,31 @@ export function createInitialStore(
     tracks,
     relationships: [],
     decks,
-    world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
+    world: (() => {
+      const iw = compiled.manifest.stage?.initialWorld;
+      const initMin = iw?.timeMinutes ?? 0;
+      const periods = compiled.manifest.stage?.worldClockPeriods;
+      const minsPerDay =
+        (compiled.manifest.stage?.calendar?.minutesPerHour ?? 60) *
+        (compiled.manifest.stage?.calendar?.hoursPerDay ?? 24);
+      let period = iw?.period || 'day';
+      let isNight = false;
+      if (!iw?.period && Array.isArray(periods) && periods.length > 0) {
+        const modMin = ((initMin % minsPerDay) + minsPerDay) % minsPerDay;
+        const hit = periods.find((p) => modMin < p.maxMinute) || periods[periods.length - 1];
+        period = hit.period;
+        isNight = Boolean(hit.isNight);
+      }
+      return {
+        timeMinutes: initMin,
+        period,
+        day: iw?.day ?? 1,
+        month: iw?.month ?? 1,
+        isNight,
+        weather: iw?.weather ?? 'clear',
+        vars: {},
+      };
+    })(),
     stage: {
       name: '',
       roundScale: compiled.manifest.resolution?.defaultRoundScale || Object.keys(compiled.manifest.resolution?.roundScales || {})[0] || '',

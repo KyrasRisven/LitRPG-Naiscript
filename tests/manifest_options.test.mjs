@@ -260,3 +260,241 @@ test('Phase 1 zero-schema cleanup: no silent Maid/D&D/LitRPG fallbacks on minima
   assert.equal((await runSlashCommand(compiled, store, '/sacrifice GRIT')).ok, false);
   assert.equal((await runSlashCommand(compiled, store, '/item roll')).ok, false);
 });
+
+test('Phase 2 schema v13 generalization: custom slots, skipPenaltyWhen, resourceCapExpr, calendar, weatherTables, moduleFlag, curse proseCue, rollBuilder labels, cliAliases', async () => {
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { compileRuleset } = await loadSrc('manifest/compiler.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { computeSlotGroupPenalties } = await loadSrc('engine/bodyGear.ts');
+  const { applyResourceDelta } = await loadSrc('engine/transactions.ts');
+  const { advanceTimeMinutes, rollWorldWeather } = await loadSrc('engine/timeAndSafety.ts');
+  const { getEffectiveChecks } = await loadSrc('manifest/rolesClasses.ts');
+  const { projectStorytellerView } = await loadSrc('narrative/spoilerFirewall.ts');
+  const { renderRollTab } = await loadSrc('ui/tabs/rollTab.ts');
+  const { renderPlayTab } = await loadSrc('ui/tabs/playTab.ts');
+  const { runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+
+  const collectText = (node, out = []) => {
+    if (!node) return out;
+    if (Array.isArray(node)) {
+      for (const x of node) collectText(x, out);
+      return out;
+    }
+    if (typeof node === 'object') {
+      if (typeof node.text === 'string') out.push(node.text);
+      if (typeof node.title === 'string') out.push(node.title);
+      if (node.content) collectText(node.content, out);
+    }
+    return out;
+  };
+
+  const scifi = {
+    schemaVersion: 13,
+    id: 'scifi_general',
+    name: 'Sci-Fi General',
+    version: '1.0.0',
+    description: 'Tests Phase 2 generalized schema fields.',
+    lorebookModeDefault: 'overwrite',
+    modules: { sanity_checks: false },
+    attributes: [{ key: 'TECH', label: 'Tech', min: 1, max: 10, defaultValue: 5, modExpr: 'val' }],
+    skills: {
+      defaultCheckId: 'task',
+      defaultStartingPts: 3,
+      skills: { hacking: { key: 'hacking', label: 'Hacking', relatedAttrs: [{ attr: 'TECH' }], attrCombine: 'sum' } },
+    },
+    derivedStats: [],
+    resources: [
+      { key: 'heat', label: 'Heat', kind: 'pool', direction: 'accumulate', min: 0, maxExpr: '50', startExpr: '0', isDamagePool: true },
+      { key: 'credits', label: 'Credits', kind: 'currency', direction: 'deplete', min: 0, maxExpr: null, startExpr: '50' },
+    ],
+    resolution: {
+      defaultCheckId: 'task',
+      defaultDc: 6,
+      checks: {
+        task: {
+          id: 'task',
+          label: 'Task',
+          mode: 'target_number',
+          channels: { main: { diceExpr: '1d10' } },
+          totalExpr: 'ch.main.sum',
+          outcomes: [{ id: 'pass', label: 'Pass', when: 'total >= dc' }, { id: 'fail', label: 'Fail', when: 'true', isFailure: true }],
+        },
+        panic: {
+          id: 'panic',
+          label: 'Panic',
+          moduleFlag: 'sanity_checks',
+          mode: 'target_number',
+          channels: { main: { diceExpr: '1d10' } },
+          totalExpr: 'ch.main.sum',
+        },
+      },
+    },
+    roles: {
+      pilot: {
+        key: 'pilot',
+        label: 'Pilot',
+        defaultName: 'Nova',
+        defaultPlayerControlled: true,
+        hooks: [],
+      },
+    },
+    items: {
+      heat_sink: {
+        key: 'heat_sink',
+        name: 'Heat Sink',
+        kind: 'equipment',
+        alwaysActive: true,
+        summary: 'Caps heat at 10',
+        resourceCapExpr: { heat: '10' },
+        damagePoolGainMod: 1,
+        immuneSlotGroupIds: ['eva_suit'],
+      },
+      cursed_chip: {
+        key: 'cursed_chip',
+        name: 'Cursed Chip',
+        kind: 'curse',
+        summary: 'Locked neural chip',
+        curse: {
+          bindOnEquip: true,
+          removalRules: [{ kind: 'item', tagOrExpr: 'purge_key', proseCue: 'unplug at a cleanroom dock' }],
+        },
+      },
+    },
+    equipment: {
+      defaultLayerId: 'chassis',
+      slotGroups: [
+        {
+          id: 'eva_suit',
+          label: 'EVA Suit',
+          penaltiesApplyTo: 'resultMod',
+          clothingStateEnabled: false,
+          slots: [
+            { key: 'helmet', label: 'Helmet', missingPenalty: -2 },
+            { key: 'visor', label: 'Visor', missingPenalty: -1, skipPenaltyWhen: 'flags.visorRetracted == true' },
+          ],
+        },
+      ],
+    },
+    appearanceConfig: {
+      slots: [
+        { id: 'mech_chassis', order: 255, exclusive: true, occlusionDepth: 2, occludes: ['skin'] },
+      ],
+      garmentStateFallbacks: {
+        disheveled: { proseSuffix: ' (scuffed)', imageTagsSuffix: ', scuffed' },
+      },
+    },
+    tables: {
+      wx_calm: { id: 'wx_calm', label: 'Calm', kind: 'list_1d', rollTabPriority: 5, entries: [{ range: '1-100', label: 'Clear Orbit' }] },
+      wx_storm: { id: 'wx_storm', label: 'Storm', kind: 'list_1d', rollTabPriority: 1, entries: [{ range: '1-100', label: 'Solar Flare' }] },
+      axis_chassis: {
+        id: 'axis_chassis',
+        label: 'Chassis',
+        kind: 'list_1d',
+        entries: [{ range: '1', label: 'Heavy', values: { key: 'heavy' } }],
+      },
+    },
+    stage: {
+      label: 'Orbital Rig',
+      fields: [],
+      weatherTables: { calm: 'wx_calm', storm: 'wx_storm' },
+      calendar: { minutesPerHour: 60, hoursPerDay: 10, daysPerMonth: 2, monthsPerYear: 10 },
+      initialWorld: { timeMinutes: 120, day: 1, month: 1, weather: 'Nominal' },
+    },
+    actorGenerator: {
+      enabled: true,
+      defaultRole: 'pilot',
+      axes: [
+        { key: 'chassis', label: 'Chassis', tableId: 'axis_chassis', cliAliases: ['frame'], effects: { flagKeys: ['chassisTag'] } },
+      ],
+    },
+    ui: {
+      rollBuilder: {
+        showAttrPicker: true,
+        showDcPicker: true,
+        dcLabel: 'TN',
+        dcPresets: [4, 6, 8],
+        showBoostToggle: true,
+        boostSpendId: 'none',
+        boostCommand: '/boost attr',
+        boostLabel: 'Overclock',
+      },
+      hudSections: [
+        { id: 's_inv', label: 'Cargo', kind: 'inventory' },
+      ],
+    },
+    companionSync: { castDefaultRole: 'pilot', timeTickOnWthMinutes: true },
+    context: { boxPrefix: '[Rig:' },
+  };
+
+  const valRes = validateManifest(scifi);
+  assert.equal(valRes.ok, true, `Validation failed: ${valRes.errors.join('; ')}`);
+
+  const compiled = compileRuleset(scifi);
+  const store = createInitialStore(compiled);
+  const actor = store.actors[store.activeActorId];
+
+  // Initial world from stage.initialWorld
+  assert.equal(store.world.timeMinutes, 120);
+  assert.equal(store.world.weather, 'Nominal');
+
+  // Custom calendar wraps day & month (10h day, 2-day month = 1200m/month)
+  advanceTimeMinutes(compiled, store, 1200);
+  assert.equal(store.world.month, 2);
+
+  // stage.weatherTables supports arbitrary mode keys
+  const wCalm = await rollWorldWeather(compiled, store, { mode: 'calm' });
+  const wStorm = await rollWorldWeather(compiled, store, { mode: 'storm' });
+  assert.equal(wCalm.weather, 'Clear Orbit');
+  assert.equal(wStorm.weather, 'Solar Flare');
+
+  // CheckDef.moduleFlag gates panic check via manifest.modules
+  const effChecks = getEffectiveChecks(compiled, actor).map((c) => c.id);
+  assert.ok(effChecks.includes('task'));
+  assert.ok(!effChecks.includes('panic'));
+
+  // Custom appearanceConfig.slots renders cleanly
+  actor.profileMods = { appearanceEntries: [{ slot: 'mech_chassis', prose: 'titanium frame', imageTags: 'mecha', priority: 50 }] };
+  const app = buildCharacterAppearance(compiled, store);
+  assert.ok(app.prose.includes('titanium frame'));
+  assert.ok(app.imageTags.includes('mecha'));
+
+  // slot.skipPenaltyWhen & immuneSlotGroupIds
+  actor.flags.visorRetracted = true;
+  let pen = computeSlotGroupPenalties(compiled, store, actor.id);
+  assert.equal(pen.resultMod, -2); // helmet missing (-2), visor skipped
+  actor.inventory.push({ key: 'heat_sink', name: 'Heat Sink', equipped: false }); // alwaysActive: true
+  pen = computeSlotGroupPenalties(compiled, store, actor.id);
+  assert.equal(pen.resultMod, 0); // immuneSlotGroupIds: ['eva_suit']
+
+  // ItemDef.resourceCapExpr caps heat at 10 (alwaysActive)
+  applyResourceDelta(compiled, store, { targetId: actor.id, resource: 'heat', delta: 30 });
+  assert.equal(actor.res.heat, 10);
+
+  // CurseDef.removalRules[].proseCue surfaces in Spoiler Firewall when known
+  actor.inventory.push({
+    key: 'cursed_chip',
+    name: 'Cursed Chip',
+    equipped: true,
+    curse: scifi.items.cursed_chip.curse,
+  });
+  actor.knownCurseRemovals.push('cursed_chip');
+  const view = projectStorytellerView(compiled, store);
+  assert.ok(view.activeConstraints.some((c) => c.text.includes('unplug at a cleanroom dock')));
+
+  // rollBuilder.dcLabel, boostLabel, & TableDef.rollTabPriority
+  const rollText = collectText(renderRollTab(compiled, store, {})).join(' | ');
+  assert.ok(rollText.includes('TN4'));
+  assert.ok(rollText.includes('Overclock'));
+  assert.ok(rollText.indexOf('Roll Storm') < rollText.indexOf('Roll Calm'));
+
+  // hudSections 'inventory' renders cleanly without duplication
+  const playText = collectText(renderPlayTab(compiled, store, {})).join(' | ');
+  assert.equal((playText.match(/Inventory/g) || []).length, 1);
+
+  // ActorGeneratorAxisDef.cliAliases works in /npc gen
+  const genRes = await runSlashCommand(compiled, store, '/npc gen pilot frame=heavy');
+  assert.equal(genRes.ok, true, genRes.message);
+  assert.equal(store.actors[store.activeActorId].flags.chassisTag, undefined);
+  assert.equal(store.actors[store.activeActorId].playerControlled, true); // defaultPlayerControlled: true
+});

@@ -347,9 +347,18 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     .filter((d) => d.showInHud && computed.derived[d.key] !== undefined)
     .slice(0, 5)
     .map((d) => `${d.label} ${computed.derived[d.key]}`);
+  const shieldLabelMap = new Map<string, string>();
+  for (const it of Object.values(compiled.manifest.items || {})) {
+    if (it.shieldPool?.key && it.shieldPool.label) shieldLabelMap.set(it.shieldPool.key, it.shieldPool.label);
+  }
+  for (const ax of compiled.manifest.actorGenerator?.axes || []) {
+    if (ax.effects?.shieldPool?.label) {
+      shieldLabelMap.set(ax.effects.shieldPool.key || 'ward', ax.effects.shieldPool.label);
+    }
+  }
   const shieldLine = Object.entries(actor.shields || {})
     .filter(([, s]) => s && s.max > 0)
-    .map(([k, s]) => `${k.charAt(0).toUpperCase() + k.slice(1)}: ${s.cur}/${s.max}`)
+    .map(([k, s]) => `${shieldLabelMap.get(k) || (k.charAt(0).toUpperCase() + k.slice(1))}: ${s.cur}/${s.max}`)
     .join(' · ');
   out.push(
     uiBox([

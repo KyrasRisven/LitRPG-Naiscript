@@ -106,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 12,
+  schemaVersion: 13,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.50',
+  version: '1.5.51',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -839,6 +839,7 @@ const MAID_RPG_MANIFEST = {
       key: 'maid',
       label: 'Maid',
       defaultName: 'Maid',
+      defaultPlayerControlled: true,
       archetypeLabel: 'Maid Type',
       classCount: 2,
       allowedClasses: ['lolita', 'sexy', 'pure', 'cool', 'boyish', 'heroine'],
@@ -1354,6 +1355,7 @@ const MAID_RPG_MANIFEST = {
         id: 'uniform',
         label: 'Maid Uniform',
         isUniformGroup: true,
+        clothingStateEnabled: true,
         hideFromSimpleInventory: true,
         penaltiesApplyTo: 'dieMod',
         penaltiesActiveWhen: "(actor.role == 'maid' || actor.role == 'head_maid' || actor.role == 'apprentice_maid') && !actor.flags.costumeChanged && !actor.flags.absoluteMaid",
@@ -1363,7 +1365,7 @@ const MAID_RPG_MANIFEST = {
           { key: 'apron', label: 'Apron', missingPenalty: -1 },
           { key: 'blouse', label: 'Blouse', missingPenalty: -1 },
           { key: 'skirt', label: 'Skirt', missingPenalty: -1 },
-          { key: 'underwear', label: 'Underwear', missingPenalty: -1 },
+          { key: 'underwear', label: 'Underwear', missingPenalty: -1, skipPenaltyWhen: 'flags.noUnderwearDefault == true' },
           { key: 'stockings', label: 'Stockings', missingPenalty: -1 },
         ],
       },
@@ -1503,6 +1505,7 @@ const MAID_RPG_MANIFEST = {
     encounterFillRole: 'master',
     encounterFillLabel: 'Master',
     worldWeatherTableId: 'weather_d66',
+    weatherTables: { normal: 'weather_normal_d66', severe: 'weather_severe_d66' },
     fields: [
       { key: 'world', label: 'World', kind: 'enum', options: ['Fantasy', 'Early Modern', 'Contemporary', 'Space', 'Cyber', 'Post-Apocalyptic', 'Wild Kingdom', 'Old West', 'Old Edo'], rollTableId: 'mansion_worlds', narrative: { exposeTo: 'memory', priority: 90, proseCue: 'Determines the mansion backdrop and Random Event table.' } },
       { key: 'mood', label: 'Mood', kind: 'enum', options: ['Romance', 'Light', 'Action', 'Hard', 'Dark', 'Horror'], rollTableId: 'mansion_moods', narrative: { exposeTo: 'memory', priority: 85, proseCue: 'Determines the Normal Event table.' } },
@@ -2748,6 +2751,10 @@ const MAID_RPG_MANIFEST = {
     underlayerThroughSlots: ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear'],
     throughTagSuffix: 'visible through clothes',
     transparentColorValues: ['transparent', 'translucent', 'clear', 'see-through'],
+    garmentStateFallbacks: {
+      shifted: { proseSuffix: ' (shifted aside)', imageTagsSuffix: ', clothes pull' },
+      disheveled: { proseSuffix: ' (disheveled)', imageTagsSuffix: ', disheveled' },
+    },
   },
   aiPrompts: {
     storyteller: [

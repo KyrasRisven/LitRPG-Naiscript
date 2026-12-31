@@ -218,6 +218,8 @@ export function renderBottomBar(
         stage: store.stage,
         world: store.world,
         uniformPenalty: slotPen.dieMod,
+        slotPenaltyDie: slotPen.dieMod,
+        slotPenaltyResult: slotPen.resultMod,
       }
     : {};
 

@@ -415,9 +415,9 @@ export function getSimpleInventory(
     const lockedOrCursed = Boolean(inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
     const canToggleEquip = Boolean(
       !lockedOrCursed &&
-      def?.kind !== 'technique' &&
-      def?.kind !== 'consumable' &&
-      (def ? true : Boolean(inv.slot))
+      (typeof def?.equippable === 'boolean'
+        ? def.equippable
+        : (def?.kind !== 'technique' && def?.kind !== 'consumable' && (def ? true : Boolean(inv.slot))))
     );
     out.push({
       inv,
@@ -587,8 +587,9 @@ export function grantCatalogItem(
         const maxVal = r.maxExpr
           ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: petRole, attr: pAttr }, attr: pAttr, mod: {}, derived: { spirit: sp }, res: pRes }, { rng }).value ?? 0))
           : 0;
-        pResMax[r.key] = maxVal || (r.isDamagePool ? sp : 0);
-        pRes[r.key] = r.startExpr === 'max' ? pResMax[r.key] : (r.min ?? 0);
+        const tplVal = def.petTemplate.resources?.[r.key];
+        pResMax[r.key] = typeof tplVal === 'number' ? Math.max(maxVal, tplVal) : (maxVal || (r.isDamagePool ? sp : 0));
+        pRes[r.key] = typeof tplVal === 'number' ? tplVal : (r.startExpr === 'max' ? pResMax[r.key] : (r.min ?? 0));
       }
       store.actors[pId] = {
         id: pId,

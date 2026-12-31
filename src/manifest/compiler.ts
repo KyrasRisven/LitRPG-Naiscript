@@ -79,6 +79,7 @@ export function compileRuleset(
   for (const iDef of Object.values(manifest.items || {})) {
     precompile(astCache, iDef.dieModWhen);
     precompile(astCache, iDef.stressCapExpr);
+    for (const expr of Object.values(iDef.resourceCapExpr || {})) precompile(astCache, expr);
     for (const ov of Object.values(iDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
     if (iDef.combat) {
       precompile(astCache, iDef.combat.when);
@@ -136,8 +137,20 @@ export function compileRuleset(
     }
   }
 
+  for (const g of manifest.equipment?.slotGroups || []) {
+    precompile(astCache, g.penaltiesActiveWhen);
+    for (const s of g.slots || []) precompile(astCache, s.skipPenaltyWhen);
+  }
   const featureFlags: Record<string, boolean> = {};
-  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'achievements', 'hitLocations', 'deathSaves']) {
+  const flagKeys = new Set([
+    'restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships',
+    'compositeUnits', 'safetyOverride', 'sceneModes', 'achievements', 'hitLocations', 'deathSaves',
+    ...Object.keys(manifest.modules || {}),
+  ]);
+  for (const cDef of Object.values(manifest.resolution?.checks || {})) {
+    if (cDef.moduleFlag) flagKeys.add(cDef.moduleFlag);
+  }
+  for (const fk of flagKeys) {
     featureFlags[fk] = isFeatureEnabled(manifest, fk);
   }
 

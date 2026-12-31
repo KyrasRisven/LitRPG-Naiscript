@@ -326,7 +326,9 @@ export function isFeatureEnabled(manifest: RulesetManifest, featureKey: string):
       return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
     case 'deathSaves':
       return Boolean(manifest.resolution?.checks?.death_save);
-    default:
-      return true;
+    default: {
+      const hasFlaggedCheck = Object.values(manifest.resolution?.checks || {}).some((c) => c.moduleFlag === featureKey);
+      return hasFlaggedCheck ? true : true;
+    }
   }
 }

@@ -7,15 +7,24 @@ import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
 
-function toMinutes(duration: number | undefined, unit: string | undefined): number | undefined {
+function toMinutes(
+  duration: number | undefined,
+  unit: string | undefined,
+  calendar?: { minutesPerHour?: number; hoursPerDay?: number; daysPerWeek?: number; daysPerMonth?: number; monthsPerYear?: number }
+): number | undefined {
   if (typeof duration !== 'number') return undefined;
+  const minPerHr = calendar?.minutesPerHour ?? 60;
+  const minPerDay = minPerHr * (calendar?.hoursPerDay ?? 24);
+  const daysPerWk = calendar?.daysPerWeek ?? 7;
+  const daysPerMo = calendar?.daysPerMonth ?? 30;
+  const monthsPerYr = calendar?.monthsPerYear ?? 12;
   switch (unit) {
-    case 'hours': return duration * 60;
-    case 'days': return duration * 1440;
-    case 'weeks': return duration * 10080;
-    case 'months': return duration * 43200;
-    case 'years': return duration * 525600;
-    case 'decades': return duration * 5256000;
+    case 'hours': return duration * minPerHr;
+    case 'days': return duration * minPerDay;
+    case 'weeks': return duration * minPerDay * daysPerWk;
+    case 'months': return duration * minPerDay * daysPerMo;
+    case 'years': return duration * minPerDay * daysPerMo * monthsPerYr;
+    case 'decades': return duration * minPerDay * daysPerMo * monthsPerYr * 10;
     case 'permanent': return undefined;
     case 'minutes':
     default: return duration;
@@ -33,7 +42,7 @@ export function applyCondition(
   if (!actor) return;
   const def = compiled.conditionMap.get(key);
   const unit = opts.unit || 'minutes';
-  const remaining = unit === 'turns' ? opts.duration : toMinutes(opts.duration, unit);
+  const remaining = unit === 'turns' ? opts.duration : toMinutes(opts.duration, unit, compiled.manifest.stage?.calendar);
   const existing = actor.conditions.find((c) => c.key === key);
   if (existing && (def?.stacking === 'refresh' || def?.stacking === 'non_stacking' || !def?.stacking)) {
     existing.remaining = remaining;
@@ -116,23 +125,31 @@ export function advanceTimeMinutes(
   opts: { skipClockDerive?: boolean; rng?: Rng } = {}
 ): void {
   const dt = Math.max(0, minutes);
+  const cal = compiled.manifest.stage?.calendar;
+  const minPerHr = Math.max(1, cal?.minutesPerHour ?? 60);
+  const hrsPerDay = Math.max(1, cal?.hoursPerDay ?? 24);
+  const minPerDay = minPerHr * hrsPerDay;
+  const daysPerMonth = Math.max(1, cal?.daysPerMonth ?? 30);
+  const monthsPerYear = Math.max(1, cal?.monthsPerYear ?? 12);
   const prevTime = store.world.timeMinutes;
   const prevDay = store.world.day;
-  const prevHours = Math.floor(store.world.timeMinutes / 60);
+  const prevMonth = store.world.month;
+  const prevHours = Math.floor(store.world.timeMinutes / minPerHr);
   store.world.timeMinutes += dt;
 
   if (!opts.skipClockDerive && dt > 0) {
-    const dayOffset = Math.floor(store.world.timeMinutes / 1440);
-    store.world.day = Math.max(prevDay, 1 + dayOffset);
+    const totalDays = Math.floor(store.world.timeMinutes / minPerDay);
+    store.world.day = (totalDays % daysPerMonth) + 1;
+    store.world.month = (Math.floor(totalDays / daysPerMonth) % monthsPerYear) + 1;
     const derivedClock = deriveClockPeriod(
-      store.world.timeMinutes % 1440,
+      store.world.timeMinutes % minPerDay,
       compiled.manifest.stage?.worldClockPeriods
     );
     store.world.period = derivedClock.period;
     store.world.isNight = derivedClock.isNight;
   }
 
-  const elapsedHours = Math.floor(store.world.timeMinutes / 60) - prevHours;
+  const elapsedHours = Math.floor(store.world.timeMinutes / minPerHr) - prevHours;
   const rng = opts.rng ?? createRng();
 
   for (const actor of Object.values(store.actors)) {
@@ -364,7 +381,7 @@ export function advanceTimeMinutes(
     if (Object.keys(store.actors).length === 0) {
       dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
     }
-    if (store.world.day > prevDay) {
+    if (store.world.day !== prevDay || store.world.month !== prevMonth) {
       dispatchHooks(compiled, store, 'onDayChange', { world: store.world, stage: store.stage, day: store.world.day }, { rng, applyResourceDelta });
     }
   }
@@ -374,13 +391,14 @@ export function advanceTimeMinutes(
 export async function rollWorldWeather(
   compiled: CompiledRuleset,
   store: StoreState,
-  deps: { mode?: 'normal' | 'severe'; rng?: Rng; readShard?: (entryName: string) => Promise<any> } = {}
+  deps: { mode?: string; rng?: Rng; readShard?: (entryName: string) => Promise<any> } = {}
 ): Promise<{ ok: boolean; weather: string; roll?: number }> {
   const tables = compiled.manifest.tables || {};
+  const weatherTables = compiled.manifest.stage?.weatherTables;
   let tableId: string | undefined;
-  if (deps.mode === 'normal' && tables.weather_normal_d66) tableId = 'weather_normal_d66';
-  else if (deps.mode === 'severe' && tables.weather_severe_d66) tableId = 'weather_severe_d66';
-  else {
+  if (deps.mode && weatherTables?.[deps.mode] && tables[weatherTables[deps.mode]]) {
+    tableId = weatherTables[deps.mode];
+  } else {
     tableId =
       compiled.manifest.stage?.worldWeatherTableId ||
       Object.keys(tables).find((k) => k.toLowerCase().includes('weather'));

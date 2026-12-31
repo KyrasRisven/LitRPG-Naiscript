@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `12`
-> **Schema Fingerprint:** `d5e20c079352a595`
+> **Schema Version:** `13`
+> **Schema Fingerprint:** `b98b6a5d46fc929f`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -876,3 +876,22 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
   4. All 64 canonical `AppearanceSlot` IDs from `src/core/appearanceSlots.ts` are documented.
   5. All `HookAction.op` cases from `src/engine/hooks.ts` and all fired `dispatchHooks` trigger strings across `src/` are documented.
   6. All `ChargenStepDef.kind` union members from `src/core/types.ts` are documented.
+
+---
+
+## 16. Schema v13 Additions (Phase 2 Generalization)
+
+- **`CanonicalAppearanceSlot` & `AppearanceSlot`:** Widened `AppearanceSlot` to `CanonicalAppearanceSlot | (string & {})` so manifests can declare custom slots via `appearanceConfig.slots`.
+- **`AppearanceConfigDef`:** `slots`, `adultOnlySlots`, `garmentStateFallbacks` (`proseSuffix`, `imageTagsSuffix`).
+- **`ItemDef`:** `alwaysActive`, `equippable`, `immuneSlotGroupIds`, `actsAsSlotGroupIds`, `blocksItemTags`, `damagePoolGainMod`, `damagePoolGainMult`, `resourceCapExpr`, `shieldPool.label`, `splitResourceGain.promoteCueTemplate`, `petTemplate.resources`.
+- **`CheckDef`:** `moduleFlag`.
+- **`RoleDef`:** `defaultPlayerControlled`.
+- **`ClassDef` & `SkillSystemDef`:** `startingSkillPts`, `defaultStartingPts`.
+- **`EquipmentDef`:** `defaultLayerId`, `slotGroups[].clothingStateEnabled`, `slotGroups[].tidyActionLabel`, `slotGroups[].slots[].skipPenaltyWhen`.
+- **`CurseDef`:** `removalRules[].proseCue`.
+- **`RelationshipDef`:** `edgeTypes[].conflictResourceKey`.
+- **`TableDef`:** `shardSuffix`, `rollTabPriority`.
+- **`StageDef`:** `weatherTables`, `defaultEventTableId`, `calendar` (`minutesPerHour`, `hoursPerDay`, `daysPerWeek`, `daysPerMonth`, `monthsPerYear`), `initialWorld`.
+- **`UiConfigDef`:** `hudSections[].kind` adds `'inventory'`; `rollBuilder` adds `dcLabel`, `boostCommand`.
+- **`ContentCreatorConfigDef`:** `appearanceSlots`.
+- **`ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorLevelScalingDef`:** `defaultRole`, `trainedSkillPts`, `juvenileWhenExpr`, `suppressAdultAppearanceWhenExpr`, `cliAliases`, `neutralEntryKeys`, `appearancePriority`, `shieldPool.key`, `asiStep`, `tierFlagKey`, `currencyResourceKey`, `currencyColumnKey`.

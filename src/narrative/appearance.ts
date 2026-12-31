@@ -249,6 +249,25 @@ export function buildCharacterAppearance(
   const rawEntries: AppearanceEntry[] = [];
   let nextSeq = 1;
 
+  const customSlots = compiled.manifest.appearanceConfig?.slots;
+  const mergedSlotDefs = Array.isArray(customSlots) && customSlots.length > 0
+    ? (() => {
+        const byId = new Map<string, any>();
+        for (const d of APPEARANCE_SLOT_DEFS) byId.set(d.id, d);
+        for (const c of customSlots) byId.set(c.id, c);
+        return [...byId.values()].sort((a, b) => a.order - b.order);
+      })()
+    : [...APPEARANCE_SLOT_DEFS];
+  const mergedSlotMap = new Map<string, any>(mergedSlotDefs.map((d) => [d.id, d]));
+  const mergedOcclusionOrder = [...mergedSlotDefs].sort((a, b) =>
+    b.occlusionDepth !== a.occlusionDepth ? b.occlusionDepth - a.occlusionDepth : b.order - a.order
+  );
+  const isKnownSlot = (slot: unknown): slot is AppearanceSlot =>
+    typeof slot === 'string' && mergedSlotMap.has(slot);
+  const resolveSlot = (def: any, fallback: AppearanceSlot): AppearanceSlot =>
+    isKnownSlot(def?.slot) ? def.slot : fallback;
+  const stateFallbacks = compiled.manifest.appearanceConfig?.garmentStateFallbacks;
+
   const pushEntry = (
     source: string,
     sourceRank: number,
@@ -266,7 +285,7 @@ export function buildCharacterAppearance(
     const colorValue = renderAppearanceTemplate(def.colorValue, vars, true);
     const imageRating = normalizeImageRating(def.imageRating);
     if (!prose && !imageTags && !throughProse && !throughImageTags && !imageRating && !def.clear && !colorValue) return;
-    const slot: AppearanceSlot = isValidAppearanceSlot(def.slot) ? def.slot : defaultSlot;
+    const slot: AppearanceSlot = isKnownSlot(def.slot) ? def.slot : defaultSlot;
     const coversSlots = collectCoversSlots(def);
     const occludesSlots = collectOccludesSlots(def);
     rawEntries.push({
@@ -303,7 +322,7 @@ export function buildCharacterAppearance(
     if (Array.isArray(app.parts)) {
       for (const part of app.parts) {
         if (!part || !checkWhen(part.when, evalCtx, evalHelpers)) continue;
-        const partSlot: AppearanceSlot = isValidAppearanceSlot(part.slot) ? part.slot : 'other';
+        const partSlot: AppearanceSlot = isKnownSlot(part.slot) ? part.slot : 'other';
         pushEntry(`${source}#${partSlot}`, sourceRank, part, partSlot, app.priority ?? defaultPriority, vars);
       }
     }
@@ -513,11 +532,14 @@ export function buildCharacterAppearance(
       }
       const baseApp = inv.appearance || (itemDef?.appearance) || (inv.slot && slotDefMap.has(inv.slot) ? slotDefMap.get(inv.slot) : undefined);
       if (!baseApp) return undefined;
+      const shFb = stateFallbacks?.shifted;
+      const shProse = shFb?.proseSuffix !== undefined ? shFb.proseSuffix : ' (shifted aside)';
+      const shTags = shFb?.imageTagsSuffix !== undefined ? shFb.imageTagsSuffix : ', clothes pull';
       return {
         ...baseApp,
         showBeneath: true,
-        ...(baseApp.prose ? { prose: `${baseApp.prose} (shifted aside)` } : {}),
-        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}, clothes pull` } : {}),
+        ...(baseApp.prose ? { prose: `${baseApp.prose}${shProse}` } : {}),
+        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}${shTags}` } : {}),
         ...(Array.isArray(baseApp.parts)
           ? { parts: baseApp.parts.map((p: any) => ({ ...p, showBeneath: true })) }
           : {}),
@@ -528,10 +550,13 @@ export function buildCharacterAppearance(
       if (dishApp) return dishApp;
       const baseApp = inv.appearance || (itemDef?.appearance) || (inv.slot && slotDefMap.has(inv.slot) ? slotDefMap.get(inv.slot) : undefined);
       if (!baseApp) return undefined;
+      const dFb = stateFallbacks?.disheveled;
+      const dProse = dFb?.proseSuffix !== undefined ? dFb.proseSuffix : ' (disheveled)';
+      const dTags = dFb?.imageTagsSuffix !== undefined ? dFb.imageTagsSuffix : ', disheveled';
       return {
         ...baseApp,
-        ...(baseApp.prose ? { prose: `${baseApp.prose} (disheveled)` } : {}),
-        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}, disheveled` } : {}),
+        ...(baseApp.prose ? { prose: `${baseApp.prose}${dProse}` } : {}),
+        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}${dTags}` } : {}),
       };
     }
     if (inv.appearance) return inv.appearance;
@@ -617,7 +642,7 @@ export function buildCharacterAppearance(
       !occluded.has('outfit_color') &&
       isTransparentColor(primaryOutfitColorWinner.colorValue)
     );
-    for (const slotDef of OCCLUSION_ORDER) {
+    for (const slotDef of mergedOcclusionOrder) {
       if (occluded.has(slotDef.id)) continue;
       const winner = winners.get(slotDef.id);
       if (!winner || winner.clear) continue;
@@ -650,7 +675,7 @@ export function buildCharacterAppearance(
 
   // Stage 4: Collect survivors in canonical order & resolve single highest rating
   const surviving: AppearanceEntry[] = [];
-  for (const slotDef of APPEARANCE_SLOT_DEFS) {
+  for (const slotDef of mergedSlotDefs) {
     if (!slotDef.exclusive) continue;
     const w = winners.get(slotDef.id);
     if (!w || w.clear || occluded.has(slotDef.id)) continue;

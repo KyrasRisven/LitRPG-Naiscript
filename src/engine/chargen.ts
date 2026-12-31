@@ -856,8 +856,9 @@ export async function applyChargenStep(
             const k = String(itm.key || itm.name || 'item');
             if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
           }
+          const clsSkillPts = cls.startingSkillPts ?? m.skills?.defaultStartingPts ?? 2;
           for (const sk of cls.startingSkills || []) {
-            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: clsSkillPts };
           }
         }
         store.stateRev++;
@@ -904,8 +905,9 @@ export async function applyChargenStep(
             const k = String(itm.key || itm.name || 'item');
             if (!actor.inventory.some((x) => x.key === k)) actor.inventory.push({ ...itm });
           }
+          const matchedSkillPts = matchedCls.startingSkillPts ?? m.skills?.defaultStartingPts ?? 2;
           for (const sk of matchedCls.startingSkills || []) {
-            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: 2 };
+            if (!actor.skillState[sk]) actor.skillState[sk] = { pts: matchedSkillPts };
           }
         }
       }
@@ -1298,8 +1300,9 @@ export function getChargenStepOptions(
     const labels: Record<string, string> = {
       standard_array: 'Standard Array',
       roll_4d6kh3: 'Roll 4d6kh3',
-      point_buy: 'Point Buy (27)',
+      point_buy: `Point Buy (${cfg.points ?? 27})`,
       roll: 'Roll Dice',
+      ...(cfg.methodLabels || {}),
     };
     for (const meth of methods) {
       options.push({ label: labels[meth] || meth, value: meth });

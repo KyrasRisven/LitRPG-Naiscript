@@ -67,6 +67,8 @@ function aiTurnBuildEvalCtx(compiled: CompiledRuleset, store: StoreState, actor:
     world: store.world,
     stage: store.stage,
     uniformPenalty: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+    slotPenaltyDie: computeSlotGroupPenalties(compiled, store, actor.id).dieMod,
+    slotPenaltyResult: computeSlotGroupPenalties(compiled, store, actor.id).resultMod,
   };
 }
 

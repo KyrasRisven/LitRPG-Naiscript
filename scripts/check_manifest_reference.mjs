@@ -272,6 +272,8 @@ export function syncManifestSchemaVersion({ root = DEFAULT_ROOT, noBump = false 
         'scripts/build_maid_rpg_lorebook.mjs',
         'scripts/build_dnd_srd_lorebook.mjs',
         'scripts/build_velvet_labyrinth_lorebook.mjs',
+        'scripts/build_tri_state_core_lorebook.mjs',
+        'scripts/build_tri_state_fantasy_lorebook.mjs',
       ];
       for (const rel of schemaTargets) {
         const full = path.join(root, rel);

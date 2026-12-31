@@ -164,6 +164,8 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     world: store.world,
     stage: store.stage,
     uniformPenalty: slotPen.dieMod,
+    slotPenaltyDie: slotPen.dieMod,
+    slotPenaltyResult: slotPen.resultMod,
   };
 
   const renderBadges = (): any[] => {
@@ -585,6 +587,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       else if (sec.kind === 'relationships') out.push(...renderRelationshipsSection(sec));
       else if (sec.kind === 'conditions') out.push(...renderConditionsSection(sec));
       else if (sec.kind === 'powers') out.push(...renderTurnPowers(sec));
+      else if (sec.kind === 'inventory') out.push(...renderTurnInventory());
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
       else if (sec.kind === 'stage_world') out.push(...renderStageWorld());
@@ -592,7 +595,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       else if (sec.kind === 'log') out.push(...renderLog());
     }
     if (!sectionOrder.some((s) => s.kind === 'powers')) out.push(...renderTurnPowers());
-    out.push(...renderTurnInventory());
+    if (!sectionOrder.some((s) => s.kind === 'inventory')) out.push(...renderTurnInventory());
     return out;
   }
 

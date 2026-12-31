@@ -70,7 +70,7 @@ export function projectStorytellerView(
     // Never emit removalRules unless explicitly discovered (removalKnown)
     if (actor.knownCurseRemovals.includes(item.key) && Array.isArray(curse.removalRules) && curse.removalRules.length > 0 && matchesSceneMode(curse.narrative?.modes, modeKey)) {
       view.activeConstraints.push({
-        text: `Known removal: ${curse.removalRules.map((r: any) => r.kind).join(', ')}.`,
+        text: `Known removal: ${curse.removalRules.map((r: any) => r.proseCue || r.kind).join(', ')}.`,
         priority: prioOv?.constraints ?? 40,
       });
     }

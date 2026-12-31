@@ -241,8 +241,9 @@ export function removeOverlayEntry(
   return next;
 }
 
-export function getHomebrewSlotCycle(): AppearanceSlot[] {
-  return [...COMMON_HB_SLOTS];
+export function getHomebrewSlotCycle(manifest?: RulesetManifest): AppearanceSlot[] {
+  const custom = manifest?.contentCreator?.appearanceSlots;
+  return Array.isArray(custom) && custom.length > 0 ? [...custom] : [...COMMON_HB_SLOTS];
 }
 
 export function getHomebrewRatingCycle(): ImageRating[] {

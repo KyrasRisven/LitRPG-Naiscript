@@ -80,11 +80,15 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         ? `Penalty: ${gState.penalty} ${gState.applyTo}`
         : 'Penalty: 0'
       : 'Suspended';
+    const showClothingState =
+      group.clothingStateEnabled === true ||
+      (group.clothingStateEnabled === undefined && (Boolean(group.isUniformGroup) || Boolean(compiled.manifest.observer?.trackClothingState)));
+    const tidyLabel = group.tidyActionLabel || 'Tidy / Redress';
     const rows = penSlots.slice(0, maxRows).map((slot) => {
       const item = (actor.inventory || []).find((i) => i.slot === slot.key);
       const isEquipped = Boolean(item?.equipped);
       const isDamaged = Boolean(item && (item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0)));
-      const gStateSlot = isEquipped && !isDamaged ? getItemGarmentState(item) : 'intact';
+      const gStateSlot = showClothingState && isEquipped && !isDamaged ? getItemGarmentState(item) : 'intact';
       const icon = !isEquipped ? '✗' : isDamaged ? '⚠' : gStateSlot !== 'intact' ? '◐' : '✓';
       const detail = !isEquipped
         ? ` (missing ${slot.missingPenalty})`
@@ -104,12 +108,12 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         { alignItems: 'center', marginBottom: '2px' }
       );
     });
-    if (hasMessyClothing && !tidyBtnEmitted) {
+    if (showClothingState && hasMessyClothing && !tidyBtnEmitted) {
       tidyBtnEmitted = true;
       rows.push(
         uiRow(
           [
-            uiBtn('Tidy / Redress', () => actions.onTidyClothing?.(), {
+            uiBtn(tidyLabel, () => actions.onTidyClothing?.(), {
               ...UI_THEME.accentBtn,
               flex: '1',
               fontSize: UI_FONT.xs,

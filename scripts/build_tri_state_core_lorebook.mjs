@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 12,
+  schemaVersion: 13,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.5',
+  version: '1.0.6',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -355,6 +355,7 @@ const TRI_STATE_CORE_MANIFEST = {
   ],
   skills: {
     defaultCheckId: 'skill_check',
+    defaultStartingPts: 1,
     skills: {
       athletics: { key: 'athletics', label: 'Athletics', relatedAttrs: [{ attr: 'might' }], attrCombine: 'sum', pointCurveExpr: SKILL_CURVE_EXPR },
       intimidation: { key: 'intimidation', label: 'Intimidation', relatedAttrs: [{ attr: 'might' }, { attr: 'allure' }], attrCombine: 'max', pointCurveExpr: SKILL_CURVE_EXPR },
@@ -473,6 +474,7 @@ const TRI_STATE_CORE_MANIFEST = {
       {
         id: 'everyday_attire',
         label: 'Attire',
+        clothingStateEnabled: true,
         penaltiesApplyTo: 'none',
         memorySummaryWhenIntact: 'neatly dressed',
         slots: [
@@ -1023,6 +1025,7 @@ const TRI_STATE_CORE_MANIFEST = {
       key: 'pc',
       label: 'Protagonist',
       defaultName: 'Protagonist',
+      defaultPlayerControlled: true,
       archetypeLabel: 'Core Path',
       allowClasses: true,
       classCount: 1,
@@ -1588,16 +1591,21 @@ const TRI_STATE_CORE_MANIFEST = {
     enabled: true,
     defaultLevel: 1,
     maxLevel: 20,
+    trainedSkillPts: 1,
+    juvenileWhenExpr: "flags.allowIntimate == 0 || flags.adult == false || flags.ageCurve == 'child' || flags.ageCurve == 'teen'",
+    suppressAdultAppearanceWhenExpr: "flags.mindless > 0 || flags.susceptibility == 'immune'",
     axes: [
       {
         key: 'roleTemplate',
         label: 'Tier',
         tableId: 'actor_role_templates',
         defaultEntryKey: 'standard',
+        cliAliases: ['template', 'roletemplate'],
+        neutralEntryKeys: ['standard'],
         effects: {
           attrArrayKey: 'attrArray',
           resourceMults: { hp: 'hpMult' },
-          shieldPool: { resource: 'hp', ratioKey: 'shieldHpRatio', label: 'Ward' },
+          shieldPool: { key: 'ward', resource: 'hp', ratioKey: 'shieldHpRatio', label: 'Ward' },
           trainedSkillCountKey: 'baseTrainedSkills',
           flagKeys: ['xpPerLevel'],
         },
@@ -1608,6 +1616,8 @@ const TRI_STATE_CORE_MANIFEST = {
         tableId: 'age_mortal_modifiers',
         appliesToRoles: ['pc', 'companion', 'npc'],
         defaultEntryKey: 'adult',
+        cliAliases: ['age', 'agecurve'],
+        neutralEntryKeys: ['adult'],
         effects: {
           attrDeltas: ['might', 'grace', 'vigor', 'wits', 'resolve', 'allure'],
           derivedMods: { poise: 'statusPoiseBonus' },
@@ -1622,6 +1632,7 @@ const TRI_STATE_CORE_MANIFEST = {
         appliesToRoles: ['creature'],
         optional: true,
         defaultEntryKey: 'none',
+        cliAliases: ['apex', 'apexage'],
         effects: {
           attrBaselines: ['might', 'grace', 'vigor', 'wits', 'resolve', 'allure'],
           levelFromKey: 'targetLevel',
@@ -1636,6 +1647,8 @@ const TRI_STATE_CORE_MANIFEST = {
         label: 'Size',
         tableId: 'creature_size_modifiers',
         defaultEntryKey: 'medium',
+        cliAliases: ['size'],
+        neutralEntryKeys: ['medium'],
         effects: {
           derivedMods: { evasion: 'evasionMod' },
           skillMods: { stealth: 'stealthMod', intimidation: 'intimidationMod' },
@@ -1649,6 +1662,8 @@ const TRI_STATE_CORE_MANIFEST = {
         label: 'Susc',
         tableId: 'susceptibility_tiers',
         defaultEntryKey: 'standard',
+        cliAliases: ['susc', 'susceptibility'],
+        neutralEntryKeys: ['standard'],
         effects: {
           derivedMods: { poise: 'poiseBonus' },
           flagKeys: ['arousalResistMod', 'requiresComposureBreak', 'minLevelOrTribute', 'mindless', 'allowsIntimate'],
@@ -1658,9 +1673,13 @@ const TRI_STATE_CORE_MANIFEST = {
     ],
     levelScaling: {
       evenLevelAttrStep: 1,
+      asiStep: 2,
       attrCap: 20,
       grantClassFeaturesToLevel: true,
       tierTableId: 'item_tier_budgets',
+      tierFlagKey: 'gearTier',
+      currencyResourceKey: 'coin',
+      currencyColumnKey: 'priceMinSp',
     },
     presets: [
       { id: 'pc_wizard', label: 'New PC (Wizard)', role: 'pc', level: 1, playerControlled: true, runChargen: true },

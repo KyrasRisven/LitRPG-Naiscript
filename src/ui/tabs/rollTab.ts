@@ -48,13 +48,14 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
         )
       );
     }
+    const dcLabel = rb.dcLabel || 'DC';
     if (rb.showDcPicker !== false && Array.isArray(rb.dcPresets) && rb.dcPresets.length > 0) {
       const presets = rb.dcPresets;
       builderNodes.push(
         uiRow(
           presets.slice(0, 6).map((d) =>
             uiBtn(
-              `DC${d}`,
+              `${dcLabel}${d}`,
               () => actions.onSetRollDraft?.({ dc: d }),
               {
                 ...(activeDc === d ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
@@ -70,11 +71,12 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     }
     const penBit = slotPen.dieMod !== 0 ? ` · Pen ${slotPen.dieMod}d` : '';
     const boostBit = draft.boostDie ? ` · Boost +${draft.boostDie}d` : draft.boostAttr ? ` · Boost +${draft.boostAttr}a` : '';
+    const boostCmd = rb.boostCommand || '/boost die';
     builderNodes.push(
       uiRow([
-        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
+        uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · ${dcLabel} ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
         ...(rb.showBoostToggle && rb.boostSpendId
-          ? [uiBtn(rb.boostLabel || 'Boost Roll', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+          ? [uiBtn(rb.boostLabel || 'Boost Roll', () => actions.onRunCommandString?.(boostCmd), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
           : []),
       ])
     );
@@ -115,7 +117,11 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
   const tables = compiled.featureFlags?.tables === false
     ? []
     : Object.values(compiled.manifest.tables || {})
-        .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
+        .sort((a, b) => {
+          const pa = typeof a.rollTabPriority === 'number' ? a.rollTabPriority : tablePriority(a.id);
+          const pb = typeof b.rollTabPriority === 'number' ? b.rollTabPriority : tablePriority(b.id);
+          return pa - pb;
+        })
         .slice(0, 6);
   const decks = compiled.featureFlags?.decks === false
     ? []
