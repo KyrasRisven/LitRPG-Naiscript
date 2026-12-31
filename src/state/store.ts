@@ -120,6 +120,7 @@ export function createInitialActor(
     memoizedRolls: {},
     biometrics,
     hands,
+    achievements: [],
   };
   if (!actor.playerControlled) {
     rollActorBehaviorHint(compiled, actor, { rng });
@@ -181,6 +182,7 @@ export function createInitialStore(
     log: [],
     snapshots: [],
     memoizedRolls: {},
+    achievements: [],
   };
 }
 
@@ -210,6 +212,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     log: store.log,
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
+    achievements: store.achievements || [],
     activeCategoryId: store.activeCategoryId ?? null,
     activeCategoryName: store.activeCategoryName || '',
   });
@@ -283,6 +286,7 @@ export function deserializeStoreFromStorage(
       memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
       biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
       hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+      achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
       ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
       ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
       ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
@@ -431,6 +435,7 @@ export function deserializeStoreFromStorage(
     log: Array.isArray(parsed.log) ? parsed.log.slice(-25) : [],
     snapshots,
     memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
+    achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
     activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
     activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
   };

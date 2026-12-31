@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `7`
-> **Schema Fingerprint:** `97c71f915881dc73`
+> **Schema Version:** `8`
+> **Schema Fingerprint:** `f8e332fa72bd0a63`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -56,6 +56,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `stage` | No | `StageDef` | Mansion / location / dungeon state | Active |
 | `sceneModes` | No | `Record<string, SceneModeDef>` | Declarative scene modes (e.g., `combat`, `social`, `intimate`) | Active |
 | `defaultSceneMode` | No | `string` | Default mode key from `sceneModes` on store initialization | Active |
+| `achievements` | No | `Record<string, AchievementDef>` | Predefined deterministic and AI-evaluated narrative achievements | Active |
 | `safetyOverride` | No | `SafetyOverrideDef` | Safe word & lines/veils | Partial |
 | `hookGuardrails` | Yes | `{ maxDepth: number; defaultOncePerTx: boolean }` | Recursion guards | Active |
 | `hooks` | Yes | `RuleHook[]` | Global lifecycle hooks | Active |
@@ -537,7 +538,7 @@ Properties: `command`, `lines`, `veils`, `fadeToBlackOnTrigger` (Declared-Only),
 ### `RuleHook`
 Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `actions`.
 
-### Fired Trigger Names (11 total)
+### Fired Trigger Names (12 total)
 | Trigger | Source Location |
 | --- | --- |
 | `onCheck` | `src/engine/resolution.ts` (autoOutcome & normal check end) |
@@ -551,6 +552,27 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `onTurnEnd` | `src/engine/turns.ts` |
 | `onSceneModeEnter` | `src/engine/stage.ts` (`setSceneMode`) |
 | `onSceneModeExit` | `src/engine/stage.ts` (`setSceneMode`) |
+| `onAchievementUnlocked` | `src/engine/achievements.ts` (`unlockAchievement`) |
+
+### `AchievementDef`
+| Property | Type | Status / Notes |
+| --- | --- | --- |
+| `key` | `string` | Active. Achievement identifier (defaults to map key when omitted). |
+| `title` | `string` | Active. Display title shown in primed cue, Sheet UI, and optional Memory `Titles:` line. |
+| `description` | `string` | Active. Optional short description appended to default unlock cue. |
+| `criteria` | `string` | Active. Semantic unlock condition sent to Observer when `aiEvaluated !== false`. |
+| `aiEvaluated` | `boolean` | Active. When `false`, evaluated deterministically from `when` (zero LLM tokens). Default `true`. |
+| `when` | `string` | Active. AST precondition (required if `aiEvaluated === false`; pre-filters Observer candidates if `true`). |
+| `modes` | `string[]` | Active. Optional `sceneModes` filter. |
+| `roles` | `string[]` | Active. Optional actor role filter (for `scope: 'actor'`). |
+| `scope` | `'actor' \| 'world'` | Active. Unlock storage scope (default `'actor'`). |
+| `tier` | `string` | Active. Optional display/reward tier label. |
+| `repeatable` | `boolean` | Active. When `true`, increments `count` instead of blocking re-unlock. |
+| `hidden` | `boolean` | Active. Hidden in Sheet UI until unlocked. |
+| `exposeTitleInMemory` | `boolean` | Active. When `true`, includes title in Memory `Titles:` line (up to 3 most recent). |
+| `priority` | `number` | Active. Candidate sort priority (higher sent to Observer first; default `50`). |
+| `cueText` | `string` | Active. Custom `primedCue` text on unlock. |
+| `onUnlock` | `HookAction[]` | Active. Deterministic reward actions executed on unlock. |
 
 ### `SceneModeDef`
 | Property | Type | Status / Notes |
@@ -573,6 +595,9 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `trackConditions` | `string[]` | Active. Overrides `observer.trackConditions` in this mode. |
 | `trackSlotDamage` | `boolean` | Active. Overrides `observer.trackSlotDamage` in this mode. |
 | `trackClothingState` | `boolean` | Active. Enables `clothingChanges` (`GarmentState`: `'intact' \| 'disheveled' \| 'shifted' \| 'removed'`) in observer JSON. |
+| `trackAchievements` | `boolean` | Active. Enables predefined AI-evaluated achievement checking (`unlockAchievements`) in observer JSON. |
+| `maxAchievementCandidates` | `number` | Active. Max eligible achievement candidates included in observer prompt (default `8`). |
+| `requireAchievementEvidence` | `boolean` | Active. When `true`, drops `unlockAchievements` entries lacking non-empty `evidence`. |
 | `trackRelationships` | `string[]` | Active. Whitelisted relationship `edgeType` keys for `relationshipDeltas`. |
 | `trackedTracks` | `string[]` | Active. Whitelisted track keys for `trackDeltas`. |
 | `maxDeltaPerTurn` | `number` | Active. Per-mode resource delta cap. |

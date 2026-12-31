@@ -1,5 +1,6 @@
 import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { getActorUnlockedAchievements } from '../engine/achievements.ts';
 import { computeSlotGroupPenalties, getItemGarmentState } from '../engine/bodyGear.ts';
 import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
 import { getCurrentTurnInfo } from '../engine/turns.ts';
@@ -160,6 +161,17 @@ export function buildMemoryBlock(
     if (appearance.imageTags && includeImageTags) {
       const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
       lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
+    }
+    if (compiled.featureFlags?.achievements) {
+      const achCatalog = compiled.manifest.achievements || {};
+      const exposedTitles = getActorUnlockedAchievements(store, actorId)
+        .filter((u) => achCatalog[u.key]?.exposeTitleInMemory === true)
+        .sort((a, b) => (b.unlockedAtMinutes || 0) - (a.unlockedAtMinutes || 0))
+        .slice(0, 3)
+        .map((u) => u.title);
+      if (exposedTitles.length > 0) {
+        lines.push({ text: `Titles: ${exposedTitles.join(', ')}`, priority: 862 });
+      }
     }
     if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: prioOv?.behavior ?? 878 });

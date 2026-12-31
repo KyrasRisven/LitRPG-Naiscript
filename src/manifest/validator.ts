@@ -444,6 +444,8 @@ export function validateManifest(
       'enabled',
       'trackSlotDamage',
       'trackClothingState',
+      'trackAchievements',
+      'requireAchievementEvidence',
       'suggestSceneMode',
       'autoSwitchMode',
       'suppressDamagePoolDeltas',
@@ -453,7 +455,7 @@ export function validateManifest(
         errors.push(`${owner}.${bKey} must be a boolean.`);
       }
     }
-    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn']) {
+    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn', 'maxAchievementCandidates']) {
       if (cfg[nKey] !== undefined && (typeof cfg[nKey] !== 'number' || !Number.isFinite(cfg[nKey]) || cfg[nKey] <= 0)) {
         errors.push(`${owner}.${nKey} must be a positive finite number.`);
       }
@@ -486,6 +488,64 @@ export function validateManifest(
   for (const [mKey, mDef] of Object.entries(m.sceneModes || {})) {
     if (mDef && mDef.observer !== undefined) {
       validateObserverBlock(`sceneModes.${mKey}.observer`, mDef.observer);
+    }
+  }
+  if (m.achievements !== undefined) {
+    if (!m.achievements || typeof m.achievements !== 'object' || Array.isArray(m.achievements)) {
+      errors.push('achievements must be a plain object keyed by achievement id.');
+    } else {
+      for (const [aKey, aDef] of Object.entries(m.achievements)) {
+        if (!aDef || typeof aDef !== 'object' || Array.isArray(aDef)) {
+          errors.push(`achievements.${aKey} must be an object.`);
+          continue;
+        }
+        if (typeof aDef.title !== 'string' || !aDef.title.trim()) {
+          errors.push(`achievements.${aKey}.title must be a non-empty string.`);
+        }
+        if (aDef.aiEvaluated !== false && (typeof aDef.criteria !== 'string' || !aDef.criteria.trim())) {
+          errors.push(`achievements.${aKey}.criteria must be a non-empty string when aiEvaluated is not false.`);
+        }
+        if (aDef.aiEvaluated === false && (typeof aDef.when !== 'string' || !aDef.when.trim())) {
+          errors.push(`achievements.${aKey} with aiEvaluated=false requires a 'when' expression.`);
+        }
+        if (aDef.when !== undefined) {
+          checkAst(`achievements.${aKey}.when`, aDef.when);
+        }
+        for (const bKey of ['aiEvaluated', 'repeatable', 'hidden', 'exposeTitleInMemory'] as const) {
+          if (aDef[bKey] !== undefined && typeof aDef[bKey] !== 'boolean') {
+            errors.push(`achievements.${aKey}.${bKey} must be a boolean.`);
+          }
+        }
+        if (aDef.priority !== undefined && (typeof aDef.priority !== 'number' || !Number.isFinite(aDef.priority))) {
+          errors.push(`achievements.${aKey}.priority must be a finite number.`);
+        }
+        if (aDef.scope !== undefined && aDef.scope !== 'actor' && aDef.scope !== 'world') {
+          errors.push(`achievements.${aKey}.scope must be 'actor' or 'world' (got '${String(aDef.scope)}').`);
+        }
+        validateModeList(`achievements.${aKey}`, aDef.modes);
+        if (aDef.roles !== undefined) {
+          if (!Array.isArray(aDef.roles) || aDef.roles.some((rk) => typeof rk !== 'string' || !rk.trim())) {
+            errors.push(`achievements.${aKey}.roles must be an array of non-empty strings.`);
+          } else if (roleKeys.size > 0) {
+            for (const rk of aDef.roles) {
+              if (!roleKeys.has(rk)) {
+                errors.push(`achievements.${aKey}.roles references unknown role '${rk}'.`);
+              }
+            }
+          }
+        }
+        if (aDef.onUnlock !== undefined) {
+          if (!Array.isArray(aDef.onUnlock)) {
+            errors.push(`achievements.${aKey}.onUnlock must be an array.`);
+          } else {
+            for (let j = 0; j < aDef.onUnlock.length; j++) {
+              if (!aDef.onUnlock[j] || typeof aDef.onUnlock[j].op !== 'string' || !aDef.onUnlock[j].op.trim()) {
+                errors.push(`achievements.${aKey}.onUnlock[${j}].op must be a non-empty string.`);
+              }
+            }
+          }
+        }
+      }
     }
   }
   for (const sf of m.stage?.fields || []) {

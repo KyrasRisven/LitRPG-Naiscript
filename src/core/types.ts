@@ -244,6 +244,7 @@ export interface RulesetManifest {
   stage?: StageDef;
   sceneModes?: Record<string, SceneModeDef>;
   defaultSceneMode?: string;
+  achievements?: Record<string, AchievementDef>;
   safetyOverride?: SafetyOverrideDef;
   hookGuardrails: { maxDepth: number; defaultOncePerTx: boolean };
   hooks: RuleHook[];
@@ -1192,6 +1193,9 @@ export interface SceneModeObserverOverrides {
   trackConditions?: string[];
   trackSlotDamage?: boolean;
   trackClothingState?: boolean;
+  trackAchievements?: boolean;
+  maxAchievementCandidates?: number;
+  requireAchievementEvidence?: boolean;
   trackRelationships?: string[];
   trackedTracks?: string[];
   maxDeltaPerTurn?: number;
@@ -1213,6 +1217,25 @@ export interface SceneModeDef {
   observer?: SceneModeObserverOverrides;
   onEnter?: HookAction[];
   onExit?: HookAction[];
+}
+
+export interface AchievementDef {
+  key: string;
+  title: string;
+  description?: string;
+  criteria: string;
+  aiEvaluated?: boolean;
+  when?: string;
+  modes?: string[];
+  roles?: string[];
+  scope?: 'actor' | 'world';
+  tier?: string;
+  repeatable?: boolean;
+  hidden?: boolean;
+  exposeTitleInMemory?: boolean;
+  priority?: number;
+  cueText?: string;
+  onUnlock?: HookAction[];
 }
 
 export interface SafetyOverrideDef {
@@ -1369,6 +1392,9 @@ export interface ObserverConfigDef {
   trackConditions?: string[];
   trackSlotDamage?: boolean;
   trackClothingState?: boolean;
+  trackAchievements?: boolean;
+  maxAchievementCandidates?: number;
+  requireAchievementEvidence?: boolean;
   trackRelationships?: string[];
   trackedTracks?: string[];
   maxRelationshipDeltaPerTurn?: number;
@@ -1453,6 +1479,17 @@ export interface ActorRuntimeState {
   itemModes?: Record<string, string>;
   shields?: Record<string, { cur: number; max: number; sourceKey: string }>;
   mirrorTargets?: Array<{ resource: string; targetId: string; sourceKey: string }>;
+  achievements?: UnlockedAchievement[];
+}
+
+export interface UnlockedAchievement {
+  key: string;
+  title: string;
+  description?: string;
+  tier?: string;
+  evidence?: string;
+  unlockedAtMinutes: number;
+  count?: number;
 }
 
 export interface ActorComputedState {
@@ -1524,6 +1561,7 @@ export interface StoreState {
   log: string[];
   snapshots: any[];
   memoizedRolls: Record<string, any>;
+  achievements?: UnlockedAchievement[];
   shardCacheSize?: number;
   activeCategoryId?: string | null;
   activeCategoryName?: string;

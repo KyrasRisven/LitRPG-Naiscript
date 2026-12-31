@@ -1,5 +1,6 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
+import { evaluateDeterministicAchievements } from '../engine/achievements.ts';
 import { attemptEscape, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
 import {
   cycleItemMode,
@@ -294,6 +295,7 @@ export async function registerInterpreterHost(
         parsed.relationshipDeltas.length > 0 ||
         Object.keys(parsed.trackDeltas).length > 0 ||
         parsed.clothingChanges.length > 0 ||
+        parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
@@ -1071,6 +1073,7 @@ export async function registerInterpreterHost(
           lowCmd.startsWith('/clothing') ||
           lowCmd.startsWith('/tidy') ||
           lowCmd.startsWith('/redress') ||
+          lowCmd.startsWith('/ach') ||
           lowCmd.startsWith('/time') ||
           lowCmd.startsWith('/weather')
         ) {
@@ -1184,6 +1187,11 @@ export async function registerInterpreterHost(
     }
     if (store.ui.observerEnabled && !observerRunning) {
       await runObserverPass(params?.text);
+    }
+    const detUnlocked = evaluateDeterministicAchievements(compiled, store);
+    for (const u of detUnlocked) {
+      appendLog(store, u.message);
+      toast(u.message, 'success');
     }
     clearDeterministicEvents(store);
     if (store.turns?.active && store.turns.autoAdvance) {

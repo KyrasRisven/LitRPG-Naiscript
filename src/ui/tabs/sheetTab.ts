@@ -1,4 +1,5 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
+import { getActorUnlockedAchievements } from '../../engine/achievements.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
@@ -474,6 +475,35 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         true
       )
     );
+  }
+
+  if (compiled.featureFlags?.achievements && compiled.manifest.achievements) {
+    const catalog = compiled.manifest.achievements;
+    const totalCount = Object.keys(catalog).length;
+    if (totalCount > 0) {
+      const unlocked = getActorUnlockedAchievements(store, actor.id);
+      const unlockedSet = new Set(unlocked.map((u) => u.key));
+      const rows: any[] = [];
+      for (const u of unlocked.slice(0, 8)) {
+        const countTag = (u.count || 1) > 1 ? ` ×${u.count}` : '';
+        rows.push(uiText(`🏆 ${u.title}${countTag}`, { fontSize: UI_FONT.base }));
+      }
+      if (rows.length < 8) {
+        for (const [k, def] of Object.entries(catalog)) {
+          if (rows.length >= 8) break;
+          if (unlockedSet.has(k) || def.hidden) continue;
+          rows.push(uiText(`○ ${def.title}`, { fontSize: UI_FONT.base, opacity: '0.78' }));
+        }
+      }
+      out.push(
+        uiSection(
+          `Achievements (${unlocked.length}/${totalCount})`,
+          rows.length > 0 ? rows : [uiText('None unlocked yet.', { fontSize: UI_FONT.xs, opacity: '0.8' })],
+          'ui.sheet.achievements',
+          true
+        )
+      );
+    }
   }
 
   return out;

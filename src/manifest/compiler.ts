@@ -54,6 +54,7 @@ export function compileRuleset(
     for (const ch of Object.values(chk.channels || {})) precompile(astCache, ch.diceExpr);
   }
   for (const h of manifest.hooks || []) precompile(astCache, h.when);
+  for (const aDef of Object.values(manifest.achievements || {})) precompile(astCache, aDef?.when);
   for (const rDef of Object.values(manifest.roles || {})) {
     for (const ov of Object.values(rDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
     for (const ov of Object.values(rDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
@@ -132,7 +133,7 @@ export function compileRuleset(
   }
 
   const featureFlags: Record<string, boolean> = {};
-  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'hitLocations', 'deathSaves']) {
+  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'achievements', 'hitLocations', 'deathSaves']) {
     featureFlags[fk] = isFeatureEnabled(manifest, fk);
   }
 

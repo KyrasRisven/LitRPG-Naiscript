@@ -54,6 +54,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       k === 'decks' ||
       k === 'compositeUnits' ||
       k === 'sceneModes' ||
+      k === 'achievements' ||
       k === 'aiPrompts'
     ) {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
@@ -229,6 +230,8 @@ export function isFeatureEnabled(manifest: RulesetManifest, featureKey: string):
       return Boolean(manifest.safetyOverride);
     case 'sceneModes':
       return Boolean(manifest.sceneModes && Object.keys(manifest.sceneModes).length > 0);
+    case 'achievements':
+      return Boolean(manifest.achievements && Object.keys(manifest.achievements).length > 0);
     case 'hitLocations':
       return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
     case 'deathSaves':

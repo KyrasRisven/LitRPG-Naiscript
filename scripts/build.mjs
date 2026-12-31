@@ -52,6 +52,7 @@ const MODULE_ORDER = [
   'engine/timeAndSafety.ts',
   'engine/turns.ts',
   'engine/stage.ts',
+  'engine/achievements.ts',
   'engine/itemsFacilities.ts',
   'engine/aiTurn.ts',
   'narrative/spoilerFirewall.ts',

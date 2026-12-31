@@ -16,6 +16,7 @@ function clonePayload(store: StoreState): Record<string, any> {
       ui: store.ui,
       log: store.log,
       memoizedRolls: store.memoizedRolls,
+      achievements: store.achievements || [],
     })
   );
 }
@@ -49,6 +50,7 @@ export function undoSnapshot(store: StoreState): boolean {
   store.ui = snap.ui;
   store.log = snap.log;
   store.memoizedRolls = snap.memoizedRolls;
+  store.achievements = Array.isArray(snap.achievements) ? snap.achievements : [];
   bumpStateRev(store);
   return true;
 }

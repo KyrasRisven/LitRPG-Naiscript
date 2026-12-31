@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.54
+version: 0.1.55
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798678206635
+updatedAt: 1798679510051
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798678206635
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.54';
-const MANIFEST_SCHEMA_VERSION = 7;
+const INTERPRETER_VERSION = '0.1.55';
+const MANIFEST_SCHEMA_VERSION = 8;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1386,6 +1386,7 @@ function mergeManifestPair(base                 , overlay                       
       k === 'decks' ||
       k === 'compositeUnits' ||
       k === 'sceneModes' ||
+      k === 'achievements' ||
       k === 'aiPrompts'
     ) {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
@@ -1561,6 +1562,8 @@ function isFeatureEnabled(manifest                 , featureKey        )        
       return Boolean(manifest.safetyOverride);
     case 'sceneModes':
       return Boolean(manifest.sceneModes && Object.keys(manifest.sceneModes).length > 0);
+    case 'achievements':
+      return Boolean(manifest.achievements && Object.keys(manifest.achievements).length > 0);
     case 'hitLocations':
       return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
     case 'deathSaves':
@@ -2010,6 +2013,8 @@ function validateManifest(
       'enabled',
       'trackSlotDamage',
       'trackClothingState',
+      'trackAchievements',
+      'requireAchievementEvidence',
       'suggestSceneMode',
       'autoSwitchMode',
       'suppressDamagePoolDeltas',
@@ -2019,7 +2024,7 @@ function validateManifest(
         errors.push(`${owner}.${bKey} must be a boolean.`);
       }
     }
-    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn']) {
+    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn', 'maxAchievementCandidates']) {
       if (cfg[nKey] !== undefined && (typeof cfg[nKey] !== 'number' || !Number.isFinite(cfg[nKey]) || cfg[nKey] <= 0)) {
         errors.push(`${owner}.${nKey} must be a positive finite number.`);
       }
@@ -2052,6 +2057,64 @@ function validateManifest(
   for (const [mKey, mDef] of Object.entries(m.sceneModes || {})) {
     if (mDef && mDef.observer !== undefined) {
       validateObserverBlock(`sceneModes.${mKey}.observer`, mDef.observer);
+    }
+  }
+  if (m.achievements !== undefined) {
+    if (!m.achievements || typeof m.achievements !== 'object' || Array.isArray(m.achievements)) {
+      errors.push('achievements must be a plain object keyed by achievement id.');
+    } else {
+      for (const [aKey, aDef] of Object.entries(m.achievements)) {
+        if (!aDef || typeof aDef !== 'object' || Array.isArray(aDef)) {
+          errors.push(`achievements.${aKey} must be an object.`);
+          continue;
+        }
+        if (typeof aDef.title !== 'string' || !aDef.title.trim()) {
+          errors.push(`achievements.${aKey}.title must be a non-empty string.`);
+        }
+        if (aDef.aiEvaluated !== false && (typeof aDef.criteria !== 'string' || !aDef.criteria.trim())) {
+          errors.push(`achievements.${aKey}.criteria must be a non-empty string when aiEvaluated is not false.`);
+        }
+        if (aDef.aiEvaluated === false && (typeof aDef.when !== 'string' || !aDef.when.trim())) {
+          errors.push(`achievements.${aKey} with aiEvaluated=false requires a 'when' expression.`);
+        }
+        if (aDef.when !== undefined) {
+          checkAst(`achievements.${aKey}.when`, aDef.when);
+        }
+        for (const bKey of ['aiEvaluated', 'repeatable', 'hidden', 'exposeTitleInMemory']         ) {
+          if (aDef[bKey] !== undefined && typeof aDef[bKey] !== 'boolean') {
+            errors.push(`achievements.${aKey}.${bKey} must be a boolean.`);
+          }
+        }
+        if (aDef.priority !== undefined && (typeof aDef.priority !== 'number' || !Number.isFinite(aDef.priority))) {
+          errors.push(`achievements.${aKey}.priority must be a finite number.`);
+        }
+        if (aDef.scope !== undefined && aDef.scope !== 'actor' && aDef.scope !== 'world') {
+          errors.push(`achievements.${aKey}.scope must be 'actor' or 'world' (got '${String(aDef.scope)}').`);
+        }
+        validateModeList(`achievements.${aKey}`, aDef.modes);
+        if (aDef.roles !== undefined) {
+          if (!Array.isArray(aDef.roles) || aDef.roles.some((rk) => typeof rk !== 'string' || !rk.trim())) {
+            errors.push(`achievements.${aKey}.roles must be an array of non-empty strings.`);
+          } else if (roleKeys.size > 0) {
+            for (const rk of aDef.roles) {
+              if (!roleKeys.has(rk)) {
+                errors.push(`achievements.${aKey}.roles references unknown role '${rk}'.`);
+              }
+            }
+          }
+        }
+        if (aDef.onUnlock !== undefined) {
+          if (!Array.isArray(aDef.onUnlock)) {
+            errors.push(`achievements.${aKey}.onUnlock must be an array.`);
+          } else {
+            for (let j = 0; j < aDef.onUnlock.length; j++) {
+              if (!aDef.onUnlock[j] || typeof aDef.onUnlock[j].op !== 'string' || !aDef.onUnlock[j].op.trim()) {
+                errors.push(`achievements.${aKey}.onUnlock[${j}].op must be a non-empty string.`);
+              }
+            }
+          }
+        }
+      }
     }
   }
   for (const sf of m.stage?.fields || []) {
@@ -2324,6 +2387,7 @@ function compileRuleset(
     for (const ch of Object.values(chk.channels || {})) precompile(astCache, ch.diceExpr);
   }
   for (const h of manifest.hooks || []) precompile(astCache, h.when);
+  for (const aDef of Object.values(manifest.achievements || {})) precompile(astCache, aDef?.when);
   for (const rDef of Object.values(manifest.roles || {})) {
     for (const ov of Object.values(rDef.attributeOverrides || {})) precompile(astCache, ov?.modExpr);
     for (const ov of Object.values(rDef.derivedStatOverrides || {})) precompile(astCache, ov?.formulaExpr);
@@ -2402,7 +2466,7 @@ function compileRuleset(
   }
 
   const featureFlags                          = {};
-  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'hitLocations', 'deathSaves']) {
+  for (const fk of ['restraints', 'anatomy', 'skills', 'conditions', 'tables', 'decks', 'tracks', 'relationships', 'compositeUnits', 'safetyOverride', 'sceneModes', 'achievements', 'hitLocations', 'deathSaves']) {
     featureFlags[fk] = isFeatureEnabled(manifest, fk);
   }
 
@@ -3264,6 +3328,7 @@ function createInitialActor(
     memoizedRolls: {},
     biometrics,
     hands,
+    achievements: [],
   };
   if (!actor.playerControlled) {
     rollActorBehaviorHint(compiled, actor, { rng });
@@ -3324,6 +3389,7 @@ function createInitialStore(
     log: [],
     snapshots: [],
     memoizedRolls: {},
+    achievements: [],
   };
 }
 function bumpStateRev(store            )         {
@@ -3352,6 +3418,7 @@ function serializeStoreForStorage(store            )         {
     log: store.log,
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
+    achievements: store.achievements || [],
     activeCategoryId: store.activeCategoryId ?? null,
     activeCategoryName: store.activeCategoryName || '',
   });
@@ -3423,6 +3490,7 @@ function deserializeStoreFromStorage(
       memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
       biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
       hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+      achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
       ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
       ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
       ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
@@ -3571,6 +3639,7 @@ function deserializeStoreFromStorage(
     log: Array.isArray(parsed.log) ? parsed.log.slice(-25) : [],
     snapshots,
     memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
+    achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
     activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
     activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
   };
@@ -3693,6 +3762,7 @@ function clonePayload(store            )                      {
       ui: store.ui,
       log: store.log,
       memoizedRolls: store.memoizedRolls,
+      achievements: store.achievements || [],
     })
   );
 }
@@ -3726,6 +3796,7 @@ function undoSnapshot(store            )          {
   store.ui = snap.ui;
   store.log = snap.log;
   store.memoizedRolls = snap.memoizedRolls;
+  store.achievements = Array.isArray(snap.achievements) ? snap.achievements : [];
   bumpStateRev(store);
   return true;
 }
@@ -9237,6 +9308,314 @@ function formatStageSummary(compiled                 , store            )       
   return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : `${head}: Unrolled`;
 }
 
+// ---- engine/achievements.ts ----
+function achBuildEvalCtx(
+  compiled                 ,
+  store            ,
+  actorId
+)                      {
+  const actor = store.actors[actorId];
+  if (!actor) return { world: store.world, stage: store.stage };
+  const computed = getActorComputed(compiled, store, actorId);
+  const condMap                          = {};
+  for (const c of actor.conditions || []) condMap[c.key] = true;
+  return {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    capabilities: computed.capabilities,
+    flags: actor.flags || {},
+    cond: condMap,
+    world: store.world,
+    stage: store.stage,
+  };
+}
+
+function achBuildHelpers(
+  store            ,
+  actorId
+)                                          {
+  const actor = store.actors[actorId];
+  return {
+    hasCondition: (key        ) =>
+      Boolean(actor && Array.isArray(actor.conditions) && actor.conditions.some((c) => c.key === key)),
+    hasTrait: (trait        ) =>
+      Boolean(actor && Array.isArray(actor.traits) && actor.traits.includes(trait)),
+    hasAchievement: (achKey        ) =>
+      hasUnlockedAchievement(store, achKey, actorId),
+    hasEquippedSlot: (slotKey        ) =>
+      Boolean(actor && (actor.inventory || []).some((i) => i?.equipped && i.slot === slotKey)),
+    hasIntactSlot: (slotKey        ) =>
+      Boolean(
+        actor &&
+        (actor.inventory || []).some(
+          (i) =>
+            i?.equipped &&
+            i.slot === slotKey &&
+            i.damaged !== true &&
+            !(typeof i.wear === 'number' && i.wear <= 0) &&
+            getItemGarmentState(i) === 'intact'
+        )
+      ),
+    isSlotDamaged: (slotKey        ) =>
+      Boolean(
+        actor &&
+        (actor.inventory || []).some(
+          (i) =>
+            i?.equipped &&
+            i.slot === slotKey &&
+            (i.damaged === true || (typeof i.wear === 'number' && i.wear <= 0))
+        )
+      ),
+    slotGarmentState: (slotKey        ) => {
+      const found = actor ? (actor.inventory || []).find((i) => i?.slot === slotKey) : undefined;
+      return getItemGarmentState(found);
+    },
+    isSlotDisheveled: (slotKey        ) =>
+      Boolean(
+        actor &&
+        (actor.inventory || []).some(
+          (i) => i?.equipped && i.slot === slotKey && getItemGarmentState(i) === 'disheveled'
+        )
+      ),
+    isSlotShifted: (slotKey        ) =>
+      Boolean(
+        actor &&
+        (actor.inventory || []).some(
+          (i) => i?.equipped && i.slot === slotKey && getItemGarmentState(i) === 'shifted'
+        )
+      ),
+    hasEdge: (edgeType        , fromRef        , toRef        ) => {
+      const fId = fromRef === 'self' ? actorId : fromRef;
+      const tId = toRef === 'self' ? actorId : toRef;
+      return (store.relationships || []).some(
+        (e) => e.edgeType === edgeType && e.from === fId && e.to === tId && e.value > 0
+      );
+    },
+    edgeValue: (edgeType        , fromRef        , toRef        ) => {
+      const fId = fromRef === 'self' ? actorId : fromRef;
+      const tId = toRef === 'self' ? actorId : toRef;
+      const found = (store.relationships || []).find(
+        (e) => e.edgeType === edgeType && e.from === fId && e.to === tId
+      );
+      return found ? Number(found.value || 0) : 0;
+    },
+    hasItem: (keyOrName        ) => {
+      if (!actor) return false;
+      const q = String(keyOrName || '').trim().toLowerCase();
+      return (actor.inventory || []).some(
+        (i) => String(i?.key || '').toLowerCase() === q || String(i?.name || '').toLowerCase() === q
+      );
+    },
+  };
+}
+function hasUnlockedAchievement(
+  store            ,
+  key        ,
+  actorId         ,
+  scope
+)          {
+  if (!key) return false;
+  if (scope === 'world' || !scope) {
+    if ((store.achievements || []).some((a) => a.key === key)) return true;
+  }
+  if (scope === 'actor' || !scope) {
+    const id = actorId || store.activeActorId;
+    const actor = store.actors[id];
+    if (actor && (actor.achievements || []).some((a) => a.key === key)) return true;
+  }
+  return false;
+}
+function getActorUnlockedAchievements(
+  store            ,
+  actorId
+)                        {
+  const id = actorId || store.activeActorId;
+  const actor = store.actors[id];
+  const seen = new Set        ();
+  const out                        = [];
+  for (const list of [actor?.achievements || [], store.achievements || []]) {
+    for (const entry of list) {
+      if (!entry || !entry.key || seen.has(entry.key)) continue;
+      seen.add(entry.key);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+function getEligibleAchievements(
+  compiled                 ,
+  store            ,
+  opts
+
+    = {}
+)                                                  {
+  if (compiled.featureFlags?.achievements === false) return [];
+  const catalog = compiled.manifest.achievements;
+  if (!catalog || typeof catalog !== 'object') return [];
+
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeKey = activeMode?.key || '';
+  const evalCtx = achBuildEvalCtx(compiled, store, actorId);
+  const helpers = achBuildHelpers(store, actorId);
+
+  const eligible                                                  = [];
+  for (const [k, rawDef] of Object.entries(catalog)) {
+    if (!rawDef) continue;
+    const def                 = rawDef.key ? rawDef : { ...rawDef, key: k };
+    const isAi = def.aiEvaluated !== false;
+    if (opts.aiOnly && !isAi) continue;
+    if (opts.deterministicOnly && (isAi || !def.when)) continue;
+    if (!matchesSceneMode(def.modes, modeKey)) continue;
+    if (def.scope !== 'world' && Array.isArray(def.roles) && def.roles.length > 0) {
+      if (!actor || !def.roles.includes(actor.role)) continue;
+    }
+    if (!def.repeatable && hasUnlockedAchievement(store, def.key, actorId, def.scope)) continue;
+    if (def.when) {
+      const ok = Boolean(
+        evalExpr(compiled.astCache.get(def.when) ?? def.when, evalCtx, { helpers }).value
+      );
+      if (!ok) continue;
+    }
+    eligible.push({ def, actorId });
+  }
+
+  eligible.sort((a, b) => (b.def.priority ?? 50) - (a.def.priority ?? 50));
+  if (typeof opts.maxCandidates === 'number' && opts.maxCandidates > 0) {
+    return eligible.slice(0, opts.maxCandidates);
+  }
+  return eligible;
+}
+function unlockAchievement(
+  compiled                 ,
+  store            ,
+  key        ,
+  opts                                                                      = {}
+)                                                                                                  {
+  const catalog = compiled.manifest.achievements;
+  const rawDef = catalog?.[key];
+  if (!rawDef) {
+    return {
+      ok: false,
+      unlocked: false,
+      key,
+      title: '',
+      cues: [],
+      message: `Unknown achievement '${key}'.`,
+    };
+  }
+  const def                 = rawDef.key ? rawDef : { ...rawDef, key };
+  const actorId = opts.actorId || store.activeActorId;
+  const actor = store.actors[actorId];
+  if (def.scope !== 'world' && !actor) {
+    return {
+      ok: false,
+      unlocked: false,
+      key: def.key,
+      title: def.title,
+      cues: [],
+      message: 'No active actor for actor-scoped achievement.',
+    };
+  }
+
+  const targetList =
+    def.scope === 'world'
+      ? (store.achievements || (store.achievements = []))
+      : (actor .achievements || (actor .achievements = []));
+
+  const existing = targetList.find((a) => a.key === def.key);
+  if (existing && !def.repeatable && !opts.force) {
+    return {
+      ok: true,
+      unlocked: false,
+      key: def.key,
+      title: def.title,
+      cues: [],
+      message: `Achievement already unlocked: ${def.title}.`,
+    };
+  }
+
+  const cleanEvidence = typeof opts.evidence === 'string' && opts.evidence.trim()
+    ? opts.evidence.trim().slice(0, 200)
+    : undefined;
+
+  if (existing) {
+    existing.count = (existing.count || 1) + 1;
+    existing.unlockedAtMinutes = store.world.timeMinutes;
+    if (cleanEvidence) existing.evidence = cleanEvidence;
+  } else {
+    targetList.push({
+      key: def.key,
+      title: def.title,
+      ...(def.description ? { description: def.description } : {}),
+      ...(def.tier ? { tier: def.tier } : {}),
+      ...(cleanEvidence ? { evidence: cleanEvidence } : {}),
+      unlockedAtMinutes: store.world.timeMinutes,
+      count: 1,
+    });
+  }
+
+  const cue =
+    def.cueText ||
+    `Achievement Unlocked: ${def.title}${def.description ? ` — ${def.description}` : ''}`;
+  store.ui.primedCue = cue;
+  const cues           = [cue];
+
+  const rng = opts.rng ?? createRng();
+  const evalCtx = achBuildEvalCtx(compiled, store, actorId);
+  const helpers = achBuildHelpers(store, actorId);
+  if (Array.isArray(def.onUnlock) && def.onUnlock.length > 0) {
+    const hRes = executeHookActions(compiled, store, def.onUnlock, evalCtx, {
+      rng,
+      applyResourceDelta,
+      helpers,
+    });
+    cues.push(...hRes.cues);
+  }
+  const gRes = dispatchHooks(
+    compiled,
+    store,
+    'onAchievementUnlocked',
+    { ...evalCtx, achievement: def, achievementKey: def.key, evidence: cleanEvidence || '' },
+    { rng, applyResourceDelta, helpers }
+  );
+  cues.push(...gRes.cues);
+
+  store.stateRev++;
+  return {
+    ok: true,
+    unlocked: true,
+    key: def.key,
+    title: def.title,
+    cues,
+    message: `🏆 ${def.title}`,
+  };
+}
+function evaluateDeterministicAchievements(
+  compiled                 ,
+  store            ,
+  opts                                  = {}
+)                                                                         {
+  const eligible = getEligibleAchievements(compiled, store, {
+    actorId: opts.actorId,
+    deterministicOnly: true,
+  });
+  const unlocked                                                                         = [];
+  for (const { def, actorId } of eligible) {
+    const res = unlockAchievement(compiled, store, def.key, { actorId, rng: opts.rng });
+    if (res.unlocked) {
+      unlocked.push({ key: res.key, title: res.title, cues: res.cues, message: res.message });
+    }
+  }
+  return unlocked;
+}
+
 // ---- engine/itemsFacilities.ts ----
 function buildItemEvalHelpers(store            ) {
   return {
@@ -12419,6 +12798,17 @@ function buildMemoryBlock(
       const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
       lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
     }
+    if (compiled.featureFlags?.achievements) {
+      const achCatalog = compiled.manifest.achievements || {};
+      const exposedTitles = getActorUnlockedAchievements(store, actorId)
+        .filter((u) => achCatalog[u.key]?.exposeTitleInMemory === true)
+        .sort((a, b) => (b.unlockedAtMinutes || 0) - (a.unlockedAtMinutes || 0))
+        .slice(0, 3)
+        .map((u) => u.title);
+      if (exposedTitles.length > 0) {
+        lines.push({ text: `Titles: ${exposedTitles.join(', ')}`, priority: 862 });
+      }
+    }
     if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: prioOv?.behavior ?? 878 });
     }
@@ -12728,6 +13118,7 @@ function resolveEffectiveObserverConfig(
   const maxDeltaRaw = modeObs?.maxDeltaPerTurn ?? obs?.maxDeltaPerTurn;
   const maxRelRaw = modeObs?.maxRelationshipDeltaPerTurn ?? obs?.maxRelationshipDeltaPerTurn;
   const maxTrackRaw = modeObs?.maxTrackDeltaPerTurn ?? obs?.maxTrackDeltaPerTurn;
+  const maxAchRaw = modeObs?.maxAchievementCandidates ?? obs?.maxAchievementCandidates;
 
   return {
     enabled: modeObs?.enabled !== false,
@@ -12735,6 +13126,11 @@ function resolveEffectiveObserverConfig(
     trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
     trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
     trackClothingState: modeObs?.trackClothingState ?? Boolean(obs?.trackClothingState),
+    trackAchievements:
+      Boolean(compiled.featureFlags?.achievements) &&
+      (modeObs?.trackAchievements ?? (obs?.trackAchievements !== false)),
+    maxAchievementCandidates: typeof maxAchRaw === 'number' && maxAchRaw > 0 ? Math.floor(maxAchRaw) : 8,
+    requireAchievementEvidence: modeObs?.requireAchievementEvidence ?? Boolean(obs?.requireAchievementEvidence),
     trackRelationships:
       compiled.featureFlags?.relationships !== false
         ? [...(modeObs?.trackRelationships ?? obs?.trackRelationships ?? [])]
@@ -12850,6 +13246,12 @@ function buildObserverPrompt(
   const trackKeys = eff.trackedTracks.filter((k) => validTracks.has(k));
   const modeKeys = eff.suggestSceneMode ? Object.keys(compiled.manifest.sceneModes || {}) : [];
   const curModeKey = store.stage.mode || '';
+  const achCandidates = eff.trackAchievements
+    ? getEligibleAchievements(compiled, store, {
+        aiOnly: true,
+        maxCandidates: eff.maxAchievementCandidates,
+      })
+    : [];
 
   const schemaFields = [
     '"actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }',
@@ -12869,6 +13271,9 @@ function buildObserverPrompt(
   if (clothingSlots.length > 0) {
     schemaFields.push('"clothingChanges": [{ "actor": "<ActorName>", "slot": "<slotKey>", "state": "intact|disheveled|shifted|removed" }]');
   }
+  if (achCandidates.length > 0) {
+    schemaFields.push('"unlockAchievements": [{ "key": "<achievementKey>", "evidence": "<short passage justification>" }]');
+  }
 
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
@@ -12879,6 +13284,11 @@ function buildObserverPrompt(
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
+    achCandidates.length
+      ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
+          .map(({ def }) => `- ${def.key} ("${def.title}"): ${def.criteria}`)
+          .join('\n')}`
+      : '',
     extraPromptBlock,
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
@@ -12949,6 +13359,7 @@ function parseAndClampObserverJson(
   const relationshipDeltas                            = [];
   const trackDeltas                         = {};
   const clothingChanges                         = [];
+  const unlockAchievements                            = [];
   let suggestedMode                = null;
   const extras                      = {};
   let intentCheckId                = null;
@@ -12958,10 +13369,10 @@ function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -13101,6 +13512,29 @@ function parseAndClampObserverJson(
     }
   }
 
+  if (eff.trackAchievements && Array.isArray(parsed.unlockAchievements)) {
+    const allowedAchKeys = new Set(
+      getEligibleAchievements(compiled, store, { aiOnly: true }).map((x) => x.def.key)
+    );
+    const seenAch = new Set        ();
+    for (const rawItem of parsed.unlockAchievements) {
+      const key =
+        typeof rawItem === 'string'
+          ? rawItem.trim()
+          : rawItem && typeof rawItem === 'object'
+            ? String(rawItem.key || '').trim()
+            : '';
+      if (!key || seenAch.has(key) || !allowedAchKeys.has(key)) continue;
+      const evidence =
+        rawItem && typeof rawItem === 'object' && typeof rawItem.evidence === 'string'
+          ? rawItem.evidence.trim().slice(0, 200)
+          : '';
+      if (eff.requireAchievementEvidence && !evidence) continue;
+      seenAch.add(key);
+      unlockAchievements.push(evidence ? { key, evidence } : { key });
+    }
+  }
+
   if (eff.suggestSceneMode && typeof parsed.suggestedMode === 'string') {
     const q = parsed.suggestedMode.trim().toLowerCase();
     const modes = compiled.manifest.sceneModes || {};
@@ -13117,7 +13551,7 @@ function parseAndClampObserverJson(
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
 }
 function applyObserverResult(
   compiled                 ,
@@ -13269,6 +13703,19 @@ function applyObserverResult(
       if (!target) continue;
       const res = setSlotGarmentState(compiled, store, target.id, cc.slot, cc.state);
       if (res.ok) changes.push(`${target.name} ${cc.slot} → ${cc.state}`);
+    }
+  }
+
+  if (Array.isArray(parsed.unlockAchievements) && parsed.unlockAchievements.length > 0) {
+    for (const ach of parsed.unlockAchievements) {
+      const res = unlockAchievement(compiled, store, ach.key, {
+        evidence: ach.evidence,
+        rng: opts.rng,
+      });
+      if (res.unlocked) {
+        changes.push(`🏆 ${res.title}`);
+        cues.push(...res.cues);
+      }
     }
   }
 
@@ -14569,6 +15016,35 @@ function renderSheetTab(compiled                 , store            , actions   
     );
   }
 
+  if (compiled.featureFlags?.achievements && compiled.manifest.achievements) {
+    const catalog = compiled.manifest.achievements;
+    const totalCount = Object.keys(catalog).length;
+    if (totalCount > 0) {
+      const unlocked = getActorUnlockedAchievements(store, actor.id);
+      const unlockedSet = new Set(unlocked.map((u) => u.key));
+      const rows        = [];
+      for (const u of unlocked.slice(0, 8)) {
+        const countTag = (u.count || 1) > 1 ? ` ×${u.count}` : '';
+        rows.push(uiText(`🏆 ${u.title}${countTag}`, { fontSize: UI_FONT.base }));
+      }
+      if (rows.length < 8) {
+        for (const [k, def] of Object.entries(catalog)) {
+          if (rows.length >= 8) break;
+          if (unlockedSet.has(k) || def.hidden) continue;
+          rows.push(uiText(`○ ${def.title}`, { fontSize: UI_FONT.base, opacity: '0.78' }));
+        }
+      }
+      out.push(
+        uiSection(
+          `Achievements (${unlocked.length}/${totalCount})`,
+          rows.length > 0 ? rows : [uiText('None unlocked yet.', { fontSize: UI_FONT.xs, opacity: '0.8' })],
+          'ui.sheet.achievements',
+          true
+        )
+      );
+    }
+  }
+
   return out;
 }
 
@@ -15478,6 +15954,33 @@ async function runSlashCommand(
     const res = tidyActorClothing(compiled, store, store.activeActorId, { includeRemoved });
     return { ok: res.ok, message: res.message };
   }
+  if (low === '/achievements' || low.startsWith('/achievements ') || low === '/ach' || low.startsWith('/ach ')) {
+    const catalog = compiled.manifest.achievements;
+    if (!catalog || Object.keys(catalog).length === 0) {
+      return { ok: false, message: 'No achievements defined for this ruleset.' };
+    }
+    const rest = low.startsWith('/achievements')
+      ? cmd.slice(13).trim()
+      : cmd.slice(4).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest || restLow === 'list') {
+      const unlocked = getActorUnlockedAchievements(store, store.activeActorId);
+      const total = Object.keys(catalog).length;
+      if (unlocked.length === 0) {
+        return { ok: true, message: `Achievements (0/${total}): none unlocked yet.` };
+      }
+      return {
+        ok: true,
+        message: `Achievements (${unlocked.length}/${total}): ${unlocked.map((u) => u.title).join(', ')}`,
+      };
+    }
+    if (restLow.startsWith('unlock ')) {
+      const key = rest.slice(7).trim();
+      const res = unlockAchievement(compiled, store, key, { rng: deps.rng });
+      return { ok: res.ok, message: res.message };
+    }
+    return { ok: false, message: 'Usage: /ach [list|unlock <key>]' };
+  }
 
   if (low === '/struggle') {
     const actor = store.actors[store.activeActorId];
@@ -16216,7 +16719,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 7,
+  schemaVersion: 8,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',
@@ -17330,6 +17833,7 @@ async function registerInterpreterHost(
         parsed.relationshipDeltas.length > 0 ||
         Object.keys(parsed.trackDeltas).length > 0 ||
         parsed.clothingChanges.length > 0 ||
+        parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
@@ -18107,6 +18611,7 @@ async function registerInterpreterHost(
           lowCmd.startsWith('/clothing') ||
           lowCmd.startsWith('/tidy') ||
           lowCmd.startsWith('/redress') ||
+          lowCmd.startsWith('/ach') ||
           lowCmd.startsWith('/time') ||
           lowCmd.startsWith('/weather')
         ) {
@@ -18220,6 +18725,11 @@ async function registerInterpreterHost(
     }
     if (store.ui.observerEnabled && !observerRunning) {
       await runObserverPass(params?.text);
+    }
+    const detUnlocked = evaluateDeterministicAchievements(compiled, store);
+    for (const u of detUnlocked) {
+      appendLog(store, u.message);
+      toast(u.message, 'success');
     }
     clearDeterministicEvents(store);
     if (store.turns?.active && store.turns.autoAdvance) {

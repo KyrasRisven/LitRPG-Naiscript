@@ -1,4 +1,5 @@
 import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/types.ts';
+import { getEligibleAchievements, unlockAchievement } from '../engine/achievements.ts';
 import { GARMENT_STATES, setSlotDamaged, setSlotGarmentState } from '../engine/bodyGear.ts';
 import { executeHookActions } from '../engine/hooks.ts';
 import { getActiveSceneMode, setSceneMode } from '../engine/stage.ts';
@@ -12,6 +13,9 @@ export interface EffectiveObserverConfig {
   trackConditions: string[];
   trackSlotDamage: boolean;
   trackClothingState: boolean;
+  trackAchievements: boolean;
+  maxAchievementCandidates: number;
+  requireAchievementEvidence: boolean;
   trackRelationships: string[];
   trackedTracks: string[];
   maxDeltaPerTurn: number;
@@ -42,6 +46,7 @@ export function resolveEffectiveObserverConfig(
   const maxDeltaRaw = modeObs?.maxDeltaPerTurn ?? obs?.maxDeltaPerTurn;
   const maxRelRaw = modeObs?.maxRelationshipDeltaPerTurn ?? obs?.maxRelationshipDeltaPerTurn;
   const maxTrackRaw = modeObs?.maxTrackDeltaPerTurn ?? obs?.maxTrackDeltaPerTurn;
+  const maxAchRaw = modeObs?.maxAchievementCandidates ?? obs?.maxAchievementCandidates;
 
   return {
     enabled: modeObs?.enabled !== false,
@@ -49,6 +54,11 @@ export function resolveEffectiveObserverConfig(
     trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
     trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
     trackClothingState: modeObs?.trackClothingState ?? Boolean(obs?.trackClothingState),
+    trackAchievements:
+      Boolean(compiled.featureFlags?.achievements) &&
+      (modeObs?.trackAchievements ?? (obs?.trackAchievements !== false)),
+    maxAchievementCandidates: typeof maxAchRaw === 'number' && maxAchRaw > 0 ? Math.floor(maxAchRaw) : 8,
+    requireAchievementEvidence: modeObs?.requireAchievementEvidence ?? Boolean(obs?.requireAchievementEvidence),
     trackRelationships:
       compiled.featureFlags?.relationships !== false
         ? [...(modeObs?.trackRelationships ?? obs?.trackRelationships ?? [])]
@@ -166,6 +176,12 @@ export function buildObserverPrompt(
   const trackKeys = eff.trackedTracks.filter((k) => validTracks.has(k));
   const modeKeys = eff.suggestSceneMode ? Object.keys(compiled.manifest.sceneModes || {}) : [];
   const curModeKey = store.stage.mode || '';
+  const achCandidates = eff.trackAchievements
+    ? getEligibleAchievements(compiled, store, {
+        aiOnly: true,
+        maxCandidates: eff.maxAchievementCandidates,
+      })
+    : [];
 
   const schemaFields = [
     '"actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }',
@@ -185,6 +201,9 @@ export function buildObserverPrompt(
   if (clothingSlots.length > 0) {
     schemaFields.push('"clothingChanges": [{ "actor": "<ActorName>", "slot": "<slotKey>", "state": "intact|disheveled|shifted|removed" }]');
   }
+  if (achCandidates.length > 0) {
+    schemaFields.push('"unlockAchievements": [{ "key": "<achievementKey>", "evidence": "<short passage justification>" }]');
+  }
 
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
@@ -195,6 +214,11 @@ export function buildObserverPrompt(
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
+    achCandidates.length
+      ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
+          .map(({ def }) => `- ${def.key} ("${def.title}"): ${def.criteria}`)
+          .join('\n')}`
+      : '',
     extraPromptBlock,
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
@@ -260,6 +284,11 @@ export interface ParsedClothingChange {
   state: GarmentState;
 }
 
+export interface ParsedAchievementUnlock {
+  key: string;
+  evidence?: string;
+}
+
 export function parseAndClampObserverJson(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -270,6 +299,7 @@ export function parseAndClampObserverJson(
   relationshipDeltas: ParsedRelationshipDelta[];
   trackDeltas: Record<string, number>;
   clothingChanges: ParsedClothingChange[];
+  unlockAchievements: ParsedAchievementUnlock[];
   suggestedMode: string | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
@@ -295,6 +325,7 @@ export function parseAndClampObserverJson(
   const relationshipDeltas: ParsedRelationshipDelta[] = [];
   const trackDeltas: Record<string, number> = {};
   const clothingChanges: ParsedClothingChange[] = [];
+  const unlockAchievements: ParsedAchievementUnlock[] = [];
   let suggestedMode: string | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
@@ -304,10 +335,10 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -447,6 +478,29 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (eff.trackAchievements && Array.isArray(parsed.unlockAchievements)) {
+    const allowedAchKeys = new Set(
+      getEligibleAchievements(compiled, store, { aiOnly: true }).map((x) => x.def.key)
+    );
+    const seenAch = new Set<string>();
+    for (const rawItem of parsed.unlockAchievements) {
+      const key =
+        typeof rawItem === 'string'
+          ? rawItem.trim()
+          : rawItem && typeof rawItem === 'object'
+            ? String(rawItem.key || '').trim()
+            : '';
+      if (!key || seenAch.has(key) || !allowedAchKeys.has(key)) continue;
+      const evidence =
+        rawItem && typeof rawItem === 'object' && typeof rawItem.evidence === 'string'
+          ? rawItem.evidence.trim().slice(0, 200)
+          : '';
+      if (eff.requireAchievementEvidence && !evidence) continue;
+      seenAch.add(key);
+      unlockAchievements.push(evidence ? { key, evidence } : { key });
+    }
+  }
+
   if (eff.suggestSceneMode && typeof parsed.suggestedMode === 'string') {
     const q = parsed.suggestedMode.trim().toLowerCase();
     const modes = compiled.manifest.sceneModes || {};
@@ -463,7 +517,7 @@ export function parseAndClampObserverJson(
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -622,6 +676,19 @@ export function applyObserverResult(
       if (!target) continue;
       const res = setSlotGarmentState(compiled, store, target.id, cc.slot, cc.state);
       if (res.ok) changes.push(`${target.name} ${cc.slot} → ${cc.state}`);
+    }
+  }
+
+  if (Array.isArray(parsed.unlockAchievements) && parsed.unlockAchievements.length > 0) {
+    for (const ach of parsed.unlockAchievements) {
+      const res = unlockAchievement(compiled, store, ach.key, {
+        evidence: ach.evidence,
+        rng: opts.rng,
+      });
+      if (res.unlocked) {
+        changes.push(`🏆 ${res.title}`);
+        cues.push(...res.cues);
+      }
     }
   }
 

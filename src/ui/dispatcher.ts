@@ -1,5 +1,6 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
+import { getActorUnlockedAchievements, unlockAchievement } from '../engine/achievements.ts';
 import {
   attemptEscape,
   GARMENT_STATES,
@@ -387,6 +388,33 @@ export async function runSlashCommand(
     const includeRemoved = low === '/redress' || arg === 'all';
     const res = tidyActorClothing(compiled, store, store.activeActorId, { includeRemoved });
     return { ok: res.ok, message: res.message };
+  }
+  if (low === '/achievements' || low.startsWith('/achievements ') || low === '/ach' || low.startsWith('/ach ')) {
+    const catalog = compiled.manifest.achievements;
+    if (!catalog || Object.keys(catalog).length === 0) {
+      return { ok: false, message: 'No achievements defined for this ruleset.' };
+    }
+    const rest = low.startsWith('/achievements')
+      ? cmd.slice(13).trim()
+      : cmd.slice(4).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest || restLow === 'list') {
+      const unlocked = getActorUnlockedAchievements(store, store.activeActorId);
+      const total = Object.keys(catalog).length;
+      if (unlocked.length === 0) {
+        return { ok: true, message: `Achievements (0/${total}): none unlocked yet.` };
+      }
+      return {
+        ok: true,
+        message: `Achievements (${unlocked.length}/${total}): ${unlocked.map((u) => u.title).join(', ')}`,
+      };
+    }
+    if (restLow.startsWith('unlock ')) {
+      const key = rest.slice(7).trim();
+      const res = unlockAchievement(compiled, store, key, { rng: deps.rng });
+      return { ok: res.ok, message: res.message };
+    }
+    return { ok: false, message: 'Usage: /ach [list|unlock <key>]' };
   }
 
   if (low === '/struggle') {
