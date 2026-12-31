@@ -333,3 +333,129 @@ test('Generated actors get consistent slot-keyed baseAppearance with Option-1 an
   const cSlots = (creature.actor.profileMods?.appearanceEntries || []).map((e) => e.slot);
   assert.ok(!cSlots.includes('hair_color') && !cSlots.includes('anatomy_chest'), `Creature should skip humanoid pools: ${cSlots}`);
 });
+
+test('Adult appearance gate is lorebook-agnostic via axis flag projection and custom manifest expressions', async () => {
+  const { compileRuleset } = await loadSrc('manifest/compiler.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const {
+    createActorGenDraft,
+    isDraftAdultAppearanceAllowed,
+    pruneDraftAppearance,
+    parseAiActorJson,
+    generateActorFromSpec,
+  } = await loadSrc('engine/actorGenerator.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const customManifest = {
+    schemaVersion: 21,
+    id: 'custom_gate_test',
+    name: 'Custom Gate Test',
+    version: '1.0.0',
+    attributes: [{ key: 'body', label: 'Body', shortLabel: 'BDY', min: 1, max: 20, defaultValue: 10, modExpr: 'val - 10' }],
+    resources: [{ key: 'hp', label: 'HP', kind: 'pool', maxExpr: '10', startExpr: 'max' }],
+    roles: { npc: { label: 'NPC', defaultPlayerControlled: false } },
+    tables: {
+      origin_tbl: {
+        id: 'origin_tbl',
+        label: 'Origin',
+        kind: 'list_1d',
+        dice: '1d3',
+        entries: [
+          { range: '1', label: 'Adult Human', values: { key: 'adult_human', isConstruct: 0, underage: 0 } },
+          { range: '2', label: 'Automaton', values: { key: 'automaton', isConstruct: 1, underage: 0 } },
+          { range: '3', label: 'Apprentice', values: { key: 'apprentice', isConstruct: 0, underage: 1 } },
+        ],
+      },
+      pool_eye: {
+        id: 'pool_eye',
+        label: 'Eyes',
+        kind: 'list_1d',
+        dice: '1d1',
+        entries: [{ range: '1', label: 'Blue', values: { key: 'blue', prose: 'blue eyes' } }],
+      },
+      pool_mark: {
+        id: 'pool_mark',
+        label: 'Markings',
+        kind: 'list_1d',
+        dice: '1d1',
+        entries: [{ range: '1', label: 'Sigil', values: { key: 'sigil', prose: 'glowing sigil' } }],
+      },
+    },
+    appearanceConfig: {
+      adultOnlySlots: ['markings'],
+    },
+    actorGenerator: {
+      enabled: true,
+      juvenileWhenExpr: 'flags.underage == 1',
+      suppressAdultAppearanceWhenExpr: 'flags.isConstruct > 0',
+      axes: [
+        {
+          key: 'origin',
+          label: 'Origin',
+          tableId: 'origin_tbl',
+          defaultEntryKey: 'adult_human',
+          effects: { flagKeys: ['isConstruct', 'underage'] },
+        },
+      ],
+      appearancePools: [
+        { slot: 'eye_color', tableId: 'pool_eye', priority: 30 },
+        { slot: 'markings', tableId: 'pool_mark', adultOnly: true, priority: 30 },
+      ],
+    },
+  };
+
+  const compiled = compileRuleset(customManifest);
+  const store = createInitialStore(compiled, { actorName: 'Lead' });
+
+  // Adult human allows custom adultOnly slot ('markings')
+  const adultDraft = createActorGenDraft(compiled, { role: 'npc', axisValues: { origin: 'adult_human' } });
+  assert.equal(isDraftAdultAppearanceAllowed(compiled, adultDraft), true);
+
+  // Automaton projects isConstruct=1 -> suppresses adultOnly pool without Tri-State 'mindless' or 'susceptibility'
+  const botDraft = createActorGenDraft(compiled, {
+    role: 'npc',
+    axisValues: { origin: 'automaton' },
+    appearanceSelections: { eye_color: 'blue', markings: 'sigil' },
+  });
+  assert.equal(isDraftAdultAppearanceAllowed(compiled, botDraft), false);
+  pruneDraftAppearance(compiled, botDraft);
+  assert.equal(botDraft.appearanceSelections.eye_color, 'blue');
+  assert.equal(botDraft.appearanceSelections.markings, undefined);
+
+  // Apprentice projects underage=1 -> parseAiActorJson and generateActorFromSpec strip custom adultOnlySlots ('markings')
+  const parsedApp = parseAiActorJson(
+    JSON.stringify({
+      name: 'Pip',
+      role: 'npc',
+      axisValues: { origin: 'apprentice' },
+      appearance: [
+        { slot: 'eye_color', prose: 'green eyes' },
+        { slot: 'markings', prose: 'BLOCKED' },
+      ],
+    }),
+    compiled,
+    { role: 'npc' }
+  );
+  assert.equal(parsedApp.ok, true);
+  assert.deepEqual(parsedApp.spec.extraAppearance.map((e) => e.slot), ['eye_color']);
+
+  const genApp = generateActorFromSpec(compiled, store, parsedApp.spec, { rng: createRng(1), commit: false }).actor;
+  assert.ok(!(genApp.profileMods?.appearanceEntries || []).some((e) => e.slot === 'markings'));
+
+  // Minimal fallback when lorebook omits suppressAdultAppearanceWhenExpr & juvenileWhenExpr
+  const fallbackCompiled = compileRuleset({
+    ...customManifest,
+    actorGenerator: {
+      ...customManifest.actorGenerator,
+      juvenileWhenExpr: undefined,
+      suppressAdultAppearanceWhenExpr: undefined,
+    },
+  });
+  const susDraft = createActorGenDraft(fallbackCompiled, {
+    role: 'npc',
+    axisValues: { origin: 'adult_human', susceptibility: 'immune' },
+  });
+  assert.equal(isDraftAdultAppearanceAllowed(fallbackCompiled, susDraft), true, 'Omitting suppressAdultAppearanceWhenExpr must not hardcode susceptibility=immune');
+  const underageFallback = createActorGenDraft(fallbackCompiled, { role: 'npc', age: 15, axisValues: { origin: 'adult_human' } });
+  assert.equal(isDraftAdultAppearanceAllowed(fallbackCompiled, underageFallback), false, 'Omitting juvenileWhenExpr must keep generic age < 18 floor');
+});

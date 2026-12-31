@@ -49,7 +49,7 @@ const TRI_STATE_CORE_MANIFEST = {
   schemaVersion: 21,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.18',
+  version: '1.0.19',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -2424,6 +2424,7 @@ const TRI_STATE_CORE_MANIFEST = {
   appearanceConfig: {
     imageTagsLabel: 'NAI V5',
     flagLookupKeys: [],
+    adultOnlySlots: ['anatomy_chest', 'anatomy_front', 'anatomy_rear', 'chest_under', 'intimate_front', 'intimate_rear'],
     underlayerThroughSlots: ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear'],
     throughTagSuffix: 'visible through clothes',
     transparentColorValues: ['transparent', 'translucent', 'clear', 'see-through'],

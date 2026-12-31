@@ -48,9 +48,13 @@ import {
   getApplicableAppearancePools,
   getAxisOptions,
   getEditableAxes,
+  getExactAgeConfig,
   isDraftAdultAppearanceAllowed,
   isExactAgeEnabledForRole,
+  parseDraftAge,
+  pruneDraftAppearance,
   resolveAgeAndSizeFromSpecies,
+  resolveRoleAndPcDefault,
   parseAiActorJson,
   spawnEncounter,
   spawnNarrativeHostiles,
@@ -1668,21 +1672,10 @@ export async function registerInterpreterHost(
     onActorGenAge: async (delta: number) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
       const draft = store.ui.pendingDecision.draft;
-      const cfg = compiled.manifest.actorGenerator?.exactAge;
-      const minAge = typeof cfg?.minAge === 'number' && Number.isFinite(cfg.minAge) ? Math.trunc(cfg.minAge) : 6;
-      const maxAge = typeof cfg?.maxAge === 'number' && Number.isFinite(cfg.maxAge) ? Math.trunc(cfg.maxAge) : 999;
-      const defAge = typeof cfg?.defaultAge === 'number' && Number.isFinite(cfg.defaultAge) ? Math.trunc(cfg.defaultAge) : 24;
-      const raw = String(draft.age ?? '').trim();
-      const cur = raw !== '' && Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : defAge;
-      draft.age = String(Math.max(minAge, Math.min(maxAge, cur + delta)));
-      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
-        const adultSlots = new Set(
-          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
-            .filter((p) => p.adultOnly)
-            .map((p) => p.slot)
-        );
-        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
-      }
+      const cfg = getExactAgeConfig(compiled);
+      const cur = parseDraftAge(draft, cfg.defaultAge);
+      draft.age = String(Math.max(cfg.minAge, Math.min(cfg.maxAge, cur + delta)));
+      pruneDraftAppearance(compiled, draft);
       store.stateRev++;
       await commitMutation(false);
     },
@@ -1691,9 +1684,9 @@ export async function registerInterpreterHost(
       const draft = store.ui.pendingDecision.draft;
       const roles = getActorGeneratorRoles(compiled);
       const idx = roles.indexOf(draft.role);
-      draft.role = roles[(idx + 1) % roles.length] || roles[0] || 'npc';
-      const rolePc = compiled.manifest.roles?.[draft.role]?.defaultPlayerControlled;
-      draft.playerControlled = typeof rolePc === 'boolean' ? rolePc : draft.role === 'pc';
+      const resolved = resolveRoleAndPcDefault(compiled, roles[(idx + 1) % roles.length] || roles[0] || 'npc');
+      draft.role = resolved.role;
+      draft.playerControlled = resolved.playerControlled;
       syncDraftAxesForRole(compiled, draft);
       store.stateRev++;
       await commitMutation(false);
@@ -1732,14 +1725,7 @@ export async function registerInterpreterHost(
       if (opts.length === 0) return;
       const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
       draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
-      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
-        const adultSlots = new Set(
-          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
-            .filter((p) => p.adultOnly)
-            .map((p) => p.slot)
-        );
-        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
-      }
+      pruneDraftAppearance(compiled, draft);
       store.stateRev++;
       await commitMutation(false);
     },
@@ -1755,17 +1741,16 @@ export async function registerInterpreterHost(
         }
       }
       if (isExactAgeEnabledForRole(compiled, draft.role)) {
-        const cfg = compiled.manifest.actorGenerator?.exactAge;
-        const speciesAxisKey = cfg?.speciesAxisKey || 'species';
-        const maxAge = typeof cfg?.maxAge === 'number' && Number.isFinite(cfg.maxAge) ? Math.trunc(cfg.maxAge) : 999;
+        const cfg = getExactAgeConfig(compiled);
         const bounds = resolveAgeAndSizeFromSpecies(compiled, {
           role: draft.role,
-          speciesKey: draft.axisValues?.[speciesAxisKey],
+          speciesKey: draft.axisValues?.[cfg.speciesAxisKey],
         });
         const lo = bounds.adultAge;
-        const hi = Math.max(lo, Math.min(maxAge, Math.max(lo + 35, Math.round(bounds.matureAge * 1.1))));
+        const hi = Math.max(lo, Math.min(cfg.maxAge, Math.max(lo + 35, Math.round(bounds.matureAge * 1.1))));
         draft.age = String(lo + Math.floor(Math.random() * (hi - lo + 1)));
       }
+      pruneDraftAppearance(compiled, draft);
       draft.builtSpec = null;
       store.stateRev++;
       await commitMutation(false);

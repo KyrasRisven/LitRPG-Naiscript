@@ -6,8 +6,10 @@ import {
   getApplicableAppearancePools,
   getAxisOptions,
   getEditableAxes,
+  getExactAgeConfig,
   isDraftAdultAppearanceAllowed,
   isExactAgeEnabledForRole,
+  parseDraftAge,
   resolveAgeAndSizeFromSpecies,
 } from '../../engine/actorGenerator.ts';
 import { getActorUnlockedAchievements } from '../../engine/achievements.ts';
@@ -55,24 +57,19 @@ function renderActorStudioModal(
     const allowedClasses = getClassesForRole(compiled, draft.role);
     const axes = getEditableAxes(compiled, draft.role);
     const useExactAge = isExactAgeEnabledForRole(compiled, draft.role);
-    const exactAgeCfg = compiled.manifest.actorGenerator?.exactAge;
-    const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
-    const rawDraftAge = String(draft.age ?? '').trim();
-    const defaultAge = exactAgeCfg?.defaultAge ?? 24;
-    const parsedDraftAge = rawDraftAge !== '' && Number.isFinite(Number(rawDraftAge))
-      ? Number(rawDraftAge)
-      : defaultAge;
+    const exactAgeCfg = getExactAgeConfig(compiled);
+    const defaultAge = exactAgeCfg.defaultAge;
     const resolvedAge = useExactAge
       ? resolveAgeAndSizeFromSpecies(compiled, {
           role: draft.role,
-          age: parsedDraftAge,
-          speciesKey: draft.axisValues?.[speciesAxisKey],
+          age: parseDraftAge(draft, defaultAge),
+          speciesKey: draft.axisValues?.[exactAgeCfg.speciesAxisKey],
         })
       : null;
 
-    const allowAdultAppearance = isDraftAdultAppearanceAllowed(compiled, draft);
-    const visiblePools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: false });
+    const allowAdultAppearance = isDraftAdultAppearanceAllowed(compiled, draft, resolvedAge?.ageCurveKey);
     const allPools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: allowAdultAppearance });
+    const visiblePools = allPools.filter((p) => !p.adultOnly);
     const adultPools = allPools.filter((p) => p.adultOnly);
     const hasAppearanceTab = allPools.length > 0;
     const activeBuilderTab = hasAppearanceTab && draft.builderTab === 'appearance' ? 'appearance' : 'core';

@@ -31,6 +31,7 @@ import {
   createActorGenDraft,
   endEncounter,
   generateActorFromSpec,
+  getExactAgeConfig,
   isExactAgeEnabledForRole,
   spawnEncounter,
 } from '../engine/actorGenerator.ts';
@@ -362,9 +363,10 @@ export async function runSlashCommand(
       const numericAge = kv.age && /^\d+$/.test(kv.age) && isExactAgeEnabledForRole(compiled, role)
         ? Number(kv.age)
         : undefined;
+      const ageAxisKey = getExactAgeConfig(compiled).ageAxisKey;
       if (Object.keys(axisAliasMap).length > 0) {
         for (const [k, v] of Object.entries(kv)) {
-          if (numericAge !== undefined && (k === 'age' || axisAliasMap[k] === (compiled.manifest.actorGenerator?.exactAge?.ageAxisKey || 'ageCurve'))) {
+          if (numericAge !== undefined && (k === 'age' || axisAliasMap[k] === ageAxisKey)) {
             continue;
           }
           if (axisAliasMap[k]) axisValues[axisAliasMap[k]] = v;

@@ -1083,6 +1083,19 @@ test('Actor Studio Appearance tab pins exact traits, defaults to Random, respect
   ).actor;
   assert.ok((blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'hair_color' && String(e.prose).includes('copper')));
   assert.ok(!(blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'anatomy_chest'), 'Engine must block adult anatomy selection for juveniles');
+
+  // 4. Prune adult anatomy when susceptibility becomes immune (via pruneDraftAppearance)
+  const { pruneDraftAppearance } = await loadSrc('engine/actorGenerator.ts');
+  const immuneDraft = createActorGenDraft(loaded.compiled, {
+    mode: 'npc_builder',
+    role: 'npc',
+    age: 24,
+    axisValues: { roleTemplate: 'standard', species: 'human', susceptibility: 'immune' },
+    appearanceSelections: { hair_color: 'raven', anatomy_chest: 'full' },
+  });
+  pruneDraftAppearance(loaded.compiled, immuneDraft);
+  assert.equal(immuneDraft.appearanceSelections.hair_color, 'raven');
+  assert.equal(immuneDraft.appearanceSelections.anatomy_chest, undefined, 'Immune susceptibility must prune adult anatomy selection');
 });
 
 test('Gear menu Costumes button is hidden unless equipment.costumeConfig.showCostumeButton is true (Maid RPG only)', async () => {
