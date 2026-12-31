@@ -86,6 +86,28 @@ export function getCurrentTurnInfo(_compiled: CompiledRuleset, store: StoreState
   };
 }
 
+export function getConsecutiveAiTurnActorIds(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  maxCount = 4
+): string[] {
+  const info = getCurrentTurnInfo(compiled, store);
+  if (!info.active || !info.currentActor || info.currentActor.playerControlled) return [];
+  const cap = Math.max(1, Math.min(info.order.length, Math.floor(maxCount)));
+  const out: string[] = [];
+  for (let offset = 0; offset < info.order.length && out.length < cap; offset++) {
+    const idx = (info.index + offset) % info.order.length;
+    if (offset > 0 && idx === info.index) break;
+    const entry = info.order[idx];
+    const actor = store.actors[entry.actorId];
+    if (!actor || !actor.inScene) continue;
+    if (actor.playerControlled) break;
+    if (shouldSkipActorTurn(compiled, store, actor.id)) continue;
+    out.push(actor.id);
+  }
+  return out;
+}
+
 export function startTurnTracker(
   compiled: CompiledRuleset,
   store: StoreState,

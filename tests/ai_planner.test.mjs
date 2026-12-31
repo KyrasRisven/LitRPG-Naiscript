@@ -410,6 +410,7 @@ test('AI Action and onBeforeContextBuild act on the active turn actor even when 
   store.actors = { [kyras.id]: kyras, [raider.id]: raider };
   store.activeActorId = kyras.id;
   store.stage.mode = 'combat';
+  store.settings = { ...(store.settings || {}), batchAiTurns: false };
 
   startTurnTracker(compiled, store, { actorIds: [raider.id, kyras.id], rng: createRng(1) });
   setTurnActor(compiled, store, raider.id, { rng: createRng(1) });

@@ -579,10 +579,10 @@ export async function stageAiTurnPlan(
           action: { id: chosen.id, label: chosen.label },
           check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
         }).trim()
-      : `${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+      : `${chosen.label}${defender ? ` against ${defender.name}` : ''} — ${res.outcomeLabel}`;
     const cue = cleanIntent
-      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact attempt and outcome.`
-      : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome.`;
+      ? `AI Turn (${actor.name}): ${cleanIntent} (${res.outcomeLabel}). Narrate this exact attempt and outcome in one tight paragraph, leaving the target's response open.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome in one tight paragraph, leaving the target's response open.`;
 
     const plan: PendingTurnPlan = {
       actorId: actor.id,
@@ -741,22 +741,55 @@ export async function stageAiTurnPlan(
   return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
 }
 
+export function combineBatchedAiTurnPlans(
+  _compiled: CompiledRuleset,
+  store: StoreState,
+  plans: PendingTurnPlan[]
+): PendingTurnPlan {
+  const valid = plans.filter(Boolean);
+  if (valid.length === 1) {
+    store.ui.pendingTurnPlan = valid[0];
+    store.ui.primedCue = valid[0].cue;
+    store.stateRev++;
+    return valid[0];
+  }
+  const lead: PendingTurnPlan = { ...valid[0], batchedPlans: valid };
+  const beats = valid.map((p, i) => {
+    const prefix = i === 0 ? 'First' : i === valid.length - 1 ? 'Finally' : 'Then';
+    if (p.intent) {
+      return `${prefix}, ${p.actorName} ${p.intent} (${p.outcomeLabel || p.label})`;
+    }
+    const targetBit = p.targetName ? ` against ${p.targetName}` : '';
+    const outBit = p.outcomeLabel ? ` — ${p.outcomeLabel}` : '';
+    return `${prefix}, ${p.actorName} attempts ${p.label.toLowerCase()}${targetBit}${outBit}`;
+  });
+  const waveCue = `AI Wave (Round ${lead.round}): ${beats.join('; ')}. Narrate these linked enemy beats concisely in 1-2 tight paragraphs and end with a clear opening for the player to act.`;
+  lead.cue = waveCue;
+  store.ui.pendingTurnPlan = lead;
+  store.ui.primedCue = waveCue;
+  store.stateRev++;
+  return lead;
+}
+
 export function commitPendingTurnPlan(
   compiled: CompiledRuleset,
   store: StoreState,
   opts: { rng?: Rng } = {}
-): { committed: boolean; plan?: PendingTurnPlan; changes: string[]; cues: string[]; summary: string } {
+): { committed: boolean; plan?: PendingTurnPlan; batchedCount: number; changes: string[]; cues: string[]; summary: string } {
   const plan = store.ui.pendingTurnPlan;
-  if (!plan) return { committed: false, changes: [], cues: [], summary: '' };
+  if (!plan) return { committed: false, batchedCount: 0, changes: [], cues: [], summary: '' };
   store.ui.pendingTurnPlan = null;
 
   const rng = opts.rng ?? createRng();
-  const actor = store.actors[plan.actorId];
-  const defender = plan.targetId ? store.actors[plan.targetId] : undefined;
+  const plansToCommit = Array.isArray(plan.batchedPlans) && plan.batchedPlans.length > 0 ? plan.batchedPlans : [plan];
   const changes: string[] = [];
   const cues: string[] = [];
 
-  if (actor) {
+  for (const subPlan of plansToCommit) {
+    const actor = store.actors[subPlan.actorId];
+    const defender = subPlan.targetId ? store.actors[subPlan.targetId] : undefined;
+    if (!actor) continue;
+
     const beforeRes: Record<string, Record<string, number>> = {};
     const beforeConds: Record<string, Set<string>> = {};
     for (const a of [actor, ...(defender ? [defender] : [])]) {
@@ -764,16 +797,16 @@ export function commitPendingTurnPlan(
       beforeConds[a.id] = new Set((a.conditions || []).map((c) => c.key));
     }
 
-    if (plan.kind === 'item' && plan.itemKey) {
-      const iRes = useItemAction(compiled, store, actor.id, plan.itemKey, plan.itemActionId, {
-        targetId: plan.targetId,
+    if (subPlan.kind === 'item' && subPlan.itemKey) {
+      const iRes = useItemAction(compiled, store, actor.id, subPlan.itemKey, subPlan.itemActionId, {
+        targetId: subPlan.targetId,
         rng,
       });
       if (iRes.message) cues.push(iRes.message);
       cues.push(...iRes.cues);
     }
 
-    if (plan.stagedActions.length > 0) {
+    if (subPlan.stagedActions.length > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
       const ctx: Record<string, any> = {
         actor,
@@ -783,15 +816,15 @@ export function commitPendingTurnPlan(
         mod: computed.mod,
         derived: computed.derived,
         res: actor.res,
-        effectiveAttr: plan.effectiveAttr ?? 0,
-        defenderAttr: plan.defenderAttr ?? 0,
-        modVal: plan.modVal ?? 0,
-        total: plan.total ?? 0,
-        dc: plan.dc ?? 0,
+        effectiveAttr: subPlan.effectiveAttr ?? 0,
+        defenderAttr: subPlan.defenderAttr ?? 0,
+        modVal: subPlan.modVal ?? 0,
+        total: subPlan.total ?? 0,
+        dc: subPlan.dc ?? 0,
         world: store.world,
         stage: store.stage,
       };
-      const hr = executeHookActions(compiled, store, plan.stagedActions, ctx, { rng, applyResourceDelta });
+      const hr = executeHookActions(compiled, store, subPlan.stagedActions, ctx, { rng, applyResourceDelta });
       cues.push(...hr.cues);
     }
 
@@ -807,10 +840,14 @@ export function commitPendingTurnPlan(
   }
 
   store.stateRev++;
-  const summary = changes.length > 0
-    ? `Applied AI Turn (${plan.actorName}): ${changes.join(', ')}`
-    : `Applied AI Turn (${plan.actorName}): ${plan.label}${plan.outcomeLabel ? ` — ${plan.outcomeLabel}` : ''}`;
-  return { committed: true, plan, changes, cues, summary };
+  const summary = plansToCommit.length > 1
+    ? changes.length > 0
+      ? `Applied AI Wave (${plansToCommit.length} turns): ${changes.join(', ')}`
+      : `Applied AI Wave (${plansToCommit.length} turns): ${plansToCommit.map((p) => p.actorName).join(', ')}`
+    : changes.length > 0
+      ? `Applied AI Turn (${plan.actorName}): ${changes.join(', ')}`
+      : `Applied AI Turn (${plan.actorName}): ${plan.label}${plan.outcomeLabel ? ` — ${plan.outcomeLabel}` : ''}`;
+  return { committed: true, plan, batchedCount: plansToCommit.length, changes, cues, summary };
 }
 
 export async function runAiTurnAction(

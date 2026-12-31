@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `17`
-> **Schema Fingerprint:** `63b6817395934b03`
+> **Schema Version:** `18`
+> **Schema Fingerprint:** `5be37710669c8fb9`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -923,6 +923,15 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 - **Stage/Location Detection (`ObserverConfigDef` & `SceneModeObserverOverrides`):** `trackStage` (`ConditionalFlag`), `autoApplyStage` (`ConditionalFlag`), `trackStageFields` (`string[]`).
 - **Conditionals:** `stage.fields[].when`, `spendActions[].when`, `HookAction.when`, `setting(key, fallback)` expression built-in, and `settings.*` bindings across all runtime expression contexts and `aiPrompts`.
 - **Fired Hook Trigger:** `onSettingChange` (dispatched when a user changes a setting via UI or `/setting`).
+
+---
+
+## 19. Schema v18 Additions (Combat Narrative Flow)
+
+- **`ContextTemplateDef` & `SceneModeContextOverrides`:** `includeNextTurnInAn` (`ConditionalFlag`, hides premature `Next:` actor cues in combat Author's Note), `combatPacingCue` (`string`, tight per-beat pacing directive for single combat AI turns).
+- **`ActorGeneratorConfigDef`:** `spawnEpithets` (`string[]`, prose-friendly epithets used by `spawnEncounter` for multi-spawns instead of numbered clones), `spawnEpithetsByRole` (`Record<string, string[]>`, per-role epithet pools merged on `extends`), and `spawnEpithetsByType` (`Record<string, string[]>`, per-enemy-type/species/preset/name-token epithet pools merged on `extends`).
+- **`ActorGeneratorPresetDef` & `EncounterSpawnDef`:** `spawnEpithets` (`string[]`, per-preset or per-encounter-spawn epithet pool override with precedence: spawn > preset > `spawnEpithetsByType` > `spawnEpithetsByRole` > `spawnEpithets` > default).
+- **Built-in Combat Settings:** `batchAiTurns` (default `true`, batches consecutive AI turns into one Enemy Wave) and `autoParagraphBreak` (default `true`, inserts a clean paragraph break after turns when `documentEdit` is granted).
 - **`RelationshipDef`:** `edgeTypes[].conflictResourceKey`.
 - **`TableDef`:** `shardSuffix`, `rollTabPriority`.
 - **`StageDef`:** `weatherTables`, `defaultEventTableId`, `calendar` (`minutesPerHour`, `hoursPerDay`, `daysPerWeek`, `daysPerMonth`, `monthsPerYear`), `initialWorld`.

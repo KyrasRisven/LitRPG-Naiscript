@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 17,
+  schemaVersion: 18,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.10',
+  version: '1.0.12',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1729,6 +1729,7 @@ const TRI_STATE_CORE_MANIFEST = {
     defaultLevel: 1,
     maxLevel: 20,
     trainedSkillPts: 1,
+    spawnEpithets: ['Scarred', 'Lanky', 'Broad', 'Wiry', 'Grim', 'Quick', 'Heavy', 'Sly'],
     juvenileWhenExpr: "flags.allowIntimate == 0 || flags.adult == false || flags.ageCurve == 'child' || flags.ageCurve == 'teen'",
     suppressAdultAppearanceWhenExpr: "flags.mindless > 0 || flags.susceptibility == 'immune'",
     axes: [
@@ -1875,6 +1876,14 @@ const TRI_STATE_CORE_MANIFEST = {
       npc: 'tri_state_names',
       creature: 'tri_state_names',
     },
+    spawnEpithetsByRole: {
+      npc: ['Scarred', 'Sly', 'Weathered', 'Sharp-Eyed', 'Lanky', 'Broad', 'Wiry', 'Quick'],
+      creature: ['Feral', 'Hulking', 'Stalking', 'Bristling', 'Prowling', 'Vicious', 'Snarling', 'Shadowed'],
+    },
+    spawnEpithetsByType: {
+      raider: ['Scarred', 'Lanky', 'Broad', 'Wiry', 'Grim', 'Quick', 'Heavy', 'Sly'],
+      human: ['Scarred', 'Weathered', 'Sharp-Eyed', 'Wiry', 'Broad', 'Sly', 'Keen', 'Stern'],
+    },
     aiDraftEnabled: true,
     aiDraftMaxTokens: 900,
     aiDraftTemperature: 0.5,
@@ -1908,6 +1917,8 @@ const TRI_STATE_CORE_MANIFEST = {
         includeLoadoutInMemory: true,
         includeRelationsInMemory: false,
         includeUniformPenaltiesInAn: true,
+        includeNextTurnInAn: false,
+        combatPacingCue: 'Resolve this exchange concisely in 1-2 tight kinetic paragraphs and pause at a clear opening for the next response.',
       },
       observer: {
         suppressDamagePoolDeltas: true,
@@ -1997,6 +2008,22 @@ const TRI_STATE_CORE_MANIFEST = {
       type: 'boolean',
       default: false,
       group: 'Rules',
+    },
+    {
+      key: 'batchAiTurns',
+      label: 'Batch AI Turns',
+      description: 'Combine consecutive AI enemy turns into one cohesive wave before the next player turn.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
+    },
+    {
+      key: 'autoParagraphBreak',
+      label: 'Auto Newline After Turn',
+      description: 'Automatically insert a paragraph break after a turn completes when documentEdit is allowed.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
     },
   ],
   stage: {

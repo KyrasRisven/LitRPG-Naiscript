@@ -481,8 +481,23 @@ export function buildAuthorNoteBlock(
   if (turnInfo.active && turnInfo.currentActor) {
     const cur = turnInfo.currentActor;
     const roleLabel = getRoleLabel(compiled, cur.role);
-    const nextPart = turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
-    if (cur.playerControlled) {
+    const batchedPlans = store.ui.pendingTurnPlan?.batchedPlans;
+    const isWave = Array.isArray(batchedPlans) && batchedPlans.length > 1;
+    const isCombatTurn = modeKey
+      ? modeKey === 'combat' || isWave
+      : store.stage.roundScale === 'combat' || isWave;
+    const includeNext = modeCtx?.includeNextTurnInAn !== undefined
+      ? evalConditionFlag(modeCtx.includeNextTurnInAn, flagCtx, !isCombatTurn)
+      : evalConditionFlag(ctxCfg?.includeNextTurnInAn, flagCtx, !isCombatTurn);
+    const nextPart = includeNext && turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
+    const pacingCue = modeCtx?.combatPacingCue || ctxCfg?.combatPacingCue || 'Keep this beat to 1 concise paragraph focused strictly on this actor, then pause for the next response.';
+    if (isWave) {
+      const waveNames = batchedPlans!.map((p) => p.actorName).join(', ');
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): Enemy Wave (${waveNames}) — narrate this linked enemy exchange concisely in 1-2 tight paragraphs; do NOT write actions or dialogue for player-controlled characters.`,
+        priority: 945,
+      });
+    } else if (cur.playerControlled) {
       lines.push({
         text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (Player-Controlled ${roleLabel}) — describe the immediate situation and NPC reactions, leaving ${cur.name}'s actions and dialogue to the player.${nextPart}`,
         priority: 945,
@@ -492,7 +507,7 @@ export function buildAuthorNoteBlock(
         ? ` (${cur.flags.aiBehaviorHint.trim()})`
         : '';
       lines.push({
-        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${nextPart}`,
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${isCombatTurn ? ` ${pacingCue}` : ''}${nextPart}`,
         priority: 945,
       });
     }

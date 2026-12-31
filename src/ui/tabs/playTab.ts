@@ -361,12 +361,19 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
-              ? [uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              ? [
+                  store.ui.pendingTurnPlan.batchedPlans && store.ui.pendingTurnPlan.batchedPlans.length > 1
+                    ? uiText(`⏳ Wave (${store.ui.pendingTurnPlan.batchedPlans.length} AI): ${store.ui.pendingTurnPlan.batchedPlans.map((p) => p.actorName).join(', ')}`, { fontSize: UI_FONT.xs })
+                    : uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs }),
+                ]
               : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
-                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(cur.id), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  ? [
+                      uiBtn('Play AI', () => actions.onRunAiTurns?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                      uiBtn('AI Action', () => actions.onRunAiPlanner?.(cur.id), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                    ]
                   : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),

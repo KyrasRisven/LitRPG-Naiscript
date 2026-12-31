@@ -1260,6 +1260,12 @@ export async function runSlashCommand(
     if (restLow === 'next') {
       return advanceTurn(compiled, store, { rng: deps.rng });
     }
+    if (restLow === 'play' || restLow === 'runai') {
+      if (typeof deps.onRunAiTurns === 'function') {
+        return await deps.onRunAiTurns();
+      }
+      return { ok: false, message: 'Auto AI turn play is only available inside the live host.' };
+    }
     if (restLow === 'end' || restLow === 'stop') {
       return endTurnTracker(store);
     }

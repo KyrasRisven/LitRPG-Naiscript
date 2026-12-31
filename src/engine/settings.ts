@@ -36,6 +36,26 @@ export function getEffectiveSettingDefs(compiled: CompiledRuleset): SettingDef[]
       group: 'Observer',
     });
   }
+  if ((compiled.manifest.aiTurnActions?.length || 0) > 0 && !defs.some((d) => d.key === 'batchAiTurns')) {
+    defs.push({
+      key: 'batchAiTurns',
+      label: 'Batch AI Turns',
+      description: 'Combine consecutive AI enemy turns into one cohesive wave before the next player turn.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
+    });
+  }
+  if (compiled.id !== 'unloaded' && !defs.some((d) => d.key === 'autoParagraphBreak')) {
+    defs.push({
+      key: 'autoParagraphBreak',
+      label: 'Auto Newline After Turn',
+      description: 'Automatically insert a paragraph break after a turn completes when documentEdit is allowed.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
+    });
+  }
   return defs;
 }
 

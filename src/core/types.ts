@@ -407,6 +407,7 @@ export interface ActorGeneratorPresetDef {
   archetype?: string;
   axisValues?: Record<string, string>;
   grantItems?: string[];
+  spawnEpithets?: string[];
   runChargen?: boolean;
 }
 
@@ -418,6 +419,7 @@ export interface EncounterSpawnDef {
   levelOffset?: number;
   axisValues?: Record<string, string>;
   namePrefix?: string;
+  spawnEpithets?: string[];
 }
 
 export interface EncounterTemplateDef {
@@ -451,6 +453,9 @@ export interface ActorGeneratorConfigDef {
   encounterTemplates?: EncounterTemplateDef[];
   appearancePools?: ActorGeneratorAppearancePoolDef[];
   nameTablesByRole?: Record<string, string>;
+  spawnEpithets?: string[];
+  spawnEpithetsByRole?: Record<string, string[]>;
+  spawnEpithetsByType?: Record<string, string[]>;
   aiDraftEnabled?: boolean;
   aiDraftModel?: string;
   aiDraftMaxTokens?: number;
@@ -514,6 +519,7 @@ export interface PendingTurnPlan {
   stagedActions: HookAction[];
   cue: string;
   plannedBy: 'ai' | 'fallback';
+  batchedPlans?: PendingTurnPlan[];
 }
 
 export interface AiTurnActionDef {
@@ -1449,6 +1455,8 @@ export interface SceneModeContextOverrides {
   includeLoadoutInMemory?: ConditionalFlag;
   includeRelationsInMemory?: ConditionalFlag;
   includeUniformPenaltiesInAn?: ConditionalFlag;
+  includeNextTurnInAn?: ConditionalFlag;
+  combatPacingCue?: string;
   maxMemoryChars?: number;
   maxAnChars?: number;
   priorityOverrides?: {
@@ -1659,6 +1667,8 @@ export interface ContextTemplateDef {
   includeAppearanceInMemory?: ConditionalFlag;
   includeImageTagsInMemory?: ConditionalFlag;
   includeNumericStatsInMemory?: ConditionalFlag;
+  includeNextTurnInAn?: ConditionalFlag;
+  combatPacingCue?: string;
   omitMetaLabelsInMemory?: boolean;
   useFullStatLabelsInMemory?: boolean;
   statScaleNote?: string;

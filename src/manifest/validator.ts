@@ -450,6 +450,7 @@ export function validateManifest(
               'includeLoadoutInMemory',
               'includeRelationsInMemory',
               'includeUniformPenaltiesInAn',
+              'includeNextTurnInAn',
             ] as const) {
               if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean' && typeof mc[bKey] !== 'string') {
                 errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean or expression string.`);
@@ -875,12 +876,31 @@ export function validateManifest(
     if (tierTbl && !(tierTbl in tables)) {
       errors.push(`actorGenerator.levelScaling references unknown tierTableId '${tierTbl}'.`);
     }
-    if (hasRoles) {
-      for (const preset of m.actorGenerator.presets || []) {
-        if (preset?.role && !(preset.role in roles)) {
-          errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
-        }
+    const checkEpithetList = (label: string, val: any) => {
+      if (val === undefined) return;
+      if (!Array.isArray(val) || val.some((s: any) => typeof s !== 'string' || !s.trim())) {
+        errors.push(`${label} must be an array of non-empty strings.`);
       }
+    };
+    const checkEpithetMap = (label: string, val: any) => {
+      if (val === undefined) return;
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        errors.push(`${label} must be an object mapping keys to arrays of non-empty strings.`);
+        return;
+      }
+      for (const [k, list] of Object.entries(val)) {
+        if (!k.trim()) {
+          errors.push(`${label} contains an empty key.`);
+          continue;
+        }
+        checkEpithetList(`${label}.${k}`, list);
+      }
+    };
+    for (const preset of m.actorGenerator.presets || []) {
+      if (hasRoles && preset?.role && !(preset.role in roles)) {
+        errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
+      }
+      checkEpithetList(`actorGenerator.presets.${preset?.id || '?'}.spawnEpithets`, preset?.spawnEpithets);
     }
     const presetIds = new Set((m.actorGenerator.presets || []).map((p) => p.id));
     for (const enc of m.actorGenerator.encounterTemplates || []) {
@@ -889,8 +909,12 @@ export function validateManifest(
           errors.push(`actorGenerator encounterTemplate '${enc.id}' references unknown presetId '${sp.presetId}'.`);
         }
         if (sp.countExpr) checkAst(`actorGenerator.encounterTemplate.${enc.id}.countExpr`, sp.countExpr);
+        checkEpithetList(`actorGenerator.encounterTemplate.${enc.id}.spawns.spawnEpithets`, sp?.spawnEpithets);
       }
     }
+    checkEpithetList('actorGenerator.spawnEpithets', m.actorGenerator.spawnEpithets);
+    checkEpithetMap('actorGenerator.spawnEpithetsByRole', m.actorGenerator.spawnEpithetsByRole);
+    checkEpithetMap('actorGenerator.spawnEpithetsByType', m.actorGenerator.spawnEpithetsByType);
     checkAst('actorGenerator.juvenileWhenExpr', m.actorGenerator.juvenileWhenExpr);
     checkAst('actorGenerator.suppressAdultAppearanceWhenExpr', m.actorGenerator.suppressAdultAppearanceWhenExpr);
     for (const pool of m.actorGenerator.appearancePools || []) {
@@ -1025,7 +1049,7 @@ export function validateManifest(
     }
   }
   if (m.context) {
-    for (const k of ['includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeNumericStatsInMemory'] as const) {
+    for (const k of ['includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeNumericStatsInMemory', 'includeNextTurnInAn'] as const) {
       checkConditionalFlag(`context.${k}`, (m.context as any)[k]);
     }
   }
@@ -1041,7 +1065,7 @@ export function validateManifest(
       }
     }
     if (mv?.context) {
-      for (const k of ['includeNumericStatsInMemory', 'includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeLoadoutInMemory', 'includeRelationsInMemory', 'includeUniformPenaltiesInAn'] as const) {
+      for (const k of ['includeNumericStatsInMemory', 'includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeLoadoutInMemory', 'includeRelationsInMemory', 'includeUniformPenaltiesInAn', 'includeNextTurnInAn'] as const) {
         checkConditionalFlag(`sceneModes.${mk}.context.${k}`, (mv.context as any)[k]);
       }
     }

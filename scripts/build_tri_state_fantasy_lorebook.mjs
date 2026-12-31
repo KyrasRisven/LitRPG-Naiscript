@@ -29,10 +29,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const TRI_STATE_FANTASY_MANIFEST = {
-  schemaVersion: 17,
+  schemaVersion: 18,
   id: 'tri_state_fantasy',
   name: 'Tri-State LitRPG: Fantasy',
-  version: '1.0.4',
+  version: '1.0.6',
   extends: 'tri_state_core',
   description:
     'High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 4 fantasy classes, 22 tiered weapons/attire/relics/intimate items, 6 fantasy restraints, 5 fantasy conditions, 8 powers, 2 traits, 6 achievements, realm regions, 10 GDD starter enemies, and encounter/loot/weather tables.',
@@ -723,13 +723,20 @@ const TRI_STATE_FANTASY_MANIFEST = {
       { id: 'watchman_t1', label: 'Watchman (Lv.4)', role: 'npc', level: 4, axisValues: { roleTemplate: 'standard', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' }, grantItems: ['watch_baton', 'brigandine_coat'] },
       { id: 'briar_dryad_t1', label: 'Briar Dryad (Lv.5)', role: 'creature', level: 5, axisValues: { roleTemplate: 'standard', apexAge: 'none', size: 'medium', susceptibility: 'vulnerable' }, grantItems: ['living_vine_sash'] },
       { id: 'velvet_duelist_t2', label: 'Velvet Duelist (Lv.7)', role: 'npc', level: 7, archetype: 'blade_dancer', axisValues: { roleTemplate: 'elite', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' }, grantItems: ['duelist_rapier', 'silk_mail_doublet', 'silk_cape'] },
-      { id: 'abyssal_dragon_t4', label: 'Abyssal Dragon (Lv.19)', role: 'creature', level: 19, axisValues: { roleTemplate: 'boss', apexAge: 'ancient', size: 'gargantuan', susceptibility: 'imperious' } },
+      { id: 'abyssal_dragon_t4', label: 'Abyssal Dragon (Lv.19)', role: 'creature', level: 19, axisValues: { roleTemplate: 'boss', apexAge: 'ancient', size: 'gargantuan', susceptibility: 'imperious' }, spawnEpithets: ['Abyss-Born', 'Cinder-Crowned', 'Obsidian', 'Ruin-Mawed', 'Void-Scaled', 'Ash-Winged'] },
     ],
     nameTablesByRole: {
       pc: 'fantasy_names',
       companion: 'fantasy_names',
       npc: 'fantasy_names',
       creature: 'fantasy_creature_names',
+    },
+    spawnEpithetsByType: {
+      dragon: ['Cinder-Crowned', 'Ashen', 'Obsidian', 'Storm-Winged', 'Gilded', 'Abyss-Born', 'Ember-Scaled', 'Ruin-Mawed'],
+      slime: ['Caustic', 'Iridescent', 'Translucent', 'Oozing', 'Mire-Born', 'Glistening', 'Quivering'],
+      dryad: ['Thorn-Crowned', 'Bramble-Veiled', 'Moss-Draped', 'Blossom-Laced', 'Heartwood', 'Night-Blooming'],
+      human: ['Scarred', 'Sly', 'Velvet-Tongued', 'Weathered', 'Sharp-Eyed', 'Lanky', 'Broad', 'Quick'],
+      elf: ['Silver-Eyed', 'Lithe', 'Gilded', 'Keen-Sighted', 'Moonlit', 'Poised'],
     },
     aiPromptHint:
       'High-fantasy Tri-State character. Choose a fitting fantasy species (human, elf, half_elf, dwarf, tiefling, beastkin, fae_touched, dragonkin) and class (knight_errant, arcanist, blade_dancer, sylvan_warden).',

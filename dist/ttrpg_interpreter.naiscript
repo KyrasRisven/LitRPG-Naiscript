@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.74
+version: 0.1.79
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798699251649
+updatedAt: 1798701062450
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798699251649
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.74';
-const MANIFEST_SCHEMA_VERSION = 17;
+const INTERPRETER_VERSION = '0.1.79';
+const MANIFEST_SCHEMA_VERSION = 18;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1444,6 +1444,8 @@ function mergeManifestPair(base                 , overlay                       
         ...(og.encounterTemplates ? { encounterTemplates: mergeKeyedArray(bg.encounterTemplates || [], og.encounterTemplates, 'id') } : {}),
         ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
         ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
+        ...(og.spawnEpithetsByRole ? { spawnEpithetsByRole: { ...(bg.spawnEpithetsByRole || {}), ...cloneValue(og.spawnEpithetsByRole) } } : {}),
+        ...(og.spawnEpithetsByType ? { spawnEpithetsByType: { ...(bg.spawnEpithetsByType || {}), ...cloneValue(og.spawnEpithetsByType) } } : {}),
       };
       continue;
     }
@@ -2147,6 +2149,7 @@ function validateManifest(
               'includeLoadoutInMemory',
               'includeRelationsInMemory',
               'includeUniformPenaltiesInAn',
+              'includeNextTurnInAn',
             ]         ) {
               if (mc[bKey] !== undefined && typeof mc[bKey] !== 'boolean' && typeof mc[bKey] !== 'string') {
                 errors.push(`sceneModes.${mKey}.context.${bKey} must be a boolean or expression string.`);
@@ -2572,12 +2575,31 @@ function validateManifest(
     if (tierTbl && !(tierTbl in tables)) {
       errors.push(`actorGenerator.levelScaling references unknown tierTableId '${tierTbl}'.`);
     }
-    if (hasRoles) {
-      for (const preset of m.actorGenerator.presets || []) {
-        if (preset?.role && !(preset.role in roles)) {
-          errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
-        }
+    const checkEpithetList = (label        , val     ) => {
+      if (val === undefined) return;
+      if (!Array.isArray(val) || val.some((s     ) => typeof s !== 'string' || !s.trim())) {
+        errors.push(`${label} must be an array of non-empty strings.`);
       }
+    };
+    const checkEpithetMap = (label        , val     ) => {
+      if (val === undefined) return;
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        errors.push(`${label} must be an object mapping keys to arrays of non-empty strings.`);
+        return;
+      }
+      for (const [k, list] of Object.entries(val)) {
+        if (!k.trim()) {
+          errors.push(`${label} contains an empty key.`);
+          continue;
+        }
+        checkEpithetList(`${label}.${k}`, list);
+      }
+    };
+    for (const preset of m.actorGenerator.presets || []) {
+      if (hasRoles && preset?.role && !(preset.role in roles)) {
+        errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
+      }
+      checkEpithetList(`actorGenerator.presets.${preset?.id || '?'}.spawnEpithets`, preset?.spawnEpithets);
     }
     const presetIds = new Set((m.actorGenerator.presets || []).map((p) => p.id));
     for (const enc of m.actorGenerator.encounterTemplates || []) {
@@ -2586,8 +2608,12 @@ function validateManifest(
           errors.push(`actorGenerator encounterTemplate '${enc.id}' references unknown presetId '${sp.presetId}'.`);
         }
         if (sp.countExpr) checkAst(`actorGenerator.encounterTemplate.${enc.id}.countExpr`, sp.countExpr);
+        checkEpithetList(`actorGenerator.encounterTemplate.${enc.id}.spawns.spawnEpithets`, sp?.spawnEpithets);
       }
     }
+    checkEpithetList('actorGenerator.spawnEpithets', m.actorGenerator.spawnEpithets);
+    checkEpithetMap('actorGenerator.spawnEpithetsByRole', m.actorGenerator.spawnEpithetsByRole);
+    checkEpithetMap('actorGenerator.spawnEpithetsByType', m.actorGenerator.spawnEpithetsByType);
     checkAst('actorGenerator.juvenileWhenExpr', m.actorGenerator.juvenileWhenExpr);
     checkAst('actorGenerator.suppressAdultAppearanceWhenExpr', m.actorGenerator.suppressAdultAppearanceWhenExpr);
     for (const pool of m.actorGenerator.appearancePools || []) {
@@ -2722,7 +2748,7 @@ function validateManifest(
     }
   }
   if (m.context) {
-    for (const k of ['includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeNumericStatsInMemory']         ) {
+    for (const k of ['includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeNumericStatsInMemory', 'includeNextTurnInAn']         ) {
       checkConditionalFlag(`context.${k}`, (m.context       )[k]);
     }
   }
@@ -2738,7 +2764,7 @@ function validateManifest(
       }
     }
     if (mv?.context) {
-      for (const k of ['includeNumericStatsInMemory', 'includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeLoadoutInMemory', 'includeRelationsInMemory', 'includeUniformPenaltiesInAn']         ) {
+      for (const k of ['includeNumericStatsInMemory', 'includeAppearanceInMemory', 'includeImageTagsInMemory', 'includeLoadoutInMemory', 'includeRelationsInMemory', 'includeUniformPenaltiesInAn', 'includeNextTurnInAn']         ) {
         checkConditionalFlag(`sceneModes.${mk}.context.${k}`, (mv.context       )[k]);
       }
     }
@@ -4592,6 +4618,26 @@ function getEffectiveSettingDefs(compiled                 )               {
       type: 'boolean',
       default: compiled.manifest.observer?.autoApplyStage === true,
       group: 'Observer',
+    });
+  }
+  if ((compiled.manifest.aiTurnActions?.length || 0) > 0 && !defs.some((d) => d.key === 'batchAiTurns')) {
+    defs.push({
+      key: 'batchAiTurns',
+      label: 'Batch AI Turns',
+      description: 'Combine consecutive AI enemy turns into one cohesive wave before the next player turn.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
+    });
+  }
+  if (compiled.id !== 'unloaded' && !defs.some((d) => d.key === 'autoParagraphBreak')) {
+    defs.push({
+      key: 'autoParagraphBreak',
+      label: 'Auto Newline After Turn',
+      description: 'Automatically insert a paragraph break after a turn completes when documentEdit is allowed.',
+      type: 'boolean',
+      default: true,
+      group: 'Combat',
     });
   }
   return defs;
@@ -10070,6 +10116,27 @@ function getCurrentTurnInfo(_compiled                 , store            )      
     order,
   };
 }
+function getConsecutiveAiTurnActorIds(
+  compiled                 ,
+  store            ,
+  maxCount = 4
+)           {
+  const info = getCurrentTurnInfo(compiled, store);
+  if (!info.active || !info.currentActor || info.currentActor.playerControlled) return [];
+  const cap = Math.max(1, Math.min(info.order.length, Math.floor(maxCount)));
+  const out           = [];
+  for (let offset = 0; offset < info.order.length && out.length < cap; offset++) {
+    const idx = (info.index + offset) % info.order.length;
+    if (offset > 0 && idx === info.index) break;
+    const entry = info.order[idx];
+    const actor = store.actors[entry.actorId];
+    if (!actor || !actor.inScene) continue;
+    if (actor.playerControlled) break;
+    if (shouldSkipActorTurn(compiled, store, actor.id)) continue;
+    out.push(actor.id);
+  }
+  return out;
+}
 function startTurnTracker(
   compiled                 ,
   store            ,
@@ -11542,6 +11609,101 @@ function parseAiActorJson(
     },
   };
 }
+const DEFAULT_SPAWN_EPITHETS = ['Scarred', 'Lanky', 'Broad', 'Wiry', 'Grim', 'Quick', 'Heavy', 'Sly'];
+
+function cleanEpithetList(arr         )           {
+  if (!Array.isArray(arr)) return [];
+  const out           = [];
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function lookupEpithetMapCaseInsensitive(map                                      , key                    )           {
+  if (!map || !key) return [];
+  const target = key.trim().toLowerCase();
+  if (!target) return [];
+  for (const [k, v] of Object.entries(map)) {
+    if (k.trim().toLowerCase() === target) {
+      const cleaned = cleanEpithetList(v);
+      if (cleaned.length > 0) return cleaned;
+    }
+  }
+  return [];
+}
+
+function stripLevelSuffix(label                    )         {
+  return String(label || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function resolveSpawnEpithetPool(
+  compiled                 ,
+  opts
+
+    = {}
+)           {
+  // 1. Per-encounter-spawn override
+  const spawnPool = cleanEpithetList(opts.spawn?.spawnEpithets);
+  if (spawnPool.length > 0) return spawnPool;
+
+  // 2. Per-preset override
+  const presetPool = cleanEpithetList(opts.preset?.spawnEpithets);
+  if (presetPool.length > 0) return presetPool;
+
+  const ag = compiled.manifest.actorGenerator;
+  const byType = ag?.spawnEpithetsByType;
+  if (byType && typeof byType === 'object') {
+    const rawName = stripLevelSuffix(opts.baseName || opts.spawn?.namePrefix || opts.preset?.label);
+    const mergedAxes                         = {
+      ...(opts.preset?.axisValues || {}),
+      ...(opts.axisValues || {}),
+    };
+    const exactCandidates                            = [
+      opts.preset?.id,
+      rawName,
+      rawName ? rawName.toLowerCase().replace(/\s+/g, '_') : undefined,
+      mergedAxes.enemyType,
+      mergedAxes.creatureType,
+      mergedAxes.monsterType,
+      mergedAxes.species,
+      mergedAxes.race,
+      mergedAxes.ancestry,
+      mergedAxes.kind,
+      mergedAxes.type,
+      opts.archetype,
+      opts.preset?.archetype,
+    ];
+    for (const candidate of exactCandidates) {
+      const matched = lookupEpithetMapCaseInsensitive(byType, candidate);
+      if (matched.length > 0) return matched;
+    }
+
+    // Fallback token match from rightmost noun to leftmost (e.g. "Abyssal Dragon" -> "dragon")
+    const tokenSources = [rawName, stripLevelSuffix(opts.preset?.label)];
+    for (const src of tokenSources) {
+      if (!src) continue;
+      const tokens = src.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+      for (let t = tokens.length - 1; t >= 0; t--) {
+        const matched = lookupEpithetMapCaseInsensitive(byType, tokens[t]);
+        if (matched.length > 0) return matched;
+      }
+    }
+  }
+
+  // 4. Per-role map
+  const rolePool = lookupEpithetMapCaseInsensitive(ag?.spawnEpithetsByRole, opts.role);
+  if (rolePool.length > 0) return rolePool;
+
+  // 5. Ruleset-wide flat fallback
+  const flatPool = cleanEpithetList(ag?.spawnEpithets);
+  if (flatPool.length > 0) return flatPool;
+
+  // 6. Default engine fallback
+  return DEFAULT_SPAWN_EPITHETS;
+}
 function spawnEncounter(
   compiled                 ,
   store            ,
@@ -11574,18 +11736,44 @@ function spawnEncounter(
   const baseLevel = Math.max(1, activeActor?.level || 1);
   const presets = compiled.manifest.actorGenerator?.presets || [];
   const spawned                      = [];
+  const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
 
   for (const sp of template.spawns || []) {
     const preset = sp.presetId ? presets.find((p) => p.id === sp.presetId) : undefined;
     const rawCount = sp.countExpr ? Number(evalExpr(sp.countExpr, { actor: activeActor, stage: store.stage, world: store.world }, { rng }).value ?? 1) : 1;
     const count = Math.max(1, Math.min(6, Math.round(rawCount)));
+    const baseSpec = preset ? applyPresetToSpec(preset) : {};
+    const role = sp.role || baseSpec.role || 'creature';
+    const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
+    const mergedAxisValues = { ...(baseSpec.axisValues || {}), ...(sp.axisValues || {}) };
+    const baseName =
+      sp.namePrefix
+      || (preset?.label ? preset.label.replace(/\s*\(Lv\.\s*\d+\)\s*$/i, '').trim() : '')
+      || getRoleLabel(compiled, role);
+    const epithetPool = resolveSpawnEpithetPool(compiled, {
+      spawn: sp,
+      preset,
+      role,
+      baseName,
+      axisValues: mergedAxisValues,
+      archetype: baseSpec.archetype,
+    });
+    const startOffset = Math.floor(rng.nextFloat() * epithetPool.length) % epithetPool.length;
     for (let i = 0; i < count; i++) {
-      const baseSpec = preset ? applyPresetToSpec(preset) : {};
-      const role = sp.role || baseSpec.role || 'creature';
-      const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
       const lv = Math.max(1, baseLevel + (sp.levelOffset ?? 0));
-      const baseName = sp.namePrefix || preset?.label || getRoleLabel(compiled, role);
-      const name = count > 1 ? `${baseName} ${i + 1}` : baseName;
+      let name = baseName;
+      if (count > 1 || usedNames.has(baseName.toLowerCase())) {
+        let picked = '';
+        for (let k = 0; k < epithetPool.length; k++) {
+          const candidate = `${epithetPool[(startOffset + k) % epithetPool.length]} ${baseName}`;
+          if (!usedNames.has(candidate.toLowerCase())) {
+            picked = candidate;
+            break;
+          }
+        }
+        name = picked || `${baseName} ${i + 1}`;
+      }
+      usedNames.add(name.toLowerCase());
       const gen = generateActorFromSpec(
         compiled,
         store,
@@ -11596,7 +11784,7 @@ function spawnEncounter(
           faction,
           level: lv,
           playerControlled: false,
-          axisValues: { ...(baseSpec.axisValues || {}), ...(sp.axisValues || {}) },
+          axisValues: { ...mergedAxisValues },
         },
         { rng, commit: true, switchTo: false }
       );
@@ -14343,10 +14531,10 @@ async function stageAiTurnPlan(
           action: { id: chosen.id, label: chosen.label },
           check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
         }).trim()
-      : `${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+      : `${chosen.label}${defender ? ` against ${defender.name}` : ''} — ${res.outcomeLabel}`;
     const cue = cleanIntent
-      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact attempt and outcome.`
-      : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome.`;
+      ? `AI Turn (${actor.name}): ${cleanIntent} (${res.outcomeLabel}). Narrate this exact attempt and outcome in one tight paragraph, leaving the target's response open.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome in one tight paragraph, leaving the target's response open.`;
 
     const plan                  = {
       actorId: actor.id,
@@ -14504,22 +14692,54 @@ async function stageAiTurnPlan(
 
   return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
 }
+function combineBatchedAiTurnPlans(
+  _compiled                 ,
+  store            ,
+  plans
+)                  {
+  const valid = plans.filter(Boolean);
+  if (valid.length === 1) {
+    store.ui.pendingTurnPlan = valid[0];
+    store.ui.primedCue = valid[0].cue;
+    store.stateRev++;
+    return valid[0];
+  }
+  const lead                  = { ...valid[0], batchedPlans: valid };
+  const beats = valid.map((p, i) => {
+    const prefix = i === 0 ? 'First' : i === valid.length - 1 ? 'Finally' : 'Then';
+    if (p.intent) {
+      return `${prefix}, ${p.actorName} ${p.intent} (${p.outcomeLabel || p.label})`;
+    }
+    const targetBit = p.targetName ? ` against ${p.targetName}` : '';
+    const outBit = p.outcomeLabel ? ` — ${p.outcomeLabel}` : '';
+    return `${prefix}, ${p.actorName} attempts ${p.label.toLowerCase()}${targetBit}${outBit}`;
+  });
+  const waveCue = `AI Wave (Round ${lead.round}): ${beats.join('; ')}. Narrate these linked enemy beats concisely in 1-2 tight paragraphs and end with a clear opening for the player to act.`;
+  lead.cue = waveCue;
+  store.ui.pendingTurnPlan = lead;
+  store.ui.primedCue = waveCue;
+  store.stateRev++;
+  return lead;
+}
 function commitPendingTurnPlan(
   compiled                 ,
   store            ,
   opts                = {}
-)                                                                                                     {
+)                                                                                                                           {
   const plan = store.ui.pendingTurnPlan;
-  if (!plan) return { committed: false, changes: [], cues: [], summary: '' };
+  if (!plan) return { committed: false, batchedCount: 0, changes: [], cues: [], summary: '' };
   store.ui.pendingTurnPlan = null;
 
   const rng = opts.rng ?? createRng();
-  const actor = store.actors[plan.actorId];
-  const defender = plan.targetId ? store.actors[plan.targetId] : undefined;
+  const plansToCommit = Array.isArray(plan.batchedPlans) && plan.batchedPlans.length > 0 ? plan.batchedPlans : [plan];
   const changes           = [];
   const cues           = [];
 
-  if (actor) {
+  for (const subPlan of plansToCommit) {
+    const actor = store.actors[subPlan.actorId];
+    const defender = subPlan.targetId ? store.actors[subPlan.targetId] : undefined;
+    if (!actor) continue;
+
     const beforeRes                                         = {};
     const beforeConds                              = {};
     for (const a of [actor, ...(defender ? [defender] : [])]) {
@@ -14527,16 +14747,16 @@ function commitPendingTurnPlan(
       beforeConds[a.id] = new Set((a.conditions || []).map((c) => c.key));
     }
 
-    if (plan.kind === 'item' && plan.itemKey) {
-      const iRes = useItemAction(compiled, store, actor.id, plan.itemKey, plan.itemActionId, {
-        targetId: plan.targetId,
+    if (subPlan.kind === 'item' && subPlan.itemKey) {
+      const iRes = useItemAction(compiled, store, actor.id, subPlan.itemKey, subPlan.itemActionId, {
+        targetId: subPlan.targetId,
         rng,
       });
       if (iRes.message) cues.push(iRes.message);
       cues.push(...iRes.cues);
     }
 
-    if (plan.stagedActions.length > 0) {
+    if (subPlan.stagedActions.length > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
       const ctx                      = {
         actor,
@@ -14546,15 +14766,15 @@ function commitPendingTurnPlan(
         mod: computed.mod,
         derived: computed.derived,
         res: actor.res,
-        effectiveAttr: plan.effectiveAttr ?? 0,
-        defenderAttr: plan.defenderAttr ?? 0,
-        modVal: plan.modVal ?? 0,
-        total: plan.total ?? 0,
-        dc: plan.dc ?? 0,
+        effectiveAttr: subPlan.effectiveAttr ?? 0,
+        defenderAttr: subPlan.defenderAttr ?? 0,
+        modVal: subPlan.modVal ?? 0,
+        total: subPlan.total ?? 0,
+        dc: subPlan.dc ?? 0,
         world: store.world,
         stage: store.stage,
       };
-      const hr = executeHookActions(compiled, store, plan.stagedActions, ctx, { rng, applyResourceDelta });
+      const hr = executeHookActions(compiled, store, subPlan.stagedActions, ctx, { rng, applyResourceDelta });
       cues.push(...hr.cues);
     }
 
@@ -14570,10 +14790,14 @@ function commitPendingTurnPlan(
   }
 
   store.stateRev++;
-  const summary = changes.length > 0
-    ? `Applied AI Turn (${plan.actorName}): ${changes.join(', ')}`
-    : `Applied AI Turn (${plan.actorName}): ${plan.label}${plan.outcomeLabel ? ` — ${plan.outcomeLabel}` : ''}`;
-  return { committed: true, plan, changes, cues, summary };
+  const summary = plansToCommit.length > 1
+    ? changes.length > 0
+      ? `Applied AI Wave (${plansToCommit.length} turns): ${changes.join(', ')}`
+      : `Applied AI Wave (${plansToCommit.length} turns): ${plansToCommit.map((p) => p.actorName).join(', ')}`
+    : changes.length > 0
+      ? `Applied AI Turn (${plan.actorName}): ${changes.join(', ')}`
+      : `Applied AI Turn (${plan.actorName}): ${plan.label}${plan.outcomeLabel ? ` — ${plan.outcomeLabel}` : ''}`;
+  return { committed: true, plan, batchedCount: plansToCommit.length, changes, cues, summary };
 }
 async function runAiTurnAction(
   compiled                 ,
@@ -16331,8 +16555,23 @@ function buildAuthorNoteBlock(
   if (turnInfo.active && turnInfo.currentActor) {
     const cur = turnInfo.currentActor;
     const roleLabel = getRoleLabel(compiled, cur.role);
-    const nextPart = turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
-    if (cur.playerControlled) {
+    const batchedPlans = store.ui.pendingTurnPlan?.batchedPlans;
+    const isWave = Array.isArray(batchedPlans) && batchedPlans.length > 1;
+    const isCombatTurn = modeKey
+      ? modeKey === 'combat' || isWave
+      : store.stage.roundScale === 'combat' || isWave;
+    const includeNext = modeCtx?.includeNextTurnInAn !== undefined
+      ? evalConditionFlag(modeCtx.includeNextTurnInAn, flagCtx, !isCombatTurn)
+      : evalConditionFlag(ctxCfg?.includeNextTurnInAn, flagCtx, !isCombatTurn);
+    const nextPart = includeNext && turnInfo.nextActor && turnInfo.nextActor.id !== cur.id ? ` Next: ${turnInfo.nextActor.name}.` : '';
+    const pacingCue = modeCtx?.combatPacingCue || ctxCfg?.combatPacingCue || 'Keep this beat to 1 concise paragraph focused strictly on this actor, then pause for the next response.';
+    if (isWave) {
+      const waveNames = batchedPlans .map((p) => p.actorName).join(', ');
+      lines.push({
+        text: `Current Turn (Round ${turnInfo.round}): Enemy Wave (${waveNames}) — narrate this linked enemy exchange concisely in 1-2 tight paragraphs; do NOT write actions or dialogue for player-controlled characters.`,
+        priority: 945,
+      });
+    } else if (cur.playerControlled) {
       lines.push({
         text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (Player-Controlled ${roleLabel}) — describe the immediate situation and NPC reactions, leaving ${cur.name}'s actions and dialogue to the player.${nextPart}`,
         priority: 945,
@@ -16342,7 +16581,7 @@ function buildAuthorNoteBlock(
         ? ` (${cur.flags.aiBehaviorHint.trim()})`
         : '';
       lines.push({
-        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${nextPart}`,
+        text: `Current Turn (Round ${turnInfo.round}): ${cur.name} (AI-Controlled ${roleLabel}) — act in-character for ${cur.name}${hint}.${isCombatTurn ? ` ${pacingCue}` : ''}${nextPart}`,
         priority: 945,
       });
     }
@@ -18077,12 +18316,19 @@ function renderPlayTab(compiled                 , store            , actions    
             uiText(`Round ${info.round} · Turn: ${cur.name} (${ctrl})${initBit}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
             uiText(strip, { fontSize: UI_FONT.sm, opacity: '0.9' }),
             ...(store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId === cur.id
-              ? [uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs })]
+              ? [
+                  store.ui.pendingTurnPlan.batchedPlans && store.ui.pendingTurnPlan.batchedPlans.length > 1
+                    ? uiText(`⏳ Wave (${store.ui.pendingTurnPlan.batchedPlans.length} AI): ${store.ui.pendingTurnPlan.batchedPlans.map((p) => p.actorName).join(', ')}`, { fontSize: UI_FONT.xs })
+                    : uiText(`⏳ Planned (${store.ui.pendingTurnPlan.plannedBy === 'ai' ? 'AI' : 'Fallback'}): ${store.ui.pendingTurnPlan.label}${store.ui.pendingTurnPlan.targetName ? ` → ${store.ui.pendingTurnPlan.targetName}` : ''}${store.ui.pendingTurnPlan.outcomeLabel ? ` (${store.ui.pendingTurnPlan.outcomeLabel})` : ''}`, { fontSize: UI_FONT.xs }),
+                ]
               : []),
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
-                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(cur.id), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  ? [
+                      uiBtn('Play AI', () => actions.onRunAiTurns?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                      uiBtn('AI Action', () => actions.onRunAiPlanner?.(cur.id), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+                    ]
                   : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
@@ -21683,6 +21929,12 @@ async function runSlashCommand(
     if (restLow === 'next') {
       return advanceTurn(compiled, store, { rng: deps.rng });
     }
+    if (restLow === 'play' || restLow === 'runai') {
+      if (typeof deps.onRunAiTurns === 'function') {
+        return await deps.onRunAiTurns();
+      }
+      return { ok: false, message: 'Auto AI turn play is only available inside the live host.' };
+    }
     if (restLow === 'end' || restLow === 'stop') {
       return endTurnTracker(store);
     }
@@ -23102,6 +23354,7 @@ async function registerInterpreterHost(
   let actorGenRunning = false;
   let storyStartRunning = false;
   let stageExtractRunning = false;
+  let autoContinueAiTurnsRemaining = 0;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
   let lorebookEditPrompted = false;
@@ -23856,6 +24109,102 @@ async function registerInterpreterHost(
     }
   }
 
+  async function ensureDocumentParagraphBreak()                   {
+    if (!resolveSettingsMap(compiled, store).autoParagraphBreak) return false;
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      const allowed = Boolean(await hostApi.v1.permissions.has('documentEdit'));
+      if (!allowed) return false;
+    }
+    const docText = await readDocumentText();
+    if (!docText || !docText.trim()) return false;
+    if (docText.endsWith('\n\n')) return false;
+    const sep = docText.endsWith('\n') ? '\n' : '\n\n';
+    try {
+      if (typeof hostApi?.v1?.document?.append === 'function') {
+        await hostApi.v1.document.append(sep);
+        return true;
+      }
+      if (typeof hostApi?.v1?.document?.appendParagraph === 'function') {
+        await hostApi.v1.document.appendParagraph({ text: '' });
+        return true;
+      }
+      if (typeof hostApi?.v1?.document?.set === 'function') {
+        await hostApi.v1.document.set(`${docText}${sep}`);
+        return true;
+      }
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to append paragraph break:', e?.message || e);
+    }
+    return false;
+  }
+
+  async function runSingleAiActorPlan(
+    actorId        ,
+    passOpts                                                                      = {}
+  )                                                                                      {
+    const actor = store.actors[actorId];
+    if (!actor) return { ok: false, message: 'No active actor.', plannedBy: 'fallback' };
+    if (actor.playerControlled && !passOpts.forcePlayer) {
+      return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.`, plannedBy: 'fallback' };
+    }
+    const lockInfo = getMatchingAiTurnLock(compiled, store, actor);
+    if (lockInfo.locked && !lockInfo.forceActionId) {
+      const locked = await stageAiTurnPlan(compiled, store, {
+        actorId: actor.id,
+        plannedBy: 'ai',
+        force: passOpts.forcePlayer,
+        readShard,
+      });
+      return { ok: locked.ok, plan: locked.plan, message: locked.message, plannedBy: 'ai' };
+    }
+    const baseStory = (await readDocumentText()).slice(-1200).trim();
+    const recentStory = passOpts.extraContext ? `${baseStory}\n\n${passOpts.extraContext}`.trim() : baseStory;
+    if (typeof hostApi?.v1?.generate === 'function') {
+      const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
+      if (eligible.length > 0 || lockInfo.forceActionId) {
+        const cfg = compiled.manifest.aiTurnPlanner;
+        const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
+        try {
+          const resp = await hostApi.v1.generate(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            {
+              model,
+              temperature: cfg?.temperature ?? 0.3,
+              max_tokens: cfg?.maxTokens ?? 180,
+            }
+          );
+          const rawText = extractGenerateText(resp);
+          const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
+          const plannedBy = parsed.valid ? 'ai' : 'fallback';
+          const staged = await stageAiTurnPlan(compiled, store, {
+            actorId: actor.id,
+            actionId: passOpts.actionId || lockInfo.forceActionId || (parsed.valid ? parsed.actionId : undefined),
+            targetId: parsed.valid ? parsed.targetId : undefined,
+            attr: parsed.valid ? parsed.attr : undefined,
+            intent: parsed.valid ? parsed.intent : undefined,
+            plannedBy,
+            force: passOpts.forcePlayer,
+            readShard,
+          });
+          return { ok: staged.ok, plan: staged.plan, message: staged.message, plannedBy };
+        } catch (e     ) {
+          hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
+        }
+      }
+    }
+    const fallback = await stageAiTurnPlan(compiled, store, {
+      actorId: actor.id,
+      actionId: passOpts.actionId || lockInfo.forceActionId,
+      plannedBy: 'fallback',
+      force: passOpts.forcePlayer,
+      readShard,
+    });
+    return { ok: fallback.ok, plan: fallback.plan, message: fallback.message, plannedBy: 'fallback' };
+  }
+
   async function runAiPlannerPass(passOpts                                                                                   = {})                                            {
     if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
     const turnInfo = getCurrentTurnInfo(compiled, store);
@@ -23872,70 +24221,65 @@ async function registerInterpreterHost(
     if (existing && existing.actorId === actor.id && existing.round === curRound && !passOpts.replan) {
       return { ok: true, message: `Reusing staged AI turn plan: ${existing.label}` };
     }
-    const lockInfo = getMatchingAiTurnLock(compiled, store, actor);
-    if (lockInfo.locked && !lockInfo.forceActionId) {
-      const locked = await stageAiTurnPlan(compiled, store, {
-        actorId: actor.id,
-        plannedBy: 'ai',
-        force: passOpts.forcePlayer,
-        readShard,
-      });
-      if (locked.ok) appendLog(store, `[AI Lock] ${locked.message}`);
-      return { ok: locked.ok, message: locked.message };
-    }
     plannerRunning = true;
     try {
-      const recentStory = (await readDocumentText()).slice(-1200).trim();
-      if (typeof hostApi?.v1?.generate === 'function') {
-        const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
-        if (eligible.length > 0 || lockInfo.forceActionId) {
-          const cfg = compiled.manifest.aiTurnPlanner;
-          const model = cfg?.model || compiled.manifest.observer?.model || 'glm-4-6';
-          try {
-            const resp = await hostApi.v1.generate(
-              [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
-              ],
-              {
-                model,
-                temperature: cfg?.temperature ?? 0.3,
-                max_tokens: cfg?.maxTokens ?? 180,
-              }
-            );
-            const rawText = extractGenerateText(resp);
-            const parsed = parseAiPlannerJson(rawText, compiled, store, actor, eligible);
-            const plannedBy = parsed.valid ? 'ai' : 'fallback';
-            const staged = await stageAiTurnPlan(compiled, store, {
-              actorId: actor.id,
-              actionId: passOpts.actionId || lockInfo.forceActionId || (parsed.valid ? parsed.actionId : undefined),
-              targetId: parsed.valid ? parsed.targetId : undefined,
-              attr: parsed.valid ? parsed.attr : undefined,
-              intent: parsed.valid ? parsed.intent : undefined,
-              plannedBy,
-              force: passOpts.forcePlayer,
-              readShard,
+      const isCombatMode = store.stage.mode === 'combat' || store.stage.roundScale === 'combat';
+      const shouldBatch =
+        turnInfo.active &&
+        isCombatMode &&
+        !passOpts.actorId &&
+        !passOpts.actionId &&
+        !passOpts.forcePlayer &&
+        Boolean(resolveSettingsMap(compiled, store).batchAiTurns);
+      if (shouldBatch) {
+        const waveIds = getConsecutiveAiTurnActorIds(compiled, store, 4);
+        if (waveIds.length > 1) {
+          const wavePlans        = [];
+          const priorBeats           = [];
+          for (const wId of waveIds) {
+            const single = await runSingleAiActorPlan(wId, {
+              extraContext: priorBeats.length > 0 ? `Earlier in this enemy wave:\n${priorBeats.join('\n')}` : '',
             });
-            const tag = plannedBy === 'ai' ? '[AI]' : '[Fallback]';
-            if (staged.ok) appendLog(store, `${tag} ${staged.message}`);
-            return { ok: staged.ok, message: staged.ok ? `${tag} ${staged.message}` : staged.message };
-          } catch (e     ) {
-            hostApi.v1.error?.('[LitRPG-Naiscript] AI Planner generate error (falling back):', e?.message || e);
+            if (single.ok && single.plan) {
+              wavePlans.push(single.plan);
+              priorBeats.push(`- ${single.plan.actorName}: ${single.plan.label}${single.plan.targetName ? ` vs ${single.plan.targetName}` : ''}${single.plan.outcomeLabel ? ` (${single.plan.outcomeLabel})` : ''}`);
+            }
+          }
+          if (wavePlans.length > 1) {
+            const wave = combineBatchedAiTurnPlans(compiled, store, wavePlans);
+            appendLog(store, `[AI Wave] ${wavePlans.map((p) => p.actorName).join(', ')}`);
+            return { ok: true, message: wave.cue };
           }
         }
       }
-      const fallback = await stageAiTurnPlan(compiled, store, {
-        actorId: actor.id,
-        actionId: passOpts.actionId || lockInfo.forceActionId,
-        plannedBy: 'fallback',
-        force: passOpts.forcePlayer,
-        readShard,
-      });
-      if (fallback.ok) appendLog(store, `[Fallback] ${fallback.message}`);
-      return { ok: fallback.ok, message: fallback.ok ? `[Fallback] ${fallback.message}` : fallback.message };
+      const single = await runSingleAiActorPlan(targetActorId, passOpts);
+      const tag = single.plannedBy === 'ai' ? '[AI]' : '[Fallback]';
+      if (single.ok) appendLog(store, `${tag} ${single.message}`);
+      return { ok: single.ok, message: single.ok ? `${tag} ${single.message}` : single.message };
     } finally {
       plannerRunning = false;
     }
+  }
+
+  async function runAiTurnsAuto()                                            {
+    const turnInfo = getCurrentTurnInfo(compiled, store);
+    if (!turnInfo.active || !turnInfo.currentActor) {
+      return { ok: false, message: 'Turn tracker is inactive.' };
+    }
+    if (turnInfo.currentActor.playerControlled) {
+      return { ok: false, message: `It is ${turnInfo.currentActor.name}'s (Player) turn.` };
+    }
+    const planRes = await runAiPlannerPass({ replan: false });
+    if (!planRes.ok) return planRes;
+    await ensureDocumentParagraphBreak();
+    autoContinueAiTurnsRemaining = resolveSettingsMap(compiled, store).batchAiTurns ? 0 : 6;
+    await persistStore();
+    await syncMemoryAndAn();
+    await dispatcher.requestUpdate();
+    const genRes = await triggerEditorGenerate();
+    return genRes.ok
+      ? { ok: true, message: 'Running AI turn(s)...' }
+      : { ok: true, message: 'AI turn planned & ready — click Send to generate.' };
   }
 
   async function clearAllData()                                            {
@@ -24101,12 +24445,17 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onNextTurn: async () => {
+      autoContinueAiTurnsRemaining = 0;
       pushSnapshot(store);
       store.ui.pendingTurnPlan = null;
       const res = await runSlashCommand(compiled, store, '/turn next', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
+    },
+    onRunAiTurns: async () => {
+      const res = await runAiTurnsAuto();
+      toast(res.message, res.ok ? 'info' : 'warning');
     },
     onToggleAiPlanner: async () => {
       const res = await runSlashCommand(compiled, store, '/aiplan toggle', { readShard, onSelectManifest: actions.onSelectManifest });
@@ -24133,6 +24482,7 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onEndTurns: async () => {
+      autoContinueAiTurnsRemaining = 0;
       const res = await runSlashCommand(compiled, store, '/turn end', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -25281,7 +25631,7 @@ async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -25313,7 +25663,7 @@ async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -25375,7 +25725,7 @@ async function registerInterpreterHost(
       !turnActor.playerControlled &&
       hasMixedOrTurns
     ) {
-      await runAiPlannerPass({ actorId: turnActor.id });
+      await runAiPlannerPass();
       await syncMemoryAndAn();
       await dispatcher.requestUpdate();
       return;
@@ -25391,6 +25741,18 @@ async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onGenerationEnd', async (params     ) => {
+    const isFailedGen = Boolean(
+      params?.aborted ||
+        params?.error ||
+        (typeof params?.text === 'string' && params.text.trim().length === 0)
+    );
+    if (isFailedGen) {
+      autoContinueAiTurnsRemaining = 0;
+      toast('Generation empty or aborted — turn state preserved.', 'warning');
+      await dispatcher.requestUpdate();
+      return;
+    }
+    let committedCount = 1;
     if (store.ui.pendingTurnPlan) {
       const stagedPlan = store.ui.pendingTurnPlan;
       store.ui.pendingTurnPlan = null;
@@ -25398,6 +25760,7 @@ async function registerInterpreterHost(
       store.ui.pendingTurnPlan = stagedPlan;
       const committed = commitPendingTurnPlan(compiled, store);
       if (committed.committed) {
+        committedCount = Math.max(1, committed.batchedCount || 1);
         appendLog(store, committed.summary);
         toast(committed.summary, 'info');
       }
@@ -25416,10 +25779,27 @@ async function registerInterpreterHost(
     }
     clearDeterministicEvents(store);
     if (store.turns?.active && store.turns.autoAdvance) {
-      const tRes = advanceTurn(compiled, store);
-      if (tRes.ok) appendLog(store, tRes.message);
+      for (let i = 0; i < committedCount; i++) {
+        const tRes = advanceTurn(compiled, store);
+        if (tRes.ok) appendLog(store, tRes.message);
+      }
+    }
+    if (store.turns?.active) {
+      await ensureDocumentParagraphBreak();
     }
     await commitMutation(true);
+    if (autoContinueAiTurnsRemaining > 0) {
+      const nextInfo = getCurrentTurnInfo(compiled, store);
+      if (nextInfo.active && nextInfo.currentActor && !nextInfo.currentActor.playerControlled) {
+        autoContinueAiTurnsRemaining--;
+        await runAiPlannerPass({ replan: false });
+        await syncMemoryAndAn();
+        await dispatcher.requestUpdate();
+        await triggerEditorGenerate();
+      } else {
+        autoContinueAiTurnsRemaining = 0;
+      }
+    }
   });
 
   return {

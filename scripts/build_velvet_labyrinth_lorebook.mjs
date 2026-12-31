@@ -133,10 +133,10 @@ const DEFAULT_DELVER_OUTFIT = [
 ];
 
 const VELVET_LABYRINTH_MANIFEST = {
-  schemaVersion: 17,
+  schemaVersion: 18,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.23',
+  version: '1.5.24',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',

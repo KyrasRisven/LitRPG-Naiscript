@@ -951,6 +951,108 @@ export function parseAiActorJson(
   };
 }
 
+export const DEFAULT_SPAWN_EPITHETS = ['Scarred', 'Lanky', 'Broad', 'Wiry', 'Grim', 'Quick', 'Heavy', 'Sly'];
+
+function cleanEpithetList(arr: unknown): string[] {
+  if (!Array.isArray(arr)) return [];
+  const out: string[] = [];
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function lookupEpithetMapCaseInsensitive(map: Record<string, string[]> | undefined, key: string | undefined): string[] {
+  if (!map || !key) return [];
+  const target = key.trim().toLowerCase();
+  if (!target) return [];
+  for (const [k, v] of Object.entries(map)) {
+    if (k.trim().toLowerCase() === target) {
+      const cleaned = cleanEpithetList(v);
+      if (cleaned.length > 0) return cleaned;
+    }
+  }
+  return [];
+}
+
+function stripLevelSuffix(label: string | undefined): string {
+  return String(label || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function resolveSpawnEpithetPool(
+  compiled: CompiledRuleset,
+  opts: {
+    spawn?: EncounterSpawnDef;
+    preset?: ActorGeneratorPresetDef;
+    role?: string;
+    baseName?: string;
+    axisValues?: Record<string, string>;
+    archetype?: string;
+  } = {}
+): string[] {
+  // 1. Per-encounter-spawn override
+  const spawnPool = cleanEpithetList(opts.spawn?.spawnEpithets);
+  if (spawnPool.length > 0) return spawnPool;
+
+  // 2. Per-preset override
+  const presetPool = cleanEpithetList(opts.preset?.spawnEpithets);
+  if (presetPool.length > 0) return presetPool;
+
+  const ag = compiled.manifest.actorGenerator;
+  const byType = ag?.spawnEpithetsByType;
+  if (byType && typeof byType === 'object') {
+    const rawName = stripLevelSuffix(opts.baseName || opts.spawn?.namePrefix || opts.preset?.label);
+    const mergedAxes: Record<string, string> = {
+      ...(opts.preset?.axisValues || {}),
+      ...(opts.axisValues || {}),
+    };
+    const exactCandidates: Array<string | undefined> = [
+      opts.preset?.id,
+      rawName,
+      rawName ? rawName.toLowerCase().replace(/\s+/g, '_') : undefined,
+      mergedAxes.enemyType,
+      mergedAxes.creatureType,
+      mergedAxes.monsterType,
+      mergedAxes.species,
+      mergedAxes.race,
+      mergedAxes.ancestry,
+      mergedAxes.kind,
+      mergedAxes.type,
+      opts.archetype,
+      opts.preset?.archetype,
+    ];
+    for (const candidate of exactCandidates) {
+      const matched = lookupEpithetMapCaseInsensitive(byType, candidate);
+      if (matched.length > 0) return matched;
+    }
+
+    // Fallback token match from rightmost noun to leftmost (e.g. "Abyssal Dragon" -> "dragon")
+    const tokenSources = [rawName, stripLevelSuffix(opts.preset?.label)];
+    for (const src of tokenSources) {
+      if (!src) continue;
+      const tokens = src.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+      for (let t = tokens.length - 1; t >= 0; t--) {
+        const matched = lookupEpithetMapCaseInsensitive(byType, tokens[t]);
+        if (matched.length > 0) return matched;
+      }
+    }
+  }
+
+  // 4. Per-role map
+  const rolePool = lookupEpithetMapCaseInsensitive(ag?.spawnEpithetsByRole, opts.role);
+  if (rolePool.length > 0) return rolePool;
+
+  // 5. Ruleset-wide flat fallback
+  const flatPool = cleanEpithetList(ag?.spawnEpithets);
+  if (flatPool.length > 0) return flatPool;
+
+  // 6. Default engine fallback
+  return DEFAULT_SPAWN_EPITHETS;
+}
+
 export function spawnEncounter(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -983,18 +1085,44 @@ export function spawnEncounter(
   const baseLevel = Math.max(1, activeActor?.level || 1);
   const presets = compiled.manifest.actorGenerator?.presets || [];
   const spawned: ActorRuntimeState[] = [];
+  const usedNames = new Set(Object.values(store.actors).map((a) => a.name.toLowerCase()));
 
   for (const sp of template.spawns || []) {
     const preset = sp.presetId ? presets.find((p) => p.id === sp.presetId) : undefined;
     const rawCount = sp.countExpr ? Number(evalExpr(sp.countExpr, { actor: activeActor, stage: store.stage, world: store.world }, { rng }).value ?? 1) : 1;
     const count = Math.max(1, Math.min(6, Math.round(rawCount)));
+    const baseSpec = preset ? applyPresetToSpec(preset) : {};
+    const role = sp.role || baseSpec.role || 'creature';
+    const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
+    const mergedAxisValues = { ...(baseSpec.axisValues || {}), ...(sp.axisValues || {}) };
+    const baseName =
+      sp.namePrefix
+      || (preset?.label ? preset.label.replace(/\s*\(Lv\.\s*\d+\)\s*$/i, '').trim() : '')
+      || getRoleLabel(compiled, role);
+    const epithetPool = resolveSpawnEpithetPool(compiled, {
+      spawn: sp,
+      preset,
+      role,
+      baseName,
+      axisValues: mergedAxisValues,
+      archetype: baseSpec.archetype,
+    });
+    const startOffset = Math.floor(rng.nextFloat() * epithetPool.length) % epithetPool.length;
     for (let i = 0; i < count; i++) {
-      const baseSpec = preset ? applyPresetToSpec(preset) : {};
-      const role = sp.role || baseSpec.role || 'creature';
-      const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
       const lv = Math.max(1, baseLevel + (sp.levelOffset ?? 0));
-      const baseName = sp.namePrefix || preset?.label || getRoleLabel(compiled, role);
-      const name = count > 1 ? `${baseName} ${i + 1}` : baseName;
+      let name = baseName;
+      if (count > 1 || usedNames.has(baseName.toLowerCase())) {
+        let picked = '';
+        for (let k = 0; k < epithetPool.length; k++) {
+          const candidate = `${epithetPool[(startOffset + k) % epithetPool.length]} ${baseName}`;
+          if (!usedNames.has(candidate.toLowerCase())) {
+            picked = candidate;
+            break;
+          }
+        }
+        name = picked || `${baseName} ${i + 1}`;
+      }
+      usedNames.add(name.toLowerCase());
       const gen = generateActorFromSpec(
         compiled,
         store,
@@ -1005,7 +1133,7 @@ export function spawnEncounter(
           faction,
           level: lv,
           playerControlled: false,
-          axisValues: { ...(baseSpec.axisValues || {}), ...(sp.axisValues || {}) },
+          axisValues: { ...mergedAxisValues },
         },
         { rng, commit: true, switchTo: false }
       );
