@@ -57,6 +57,7 @@ import {
 import { applyResourceDelta, executeSpendAction } from '../engine/transactions.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActiveActorPowerDefs } from '../manifest/itemEffects.ts';
+import { createHomebrewDraft, listOverlayEntries } from '../engine/homebrew.ts';
 import {
   applyClassToActor,
   changeActorRole,
@@ -786,16 +787,17 @@ export async function runSlashCommand(
     return equipCostume(compiled, store, actor.id, query, { enforceTurn: true, rng: deps.rng });
   }
 
-  if (low === '/power' || low.startsWith('/power ')) {
+  if (low === '/power' || low.startsWith('/power ') || low === '/feat' || low.startsWith('/feat ')) {
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
-    const rest = cmd.slice(6).trim();
+    const isFeat = low.startsWith('/feat');
+    const rest = cmd.slice(isFeat ? 5 : 6).trim();
     const parts = rest.split(/\s+/).filter(Boolean);
     const sub = (parts[0] || '').toLowerCase();
     if (!sub || sub === 'list') {
       const active = getActiveActorPowerDefs(compiled, store, actor);
-      if (active.length === 0) return { ok: true, message: 'No active powers.' };
-      return { ok: true, message: `Powers: ${active.map((p) => p.name).join(', ')}` };
+      if (active.length === 0) return { ok: true, message: isFeat ? 'No active feats / powers.' : 'No active powers.' };
+      return { ok: true, message: `${isFeat ? 'Feats / Powers' : 'Powers'}: ${active.map((p) => p.name).join(', ')}` };
     }
     if (sub === 'use' && parts[1]) {
       const pName = parts[1];
@@ -806,7 +808,59 @@ export async function runSlashCommand(
       const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
       return usePowerAction(compiled, store, actor.id, pName, undefined, { choice, targetId, rng: deps.rng });
     }
-    return { ok: false, message: 'Usage: /power [list|use <name/key> [choice|targetId]]' };
+    return { ok: false, message: `Usage: ${isFeat ? '/feat' : '/power'} [list|use <name/key> [choice|targetId]]` };
+  }
+
+  if (low === '/homebrew' || low.startsWith('/homebrew ') || low === '/hb' || low.startsWith('/hb ')) {
+    const rest = cmd.slice(low.startsWith('/homebrew') ? 9 : 3).trim();
+    const sp = rest.indexOf(' ');
+    const sub = (sp >= 0 ? rest.slice(0, sp) : rest).toLowerCase();
+    const tail = sp >= 0 ? rest.slice(sp + 1).trim() : '';
+    if (!sub || sub === 'open') {
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft: createHomebrewDraft(compiled.manifest) };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Homebrew Studio.' };
+    }
+    if (sub === 'list') {
+      const entries = listOverlayEntries(deps.getOverlay?.() || store.customOverlay);
+      if (entries.length === 0) return { ok: true, message: 'No custom homebrew entries yet.' };
+      return { ok: true, message: `Homebrew (${entries.length}): ${entries.map((e) => `${e.section}:${e.entryId || e.key} (${e.label})`).join(', ')}` };
+    }
+    if (sub === 'export') {
+      if (typeof deps.onHomebrewExport === 'function') return await deps.onHomebrewExport();
+      const ov = deps.getOverlay?.() || store.customOverlay;
+      return { ok: true, message: ov ? JSON.stringify(ov) : '{}' };
+    }
+    if (sub === 'remove' || sub === 'delete') {
+      const parts = tail.split(/\s+/).filter(Boolean);
+      if (parts.length < 2) return { ok: false, message: 'Usage: /homebrew remove <section> <key> [tableEntryId]' };
+      if (typeof deps.onHomebrewRemove === 'function') {
+        return await deps.onHomebrewRemove(parts[0], parts[1], parts[2]);
+      }
+      return { ok: false, message: 'Homebrew host handler unavailable.' };
+    }
+    if (sub === 'add') {
+      const sp2 = tail.indexOf(' ');
+      if (sp2 <= 0) return { ok: false, message: 'Usage: /homebrew add <section> <json>' };
+      const sec = tail.slice(0, sp2).trim();
+      const rawJson = tail.slice(sp2 + 1).trim();
+      if (typeof deps.onHomebrewAdd === 'function') {
+        return await deps.onHomebrewAdd(sec, rawJson);
+      }
+      return { ok: false, message: 'Homebrew host handler unavailable.' };
+    }
+    if (sub === 'draft') {
+      const sp2 = tail.indexOf(' ');
+      if (sp2 <= 0) return { ok: false, message: 'Usage: /homebrew draft <typeId> <description>' };
+      const typeId = tail.slice(0, sp2).trim();
+      const desc = tail.slice(sp2 + 1).trim();
+      if (typeof deps.onHomebrewAiDraft === 'function') {
+        return await deps.onHomebrewAiDraft(typeId, desc);
+      }
+      return { ok: false, message: 'AI Draft host handler unavailable.' };
+    }
+    return { ok: false, message: 'Usage: /homebrew [open|list|add <section> <json>|draft <typeId> <desc>|remove <section> <key>|export]' };
   }
 
   if (low === '/facility' || low.startsWith('/facility ')) {

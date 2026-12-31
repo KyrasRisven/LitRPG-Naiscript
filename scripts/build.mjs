@@ -54,6 +54,7 @@ const MODULE_ORDER = [
   'engine/stage.ts',
   'engine/achievements.ts',
   'engine/itemsFacilities.ts',
+  'engine/homebrew.ts',
   'engine/aiTurn.ts',
   'narrative/spoilerFirewall.ts',
   'narrative/appearance.ts',

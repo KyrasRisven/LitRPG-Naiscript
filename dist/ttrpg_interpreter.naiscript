@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.56
+version: 0.1.57
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798682765185
+updatedAt: 1798689326820
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798682765185
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.56';
-const MANIFEST_SCHEMA_VERSION = 9;
+const INTERPRETER_VERSION = '0.1.57';
+const MANIFEST_SCHEMA_VERSION = 10;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1489,6 +1489,10 @@ function mergeManifestPair(base                 , overlay                       
       };
       continue;
     }
+    if (k === 'contentCreator') {
+      out[k] = cloneValue(v);
+      continue;
+    }
     if (k === 'context') {
       const bc = out.context || { boxPrefix: '[System:', anLines: [], memoryLines: [] };
       const oc = v       ;
@@ -1524,6 +1528,79 @@ function resolveManifestExtends(
   seen.add(manifest.id);
   const resolvedBase = resolveManifestExtends(base, registry, seen, depth + 1);
   return mergeManifestPair(resolvedBase, manifest);
+}
+
+/**
+ * Applies a RulesetOverlay (custom user additions) on top of a base manifest without mutating it.
+ */
+function applyManifestOverlay(
+  base                 ,
+  overlay
+)                  {
+  const out      = cloneValue(base);
+  if (!overlay || typeof overlay !== 'object') return out                   ;
+
+  for (const sec of ['items', 'facilities', 'powers', 'conditions']         ) {
+    const map = overlay[sec];
+    if (map && typeof map === 'object' && !Array.isArray(map)) {
+      out[sec] = { ...(out[sec] || {}), ...cloneValue(map) };
+    }
+  }
+
+  if (overlay.restraints && typeof overlay.restraints === 'object' && !Array.isArray(overlay.restraints)) {
+    if (!out.restraints) {
+      out.restraints = { enforceOuterLayerOcclusion: true, restraints: {} };
+    }
+    out.restraints.restraints = {
+      ...(out.restraints.restraints || {}),
+      ...cloneValue(overlay.restraints),
+    };
+  }
+
+  if (overlay.tableAdditions && typeof overlay.tableAdditions === 'object' && out.tables) {
+    for (const [tableId, addedList] of Object.entries(overlay.tableAdditions)) {
+      if (!Array.isArray(addedList) || addedList.length === 0) continue;
+      const tDef = out.tables[tableId];
+      if (!tDef || tDef.kind !== 'list_1d' || !Array.isArray(tDef.entries)) continue;
+
+      const origCount = tDef.entries.length;
+      const nextEntries = tDef.entries.map((e     ) => cloneValue(e));
+      let maxEnd = 0;
+      for (const e of nextEntries) {
+        const s = String(e?.range ?? '').trim();
+        const dash = s.indexOf('-');
+        const endNum = dash > 0 ? Number(s.slice(dash + 1).trim()) : Number(s);
+        if (Number.isFinite(endNum) && endNum > maxEnd) maxEnd = endNum;
+      }
+      if (maxEnd < origCount) maxEnd = origCount;
+
+      for (const add of addedList) {
+        if (!add || !add.label) continue;
+        const range = add.range && String(add.range).trim() ? String(add.range).trim() : String(++maxEnd);
+        const numEnd = Number(range.includes('-') ? range.split('-')[1] : range);
+        if (Number.isFinite(numEnd) && numEnd > maxEnd) maxEnd = numEnd;
+        const entryObj                      = {
+          range,
+          label: String(add.label),
+        };
+        if (add.proseCue) entryObj.proseCue = String(add.proseCue);
+        if (add.appearance) entryObj.appearance = cloneValue(add.appearance);
+        if (add.values) entryObj.values = cloneValue(add.values);
+        if (add.subtableRef) entryObj.subtableRef = String(add.subtableRef);
+        nextEntries.push(entryObj);
+      }
+      tDef.entries = nextEntries;
+
+      if (typeof tDef.dice === 'string') {
+        const dm = /^1?d(\d+)$/i.exec(tDef.dice.trim());
+        if (dm && Number(dm[1]) === origCount && maxEnd > origCount) {
+          tDef.dice = `1d${maxEnd}`;
+        }
+      }
+    }
+  }
+
+  return out                   ;
 }
 
 /**
@@ -2427,6 +2504,99 @@ function validateManifest(
   }
 
   return { ok: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Validates a single custom overlay entry against the stock base manifest.
+ * Strictly forbids overriding or colliding with stock base manifest keys.
+ */
+function validateOverlayEntryAgainstBase(
+  baseManifest                 ,
+  currentOverlay                                   ,
+  section                       ,
+  key        ,
+  entry     ,
+  opts                                                                   = {}
+)                   {
+  const errors           = [];
+  const warnings           = [];
+  const cleanKey = String(key || '').trim();
+
+  if (!cleanKey) {
+    return { ok: false, errors: ['Entry key / tableId is required.'], warnings };
+  }
+  if (!entry || typeof entry !== 'object') {
+    return { ok: false, errors: ['Entry definition must be an object.'], warnings };
+  }
+
+  if (section === 'tableAdditions') {
+    const tDef = baseManifest.tables?.[cleanKey];
+    if (!tDef) {
+      errors.push(`Target table '${cleanKey}' does not exist in '${baseManifest.id}'.`);
+    } else if (tDef.kind !== 'list_1d') {
+      errors.push(`Target table '${cleanKey}' must be a list_1d table (got '${tDef.kind}').`);
+    }
+    if (typeof entry.label !== 'string' || !entry.label.trim()) {
+      errors.push('Table entry requires a non-empty string label.');
+    }
+    if (errors.length > 0) return { ok: false, errors, warnings };
+  } else {
+    const stockMap                                  =
+      section === 'restraints'
+        ? baseManifest.restraints?.restraints
+        : (baseManifest       )[section];
+    if (stockMap && Object.prototype.hasOwnProperty.call(stockMap, cleanKey)) {
+      return {
+        ok: false,
+        errors: [`Key '${cleanKey}' belongs to a stock base entry; editing or overriding stock entries is disabled. Choose a unique key.`],
+        warnings,
+      };
+    }
+    const overlayMap                                  = (currentOverlay       )?.[section];
+    if (!opts.isEdit && overlayMap && Object.prototype.hasOwnProperty.call(overlayMap, cleanKey)) {
+      return {
+        ok: false,
+        errors: [`Custom entry '${cleanKey}' already exists; edit it or pick a new key.`],
+        warnings,
+      };
+    }
+  }
+
+  const nextOverlay                 = currentOverlay
+    ? JSON.parse(JSON.stringify(currentOverlay))
+    : {
+        overlaySchemaVersion: 1,
+        targetRulesetId: baseManifest.id,
+        updatedAt: new Date().toISOString(),
+      };
+
+  if (section === 'tableAdditions') {
+    if (!nextOverlay.tableAdditions) nextOverlay.tableAdditions = {};
+    const list = Array.isArray(nextOverlay.tableAdditions[cleanKey])
+      ? nextOverlay.tableAdditions[cleanKey]
+      : [];
+    const entryId = String(entry.id || `hb_${Date.now()}`);
+    const normalized = { ...entry, id: entryId };
+    const idx = list.findIndex((x) => x.id === entryId);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    nextOverlay.tableAdditions[cleanKey] = list;
+  } else {
+    if (!(nextOverlay       )[section]) (nextOverlay       )[section] = {};
+    (nextOverlay       )[section][cleanKey] = {
+      ...entry,
+      ...(section !== 'conditions' && section !== 'restraints' ? { key: cleanKey } : {}),
+      ...(section === 'conditions' ? { key: cleanKey } : {}),
+    };
+  }
+
+  const merged = applyManifestOverlay(baseManifest, nextOverlay);
+  const rep = validateManifest(merged, opts.registry || {});
+  return {
+    ok: rep.ok && errors.length === 0,
+    errors: [...errors, ...rep.errors],
+    warnings: [...warnings, ...rep.warnings],
+  };
 }
 
 // ---- manifest/compiler.ts ----
@@ -3518,6 +3688,7 @@ function serializeStoreForStorage(store            )         {
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
     achievements: store.achievements || [],
+    ...(store.customOverlay ? { customOverlay: store.customOverlay } : {}),
     activeCategoryId: store.activeCategoryId ?? null,
     activeCategoryName: store.activeCategoryName || '',
   });
@@ -3741,6 +3912,7 @@ function deserializeStoreFromStorage(
     snapshots,
     memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
     achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+    ...(parsed.customOverlay && typeof parsed.customOverlay === 'object' ? { customOverlay: parsed.customOverlay } : {}),
     activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
     activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
   };
@@ -10963,6 +11135,742 @@ async function rollAndGrantItem(
   };
 }
 
+// ---- engine/homebrew.ts ----
+const OVERLAY_SCHEMA_VERSION = 1;
+
+const IMAGE_RATINGS                         = ['general', 'sensitive', 'questionable', 'explicit'];
+const COMMON_HB_SLOTS                            = [
+  'full_outfit',
+  'top',
+  'bottom',
+  'apron',
+  'outerwear',
+  'headwear',
+  'eyewear',
+  'neck_accessory',
+  'held_main',
+  'held_off',
+  'legwear',
+  'footwear',
+  'underwear_top',
+  'underwear_bottom',
+  'restraints_arms',
+  'restraints_waist',
+  'restraints_legs',
+  'torso_armor',
+  'legs_armor',
+  'hands',
+  'waist',
+  'back',
+  'aura',
+  'device',
+  'other',
+];
+function createEmptyOverlay(rulesetId        )                 {
+  return {
+    overlaySchemaVersion: OVERLAY_SCHEMA_VERSION,
+    targetRulesetId: rulesetId,
+    updatedAt: new Date().toISOString(),
+    items: {},
+    facilities: {},
+    powers: {},
+    conditions: {},
+    restraints: {},
+    tableAdditions: {},
+    meta: {},
+  };
+}
+function slugifyHomebrewKey(name        , prefix = 'hb_')         {
+  const clean = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 36);
+  const base = clean || 'custom';
+  if (prefix && !base.startsWith(prefix)) return `${prefix}${base}`;
+  return base;
+}
+function getContentCreatorTypes(manifest                 )                          {
+  const configured = manifest.contentCreator?.types;
+  if (Array.isArray(configured) && configured.length > 0) {
+    return configured;
+  }
+  const types                          = [
+    {
+      id: 'item',
+      label: 'Item',
+      targetSection: 'items',
+      description: 'Equipment, tool, weapon, or consumable.',
+      defaults: { kind: 'equipment', slot: 'equipped_item' },
+    },
+    {
+      id: 'power',
+      label: 'Power / Feat',
+      targetSection: 'powers',
+      description: 'Passive or active character ability.',
+      defaults: {},
+    },
+    {
+      id: 'facility',
+      label: 'Facility',
+      targetSection: 'facilities',
+      description: 'Location or stage facility.',
+      defaults: { kind: 'facility', scope: 'stage' },
+    },
+    {
+      id: 'condition',
+      label: 'Condition',
+      targetSection: 'conditions',
+      description: 'Status effect with optional stat modifiers.',
+      defaults: {},
+    },
+    {
+      id: 'table_entry',
+      label: 'Table Entry',
+      targetSection: 'tableAdditions',
+      description: 'Append a new entry to an existing rollable list table.',
+      defaults: {},
+    },
+  ];
+  if (manifest.restraints && Object.keys(manifest.restraints.restraints || {}).length > 0) {
+    types.push({
+      id: 'restraint',
+      label: 'Restraint',
+      targetSection: 'restraints',
+      description: 'Bindable restraint with escape DC.',
+      defaults: { layerId: 'restraints', tightness: 2, wear: 15, zones: ['hands'], blocksCapabilities: ['hands'] },
+    });
+  }
+  return types;
+}
+function listOverlayEntries(overlay                        )                     {
+  if (!overlay) return [];
+  const out                     = [];
+  for (const sec of ['items', 'facilities', 'powers', 'conditions', 'restraints']         ) {
+    const map = overlay[sec];
+    if (!map || typeof map !== 'object') continue;
+    for (const [k, def] of Object.entries(map)) {
+      if (!def || typeof def !== 'object') continue;
+      const meta = overlay.meta?.[`${sec}:${k}`];
+      out.push({
+        section: sec,
+        key: k,
+        label: String((def       ).name || (def       ).label || k),
+        typeId: meta?.typeId || sec,
+        def,
+      });
+    }
+  }
+  if (overlay.tableAdditions && typeof overlay.tableAdditions === 'object') {
+    for (const [tableId, list] of Object.entries(overlay.tableAdditions)) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (!entry || !entry.id) continue;
+        const meta = overlay.meta?.[`tableAdditions:${tableId}:${entry.id}`];
+        out.push({
+          section: 'tableAdditions',
+          key: tableId,
+          tableId,
+          entryId: entry.id,
+          label: `[${tableId}] ${entry.label}`,
+          typeId: meta?.typeId || 'table_entry',
+          def: entry,
+        });
+      }
+    }
+  }
+  return out;
+}
+function upsertOverlayEntry(
+  overlay                                   ,
+  rulesetId        ,
+  section                       ,
+  key        ,
+  def     ,
+  typeId
+)                 {
+  const next                 = overlay
+    ? JSON.parse(JSON.stringify(overlay))
+    : createEmptyOverlay(rulesetId);
+  const now = new Date().toISOString();
+  next.targetRulesetId = rulesetId;
+  next.updatedAt = now;
+  if (!next.meta) next.meta = {};
+
+  if (section === 'tableAdditions') {
+    if (!next.tableAdditions) next.tableAdditions = {};
+    const list = Array.isArray(next.tableAdditions[key]) ? next.tableAdditions[key] : [];
+    const entryId = String(def.id || slugifyHomebrewKey(def.label || 'entry', 'hb_'));
+    const normalized = { ...def, id: entryId };
+    const idx = list.findIndex((e) => e.id === entryId);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    next.tableAdditions[key] = list;
+    const mk = `tableAdditions:${key}:${entryId}`;
+    next.meta[mk] = {
+      section,
+      typeId,
+      createdAt: next.meta[mk]?.createdAt || now,
+      updatedAt: now,
+    };
+  } else {
+    if (!(next       )[section]) (next       )[section] = {};
+    (next       )[section][key] = def;
+    const mk = `${section}:${key}`;
+    next.meta[mk] = {
+      section,
+      typeId,
+      createdAt: next.meta[mk]?.createdAt || now,
+      updatedAt: now,
+    };
+  }
+  return next;
+}
+function removeOverlayEntry(
+  overlay                                   ,
+  section                       ,
+  key        ,
+  tableEntryId
+)                        {
+  if (!overlay) return null;
+  const next                 = JSON.parse(JSON.stringify(overlay));
+  next.updatedAt = new Date().toISOString();
+  if (section === 'tableAdditions') {
+    const list = next.tableAdditions?.[key];
+    if (Array.isArray(list)) {
+      const filtered = tableEntryId ? list.filter((e) => e.id !== tableEntryId) : [];
+      if (filtered.length > 0) next.tableAdditions [key] = filtered;
+      else delete next.tableAdditions [key];
+    }
+    if (next.meta && tableEntryId) delete next.meta[`tableAdditions:${key}:${tableEntryId}`];
+  } else {
+    if ((next       )[section]) {
+      delete (next       )[section][key];
+    }
+    if (next.meta) delete next.meta[`${section}:${key}`];
+  }
+  return next;
+}
+function getHomebrewSlotCycle()                   {
+  return [...COMMON_HB_SLOTS];
+}
+function getHomebrewRatingCycle()                {
+  return [...IMAGE_RATINGS];
+}
+function createHomebrewDraft(
+  manifest                 ,
+  typeDef                        ,
+  existing
+)                      {
+  const td = typeDef || getContentCreatorTypes(manifest)[0];
+  const defs = td?.defaults || {};
+  const ex = existing?.def || {};
+  const firstRes = manifest.resources?.[0]?.key || '';
+  const defaultCostRes = defs.equipCostResource || (manifest.resources?.some((r) => r.key === 'favor') ? 'favor' : firstRes);
+  const firstCheck = Object.keys(manifest.resolution?.checks || {})[0] || '';
+  const firstTable = Object.keys(manifest.tables || {}).find((tid) => manifest.tables [tid]?.kind === 'list_1d') || '';
+  const isCostume = defs.kind === 'costume' || ex.kind === 'costume';
+
+  const statMods                         = {};
+  if (ex.statMods && typeof ex.statMods === 'object') {
+    for (const [k, v] of Object.entries(ex.statMods)) {
+      if (typeof v === 'number' && v !== 0) statMods[k] = v;
+    }
+  }
+
+  return {
+    mode: existing ? 'wizard' : 'pick_type',
+    step: existing ? 1 : 0,
+    typeId: td?.id || 'item',
+    section: (existing?.section || td?.targetSection || 'items')                         ,
+    isEdit: Boolean(existing),
+    key: existing?.key || '',
+    entryId: existing?.entryId || ex.id || '',
+    name: String(ex.name || ex.label || ''),
+    summary: String(ex.summary || ex.proseCue || ''),
+    kind: String(ex.kind || defs.kind || (td?.targetSection === 'facilities' ? 'facility' : 'equipment')),
+    costumeCategory: String(ex.costumeCategory || defs.costumeCategory || 'primary'),
+    costResource: String(ex.equipCostResource || defaultCostRes),
+    costExpr: String(ex.equipCostExpr ?? defs.equipCostExpr ?? (isCostume ? '10' : '')),
+    slot: String(ex.appearance?.slot || defs.appearanceSlot || (isCostume ? 'full_outfit' : 'held_main')),
+    prose: String(ex.appearance?.prose || ''),
+    imageTags: String(ex.appearance?.imageTags || ''),
+    imageRating: String(ex.appearance?.imageRating || 'general'),
+    statMods,
+    checkId: String(ex.combat?.checkIds?.[0] || firstCheck),
+    dieMod: Number(ex.combat?.dieMod ?? ex.dieMod ?? 0),
+    resultMod: Number(ex.combat?.resultMod ?? ex.resultMod ?? 0),
+    hasActiveAction: Array.isArray(ex.activeActions) && ex.activeActions.length > 0,
+    actionLabel: String(ex.activeActions?.[0]?.label || 'Use'),
+    actionCostExpr: String(ex.activeActions?.[0]?.costExpr || '0'),
+    actionTarget: ex.activeActions?.[0]?.targetRequired ? 'target' : 'self',
+    actionEffectKind: 'prime_cue',
+    actionEffectResource: defaultCostRes,
+    actionEffectExpr: '1d6',
+    actionConditionKey: Object.keys(manifest.conditions || {})[0] || '',
+    targetTableId: existing?.section === 'tableAdditions' ? existing.key : firstTable,
+    tableLabel: existing?.section === 'tableAdditions' ? String(ex.label || '') : '',
+    tablePage: 0,
+    managePage: 0,
+    aiPromptText: '',
+    rawJsonText: existing ? JSON.stringify(ex, null, 2) : '',
+    builtKey: '',
+    builtDef: null,
+    validationErrors: []            ,
+  };
+}
+function buildDefFromHomebrewDraft(
+  manifest                 ,
+  draft
+)                                                            {
+  const types = getContentCreatorTypes(manifest);
+  const typeDef = types.find((t) => t.id === draft.typeId) || types[0];
+  const section                        = draft.section || typeDef?.targetSection || 'items';
+  const defs = typeDef?.defaults || {};
+
+  if (section === 'tableAdditions') {
+    const tableId = String(draft.targetTableId || '').trim();
+    const label = String(draft.tableLabel || draft.name || '').trim();
+    const entryId = draft.isEdit && draft.entryId
+      ? String(draft.entryId)
+      : slugifyHomebrewKey(label, 'hb_');
+    const entry                      = {
+      id: entryId,
+      label,
+    };
+    if (draft.summary && String(draft.summary).trim()) entry.proseCue = String(draft.summary).trim();
+    if (draft.prose || draft.imageTags) {
+      const slot = isValidAppearanceSlot(draft.slot) ? draft.slot : 'other';
+      entry.appearance = {
+        slot,
+        priority: 50,
+        ...(draft.prose ? { prose: String(draft.prose).trim() } : {}),
+        ...(draft.imageTags ? { imageTags: String(draft.imageTags).trim() } : {}),
+        ...(draft.imageRating && draft.imageRating !== 'general' ? { imageRating: draft.imageRating } : {}),
+      };
+    }
+    return { key: tableId, section, def: entry };
+  }
+
+  const name = String(draft.name || '').trim() || 'Custom Entry';
+  const key = draft.isEdit && draft.key
+    ? String(draft.key).trim()
+    : slugifyHomebrewKey(name, 'hb_');
+  const summary = String(draft.summary || '').trim() || name;
+
+  const statModsClean                         = {};
+  for (const [ak, av] of Object.entries(draft.statMods || {})) {
+    const n = Number(av);
+    if (Number.isFinite(n) && n !== 0) statModsClean[ak] = Math.trunc(n);
+  }
+
+  const buildAppearance = () => {
+    const prose = String(draft.prose || '').trim();
+    const imageTags = String(draft.imageTags || '').trim();
+    const rating = String(draft.imageRating || 'general').trim();
+    if (!prose && !imageTags && rating === 'general') return undefined;
+    const slot                 = isValidAppearanceSlot(draft.slot) ? draft.slot : 'other';
+    return {
+      slot,
+      priority: defs.kind === 'costume' ? (draft.costumeCategory === 'accessory' ? 79 : 82) : 65,
+      ...(prose ? { prose } : {}),
+      ...(imageTags ? { imageTags } : {}),
+      ...(rating && rating !== 'general' && IMAGE_RATINGS.includes(rating               ) ? { imageRating: rating } : {}),
+    };
+  };
+
+  if (section === 'conditions') {
+    const def                      = {
+      key,
+      label: name,
+      ...(Object.keys(statModsClean).length > 0 ? { statMods: statModsClean } : {}),
+      ...(buildAppearance() ? { appearance: buildAppearance() } : {}),
+      narrative: { exposeTo: 'an', proseCue: summary, priority: 60 },
+    };
+    return { key, section, def };
+  }
+
+  if (section === 'restraints') {
+    const def                      = {
+      zones: Array.isArray(defs.zones) ? [...defs.zones] : ['hands'],
+      layerId: String(defs.layerId || 'restraints'),
+      tightness: Number(defs.tightness ?? 2),
+      wear: Number(defs.wear ?? 15),
+      blocksCapabilities: Array.isArray(defs.blocksCapabilities) ? [...defs.blocksCapabilities] : ['hands'],
+      escapeMethods: [{ method: 'struggle', checkId: draft.checkId || manifest.resolution?.defaultCheckId || 'action', dcExpr: '8' }],
+      ...(buildAppearance() ? { appearance: buildAppearance() } : {}),
+      narrative: { exposeTo: 'an', proseCue: summary, priority: 75 },
+    };
+    return { key, section, def };
+  }
+
+  const def                      = {
+    ...JSON.parse(JSON.stringify(defs)),
+    key,
+    name,
+    summary,
+  };
+  delete def.appearanceSlot;
+
+  if (section === 'items') {
+    const kind = String(draft.kind || defs.kind || 'equipment');
+    def.kind = kind;
+    if (kind === 'costume') {
+      const isAcc = draft.costumeCategory === 'accessory';
+      def.costumeCategory = isAcc ? 'accessory' : 'primary';
+      def.slot = isAcc ? 'accessory_costume' : 'primary_costume';
+      def.layerId = def.layerId || 'costume';
+      def.tags = Array.isArray(def.tags) ? (def.tags.includes('costume') ? def.tags : ['costume', ...def.tags]) : ['costume'];
+      def.equipCostResource = draft.costResource || defs.equipCostResource || 'favor';
+      def.equipCostExpr = String(draft.costExpr || '10');
+      def.equipRequiresSummary = def.equipRequiresSummary || 'Custom costume';
+    } else if (draft.costExpr && String(draft.costExpr).trim()) {
+      def.equipCostResource = draft.costResource || defs.equipCostResource || manifest.resources?.[0]?.key || 'favor';
+      def.equipCostExpr = String(draft.costExpr).trim();
+    }
+  } else if (section === 'facilities') {
+    def.kind = 'facility';
+    def.scope = 'stage';
+  }
+
+  if (Object.keys(statModsClean).length > 0) {
+    def.statMods = statModsClean;
+  }
+
+  const dMod = Number(draft.dieMod || 0);
+  const rMod = Number(draft.resultMod || 0);
+  if (dMod !== 0 || rMod !== 0) {
+    if (draft.checkId) {
+      def.combat = {
+        checkIds: [String(draft.checkId)],
+        ...(dMod !== 0 ? { dieMod: Math.trunc(dMod) } : {}),
+        ...(rMod !== 0 ? { resultMod: Math.trunc(rMod) } : {}),
+      };
+    } else {
+      if (dMod !== 0) def.dieMod = Math.trunc(dMod);
+      if (rMod !== 0) def.resultMod = Math.trunc(rMod);
+    }
+  }
+
+  if (draft.hasActiveAction) {
+    const tgt = draft.actionTarget === 'target' ? 'target' : 'self';
+    const actList        = [];
+    if (draft.actionEffectKind === 'delta_resource' && draft.actionEffectResource) {
+      actList.push({
+        op: 'delta_resource',
+        target: tgt,
+        resource: String(draft.actionEffectResource),
+        expr: String(draft.actionEffectExpr || '1d6'),
+        sourceTag: key,
+      });
+    } else if (draft.actionEffectKind === 'apply_condition' && draft.actionConditionKey) {
+      actList.push({
+        op: 'apply_condition',
+        target: tgt,
+        key: String(draft.actionConditionKey),
+      });
+    } else if (draft.actionEffectKind === 'arm_check_mod') {
+      actList.push({
+        op: 'arm_check_mod',
+        target: tgt,
+        dieModExpr: String(draft.actionEffectExpr || '1'),
+      });
+    }
+    actList.push({
+      op: 'prime_cue',
+      textExpr: JSON.stringify(`${name}: ${summary}`),
+    });
+
+    const costExpr = String(draft.actionCostExpr || '0').trim();
+    def.activeActions = [{
+      id: 'use',
+      label: String(draft.actionLabel || 'Use').trim() || 'Use',
+      ...(costExpr && costExpr !== '0'
+        ? { costResource: draft.costResource || manifest.resources?.[0]?.key || 'favor', costExpr }
+        : {}),
+      ...(tgt === 'target' ? { targetRequired: true } : {}),
+      actions: actList,
+    }];
+  }
+
+  const app = buildAppearance();
+  if (app) def.appearance = app;
+
+  def.narrative = {
+    exposeTo: section === 'facilities' ? 'memory' : 'an',
+    proseCue: `${name}: ${summary}`,
+    priority: section === 'items' && def.kind === 'costume' ? 74 : 50,
+  };
+
+  return { key, section, def };
+}
+
+function buildSectionSchemaHint(section                       )           {
+  if (section === 'tableAdditions') {
+    return [
+      `Entry schema: { "tableId": "<existing_list_1d_table_id>", "entry": { "id": "hb_<slug>", "label": "...", "proseCue"?: "...", "appearance"?: { "slot": "<slot>", "priority": 50, "prose"?: "...", "imageTags"?: "...", "imageRating"?: "general|sensitive|questionable|explicit" } } }`,
+    ];
+  }
+  if (section === 'conditions') {
+    return [
+      `Condition fields: key, label, statMods?: { <attrKey>: int }, dieMod?: int, resultMod?: int, blocksCapabilities?: string[], sidelined?: bool, appearance?: { slot, priority, prose?, imageTags?, imageRating? }, narrative?: { exposeTo: "an"|"memory"|"both", proseCue, priority }`,
+    ];
+  }
+  if (section === 'restraints') {
+    return [
+      `Restraint fields: zones: string[], layerId, tightness: int, wear: int, blocksCapabilities: string[], escapeMethods: [{ method, checkId, dcExpr }], appearance?: { slot, priority, prose?, imageTags?, imageRating?, occludesSlots?: string[] }, narrative?: { exposeTo: "an"|"memory"|"both", proseCue, priority }`,
+    ];
+  }
+  return [
+    `Core fields: key, name, summary, kind ("equipment"|"costume"|"consumable"|"cursed"|"facility"), slot?, layerId?, tags?: string[], scope?: ("actor"|"stage").`,
+    `Costume fields (when kind="costume"): costumeCategory ("primary"|"accessory"), slot ("primary_costume"|"accessory_costume"), layerId ("costume"), tags (["costume", ...]), equipCostResource, equipCostExpr, equipRequiresSummary, equipRequiresExpr?, allowedRoles?, allowedClasses?, revertsToUniform?, locked?.`,
+    `Passive/power fields: statMods?: { <exactAttrKey>: int }, dieMod?: int, dieModWhen?: expr, resultMod?: int, combat?: { checkIds: [<checkId>], dieMod?: int, resultMod?: int, rollMode?: "normal"|"advantage"|"disadvantage" }, stressTakenMult?: number, disabledWhen?: expr (powers), powerCategory?: string (powers).`,
+    `Active actions: activeActions?: [{ id, label, costResource?, costExpr?, charges?, chargeReset?: "session"|"rest"|"never", consumable?, targetRequired?, turnOnly?, actions: [...] }].`,
+    `Action op shapes: delta_resource { op, target: "self"|"target", resource, expr } | apply_condition/remove_condition { op, target, key } | arm_check_mod { op, target, checkId?, dieModExpr?, resultModExpr? } | prime_cue { op, textExpr (MUST be a quoted string literal, e.g. "\\"Dazzling flourish\\"") } | set_flag { op, target, flag, valueExpr }.`,
+    `Appearance: appearance?: { slot, priority (82 primary costume, 79 accessory, 65 gear), prose (brief third-person phrase), imageTags (comma-separated NovelAI V5 Danbooru tags), imageRating?, showBeneath?, coversSlots?: string[], occludesSlots?: string[], parts?: [{ slot, priority, prose?, imageTags?, showBeneath? }] }.`,
+    `Narrative: narrative?: { exposeTo: "an"|"memory"|"both", proseCue, priority }.`,
+  ];
+}
+function buildAiHomebrewDraftPrompt(
+  manifest                 ,
+  typeDef                       ,
+  userDescription
+)                                               {
+  const attrs = (manifest.attributes || []).map((a) => a.key).join(', ');
+  const resKeys = (manifest.resources || []).map((r) => r.key).join(', ');
+  const checks = Object.keys(manifest.resolution?.checks || {}).join(', ');
+  const conds = Object.keys(manifest.conditions || {}).slice(0, 16).join(', ');
+  const roles = Object.keys(manifest.roles || {}).join(', ');
+  const classes = Object.keys(manifest.classes || {}).slice(0, 18).join(', ');
+  const listTables = Object.keys(manifest.tables || {})
+    .filter((tid) => manifest.tables [tid]?.kind === 'list_1d')
+    .slice(0, 20)
+    .join(', ');
+  const allSlots = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
+  const isTable = typeDef.targetSection === 'tableAdditions';
+
+  const systemPrompt = [
+    `You are a JSON ruleset designer for the TTRPG "${manifest.name}" (${manifest.id}).`,
+    `Create ONE brand-new custom "${typeDef.label}" for targetSection "${typeDef.targetSection}".`,
+    `Output ONLY valid JSON with NO markdown or commentary.`,
+    isTable
+      ? `Output shape: { "tableId": "<existing_list_1d_table_id>", "entry": { "id": "hb_<slug>", "label": "...", "proseCue": "..." } }`
+      : `Output shape: { "key": "hb_<slug>", "def": { "key": "hb_<slug>", "name": "...", "summary": "...", ... } }`,
+    ...buildSectionSchemaHint(typeDef.targetSection),
+    `Valid attributes (case-sensitive for statMods): ${attrs || 'none'}`,
+    `Valid resources: ${resKeys || 'none'}`,
+    `Valid checks: ${checks || 'none'}`,
+    `Valid conditions: ${conds || 'none'}`,
+    `Valid roles: ${roles || 'none'}`,
+    `Valid classes: ${classes || 'none'}`,
+    ...(isTable ? [`Valid list_1d tables: ${listTables || 'none'}`] : []),
+    `Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}): ${allSlots}`,
+    `Valid imageRating: general | sensitive | questionable | explicit`,
+    `Allowed activeActions[].actions[].op: delta_resource, apply_condition, remove_condition, arm_check_mod, prime_cue, set_flag`,
+    `Apply these type defaults where appropriate: ${JSON.stringify(typeDef.defaults || {})}`,
+    ...(typeDef.aiPromptHint ? [`Ruleset guidance: ${typeDef.aiPromptHint}`] : []),
+    ...(typeDef.aiExample ? [`Example valid JSON: ${JSON.stringify(typeDef.aiExample)}`] : []),
+    `Never reuse an existing stock key. Always prefix key with "hb_".`,
+  ].join('\n');
+
+  const userPrompt = `Design this ${typeDef.label} for ${manifest.name}:\n${String(userDescription || '').trim()}`;
+  return { systemPrompt, userPrompt };
+}
+
+function sanitizeAppearanceBlock(app     , fallbackSlot                , fallbackPriority        )       {
+  if (!app || typeof app !== 'object') return;
+  if (!app.slot || !isValidAppearanceSlot(app.slot)) {
+    app.slot = fallbackSlot;
+  }
+  if (typeof app.priority !== 'number' || !Number.isFinite(app.priority)) {
+    app.priority = fallbackPriority;
+  }
+  if (app.imageRating) {
+    const r = String(app.imageRating).trim().toLowerCase().replace(/^rating:/, '');
+    if (IMAGE_RATINGS.includes(r               )) app.imageRating = r;
+    else delete app.imageRating;
+  }
+  for (const listKey of ['coversSlots', 'occludesSlots']         ) {
+    if (Array.isArray(app[listKey])) {
+      const cleaned = app[listKey].filter((s     ) => isValidAppearanceSlot(s));
+      if (cleaned.length > 0) app[listKey] = cleaned;
+      else delete app[listKey];
+    }
+  }
+  if (Array.isArray(app.parts)) {
+    const cleanedParts = app.parts
+      .filter((p     ) => p && typeof p === 'object')
+      .map((p     ) => {
+        const part                      = {};
+        part.slot = isValidAppearanceSlot(p.slot) ? p.slot : 'other';
+        part.priority = typeof p.priority === 'number' && Number.isFinite(p.priority) ? p.priority : app.priority;
+        if (typeof p.prose === 'string' && p.prose.trim()) part.prose = p.prose.trim();
+        if (typeof p.imageTags === 'string' && p.imageTags.trim()) part.imageTags = p.imageTags.trim();
+        if (typeof p.showBeneath === 'boolean') part.showBeneath = p.showBeneath;
+        return part;
+      });
+    if (cleanedParts.length > 0) app.parts = cleanedParts;
+    else delete app.parts;
+  }
+}
+
+function extractOuterJson(rawText        )         {
+  const s = String(rawText || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start >= 0 && end > start) return s.slice(start, end + 1);
+  return s;
+}
+function parseAiHomebrewDraftJson(
+  rawText        ,
+  baseManifest                 ,
+  currentOverlay                       ,
+  typeDef
+)                                                                                            {
+  const jsonText = extractOuterJson(rawText);
+  let parsed     ;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e     ) {
+    return { ok: false, error: `AI returned invalid JSON: ${e?.message || e}` };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'AI response must be a JSON object.' };
+  }
+
+  const section = typeDef.targetSection;
+  if (section === 'tableAdditions') {
+    const tableId = String(parsed.tableId || parsed.key || '').trim();
+    const entry = parsed.entry || parsed.def || parsed;
+    if (!tableId || !entry || typeof entry !== 'object') {
+      return { ok: false, error: 'AI table entry must include tableId and entry object.' };
+    }
+    const cleanEntry                      = {
+      ...entry,
+      id: slugifyHomebrewKey(entry.id || entry.label || 'entry', 'hb_'),
+    };
+    if (cleanEntry.appearance && typeof cleanEntry.appearance === 'object') {
+      sanitizeAppearanceBlock(cleanEntry.appearance, 'other', 50);
+    }
+    const rep = validateOverlayEntryAgainstBase(baseManifest, currentOverlay, section, tableId, cleanEntry);
+    if (!rep.ok) return { ok: false, error: rep.errors.join(' ') };
+    return { ok: true, key: tableId, section, def: cleanEntry };
+  }
+
+  const rawDef = parsed.def && typeof parsed.def === 'object' ? parsed.def : parsed;
+  const rawName = String(rawDef.name || rawDef.label || 'Custom Entry').trim();
+  const stockMap                                  =
+    section === 'restraints'
+      ? baseManifest.restraints?.restraints
+      : (baseManifest       )[section];
+  let key = slugifyHomebrewKey(parsed.key || rawDef.key || rawName, 'hb_');
+  if (stockMap && Object.prototype.hasOwnProperty.call(stockMap, key)) {
+    key = slugifyHomebrewKey(`custom_${rawName}`, 'hb_');
+  }
+
+  const mergedDef                      = {
+    ...JSON.parse(JSON.stringify(typeDef.defaults || {})),
+    ...rawDef,
+  };
+  delete mergedDef.appearanceSlot;
+  if (section === 'conditions') {
+    mergedDef.key = key;
+    mergedDef.label = String(mergedDef.label || mergedDef.name || rawName);
+  } else if (section === 'restraints') {
+    delete mergedDef.key;
+  } else {
+    mergedDef.key = key;
+    mergedDef.name = String(mergedDef.name || rawName);
+    if (!mergedDef.summary) mergedDef.summary = mergedDef.name;
+  }
+
+  // Costume invariants
+  const isCostume = section === 'items' && mergedDef.kind === 'costume';
+  if (isCostume) {
+    const isAcc = mergedDef.costumeCategory === 'accessory';
+    mergedDef.costumeCategory = isAcc ? 'accessory' : 'primary';
+    const expectedSlot = isAcc ? 'accessory_costume' : 'primary_costume';
+    if (!mergedDef.slot || (mergedDef.slot !== 'primary_costume' && mergedDef.slot !== 'accessory_costume') || mergedDef.slot !== expectedSlot) {
+      mergedDef.slot = expectedSlot;
+    }
+    if (!mergedDef.layerId) mergedDef.layerId = 'costume';
+    mergedDef.tags = Array.isArray(mergedDef.tags)
+      ? (mergedDef.tags.includes('costume') ? mergedDef.tags : ['costume', ...mergedDef.tags])
+      : ['costume'];
+    mergedDef.equipCostResource = mergedDef.equipCostResource || typeDef.defaults?.equipCostResource || 'favor';
+    mergedDef.equipCostExpr = String(mergedDef.equipCostExpr ?? typeDef.defaults?.equipCostExpr ?? '10');
+    mergedDef.equipRequiresSummary = mergedDef.equipRequiresSummary || typeDef.defaults?.equipRequiresSummary || 'Custom costume';
+  }
+
+  // Case-repair statMods keys against baseManifest.attributes
+  if (mergedDef.statMods && typeof mergedDef.statMods === 'object') {
+    const attrByLower                         = {};
+    for (const a of baseManifest.attributes || []) {
+      attrByLower[a.key.toLowerCase()] = a.key;
+    }
+    const fixedStatMods                         = {};
+    for (const [k, v] of Object.entries(mergedDef.statMods)) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || Math.trunc(n) === 0) continue;
+      const canonical = attrByLower[k.toLowerCase()] || k;
+      fixedStatMods[canonical] = Math.trunc(n);
+    }
+    if (Object.keys(fixedStatMods).length > 0) mergedDef.statMods = fixedStatMods;
+    else delete mergedDef.statMods;
+  }
+
+  // Sanitize appearance thoroughly
+  if (mergedDef.appearance && typeof mergedDef.appearance === 'object') {
+    const fallbackSlot                 = isValidAppearanceSlot(typeDef.defaults?.appearanceSlot)
+      ? typeDef.defaults .appearanceSlot
+      : 'other';
+    const fallbackPriority = isCostume ? (mergedDef.costumeCategory === 'accessory' ? 79 : 82) : 65;
+    sanitizeAppearanceBlock(mergedDef.appearance, fallbackSlot, fallbackPriority);
+  }
+
+  // Default / sanitize narrative
+  const defaultExpose = section === 'facilities' ? 'memory' : 'an';
+  const defaultCue = `${mergedDef.name || mergedDef.label || rawName}: ${mergedDef.summary || mergedDef.label || rawName}`;
+  const defaultNarPriority = isCostume ? (mergedDef.costumeCategory === 'accessory' ? 68 : 74) : 50;
+  if (!mergedDef.narrative || typeof mergedDef.narrative !== 'object') {
+    mergedDef.narrative = { exposeTo: defaultExpose, proseCue: defaultCue, priority: defaultNarPriority };
+  } else {
+    const validExpose = ['an', 'memory', 'both'];
+    if (!validExpose.includes(mergedDef.narrative.exposeTo)) {
+      mergedDef.narrative.exposeTo = defaultExpose;
+    }
+    if (typeof mergedDef.narrative.proseCue !== 'string' || !mergedDef.narrative.proseCue.trim()) {
+      mergedDef.narrative.proseCue = defaultCue;
+    }
+    if (typeof mergedDef.narrative.priority !== 'number' || !Number.isFinite(mergedDef.narrative.priority)) {
+      mergedDef.narrative.priority = defaultNarPriority;
+    }
+  }
+
+  // Auto-quote bare prime_cue.textExpr strings so AST compiles cleanly
+  if (Array.isArray(mergedDef.activeActions)) {
+    for (const act of mergedDef.activeActions) {
+      if (!act || !Array.isArray(act.actions)) continue;
+      for (const step of act.actions) {
+        if (!step || step.op !== 'prime_cue' || typeof step.textExpr !== 'string') continue;
+        const t = step.textExpr.trim();
+        if (
+          t &&
+          !t.startsWith('"') &&
+          !t.startsWith("'") &&
+          !/\b(actor|target|stage|state|world)\./.test(t)
+        ) {
+          step.textExpr = JSON.stringify(t);
+        }
+      }
+    }
+  }
+
+  const rep = validateOverlayEntryAgainstBase(baseManifest, currentOverlay, section, key, mergedDef);
+  if (!rep.ok) return { ok: false, error: rep.errors.join(' ') };
+  return { ok: true, key, section, def: mergedDef };
+}
+
 // ---- engine/aiTurn.ts ----
 function aiTurnExtractBalancedJson(raw        )                {
   const s = String(raw || '').trim();
@@ -15622,11 +16530,323 @@ function renderBodyTab(compiled                 , store            , actions    
 }
 
 // ---- ui/tabs/systemTab.ts ----
+function chunkHbRows(items       , size        )        {
+  const rows        = [];
+  for (let i = 0; i < items.length; i += size) {
+    rows.push(uiRow(items.slice(i, i + size), { marginBottom: '2px' }));
+  }
+  return rows;
+}
+
+function renderHomebrewStudio(
+  compiled                 ,
+  store            ,
+  actions
+)        {
+  const pd = store.ui.pendingDecision;
+  const draft = pd.draft || {};
+  const types = getContentCreatorTypes(compiled.manifest);
+  const customEntries = listOverlayEntries(actions.getOverlay?.() || store.customOverlay);
+  const mode = draft.mode || 'pick_type';
+  const curType = types.find((t) => t.id === draft.typeId) || types[0];
+  const aiEnabled = compiled.manifest.contentCreator?.aiDraftEnabled !== false;
+
+  if (mode === 'pick_type') {
+    const typeBtns = types.slice(0, 8).map((t) =>
+      uiBtn(t.label, () => actions.onHomebrewSelectType?.(t.id), {
+        ...UI_THEME.accentBtn,
+        flex: '1',
+        fontSize: UI_FONT.xs,
+        padding: '3px 4px',
+      })
+    );
+    return [
+      uiBox([
+        uiText('HOMEBREW STUDIO (New Entries Only)', { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText('Pick a type to create via wizard:', { fontSize: UI_FONT.xs, opacity: '0.85' }),
+        ...chunkHbRows(typeBtns, 2),
+        uiRow([
+          ...(aiEnabled
+            ? [uiBtn('AI Draft', () => actions.onHomebrewSetMode?.('ai'), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+            : []),
+          uiBtn('JSON', () => actions.onHomebrewSetMode?.('json'), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn(`Manage (${customEntries.length})`, () => actions.onHomebrewSetMode?.('manage'), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+        uiRow([
+          uiBtn('Close', () => actions.onHomebrewClose?.(), { ...UI_THEME.dangerBtn, width: '100%', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  if (mode === 'ai') {
+    const typeChips = types.slice(0, 6).map((t) =>
+      uiBtn(t.label.slice(0, 11), () => actions.onHomebrewField?.('typeId', t.id), {
+        ...(draft.typeId === t.id ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '2px 3px',
+      })
+    );
+    const errs = Array.isArray(draft.validationErrors) ? draft.validationErrors : [];
+    return [
+      uiBox([
+        uiText(`AI DRAFT: ${curType?.label || 'Custom'}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...chunkHbRows(typeChips, 3),
+        {
+          type: 'multilineTextInput',
+          placeholder: 'Describe the item, costume, weapon, feat, facility, or table entry...',
+          style: { width: '100%', minHeight: '64px', fontSize: UI_FONT.xs, marginTop: '3px' },
+          onChange: (v        ) => actions.onHomebrewField?.('aiPromptText', v),
+        },
+        ...errs.slice(0, 2).map((e        ) => uiText(`⚠ ${e}`, { fontSize: UI_FONT.xxs, color: 'rgba(255,140,140,0.95)' })),
+        uiRow([
+          uiBtn('Generate Draft', () => actions.onHomebrewAiDraft?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn('Back', () => actions.onHomebrewSetMode?.('pick_type'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  if (mode === 'json') {
+    const secs = ['items', 'facilities', 'powers', 'conditions', 'restraints', 'tableAdditions'];
+    const secChips = secs.map((s) =>
+      uiBtn(s === 'tableAdditions' ? 'table' : s, () => actions.onHomebrewField?.('section', s), {
+        ...(draft.section === s ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '2px 2px',
+      })
+    );
+    const errs = Array.isArray(draft.validationErrors) ? draft.validationErrors : [];
+    return [
+      uiBox([
+        uiText(`IMPORT JSON (${draft.section || 'items'})`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...chunkHbRows(secChips, 3),
+        {
+          type: 'multilineTextInput',
+          placeholder: '{"key":"hb_custom","name":"Custom Item","summary":"..."}',
+          style: { width: '100%', minHeight: '72px', fontSize: UI_FONT.xxs, marginTop: '3px' },
+          onChange: (v        ) => actions.onHomebrewField?.('rawJsonText', v),
+        },
+        ...errs.slice(0, 2).map((e        ) => uiText(`⚠ ${e}`, { fontSize: UI_FONT.xxs, color: 'rgba(255,140,140,0.95)' })),
+        uiRow([
+          uiBtn('Validate & Preview', () => actions.onHomebrewParseJson?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn('Back', () => actions.onHomebrewSetMode?.('pick_type'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  if (mode === 'manage') {
+    const pageSize = 4;
+    const totalPages = Math.max(1, Math.ceil(customEntries.length / pageSize));
+    const curPage = Math.max(0, Math.min(Number(draft.managePage) || 0, totalPages - 1));
+    const pageItems = customEntries.slice(curPage * pageSize, (curPage + 1) * pageSize);
+    const rows = pageItems.length > 0
+      ? pageItems.map((it) =>
+          uiRow([
+            uiText(it.label.slice(0, 18), { fontSize: UI_FONT.xxs, flex: '1' }),
+            ...(it.section !== 'tableAdditions'
+              ? [uiBtn('+', () => actions.onHomebrewGrant?.(it.section, it.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+              : []),
+            uiBtn('Edit', () => actions.onHomebrewEdit?.(it.section, it.key, it.entryId), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+            uiBtn('Del', () => actions.onHomebrewDelete?.(it.section, it.key, it.entryId), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+          ], { alignItems: 'center', marginBottom: '2px' })
+        )
+      : [uiText('No custom entries yet.', { fontSize: UI_FONT.xs, opacity: '0.8' })];
+    return [
+      uiBox([
+        uiText(`MANAGE CUSTOM (${customEntries.length})`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...rows,
+        ...(totalPages > 1
+          ? [uiRow([
+              uiBtn('◀', () => actions.onHomebrewField?.('managePage', Math.max(0, curPage - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+              uiText(`${curPage + 1}/${totalPages}`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+              uiBtn('▶', () => actions.onHomebrewField?.('managePage', Math.min(totalPages - 1, curPage + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+            ], { alignItems: 'center', marginTop: '2px' })]
+          : []),
+        uiRow([
+          uiBtn('Export Overlay', () => actions.onHomebrewExport?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn('Back', () => actions.onHomebrewSetMode?.('pick_type'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  if (mode === 'wizard' && draft.step === 1) {
+    const isTable = draft.section === 'tableAdditions';
+    const isCostume = draft.section === 'items' && draft.kind === 'costume';
+    return [
+      uiBox([
+        uiText(`${draft.isEdit ? 'EDIT' : 'NEW'} ${curType?.label || 'Entry'} (1/3)`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        {
+          type: 'textInput',
+          placeholder: isTable ? 'Table entry label...' : 'Name (e.g. Idol Dress, Sunblade)',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v        ) => actions.onHomebrewField?.(isTable ? 'tableLabel' : 'name', v),
+        },
+        {
+          type: 'textInput',
+          placeholder: 'Short summary / effect cue...',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v        ) => actions.onHomebrewField?.('summary', v),
+        },
+        ...(isCostume
+          ? [uiRow([
+              uiBtn(draft.costumeCategory === 'accessory' ? 'Accessory (+)' : 'Primary Costume', () => actions.onHomebrewCycle?.('costumeCategory'), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiText(`Cost:`, { fontSize: UI_FONT.xxs }),
+              { type: 'textInput', placeholder: String(draft.costExpr || '10'), style: { width: '48px', fontSize: UI_FONT.xxs }, onChange: (v        ) => actions.onHomebrewField?.('costExpr', v) },
+            ], { alignItems: 'center', marginTop: '2px' })]
+          : []),
+        uiRow([
+          uiBtn(`Slot: ${draft.slot || 'other'}`, () => actions.onHomebrewCycle?.('slot'), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+          uiBtn(`Rate: ${draft.imageRating || 'general'}`, () => actions.onHomebrewCycle?.('imageRating'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+        ], { marginTop: '2px' }),
+        {
+          type: 'textInput',
+          placeholder: 'Appearance prose (optional)...',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v        ) => actions.onHomebrewField?.('prose', v),
+        },
+        {
+          type: 'textInput',
+          placeholder: 'NAI V5 tags (optional)...',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v        ) => actions.onHomebrewField?.('imageTags', v),
+        },
+        uiRow([
+          uiBtn('Next: Mechanics ▶', () => actions.onHomebrewStep?.(2), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn('Back', () => actions.onHomebrewSetMode?.(draft.isEdit ? 'manage' : 'pick_type'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  if (mode === 'wizard' && draft.step === 2) {
+    if (draft.section === 'tableAdditions') {
+      const listTables = Object.keys(compiled.manifest.tables || {}).filter(
+        (tid) => compiled.manifest.tables [tid]?.kind === 'list_1d'
+      );
+      const tPageSize = 6;
+      const tPages = Math.max(1, Math.ceil(listTables.length / tPageSize));
+      const tCur = Math.max(0, Math.min(Number(draft.tablePage) || 0, tPages - 1));
+      const tSlice = listTables.slice(tCur * tPageSize, (tCur + 1) * tPageSize);
+      const tBtns = tSlice.map((tid) =>
+        uiBtn(tid.slice(0, 14), () => actions.onHomebrewField?.('targetTableId', tid), {
+          ...(draft.targetTableId === tid ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+          flex: '1',
+          fontSize: UI_FONT.xxs,
+          padding: '2px 3px',
+        })
+      );
+      return [
+        uiBox([
+          uiText('TARGET TABLE (2/3)', { fontSize: UI_FONT.base, fontWeight: '600' }),
+          uiText(`Selected: ${draft.targetTableId || '(none)'}`, { fontSize: UI_FONT.xs }),
+          ...chunkHbRows(tBtns, 2),
+          ...(tPages > 1
+            ? [uiRow([
+                uiBtn('◀', () => actions.onHomebrewField?.('tablePage', Math.max(0, tCur - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+                uiText(`${tCur + 1}/${tPages}`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+                uiBtn('▶', () => actions.onHomebrewField?.('tablePage', Math.min(tPages - 1, tCur + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+              ], { alignItems: 'center', marginTop: '2px' })]
+            : []),
+          uiRow([
+            uiBtn('Preview ▶', () => actions.onHomebrewBuildPreview?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+            uiBtn('◀ Back', () => actions.onHomebrewStep?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          ], { marginTop: '3px' }),
+        ]),
+      ];
+    }
+
+    const attrs = (compiled.manifest.attributes || []).slice(0, 6);
+    const statRows = chunkHbRows(
+      attrs.map((a) => {
+        const curVal = Number(draft.statMods?.[a.key] ?? 0);
+        return uiRow([
+          uiText(`${a.shortLabel || a.key}:${curVal >= 0 ? `+${curVal}` : curVal}`, { fontSize: UI_FONT.xxs, flex: '1' }),
+          uiBtn('-', () => actions.onHomebrewStatMod?.(a.key, -1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '0px 4px' }),
+          uiBtn('+', () => actions.onHomebrewStatMod?.(a.key, 1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '0px 4px' }),
+        ], { flex: '1', alignItems: 'center' });
+      }),
+      2
+    );
+
+    return [
+      uiBox([
+        uiText(`MECHANICS (2/3): ${draft.name || curType?.label}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...statRows,
+        uiRow([
+          uiBtn(`Check: ${draft.checkId || 'none'}`, () => actions.onHomebrewCycle?.('checkId'), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }),
+          uiText(`Die:${Number(draft.dieMod || 0) >= 0 ? `+${draft.dieMod || 0}` : draft.dieMod}`, { fontSize: UI_FONT.xxs }),
+          uiBtn('-', () => actions.onHomebrewField?.('dieMod', Number(draft.dieMod || 0) - 1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '0px 4px' }),
+          uiBtn('+', () => actions.onHomebrewField?.('dieMod', Number(draft.dieMod || 0) + 1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '0px 4px' }),
+        ], { alignItems: 'center', marginTop: '2px' }),
+        uiRow([
+          uiBtn(draft.hasActiveAction ? 'Active Action: ON' : 'Active Action: OFF', () => actions.onHomebrewField?.('hasActiveAction', !draft.hasActiveAction), {
+            ...(draft.hasActiveAction ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+            flex: '1',
+            fontSize: UI_FONT.xxs,
+            padding: '2px 4px',
+          }),
+          ...(draft.hasActiveAction
+            ? [uiBtn(`Fx: ${draft.actionEffectKind}`, () => actions.onHomebrewCycle?.('actionEffectKind'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' })]
+            : []),
+        ], { marginTop: '2px' }),
+        ...(draft.hasActiveAction
+          ? [uiRow([
+              { type: 'textInput', placeholder: 'Action label (e.g. Activate)', style: { flex: '1', fontSize: UI_FONT.xxs }, onChange: (v        ) => actions.onHomebrewField?.('actionLabel', v) },
+              { type: 'textInput', placeholder: 'Expr (1d6)', style: { width: '58px', fontSize: UI_FONT.xxs }, onChange: (v        ) => actions.onHomebrewField?.('actionEffectExpr', v) },
+            ], { marginTop: '2px' })]
+          : []),
+        uiRow([
+          uiBtn('Preview ▶', () => actions.onHomebrewBuildPreview?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          uiBtn('◀ Back', () => actions.onHomebrewStep?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ], { marginTop: '3px' }),
+      ]),
+    ];
+  }
+
+  // mode === 'preview' (Step 3 — shared by Wizard, AI Draft, and JSON Import)
+  const errs = Array.isArray(draft.validationErrors) ? draft.validationErrors : [];
+  const def = draft.builtDef || {};
+  const label = String(def.name || def.label || draft.builtKey || 'Draft');
+  const sum = String(def.summary || def.proseCue || '');
+  const canGrant = draft.section !== 'tableAdditions' && Boolean(store.actors[store.activeActorId]);
+  return [
+    uiBox([
+      uiText(`PREVIEW (3/3): ${label}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+      uiText(`Section: ${draft.section} · Key: ${draft.builtKey}`, { fontSize: UI_FONT.xxs, opacity: '0.85' }),
+      ...(sum ? [uiText(sum, { fontSize: UI_FONT.xs })] : []),
+      ...(def.appearance?.imageTags ? [uiText(`Tags: ${def.appearance.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.85' })] : []),
+      ...(errs.length > 0
+        ? errs.slice(0, 3).map((e        ) => uiText(`✖ ${e}`, { fontSize: UI_FONT.xxs, color: 'rgba(255,140,140,0.95)' }))
+        : [uiText('✓ Validated against base manifest', { fontSize: UI_FONT.xxs, color: 'textHeadings' })]),
+      uiRow([
+        uiBtn('Save to Lorebook', () => actions.onHomebrewSave?.(false), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+        ...(canGrant
+          ? [uiBtn('Save & Grant', () => actions.onHomebrewSave?.(true), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+          : []),
+      ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn('Copy JSON', () => actions.onHomebrewCopyJson?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+        uiBtn('◀ Back', () => actions.onHomebrewSetMode?.('pick_type'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+        uiBtn('Cancel', () => actions.onHomebrewClose?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+      ], { marginTop: '2px' }),
+    ]),
+  ];
+}
 function renderSystemTab(compiled                 , store            , actions                      = {})        {
+  if (store.ui.pendingDecision?.kind === 'homebrew') {
+    return renderHomebrewStudio(compiled, store, actions);
+  }
+
   const anMax = compiled.manifest.context?.maxAnChars ?? LIMITS.maxAnCharsDefault;
   const memMax = compiled.manifest.context?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const anLen = buildAuthorNoteBlock(compiled, store).length;
   const memLen = buildMemoryBlock(compiled, store).length;
+  const customCount = listOverlayEntries(actions.getOverlay?.() || store.customOverlay).length;
 
   const activeCatLabel = store.activeCategoryName || 'Built-in';
   const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
@@ -15674,6 +16894,9 @@ function renderSystemTab(compiled                 , store            , actions  
           { ...(store.ui.aiPlannerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1' }
         ),
         uiBtn('Plan AI Turn', () => actions.onRunAiPlanner?.(), UI_THEME.accentBtn),
+      ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn(`Homebrew Studio (${customCount})`, () => actions.onHomebrewOpen?.(), { ...UI_THEME.accentBtn, flex: '1' }),
       ], { marginTop: '3px' }),
     ]),
     uiBox([
@@ -16680,16 +17903,17 @@ async function runSlashCommand(
     return equipCostume(compiled, store, actor.id, query, { enforceTurn: true, rng: deps.rng });
   }
 
-  if (low === '/power' || low.startsWith('/power ')) {
+  if (low === '/power' || low.startsWith('/power ') || low === '/feat' || low.startsWith('/feat ')) {
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
-    const rest = cmd.slice(6).trim();
+    const isFeat = low.startsWith('/feat');
+    const rest = cmd.slice(isFeat ? 5 : 6).trim();
     const parts = rest.split(/\s+/).filter(Boolean);
     const sub = (parts[0] || '').toLowerCase();
     if (!sub || sub === 'list') {
       const active = getActiveActorPowerDefs(compiled, store, actor);
-      if (active.length === 0) return { ok: true, message: 'No active powers.' };
-      return { ok: true, message: `Powers: ${active.map((p) => p.name).join(', ')}` };
+      if (active.length === 0) return { ok: true, message: isFeat ? 'No active feats / powers.' : 'No active powers.' };
+      return { ok: true, message: `${isFeat ? 'Feats / Powers' : 'Powers'}: ${active.map((p) => p.name).join(', ')}` };
     }
     if (sub === 'use' && parts[1]) {
       const pName = parts[1];
@@ -16700,7 +17924,59 @@ async function runSlashCommand(
       const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
       return usePowerAction(compiled, store, actor.id, pName, undefined, { choice, targetId, rng: deps.rng });
     }
-    return { ok: false, message: 'Usage: /power [list|use <name/key> [choice|targetId]]' };
+    return { ok: false, message: `Usage: ${isFeat ? '/feat' : '/power'} [list|use <name/key> [choice|targetId]]` };
+  }
+
+  if (low === '/homebrew' || low.startsWith('/homebrew ') || low === '/hb' || low.startsWith('/hb ')) {
+    const rest = cmd.slice(low.startsWith('/homebrew') ? 9 : 3).trim();
+    const sp = rest.indexOf(' ');
+    const sub = (sp >= 0 ? rest.slice(0, sp) : rest).toLowerCase();
+    const tail = sp >= 0 ? rest.slice(sp + 1).trim() : '';
+    if (!sub || sub === 'open') {
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft: createHomebrewDraft(compiled.manifest) };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Homebrew Studio.' };
+    }
+    if (sub === 'list') {
+      const entries = listOverlayEntries(deps.getOverlay?.() || store.customOverlay);
+      if (entries.length === 0) return { ok: true, message: 'No custom homebrew entries yet.' };
+      return { ok: true, message: `Homebrew (${entries.length}): ${entries.map((e) => `${e.section}:${e.entryId || e.key} (${e.label})`).join(', ')}` };
+    }
+    if (sub === 'export') {
+      if (typeof deps.onHomebrewExport === 'function') return await deps.onHomebrewExport();
+      const ov = deps.getOverlay?.() || store.customOverlay;
+      return { ok: true, message: ov ? JSON.stringify(ov) : '{}' };
+    }
+    if (sub === 'remove' || sub === 'delete') {
+      const parts = tail.split(/\s+/).filter(Boolean);
+      if (parts.length < 2) return { ok: false, message: 'Usage: /homebrew remove <section> <key> [tableEntryId]' };
+      if (typeof deps.onHomebrewRemove === 'function') {
+        return await deps.onHomebrewRemove(parts[0], parts[1], parts[2]);
+      }
+      return { ok: false, message: 'Homebrew host handler unavailable.' };
+    }
+    if (sub === 'add') {
+      const sp2 = tail.indexOf(' ');
+      if (sp2 <= 0) return { ok: false, message: 'Usage: /homebrew add <section> <json>' };
+      const sec = tail.slice(0, sp2).trim();
+      const rawJson = tail.slice(sp2 + 1).trim();
+      if (typeof deps.onHomebrewAdd === 'function') {
+        return await deps.onHomebrewAdd(sec, rawJson);
+      }
+      return { ok: false, message: 'Homebrew host handler unavailable.' };
+    }
+    if (sub === 'draft') {
+      const sp2 = tail.indexOf(' ');
+      if (sp2 <= 0) return { ok: false, message: 'Usage: /homebrew draft <typeId> <description>' };
+      const typeId = tail.slice(0, sp2).trim();
+      const desc = tail.slice(sp2 + 1).trim();
+      if (typeof deps.onHomebrewAiDraft === 'function') {
+        return await deps.onHomebrewAiDraft(typeId, desc);
+      }
+      return { ok: false, message: 'AI Draft host handler unavailable.' };
+    }
+    return { ok: false, message: 'Usage: /homebrew [open|list|add <section> <json>|draft <typeId> <desc>|remove <section> <key>|export]' };
   }
 
   if (low === '/facility' || low.startsWith('/facility ')) {
@@ -17048,7 +18324,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 9,
+  schemaVersion: 10,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',
@@ -17558,6 +18834,84 @@ const DEFAULT_DND55_MANIFEST                  = {
     ],
   },
   equipment: { slotGroups: [] },
+  contentCreator: {
+    enabled: true,
+    aiDraftEnabled: true,
+    aiDraftMaxTokens: 900,
+    aiDraftTemperature: 0.4,
+    types: [
+      {
+        id: 'weapon',
+        label: 'Weapon',
+        targetSection: 'items',
+        description: 'Melee or ranged weapon with attack bonus or action.',
+        defaults: { kind: 'equipment', slot: 'equipped_item', appearanceSlot: 'held_main' },
+        aiPromptHint: 'Use uppercase attribute keys (STR, DEX, CON, INT, WIS, CHA). Apply attack bonuses via combat:{checkIds:["attack"], resultMod:N}. Use NovelAI V5 Danbooru tags in appearance.imageTags.',
+        aiExample: {
+          key: 'hb_frostbite_longsword',
+          def: {
+            key: 'hb_frostbite_longsword',
+            name: 'Frostbite Longsword',
+            kind: 'equipment',
+            slot: 'equipped_item',
+            summary: '+1 magic longsword rimed with eternal frost.',
+            combat: { checkIds: ['attack'], resultMod: 1 },
+            appearance: { slot: 'held_main', priority: 65, prose: 'wielding a frost-rimmed longsword', imageTags: 'ice sword, glowing blade, holding sword' },
+            narrative: { exposeTo: 'an', proseCue: 'Frostbite Longsword: +1 attack, icy steel blade.', priority: 50 },
+          },
+        },
+      },
+      {
+        id: 'magic_item',
+        label: 'Armor / Magic Item',
+        targetSection: 'items',
+        description: 'Magic gear, armor, or wondrous item.',
+        defaults: { kind: 'equipment', slot: 'equipped_item', appearanceSlot: 'torso_armor' },
+        aiPromptHint: 'Use uppercase attribute keys (STR, DEX, CON, INT, WIS, CHA). Pick an appropriate appearance.slot (e.g. torso_armor, headwear, neck_accessory, outerwear, footwear, other).',
+      },
+      {
+        id: 'feat',
+        label: 'Feat / Power',
+        targetSection: 'powers',
+        description: 'Custom feat or class feature (uses Powers system).',
+        defaults: { powerCategory: 'feat' },
+        aiPromptHint: 'Use powerCategory="feat". Prefer passive statMods/combat bonuses or a once-per-rest activeActions entry with chargeReset="rest".',
+        aiExample: {
+          key: 'hb_arcane_reflexes',
+          def: {
+            key: 'hb_arcane_reflexes',
+            name: 'Arcane Reflexes',
+            powerCategory: 'feat',
+            summary: '+1 DEX and heightened spell-dodging instincts.',
+            statMods: { DEX: 1 },
+            narrative: { exposeTo: 'an', proseCue: 'Arcane Reflexes: uncanny dodge instincts (+1 DEX).', priority: 50 },
+          },
+        },
+      },
+      {
+        id: 'condition',
+        label: 'Condition',
+        targetSection: 'conditions',
+        description: 'Custom status effect or debuff.',
+        aiPromptHint: 'Use key/label (not name). Express penalties via negative statMods, dieMod, resultMod, blocksCapabilities, or sidelined.',
+      },
+      {
+        id: 'facility',
+        label: 'Bastion Facility',
+        targetSection: 'facilities',
+        description: 'Location or bastion facility.',
+        defaults: { kind: 'facility', scope: 'stage' },
+        aiPromptHint: 'Facilities use kind="facility", scope="stage", narrative.exposeTo="memory".',
+      },
+      {
+        id: 'table_entry',
+        label: 'Table Entry',
+        targetSection: 'tableAdditions',
+        description: 'Append a new entry to an existing SRD list table.',
+        aiPromptHint: 'Select a valid list_1d tableId and return a concise entry label plus optional proseCue.',
+      },
+    ],
+  },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
   companionSync: { castDefaultRole: 'pc', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
@@ -17689,6 +19043,8 @@ const DEFAULT_DND55_MANIFEST                  = {
 // ---- host/lorebook.ts ----
 const MANIFEST_ENTRY_NAME = 'LitRPG: Ruleset Manifest';
 const MANIFEST_MARKER = '##<!-- LITRPG_LB_RULESET_MANIFEST -->';
+const OVERLAY_ENTRY_PREFIX = 'LitRPG: Custom Additions';
+const OVERLAY_MARKER = '##<!-- LITRPG_LB_RULESET_OVERLAY -->';
 const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
@@ -17697,6 +19053,114 @@ function isManifestEntry(entry     )          {
   if (typeof entry.text === 'string' && entry.text.includes(MANIFEST_MARKER)) return true;
   if (typeof entry.displayName === 'string' && entry.displayName.trim().startsWith(MANIFEST_ENTRY_NAME)) return true;
   return false;
+}
+function isOverlayEntry(entry     )          {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.text === 'string' && entry.text.includes(OVERLAY_MARKER)) return true;
+  if (typeof entry.displayName === 'string' && entry.displayName.trim().startsWith(OVERLAY_ENTRY_PREFIX)) return true;
+  return false;
+}
+function formatOverlayEntryText(rulesetName        , overlay                )         {
+  return [
+    OVERLAY_MARKER,
+    `# Custom Additions Overlay (${rulesetName})`,
+    DATA_START,
+    JSON.stringify(overlay, null, 2),
+    DATA_END,
+  ].join('\n');
+}
+async function discoverLorebookOverlays(
+  api     ,
+  categoryId               ,
+  rulesetId
+)                                                                                        {
+  const errors           = [];
+  if (!api?.v1?.lorebook?.entries) {
+    return { overlay: null, entryId: null, errors };
+  }
+  const entries = (await api.v1.lorebook.entries()) || [];
+  for (const entry of entries) {
+    if (!isOverlayEntry(entry) || typeof entry.text !== 'string') continue;
+    const entryCat = typeof entry.category === 'string' && entry.category.trim() ? entry.category.trim() : null;
+    if (categoryId !== null && entryCat !== categoryId) continue;
+    let parsed     ;
+    try {
+      parsed = JSON.parse(extractJsonPayload(entry.text));
+    } catch (e     ) {
+      errors.push(`Malformed overlay JSON in '${entry.displayName || entry.id}': ${e?.message || String(e)}`);
+      continue;
+    }
+    if (parsed && typeof parsed === 'object' && parsed.targetRulesetId === rulesetId) {
+      return {
+        overlay: parsed                  ,
+        entryId: String(entry.id || ''),
+        errors,
+      };
+    }
+  }
+  return { overlay: null, entryId: null, errors };
+}
+async function saveLorebookOverlay(
+  api     ,
+  opts
+
+)                                                                                                                  {
+  const lb = api?.v1?.lorebook;
+  const text = formatOverlayEntryText(opts.rulesetName, opts.overlay);
+  if (!lb || (typeof lb.updateEntry !== 'function' && typeof lb.createEntry !== 'function')) {
+    return {
+      ok: true,
+      persistedTo: 'storage_fallback',
+      entryId: null,
+      message: 'Saved to story storage (Lorebook write API unavailable).',
+    };
+  }
+  try {
+    let targetId = opts.existingEntryId || null;
+    if (!targetId && typeof lb.entries === 'function') {
+      const found = await discoverLorebookOverlays(api, opts.categoryId, opts.rulesetId);
+      targetId = found.entryId;
+    }
+    if (targetId && typeof lb.updateEntry === 'function') {
+      await lb.updateEntry(targetId, { text, enabled: false });
+      return {
+        ok: true,
+        persistedTo: 'lorebook',
+        entryId: targetId,
+        message: `Updated Lorebook overlay (${OVERLAY_ENTRY_PREFIX} (${opts.rulesetName})).`,
+      };
+    }
+    if (typeof lb.createEntry === 'function') {
+      const newId = (typeof api?.v1?.uuid === 'function' ? api.v1.uuid() : '') || `overlay-${opts.rulesetId}`;
+      const created = await lb.createEntry({
+        id: newId,
+        displayName: `${OVERLAY_ENTRY_PREFIX} (${opts.rulesetName})`,
+        text,
+        category: opts.categoryId || '',
+        enabled: false,
+        keys: [],
+      });
+      return {
+        ok: true,
+        persistedTo: 'lorebook',
+        entryId: String(created || newId),
+        message: `Created Lorebook overlay (${OVERLAY_ENTRY_PREFIX} (${opts.rulesetName})).`,
+      };
+    }
+    return {
+      ok: true,
+      persistedTo: 'storage_fallback',
+      entryId: null,
+      message: 'Saved to story storage (Lorebook createEntry unavailable).',
+    };
+  } catch (e     ) {
+    return {
+      ok: true,
+      persistedTo: 'storage_fallback',
+      entryId: null,
+      message: `Saved to story storage (Lorebook write failed: ${e?.message || e}).`,
+    };
+  }
 }
 
 function extractJsonPayload(text        )         {
@@ -17780,7 +19244,7 @@ async function getCategoryScopedEntries(
   categoryIds.forEach((cid, idx) => orderMap.set(cid, idx));
 
   const scoped = all.filter(
-    (e     ) => !isManifestEntry(e) && typeof e?.category === 'string' && orderMap.has(e.category)
+    (e     ) => !isManifestEntry(e) && !isOverlayEntry(e) && typeof e?.category === 'string' && orderMap.has(e.category)
   );
   scoped.sort((a     , b     ) => (orderMap.get(a.category) ?? 0) - (orderMap.get(b.category) ?? 0));
   return scoped;
@@ -17850,7 +19314,7 @@ function buildCategoryChain(
 async function loadManifestFromLorebook(
   api     ,
   registry                                  = {},
-  opts                                                                      = {}
+  opts                                                                                                               = {}
 )
 
    {
@@ -17861,6 +19325,9 @@ async function loadManifestFromLorebook(
     fallback: true,
     errors,
     compiled: compileRuleset(defaultManifest, { registry }),
+    baseManifest: defaultManifest,
+    activeOverlay: null,
+    overlayEntryId: null,
     activeCategoryId: null,
     activeCategoryName: 'Built-in',
     categoryChain: [],
@@ -17900,15 +19367,24 @@ async function loadManifestFromLorebook(
     return fallbackResult([...errors, ...report.errors], discovered);
   }
 
-  const compiled = compileRuleset(selected.manifest, { registry: combinedRegistry });
+  const baseManifest = resolveManifestExtends(selected.manifest, combinedRegistry);
+  const ovRes = await discoverLorebookOverlays(api, selected.categoryId, baseManifest.id);
+  const activeOverlay = ovRes.overlay || opts.fallbackOverlay || null;
+  const mergedManifest = activeOverlay ? applyManifestOverlay(baseManifest, activeOverlay) : baseManifest;
+  const mergedReport = activeOverlay ? validateManifest(mergedManifest, combinedRegistry) : report;
+  const finalManifest = mergedReport.ok ? mergedManifest : baseManifest;
+  const compiled = compileRuleset(finalManifest, { registry: combinedRegistry });
   const categoryChain = buildCategoryChain(selected, byId);
   const catalogs = await loadCategoryCatalogs(api, compiled, categoryChain);
 
   return {
     ok: true,
     fallback: false,
-    errors,
+    errors: [...errors, ...ovRes.errors, ...(mergedReport.ok ? [] : mergedReport.errors)],
     compiled,
+    baseManifest,
+    activeOverlay: mergedReport.ok ? activeOverlay : null,
+    overlayEntryId: ovRes.entryId,
     activeCategoryId: selected.categoryId,
     activeCategoryName: selected.categoryName,
     categoryChain,
@@ -17981,6 +19457,9 @@ async function registerInterpreterHost(
   const fallback = opts.defaultManifest || DEFAULT_DND55_MANIFEST;
   registry[fallback.id] = fallback;
 
+  let baseManifest                  = fallback;
+  let activeOverlay                        = null;
+  let overlayEntryId                = null;
   let compiled                  = compileRuleset(fallback, { registry });
   let store             = createInitialStore(compiled);
   let guard = createAutoStopGuard(compiled);
@@ -17990,6 +19469,7 @@ async function registerInterpreterHost(
   let chargenManualDraft                         = {};
   let observerRunning = false;
   let plannerRunning = false;
+  let homebrewRunning = false;
   let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -18013,10 +19493,14 @@ async function registerInterpreterHost(
         Boolean(loadOpts.clearCharacters) ||
         (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
       compiled = loaded.compiled;
+      baseManifest = loaded.baseManifest;
+      activeOverlay = loaded.activeOverlay;
+      overlayEntryId = loaded.overlayEntryId;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
       store = createInitialStore(compiled, { emptyActors });
+      if (activeOverlay) store.customOverlay = activeOverlay;
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
@@ -18112,6 +19596,184 @@ async function registerInterpreterHost(
     if (lastError) return { ok: false, reason: lastError };
     store.ui.storyEditMissing = false;
     return { ok: true };
+  }
+
+  function recompileActiveManifestLive(nextOverlay                       )                                    {
+    const merged = nextOverlay ? applyManifestOverlay(baseManifest, nextOverlay) : baseManifest;
+    const rep = validateManifest(merged, registry);
+    if (!rep.ok) return { ok: false, errors: rep.errors };
+    compiled = compileRuleset(merged, { registry });
+    guard = createAutoStopGuard(compiled);
+    activeOverlay = nextOverlay;
+    store.customOverlay = nextOverlay;
+    store.stateRev++;
+    return { ok: true, errors: [] };
+  }
+
+  function grantHomebrewEntryToActor(section                       , key        , def     )         {
+    const actorId = store.activeActorId;
+    const actor = store.actors[actorId];
+    if (!actor) return '';
+    if (section === 'items') {
+      if (def?.kind === 'costume') {
+        const res = equipCostume(compiled, store, actorId, key, { freeCost: true, enforceTurn: false });
+        return res.message;
+      }
+      const res = grantCatalogItem(compiled, store, actorId, key, { autoEquip: true });
+      return res.message;
+    }
+    if (section === 'powers') {
+      const pName = String(def?.name || key);
+      if (!Array.isArray(actor.flags.powers)) actor.flags.powers = [];
+      if (!actor.flags.powers.includes(pName)) actor.flags.powers.push(pName);
+      recalcActorResources(compiled, actor, { resetToStart: false });
+      store.stateRev++;
+      return `Granted ${pName} to ${actor.name}.`;
+    }
+    if (section === 'facilities') {
+      const res = addStageFacility(compiled, store, key);
+      return res.message;
+    }
+    if (section === 'conditions') {
+      if (!actor.conditions.some((c) => c.key === key)) {
+        actor.conditions.push({ key, unit: 'permanent' });
+      }
+      store.stateRev++;
+      return `Applied ${def?.label || key} to ${actor.name}.`;
+    }
+    return '';
+  }
+
+  async function saveAndApplyHomebrewEntry(
+    section                       ,
+    key        ,
+    def     ,
+    typeId        ,
+    saveOpts                                                = {}
+  )                                            {
+    const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, section, key, def, {
+      isEdit: saveOpts.isEdit,
+      registry,
+    });
+    if (!rep.ok) {
+      return { ok: false, message: rep.errors.join(' ') };
+    }
+    const nextOverlay = upsertOverlayEntry(
+      activeOverlay || createEmptyOverlay(baseManifest.id),
+      baseManifest.id,
+      section,
+      key,
+      def,
+      typeId
+    );
+    const saveRes = await saveLorebookOverlay(hostApi, {
+      categoryId: activeCategoryId,
+      rulesetId: baseManifest.id,
+      rulesetName: baseManifest.name,
+      overlay: nextOverlay,
+      existingEntryId: overlayEntryId,
+    });
+    overlayEntryId = saveRes.entryId || overlayEntryId;
+    const rec = recompileActiveManifestLive(nextOverlay);
+    if (!rec.ok) {
+      return { ok: false, message: `Recompile failed: ${rec.errors.join(' ')}` };
+    }
+    let msg = `Saved ${section}:${section === 'tableAdditions' ? def.id : key}. ${saveRes.message}`;
+    if (saveOpts.grantToActive) {
+      const gMsg = grantHomebrewEntryToActor(section, key, def);
+      if (gMsg) msg = `${msg} ${gMsg}`;
+    }
+    return { ok: true, message: msg };
+  }
+
+  async function deleteHomebrewEntry(
+    section                       ,
+    key        ,
+    tableEntryId
+  )                                            {
+    if (!activeOverlay) return { ok: false, message: 'No custom overlay entries to remove.' };
+    const nextOverlay = removeOverlayEntry(activeOverlay, section, key, tableEntryId);
+    if (nextOverlay) {
+      const saveRes = await saveLorebookOverlay(hostApi, {
+        categoryId: activeCategoryId,
+        rulesetId: baseManifest.id,
+        rulesetName: baseManifest.name,
+        overlay: nextOverlay,
+        existingEntryId: overlayEntryId,
+      });
+      overlayEntryId = saveRes.entryId || overlayEntryId;
+    }
+    const rec = recompileActiveManifestLive(nextOverlay);
+    if (!rec.ok) return { ok: false, message: `Recompile failed: ${rec.errors.join(' ')}` };
+    return { ok: true, message: `Removed custom entry ${section}:${tableEntryId || key}.` };
+  }
+
+  async function runAiHomebrewDraft(typeId        , description        )                                            {
+    if (homebrewRunning) return { ok: false, message: 'AI Draft already running.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'AI Draft unavailable: api.v1.generate is not provided by this host.' };
+    }
+    const desc = String(description || '').trim();
+    if (!desc) return { ok: false, message: 'Please describe the custom content first.' };
+    const types = getContentCreatorTypes(compiled.manifest);
+    const typeDef = types.find((t) => t.id === typeId) || types[0];
+    homebrewRunning = true;
+    try {
+      const { systemPrompt, userPrompt } = buildAiHomebrewDraftPrompt(baseManifest, typeDef, desc);
+      const cc = compiled.manifest.contentCreator;
+      const model = cc?.aiDraftModel || compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: cc?.aiDraftTemperature ?? 0.4, max_tokens: cc?.aiDraftMaxTokens ?? 900 }
+      );
+      const rawText = extractGenerateText(resp);
+      const parsed = parseAiHomebrewDraftJson(rawText, baseManifest, activeOverlay, typeDef);
+      if (!parsed.ok) {
+        if (store.ui.pendingDecision?.kind === 'homebrew') {
+          store.ui.pendingDecision.draft.validationErrors = [parsed.error || 'Failed to parse AI draft.'];
+        }
+        return { ok: false, message: parsed.error || 'Failed to parse AI draft.' };
+      }
+      const draft = createHomebrewDraft(compiled.manifest, typeDef);
+      draft.mode = 'preview';
+      draft.step = 3;
+      draft.typeId = typeDef.id;
+      draft.section = parsed.section;
+      draft.builtKey = parsed.key;
+      draft.builtDef = parsed.def;
+      draft.rawJsonText = JSON.stringify(parsed.def, null, 2);
+      draft.validationErrors = [];
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft };
+      store.stateRev++;
+      return { ok: true, message: `AI drafted ${parsed.section}:${parsed.key} — review and save!` };
+    } catch (e     ) {
+      return { ok: false, message: `AI Draft failed: ${e?.message || e}` };
+    } finally {
+      homebrewRunning = false;
+    }
+  }
+
+  async function copyTextWithPermission(text        , label        )                                            {
+    try {
+      if (typeof hostApi?.v1?.permissions?.has === 'function') {
+        const has = await hostApi.v1.permissions.has('clipboardWrite');
+        if (!has && typeof hostApi?.v1?.permissions?.request === 'function') {
+          const granted = await hostApi.v1.permissions.request('clipboardWrite', `Copy ${label} to clipboard.`);
+          if (!granted) return { ok: false, message: 'Clipboard permission denied.' };
+        }
+      }
+      if (typeof hostApi?.v1?.clipboard?.writeText === 'function') {
+        await hostApi.v1.clipboard.writeText(text);
+        return { ok: true, message: `Copied ${label} to clipboard.` };
+      }
+      return { ok: false, message: 'Clipboard API unavailable.' };
+    } catch (e     ) {
+      return { ok: false, message: `Copy failed: ${e?.message || e}` };
+    }
   }
 
   async function commitMutation(syncCtx = true)                {
@@ -18687,7 +20349,33 @@ async function registerInterpreterHost(
     },
     onRunCommandString: async (command        ) => {
       pushSnapshot(store);
-      const res = await runSlashCommand(compiled, store, command, { readShard, onSelectManifest: actions.onSelectManifest });
+      const res = await runSlashCommand(compiled, store, command, {
+        readShard,
+        onSelectManifest: actions.onSelectManifest,
+        getOverlay: () => activeOverlay,
+        onHomebrewAdd: async (sec        , rawJson        ) => {
+          try {
+            const parsed = JSON.parse(rawJson);
+            const types = getContentCreatorTypes(compiled.manifest);
+            const td = types.find((t) => t.targetSection === sec) || types[0];
+            const section = sec                         ;
+            const key = section === 'tableAdditions'
+              ? String(parsed.tableId || parsed.key || '').trim()
+              : slugifyHomebrewKey(parsed.key || parsed.name || parsed.label || 'custom', 'hb_');
+            const def = section === 'tableAdditions' ? (parsed.entry || parsed) : { ...parsed, ...(section !== 'restraints' ? { key } : {}) };
+            return await saveAndApplyHomebrewEntry(section, key, def, td?.id || section);
+          } catch (e     ) {
+            return { ok: false, message: `Invalid JSON: ${e?.message || e}` };
+          }
+        },
+        onHomebrewAiDraft: async (typeId        , desc        ) => await runAiHomebrewDraft(typeId, desc),
+        onHomebrewRemove: async (sec        , key        , entryId         ) => await deleteHomebrewEntry(sec                         , key, entryId),
+        onHomebrewExport: async () => {
+          const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';
+          if (!text) return { ok: true, message: 'Overlay is empty.' };
+          return await copyTextWithPermission(text, 'Homebrew overlay');
+        },
+      });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
@@ -18814,6 +20502,213 @@ async function registerInterpreterHost(
       const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
+    },
+    getOverlay: () => activeOverlay,
+    onHomebrewOpen: async () => {
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft: createHomebrewDraft(compiled.manifest) };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewClose: async () => {
+      if (store.ui.pendingDecision?.kind === 'homebrew') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onHomebrewSetMode: async (mode        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft.mode = mode;
+      pd.draft.validationErrors = [];
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewSelectType: async (typeId        ) => {
+      const types = getContentCreatorTypes(compiled.manifest);
+      const td = types.find((t) => t.id === typeId) || types[0];
+      const draft = createHomebrewDraft(compiled.manifest, td);
+      draft.mode = 'wizard';
+      draft.step = 1;
+      store.ui.pendingDecision = { kind: 'homebrew', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewField: async (key        , value     ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft[key] = value;
+      store.stateRev++;
+      if (key === 'typeId' || key === 'section' || key === 'hasActiveAction' || key === 'targetTableId' || key === 'tablePage' || key === 'managePage' || key === 'dieMod') {
+        await commitMutation(false);
+      }
+    },
+    onHomebrewCycle: async (key        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const d = pd.draft;
+      if (key === 'costumeCategory') {
+        d.costumeCategory = d.costumeCategory === 'accessory' ? 'primary' : 'accessory';
+      } else if (key === 'slot') {
+        const slots = getHomebrewSlotCycle();
+        const i = slots.indexOf(d.slot);
+        d.slot = slots[(i + 1) % slots.length];
+      } else if (key === 'imageRating') {
+        const ratings = getHomebrewRatingCycle();
+        const i = ratings.indexOf(d.imageRating);
+        d.imageRating = ratings[(i + 1) % ratings.length];
+      } else if (key === 'checkId') {
+        const cks = Object.keys(compiled.manifest.resolution?.checks || {});
+        if (cks.length > 0) {
+          const i = cks.indexOf(d.checkId);
+          d.checkId = cks[(i + 1) % cks.length];
+        }
+      } else if (key === 'actionEffectKind') {
+        const kinds = ['prime_cue', 'delta_resource', 'apply_condition', 'arm_check_mod'];
+        const i = kinds.indexOf(d.actionEffectKind);
+        d.actionEffectKind = kinds[(i + 1) % kinds.length];
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewStatMod: async (attrKey        , delta        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      if (!pd.draft.statMods) pd.draft.statMods = {};
+      pd.draft.statMods[attrKey] = (Number(pd.draft.statMods[attrKey]) || 0) + delta;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewStep: async (step        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft.mode = 'wizard';
+      pd.draft.step = step;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewBuildPreview: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const built = buildDefFromHomebrewDraft(compiled.manifest, pd.draft);
+      const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, built.section, built.key, built.def, {
+        isEdit: Boolean(pd.draft.isEdit),
+        registry,
+      });
+      pd.draft.builtKey = built.key;
+      pd.draft.section = built.section;
+      pd.draft.builtDef = built.def;
+      pd.draft.rawJsonText = JSON.stringify(built.def, null, 2);
+      pd.draft.validationErrors = rep.errors;
+      pd.draft.mode = 'preview';
+      pd.draft.step = 3;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewAiDraft: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const res = await runAiHomebrewDraft(pd.draft.typeId, pd.draft.aiPromptText);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onHomebrewParseJson: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      try {
+        const parsed = JSON.parse(String(pd.draft.rawJsonText || '').trim());
+        const sec = pd.draft.section                         ;
+        const key = sec === 'tableAdditions'
+          ? String(parsed.tableId || pd.draft.targetTableId || parsed.key || '').trim()
+          : slugifyHomebrewKey(parsed.key || parsed.name || parsed.label || 'custom', 'hb_');
+        const def = sec === 'tableAdditions'
+          ? { ...(parsed.entry || parsed), id: slugifyHomebrewKey((parsed.entry || parsed).id || (parsed.entry || parsed).label || 'entry', 'hb_') }
+          : { ...parsed, ...(sec !== 'restraints' ? { key } : {}) };
+        const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, sec, key, def, {
+          isEdit: Boolean(pd.draft.isEdit),
+          registry,
+        });
+        pd.draft.builtKey = key;
+        pd.draft.builtDef = def;
+        pd.draft.validationErrors = rep.errors;
+        pd.draft.mode = 'preview';
+        pd.draft.step = 3;
+      } catch (e     ) {
+        pd.draft.validationErrors = [`Invalid JSON: ${e?.message || e}`];
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewSave: async (grantToActive         ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew' || !pd.draft.builtDef) return;
+      pushSnapshot(store);
+      const res = await saveAndApplyHomebrewEntry(
+        pd.draft.section,
+        pd.draft.builtKey,
+        pd.draft.builtDef,
+        pd.draft.typeId,
+        { isEdit: Boolean(pd.draft.isEdit), grantToActive }
+      );
+      if (res.ok) {
+        store.ui.pendingDecision = null;
+        appendLog(store, res.message);
+        toast(res.message, 'success');
+        await commitMutation(true);
+      } else {
+        pd.draft.validationErrors = [res.message];
+        toast(res.message, 'warning');
+        await commitMutation(false);
+      }
+    },
+    onHomebrewGrant: async (section                       , key        ) => {
+      const def = (activeOverlay       )?.[section]?.[key];
+      if (!def) return;
+      pushSnapshot(store);
+      const msg = grantHomebrewEntryToActor(section, key, def);
+      if (msg) {
+        appendLog(store, msg);
+        toast(msg, 'success');
+      }
+      await commitMutation(true);
+    },
+    onHomebrewEdit: async (section                       , key        , entryId         ) => {
+      const entry = listOverlayEntries(activeOverlay).find(
+        (e) => e.section === section && e.key === key && (!entryId || e.entryId === entryId)
+      );
+      if (!entry) return;
+      const td = getContentCreatorTypes(compiled.manifest).find((t) => t.id === entry.typeId)
+        || getContentCreatorTypes(compiled.manifest).find((t) => t.targetSection === section);
+      store.ui.pendingDecision = {
+        kind: 'homebrew',
+        draft: createHomebrewDraft(compiled.manifest, td, { section, key, entryId, def: entry.def }),
+      };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewDelete: async (section                       , key        , entryId         ) => {
+      pushSnapshot(store);
+      const res = await deleteHomebrewEntry(section, key, entryId);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onHomebrewCopyJson: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const text = JSON.stringify({ key: pd.draft.builtKey, def: pd.draft.builtDef }, null, 2);
+      const res = await copyTextWithPermission(text, 'custom entry JSON');
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onHomebrewExport: async () => {
+      const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';
+      if (!text) {
+        toast('No custom overlay entries to export.', 'warning');
+        return;
+      }
+      const res = await copyTextWithPermission(text, 'Homebrew Lorebook overlay');
+      toast(res.message, res.ok ? 'success' : 'warning');
     },
     onSelectManifest: async (manifestId        , categoryId               ) => {
       const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });

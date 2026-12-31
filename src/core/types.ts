@@ -256,6 +256,56 @@ export interface RulesetManifest {
   aiPrompts?: Record<string, AiPromptEntry>;
   aiTurnActions?: AiTurnActionDef[];
   aiTurnPlanner?: AiTurnPlannerConfigDef;
+  contentCreator?: ContentCreatorConfigDef;
+}
+
+export type HomebrewTargetSection =
+  | 'items'
+  | 'facilities'
+  | 'powers'
+  | 'conditions'
+  | 'restraints'
+  | 'tableAdditions';
+
+export interface ContentCreatorTypeDef {
+  id: string;
+  label: string;
+  targetSection: HomebrewTargetSection;
+  description?: string;
+  defaults?: Record<string, any>;
+  fields?: string[];
+  aiPromptHint?: string;
+  aiExample?: Record<string, any>;
+}
+
+export interface ContentCreatorConfigDef {
+  enabled?: boolean;
+  aiDraftEnabled?: boolean;
+  aiDraftModel?: string;
+  aiDraftMaxTokens?: number;
+  aiDraftTemperature?: number;
+  types?: ContentCreatorTypeDef[];
+}
+
+export interface RulesetOverlay {
+  overlaySchemaVersion: number;
+  targetRulesetId: string;
+  updatedAt: string;
+  items?: Record<string, ItemDef>;
+  facilities?: Record<string, FacilityDef>;
+  powers?: Record<string, PowerDef>;
+  conditions?: Record<string, ConditionDef>;
+  restraints?: Record<string, RestraintDef>;
+  tableAdditions?: Record<string, Array<{
+    id: string;
+    range?: string;
+    label: string;
+    proseCue?: string;
+    appearance?: AppearanceDef;
+    values?: Record<string, number | string>;
+    subtableRef?: string;
+  }>>;
+  meta?: Record<string, { section: HomebrewTargetSection; typeId: string; createdAt: string; updatedAt: string; notes?: string }>;
 }
 
 export type AiPromptEntry = AiPromptDef | AiPromptDef[];
@@ -1581,6 +1631,7 @@ export interface StoreState {
   snapshots: any[];
   memoizedRolls: Record<string, any>;
   achievements?: UnlockedAchievement[];
+  customOverlay?: RulesetOverlay | null;
   shardCacheSize?: number;
   activeCategoryId?: string | null;
   activeCategoryName?: string;

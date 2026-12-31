@@ -213,6 +213,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     snapshots: store.snapshots,
     memoizedRolls: store.memoizedRolls,
     achievements: store.achievements || [],
+    ...(store.customOverlay ? { customOverlay: store.customOverlay } : {}),
     activeCategoryId: store.activeCategoryId ?? null,
     activeCategoryName: store.activeCategoryName || '',
   });
@@ -438,6 +439,7 @@ export function deserializeStoreFromStorage(
     snapshots,
     memoizedRolls: parsed.memoizedRolls && typeof parsed.memoizedRolls === 'object' ? parsed.memoizedRolls : {},
     achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+    ...(parsed.customOverlay && typeof parsed.customOverlay === 'object' ? { customOverlay: parsed.customOverlay } : {}),
     activeCategoryId: typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
     activeCategoryName: typeof parsed.activeCategoryName === 'string' ? parsed.activeCategoryName : '',
   };

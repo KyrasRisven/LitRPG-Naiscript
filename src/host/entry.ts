@@ -1,8 +1,9 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
-import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
+import type { CompiledRuleset, HomebrewTargetSection, RulesetManifest, RulesetOverlay, StoreState } from '../core/types.ts';
 import { evaluateDeterministicAchievements } from '../engine/achievements.ts';
 import { attemptEscape, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
 import {
+  addStageFacility,
   cycleItemMode,
   equipCatalogItem,
   equipCostume,
@@ -16,7 +17,24 @@ import {
   useItemAction,
   usePowerAction,
 } from '../engine/itemsFacilities.ts';
+import {
+  buildAiHomebrewDraftPrompt,
+  buildDefFromHomebrewDraft,
+  createEmptyOverlay,
+  createHomebrewDraft,
+  getContentCreatorTypes,
+  getHomebrewRatingCycle,
+  getHomebrewSlotCycle,
+  listOverlayEntries,
+  parseAiHomebrewDraftJson,
+  removeOverlayEntry,
+  slugifyHomebrewKey,
+  upsertOverlayEntry,
+} from '../engine/homebrew.ts';
 import { getItemDef } from '../manifest/itemEffects.ts';
+import { applyManifestOverlay } from '../manifest/merge.ts';
+import { validateManifest, validateOverlayEntryAgainstBase } from '../manifest/validator.ts';
+import { recalcActorResources } from '../manifest/rolesClasses.ts';
 import {
   advanceChargenStep,
   cancelChargenWizard,
@@ -76,7 +94,7 @@ import {
 } from '../state/store.ts';
 import { createUiDispatcher, runSlashCommand } from '../ui/dispatcher.ts';
 import { handleCompanionMessage } from './companions.ts';
-import { createLorebookShardReader, discoverLorebookManifests, loadManifestFromLorebook } from './lorebook.ts';
+import { createLorebookShardReader, discoverLorebookManifests, formatOverlayEntryText, loadManifestFromLorebook, saveLorebookOverlay } from './lorebook.ts';
 
 declare const api: any;
 
@@ -114,6 +132,9 @@ export async function registerInterpreterHost(
   const fallback = opts.defaultManifest || DEFAULT_DND55_MANIFEST;
   registry[fallback.id] = fallback;
 
+  let baseManifest: RulesetManifest = fallback;
+  let activeOverlay: RulesetOverlay | null = null;
+  let overlayEntryId: string | null = null;
   let compiled: CompiledRuleset = compileRuleset(fallback, { registry });
   let store: StoreState = createInitialStore(compiled);
   let guard = createAutoStopGuard(compiled);
@@ -123,6 +144,7 @@ export async function registerInterpreterHost(
   let chargenManualDraft: Record<string, string> = {};
   let observerRunning = false;
   let plannerRunning = false;
+  let homebrewRunning = false;
   let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -146,10 +168,14 @@ export async function registerInterpreterHost(
         Boolean(loadOpts.clearCharacters) ||
         (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
       compiled = loaded.compiled;
+      baseManifest = loaded.baseManifest;
+      activeOverlay = loaded.activeOverlay;
+      overlayEntryId = loaded.overlayEntryId;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
       store = createInitialStore(compiled, { emptyActors });
+      if (activeOverlay) store.customOverlay = activeOverlay;
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
@@ -245,6 +271,184 @@ export async function registerInterpreterHost(
     if (lastError) return { ok: false, reason: lastError };
     store.ui.storyEditMissing = false;
     return { ok: true };
+  }
+
+  function recompileActiveManifestLive(nextOverlay: RulesetOverlay | null): { ok: boolean; errors: string[] } {
+    const merged = nextOverlay ? applyManifestOverlay(baseManifest, nextOverlay) : baseManifest;
+    const rep = validateManifest(merged, registry);
+    if (!rep.ok) return { ok: false, errors: rep.errors };
+    compiled = compileRuleset(merged, { registry });
+    guard = createAutoStopGuard(compiled);
+    activeOverlay = nextOverlay;
+    store.customOverlay = nextOverlay;
+    store.stateRev++;
+    return { ok: true, errors: [] };
+  }
+
+  function grantHomebrewEntryToActor(section: HomebrewTargetSection, key: string, def: any): string {
+    const actorId = store.activeActorId;
+    const actor = store.actors[actorId];
+    if (!actor) return '';
+    if (section === 'items') {
+      if (def?.kind === 'costume') {
+        const res = equipCostume(compiled, store, actorId, key, { freeCost: true, enforceTurn: false });
+        return res.message;
+      }
+      const res = grantCatalogItem(compiled, store, actorId, key, { autoEquip: true });
+      return res.message;
+    }
+    if (section === 'powers') {
+      const pName = String(def?.name || key);
+      if (!Array.isArray(actor.flags.powers)) actor.flags.powers = [];
+      if (!actor.flags.powers.includes(pName)) actor.flags.powers.push(pName);
+      recalcActorResources(compiled, actor, { resetToStart: false });
+      store.stateRev++;
+      return `Granted ${pName} to ${actor.name}.`;
+    }
+    if (section === 'facilities') {
+      const res = addStageFacility(compiled, store, key);
+      return res.message;
+    }
+    if (section === 'conditions') {
+      if (!actor.conditions.some((c) => c.key === key)) {
+        actor.conditions.push({ key, unit: 'permanent' });
+      }
+      store.stateRev++;
+      return `Applied ${def?.label || key} to ${actor.name}.`;
+    }
+    return '';
+  }
+
+  async function saveAndApplyHomebrewEntry(
+    section: HomebrewTargetSection,
+    key: string,
+    def: any,
+    typeId: string,
+    saveOpts: { isEdit?: boolean; grantToActive?: boolean } = {}
+  ): Promise<{ ok: boolean; message: string }> {
+    const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, section, key, def, {
+      isEdit: saveOpts.isEdit,
+      registry,
+    });
+    if (!rep.ok) {
+      return { ok: false, message: rep.errors.join(' ') };
+    }
+    const nextOverlay = upsertOverlayEntry(
+      activeOverlay || createEmptyOverlay(baseManifest.id),
+      baseManifest.id,
+      section,
+      key,
+      def,
+      typeId
+    );
+    const saveRes = await saveLorebookOverlay(hostApi, {
+      categoryId: activeCategoryId,
+      rulesetId: baseManifest.id,
+      rulesetName: baseManifest.name,
+      overlay: nextOverlay,
+      existingEntryId: overlayEntryId,
+    });
+    overlayEntryId = saveRes.entryId || overlayEntryId;
+    const rec = recompileActiveManifestLive(nextOverlay);
+    if (!rec.ok) {
+      return { ok: false, message: `Recompile failed: ${rec.errors.join(' ')}` };
+    }
+    let msg = `Saved ${section}:${section === 'tableAdditions' ? def.id : key}. ${saveRes.message}`;
+    if (saveOpts.grantToActive) {
+      const gMsg = grantHomebrewEntryToActor(section, key, def);
+      if (gMsg) msg = `${msg} ${gMsg}`;
+    }
+    return { ok: true, message: msg };
+  }
+
+  async function deleteHomebrewEntry(
+    section: HomebrewTargetSection,
+    key: string,
+    tableEntryId?: string
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!activeOverlay) return { ok: false, message: 'No custom overlay entries to remove.' };
+    const nextOverlay = removeOverlayEntry(activeOverlay, section, key, tableEntryId);
+    if (nextOverlay) {
+      const saveRes = await saveLorebookOverlay(hostApi, {
+        categoryId: activeCategoryId,
+        rulesetId: baseManifest.id,
+        rulesetName: baseManifest.name,
+        overlay: nextOverlay,
+        existingEntryId: overlayEntryId,
+      });
+      overlayEntryId = saveRes.entryId || overlayEntryId;
+    }
+    const rec = recompileActiveManifestLive(nextOverlay);
+    if (!rec.ok) return { ok: false, message: `Recompile failed: ${rec.errors.join(' ')}` };
+    return { ok: true, message: `Removed custom entry ${section}:${tableEntryId || key}.` };
+  }
+
+  async function runAiHomebrewDraft(typeId: string, description: string): Promise<{ ok: boolean; message: string }> {
+    if (homebrewRunning) return { ok: false, message: 'AI Draft already running.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'AI Draft unavailable: api.v1.generate is not provided by this host.' };
+    }
+    const desc = String(description || '').trim();
+    if (!desc) return { ok: false, message: 'Please describe the custom content first.' };
+    const types = getContentCreatorTypes(compiled.manifest);
+    const typeDef = types.find((t) => t.id === typeId) || types[0];
+    homebrewRunning = true;
+    try {
+      const { systemPrompt, userPrompt } = buildAiHomebrewDraftPrompt(baseManifest, typeDef, desc);
+      const cc = compiled.manifest.contentCreator;
+      const model = cc?.aiDraftModel || compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: cc?.aiDraftTemperature ?? 0.4, max_tokens: cc?.aiDraftMaxTokens ?? 900 }
+      );
+      const rawText = extractGenerateText(resp);
+      const parsed = parseAiHomebrewDraftJson(rawText, baseManifest, activeOverlay, typeDef);
+      if (!parsed.ok) {
+        if (store.ui.pendingDecision?.kind === 'homebrew') {
+          store.ui.pendingDecision.draft.validationErrors = [parsed.error || 'Failed to parse AI draft.'];
+        }
+        return { ok: false, message: parsed.error || 'Failed to parse AI draft.' };
+      }
+      const draft = createHomebrewDraft(compiled.manifest, typeDef);
+      draft.mode = 'preview';
+      draft.step = 3;
+      draft.typeId = typeDef.id;
+      draft.section = parsed.section;
+      draft.builtKey = parsed.key;
+      draft.builtDef = parsed.def;
+      draft.rawJsonText = JSON.stringify(parsed.def, null, 2);
+      draft.validationErrors = [];
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft };
+      store.stateRev++;
+      return { ok: true, message: `AI drafted ${parsed.section}:${parsed.key} — review and save!` };
+    } catch (e: any) {
+      return { ok: false, message: `AI Draft failed: ${e?.message || e}` };
+    } finally {
+      homebrewRunning = false;
+    }
+  }
+
+  async function copyTextWithPermission(text: string, label: string): Promise<{ ok: boolean; message: string }> {
+    try {
+      if (typeof hostApi?.v1?.permissions?.has === 'function') {
+        const has = await hostApi.v1.permissions.has('clipboardWrite');
+        if (!has && typeof hostApi?.v1?.permissions?.request === 'function') {
+          const granted = await hostApi.v1.permissions.request('clipboardWrite', `Copy ${label} to clipboard.`);
+          if (!granted) return { ok: false, message: 'Clipboard permission denied.' };
+        }
+      }
+      if (typeof hostApi?.v1?.clipboard?.writeText === 'function') {
+        await hostApi.v1.clipboard.writeText(text);
+        return { ok: true, message: `Copied ${label} to clipboard.` };
+      }
+      return { ok: false, message: 'Clipboard API unavailable.' };
+    } catch (e: any) {
+      return { ok: false, message: `Copy failed: ${e?.message || e}` };
+    }
   }
 
   async function commitMutation(syncCtx = true): Promise<void> {
@@ -820,7 +1024,33 @@ export async function registerInterpreterHost(
     },
     onRunCommandString: async (command: string) => {
       pushSnapshot(store);
-      const res = await runSlashCommand(compiled, store, command, { readShard, onSelectManifest: actions.onSelectManifest });
+      const res = await runSlashCommand(compiled, store, command, {
+        readShard,
+        onSelectManifest: actions.onSelectManifest,
+        getOverlay: () => activeOverlay,
+        onHomebrewAdd: async (sec: string, rawJson: string) => {
+          try {
+            const parsed = JSON.parse(rawJson);
+            const types = getContentCreatorTypes(compiled.manifest);
+            const td = types.find((t) => t.targetSection === sec) || types[0];
+            const section = sec as HomebrewTargetSection;
+            const key = section === 'tableAdditions'
+              ? String(parsed.tableId || parsed.key || '').trim()
+              : slugifyHomebrewKey(parsed.key || parsed.name || parsed.label || 'custom', 'hb_');
+            const def = section === 'tableAdditions' ? (parsed.entry || parsed) : { ...parsed, ...(section !== 'restraints' ? { key } : {}) };
+            return await saveAndApplyHomebrewEntry(section, key, def, td?.id || section);
+          } catch (e: any) {
+            return { ok: false, message: `Invalid JSON: ${e?.message || e}` };
+          }
+        },
+        onHomebrewAiDraft: async (typeId: string, desc: string) => await runAiHomebrewDraft(typeId, desc),
+        onHomebrewRemove: async (sec: string, key: string, entryId?: string) => await deleteHomebrewEntry(sec as HomebrewTargetSection, key, entryId),
+        onHomebrewExport: async () => {
+          const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';
+          if (!text) return { ok: true, message: 'Overlay is empty.' };
+          return await copyTextWithPermission(text, 'Homebrew overlay');
+        },
+      });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
@@ -947,6 +1177,213 @@ export async function registerInterpreterHost(
       const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
+    },
+    getOverlay: () => activeOverlay,
+    onHomebrewOpen: async () => {
+      store.ui.activeTab = 'system';
+      store.ui.pendingDecision = { kind: 'homebrew', draft: createHomebrewDraft(compiled.manifest) };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewClose: async () => {
+      if (store.ui.pendingDecision?.kind === 'homebrew') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onHomebrewSetMode: async (mode: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft.mode = mode;
+      pd.draft.validationErrors = [];
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewSelectType: async (typeId: string) => {
+      const types = getContentCreatorTypes(compiled.manifest);
+      const td = types.find((t) => t.id === typeId) || types[0];
+      const draft = createHomebrewDraft(compiled.manifest, td);
+      draft.mode = 'wizard';
+      draft.step = 1;
+      store.ui.pendingDecision = { kind: 'homebrew', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewField: async (key: string, value: any) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft[key] = value;
+      store.stateRev++;
+      if (key === 'typeId' || key === 'section' || key === 'hasActiveAction' || key === 'targetTableId' || key === 'tablePage' || key === 'managePage' || key === 'dieMod') {
+        await commitMutation(false);
+      }
+    },
+    onHomebrewCycle: async (key: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const d = pd.draft;
+      if (key === 'costumeCategory') {
+        d.costumeCategory = d.costumeCategory === 'accessory' ? 'primary' : 'accessory';
+      } else if (key === 'slot') {
+        const slots = getHomebrewSlotCycle();
+        const i = slots.indexOf(d.slot);
+        d.slot = slots[(i + 1) % slots.length];
+      } else if (key === 'imageRating') {
+        const ratings = getHomebrewRatingCycle();
+        const i = ratings.indexOf(d.imageRating);
+        d.imageRating = ratings[(i + 1) % ratings.length];
+      } else if (key === 'checkId') {
+        const cks = Object.keys(compiled.manifest.resolution?.checks || {});
+        if (cks.length > 0) {
+          const i = cks.indexOf(d.checkId);
+          d.checkId = cks[(i + 1) % cks.length];
+        }
+      } else if (key === 'actionEffectKind') {
+        const kinds = ['prime_cue', 'delta_resource', 'apply_condition', 'arm_check_mod'];
+        const i = kinds.indexOf(d.actionEffectKind);
+        d.actionEffectKind = kinds[(i + 1) % kinds.length];
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewStatMod: async (attrKey: string, delta: number) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      if (!pd.draft.statMods) pd.draft.statMods = {};
+      pd.draft.statMods[attrKey] = (Number(pd.draft.statMods[attrKey]) || 0) + delta;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewStep: async (step: number) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      pd.draft.mode = 'wizard';
+      pd.draft.step = step;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewBuildPreview: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const built = buildDefFromHomebrewDraft(compiled.manifest, pd.draft);
+      const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, built.section, built.key, built.def, {
+        isEdit: Boolean(pd.draft.isEdit),
+        registry,
+      });
+      pd.draft.builtKey = built.key;
+      pd.draft.section = built.section;
+      pd.draft.builtDef = built.def;
+      pd.draft.rawJsonText = JSON.stringify(built.def, null, 2);
+      pd.draft.validationErrors = rep.errors;
+      pd.draft.mode = 'preview';
+      pd.draft.step = 3;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewAiDraft: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const res = await runAiHomebrewDraft(pd.draft.typeId, pd.draft.aiPromptText);
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onHomebrewParseJson: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      try {
+        const parsed = JSON.parse(String(pd.draft.rawJsonText || '').trim());
+        const sec = pd.draft.section as HomebrewTargetSection;
+        const key = sec === 'tableAdditions'
+          ? String(parsed.tableId || pd.draft.targetTableId || parsed.key || '').trim()
+          : slugifyHomebrewKey(parsed.key || parsed.name || parsed.label || 'custom', 'hb_');
+        const def = sec === 'tableAdditions'
+          ? { ...(parsed.entry || parsed), id: slugifyHomebrewKey((parsed.entry || parsed).id || (parsed.entry || parsed).label || 'entry', 'hb_') }
+          : { ...parsed, ...(sec !== 'restraints' ? { key } : {}) };
+        const rep = validateOverlayEntryAgainstBase(baseManifest, activeOverlay, sec, key, def, {
+          isEdit: Boolean(pd.draft.isEdit),
+          registry,
+        });
+        pd.draft.builtKey = key;
+        pd.draft.builtDef = def;
+        pd.draft.validationErrors = rep.errors;
+        pd.draft.mode = 'preview';
+        pd.draft.step = 3;
+      } catch (e: any) {
+        pd.draft.validationErrors = [`Invalid JSON: ${e?.message || e}`];
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewSave: async (grantToActive: boolean) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew' || !pd.draft.builtDef) return;
+      pushSnapshot(store);
+      const res = await saveAndApplyHomebrewEntry(
+        pd.draft.section,
+        pd.draft.builtKey,
+        pd.draft.builtDef,
+        pd.draft.typeId,
+        { isEdit: Boolean(pd.draft.isEdit), grantToActive }
+      );
+      if (res.ok) {
+        store.ui.pendingDecision = null;
+        appendLog(store, res.message);
+        toast(res.message, 'success');
+        await commitMutation(true);
+      } else {
+        pd.draft.validationErrors = [res.message];
+        toast(res.message, 'warning');
+        await commitMutation(false);
+      }
+    },
+    onHomebrewGrant: async (section: HomebrewTargetSection, key: string) => {
+      const def = (activeOverlay as any)?.[section]?.[key];
+      if (!def) return;
+      pushSnapshot(store);
+      const msg = grantHomebrewEntryToActor(section, key, def);
+      if (msg) {
+        appendLog(store, msg);
+        toast(msg, 'success');
+      }
+      await commitMutation(true);
+    },
+    onHomebrewEdit: async (section: HomebrewTargetSection, key: string, entryId?: string) => {
+      const entry = listOverlayEntries(activeOverlay).find(
+        (e) => e.section === section && e.key === key && (!entryId || e.entryId === entryId)
+      );
+      if (!entry) return;
+      const td = getContentCreatorTypes(compiled.manifest).find((t) => t.id === entry.typeId)
+        || getContentCreatorTypes(compiled.manifest).find((t) => t.targetSection === section);
+      store.ui.pendingDecision = {
+        kind: 'homebrew',
+        draft: createHomebrewDraft(compiled.manifest, td, { section, key, entryId, def: entry.def }),
+      };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onHomebrewDelete: async (section: HomebrewTargetSection, key: string, entryId?: string) => {
+      pushSnapshot(store);
+      const res = await deleteHomebrewEntry(section, key, entryId);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onHomebrewCopyJson: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'homebrew') return;
+      const text = JSON.stringify({ key: pd.draft.builtKey, def: pd.draft.builtDef }, null, 2);
+      const res = await copyTextWithPermission(text, 'custom entry JSON');
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onHomebrewExport: async () => {
+      const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';
+      if (!text) {
+        toast('No custom overlay entries to export.', 'warning');
+        return;
+      }
+      const res = await copyTextWithPermission(text, 'Homebrew Lorebook overlay');
+      toast(res.message, res.ok ? 'success' : 'warning');
     },
     onSelectManifest: async (manifestId: string, categoryId: string | null) => {
       const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });

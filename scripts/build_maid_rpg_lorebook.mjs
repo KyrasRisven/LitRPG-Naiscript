@@ -106,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 9,
+  schemaVersion: 10,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.46',
+  version: '1.5.47',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -3574,6 +3574,134 @@ MAID_RPG_MANIFEST.tables = { ...MAID_RPG_MANIFEST.tables, ...MAID_EXTRA_TABLES, 
 MAID_RPG_MANIFEST.items = { ...MAID_CATALOG_ITEMS, ...MAID_COSTUMES_CATALOG };
 MAID_RPG_MANIFEST.facilities = { ...MAID_MANSION_FACILITIES, ...MAID_CATALOG_FACILITIES };
 MAID_RPG_MANIFEST.powers = MAID_POWERS_CATALOG;
+MAID_RPG_MANIFEST.contentCreator = {
+  enabled: true,
+  aiDraftEnabled: true,
+  aiDraftMaxTokens: 900,
+  aiDraftTemperature: 0.4,
+  types: [
+    {
+      id: 'costume',
+      label: 'Costume',
+      targetSection: 'items',
+      description: 'Maid RPG primary or accessory costume.',
+      defaults: {
+        kind: 'costume',
+        costumeCategory: 'primary',
+        slot: 'primary_costume',
+        layerId: 'costume',
+        tags: ['costume'],
+        equipCostResource: 'favor',
+        equipCostExpr: '10',
+        allowedRoles: ['maid', 'head_maid', 'apprentice_maid'],
+        equipRequiresSummary: 'Maid / Head Maid / Apprentice Maid',
+        appearanceSlot: 'full_outfit',
+      },
+      aiPromptHint: 'Primary costumes use costumeCategory="primary", slot="primary_costume", appearance.slot="full_outfit", priority=82. Accessories use costumeCategory="accessory", slot="accessory_costume", appearance.slot like "headwear"/"eyewear"/"neck_accessory"/"other", priority=79. Typical Favor cost is 5-30. Attribute keys in statMods are TitleCase (Athletics, Affection, Skill, Cunning, Luck, Will). Add occludesSlots:["outfit_color","outfit_color_2"] when the costume has fixed colors. Use revertsToUniform:true for single-scene costumes. Use comma-separated NovelAI V5 Danbooru tags in appearance.imageTags.',
+      aiExample: {
+        key: 'hb_starlight_idol_dress',
+        def: {
+          key: 'hb_starlight_idol_dress',
+          name: 'Starlight Idol Dress',
+          kind: 'costume',
+          costumeCategory: 'primary',
+          slot: 'primary_costume',
+          layerId: 'costume',
+          tags: ['costume'],
+          summary: 'Sparkling idol stage dress (+1 Affection, +1 die on action checks).',
+          allowedRoles: ['maid', 'head_maid', 'apprentice_maid'],
+          equipCostResource: 'favor',
+          equipCostExpr: '12',
+          equipRequiresSummary: 'Maid / Head Maid / Apprentice Maid',
+          statMods: { Affection: 1 },
+          combat: { checkIds: ['action'], dieMod: 1 },
+          appearance: {
+            slot: 'full_outfit',
+            priority: 82,
+            prose: 'wearing a sparkling starlight idol stage dress with gold ribbons',
+            imageTags: 'idol clothes, frilled dress, star hair ornament, ribbon trim',
+            occludesSlots: ['outfit_color', 'outfit_color_2'],
+          },
+          narrative: {
+            exposeTo: 'an',
+            proseCue: 'Starlight Idol Dress: dazzling stage outfit (+1 Affection, +1 die on action).',
+            priority: 74,
+          },
+        },
+      },
+    },
+    {
+      id: 'item',
+      label: 'Maid Item',
+      targetSection: 'items',
+      description: 'Equipment, tool, consumable, or cursed item.',
+      defaults: { kind: 'equipment', slot: 'equipped_item', appearanceSlot: 'held_main' },
+      aiPromptHint: 'Use exact TitleCase attribute keys (Athletics, Affection, Skill, Cunning, Luck, Will) in statMods. For consumables set kind="consumable" and consumable:true on activeActions[0]. Keep effects balanced for Maid RPG slapstick comedy/melodrama.',
+      aiExample: {
+        key: 'hb_golden_feather_duster',
+        def: {
+          key: 'hb_golden_feather_duster',
+          name: 'Golden Feather Duster',
+          kind: 'equipment',
+          slot: 'equipped_item',
+          summary: 'Gleaming heirloom duster (+1 Skill).',
+          statMods: { Skill: 1 },
+          appearance: {
+            slot: 'held_main',
+            priority: 65,
+            prose: 'holding a gilded feather duster',
+            imageTags: 'feather duster, holding duster',
+          },
+          narrative: { exposeTo: 'an', proseCue: 'Golden Feather Duster: +1 Skill while cleaning or serving.', priority: 50 },
+        },
+      },
+    },
+    {
+      id: 'power',
+      label: 'Maid / Butler Power',
+      targetSection: 'powers',
+      description: 'Passive or active power disabled by costume changes.',
+      defaults: { disabledWhen: 'actor.flags.costumeChanged', powerCategory: 'maid' },
+      aiPromptHint: 'Include disabledWhen:"actor.flags.costumeChanged" so non-uniform costumes suppress the power. Use powerCategory "maid" or "butler". For active abilities add activeActions with op delta_resource/arm_check_mod/prime_cue.',
+      aiExample: {
+        key: 'hb_teatime_grace',
+        def: {
+          key: 'hb_teatime_grace',
+          name: 'Teatime Grace',
+          powerCategory: 'maid',
+          disabledWhen: 'actor.flags.costumeChanged',
+          summary: 'Once per session, soothe 1d6 Stress with a perfect cup of tea.',
+          activeActions: [{
+            id: 'use',
+            label: 'Serve Soothing Tea',
+            charges: 1,
+            chargeReset: 'session',
+            actions: [
+              { op: 'delta_resource', target: 'self', resource: 'stress', expr: '-1d6' },
+              { op: 'prime_cue', textExpr: '"Serves a flawlessly brewed cup of calming tea."' },
+            ],
+          }],
+          narrative: { exposeTo: 'an', proseCue: 'Teatime Grace: calm Stress once per session with perfect tea.', priority: 50 },
+        },
+      },
+    },
+    {
+      id: 'facility',
+      label: 'Mansion Facility',
+      targetSection: 'facilities',
+      description: 'Special facility installed in the Mansion.',
+      defaults: { kind: 'facility', scope: 'stage' },
+      aiPromptHint: 'Facilities live on the mansion stage (scope="stage", kind="facility"). Provide narrative.exposeTo="memory" and an optional activeAction representing using that room or feature.',
+    },
+    {
+      id: 'table_entry',
+      label: 'Table Entry',
+      targetSection: 'tableAdditions',
+      description: 'Append a new entry to an existing Maid RPG list table.',
+      aiPromptHint: 'Pick an existing list_1d tableId from Valid list_1d tables. Provide a concise label and optional proseCue/appearance tags matching that table.',
+    },
+  ],
+};
 
 const manifestEntry = makeEntry(
   'entry-maid-rpg-ruleset-manifest',

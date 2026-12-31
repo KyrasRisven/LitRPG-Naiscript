@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `9`
-> **Schema Fingerprint:** `2aeb932380f3fe43`
+> **Schema Version:** `10`
+> **Schema Fingerprint:** `c9748e0978587263`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -9,7 +9,8 @@ This file is the canonical, machine-checked reference for every rule type, accep
 
 **Lorebook Storage Contract**
 - Marker: `##<!-- LITRPG_LB_RULESET_MANIFEST -->`
-- Payload delimiters: `<!-- LITRPG_DATA_START -->` … `<!-- LITRPG_DATA_END -->` (JSON object conforming to `RulesetManifest`).
+- Overlay Marker (optional user homebrew additions, same category, `enabled: false`): `##<!-- LITRPG_LB_RULESET_OVERLAY -->` (`RulesetOverlay` — `overlaySchemaVersion`, `targetRulesetId`, `updatedAt`, `items`, `facilities`, `powers`, `conditions`, `restraints`, `tableAdditions`, `meta`; strictly additive, never overrides stock base keys)
+- Payload delimiters: `<!-- LITRPG_DATA_START -->` … `<!-- LITRPG_DATA_END -->` (JSON object conforming to `RulesetManifest` or `RulesetOverlay`).
 - Recommended `enabled`: `false` (loaded on demand by category, never injected into story context).
 - Category isolation: keep each ruleset's manifest and paired content entries in a single Lorebook category.
 - Inheritance: `extends` deep-merges selected maps/arrays by key/id (see `src/manifest/merge.ts`; note some sections currently overwrite wholesale).
@@ -68,6 +69,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `aiPrompts` | No | `Record<string, AiPromptEntry>` | Per-call AI prompt overrides | Active |
 | `aiTurnActions` | No | `AiTurnActionDef[]` | Candidate actions for AI-controlled turns | Active |
 | `aiTurnPlanner` | No | `AiTurnPlannerConfigDef` | 3-stage AI turn planner config | Active |
+| `contentCreator` | No | `ContentCreatorConfigDef` | Declarative Homebrew Studio templates (`enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`) | Active |
 
 *(Note: `TraitDef` is defined in `src/core/types.ts` and read loosely via `(manifest as any).traits`, though not yet a typed top-level key on `RulesetManifest`.)*
 
@@ -416,6 +418,12 @@ Properties: `checkIds`, `combatKinds` (Declared-Only), `when`, `dieMod`, `dieRem
 
 ### `PowerDef`
 Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active power effects when true, e.g. while wearing a non-uniform costume) and `powerCategory` (optional grouping label). Resolved from `actor.flags.powers` and `actor.traits`.
+
+### `ContentCreatorConfigDef` / `ContentCreatorTypeDef` / `RulesetOverlay`
+- `HomebrewTargetSection`: `'items' | 'facilities' | 'powers' | 'conditions' | 'restraints' | 'tableAdditions'`.
+- `ContentCreatorTypeDef`: `id`, `label`, `targetSection`, `description`, `defaults`, `fields`, `aiPromptHint`, `aiExample`.
+- `ContentCreatorConfigDef`: `enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`.
+- `RulesetOverlay`: `overlaySchemaVersion`, `targetRulesetId`, `updatedAt`, `items`, `facilities`, `powers`, `conditions`, `restraints`, `tableAdditions`, `meta`.
 
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.

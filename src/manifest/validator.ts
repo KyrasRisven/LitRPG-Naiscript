@@ -1,8 +1,8 @@
-import type { RulesetManifest, ValidationReport } from '../core/types.ts';
+import type { HomebrewTargetSection, RulesetManifest, RulesetOverlay, ValidationReport } from '../core/types.ts';
 import { MANIFEST_SCHEMA_VERSION } from '../core/limits.ts';
 import { parseExpr } from '../expr/parser.ts';
 import { topoSortFormulas } from '../expr/deps.ts';
-import { resolveManifestExtends } from './merge.ts';
+import { applyManifestOverlay, resolveManifestExtends } from './merge.ts';
 import { APPEARANCE_SLOT_DEFS, isValidAppearanceSlot } from '../core/appearanceSlots.ts';
 
 /**
@@ -858,4 +858,97 @@ export function validateManifest(
   }
 
   return { ok: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Validates a single custom overlay entry against the stock base manifest.
+ * Strictly forbids overriding or colliding with stock base manifest keys.
+ */
+export function validateOverlayEntryAgainstBase(
+  baseManifest: RulesetManifest,
+  currentOverlay: RulesetOverlay | null | undefined,
+  section: HomebrewTargetSection,
+  key: string,
+  entry: any,
+  opts: { isEdit?: boolean; registry?: Record<string, RulesetManifest> } = {}
+): ValidationReport {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const cleanKey = String(key || '').trim();
+
+  if (!cleanKey) {
+    return { ok: false, errors: ['Entry key / tableId is required.'], warnings };
+  }
+  if (!entry || typeof entry !== 'object') {
+    return { ok: false, errors: ['Entry definition must be an object.'], warnings };
+  }
+
+  if (section === 'tableAdditions') {
+    const tDef = baseManifest.tables?.[cleanKey];
+    if (!tDef) {
+      errors.push(`Target table '${cleanKey}' does not exist in '${baseManifest.id}'.`);
+    } else if (tDef.kind !== 'list_1d') {
+      errors.push(`Target table '${cleanKey}' must be a list_1d table (got '${tDef.kind}').`);
+    }
+    if (typeof entry.label !== 'string' || !entry.label.trim()) {
+      errors.push('Table entry requires a non-empty string label.');
+    }
+    if (errors.length > 0) return { ok: false, errors, warnings };
+  } else {
+    const stockMap: Record<string, any> | undefined =
+      section === 'restraints'
+        ? baseManifest.restraints?.restraints
+        : (baseManifest as any)[section];
+    if (stockMap && Object.prototype.hasOwnProperty.call(stockMap, cleanKey)) {
+      return {
+        ok: false,
+        errors: [`Key '${cleanKey}' belongs to a stock base entry; editing or overriding stock entries is disabled. Choose a unique key.`],
+        warnings,
+      };
+    }
+    const overlayMap: Record<string, any> | undefined = (currentOverlay as any)?.[section];
+    if (!opts.isEdit && overlayMap && Object.prototype.hasOwnProperty.call(overlayMap, cleanKey)) {
+      return {
+        ok: false,
+        errors: [`Custom entry '${cleanKey}' already exists; edit it or pick a new key.`],
+        warnings,
+      };
+    }
+  }
+
+  const nextOverlay: RulesetOverlay = currentOverlay
+    ? JSON.parse(JSON.stringify(currentOverlay))
+    : {
+        overlaySchemaVersion: 1,
+        targetRulesetId: baseManifest.id,
+        updatedAt: new Date().toISOString(),
+      };
+
+  if (section === 'tableAdditions') {
+    if (!nextOverlay.tableAdditions) nextOverlay.tableAdditions = {};
+    const list = Array.isArray(nextOverlay.tableAdditions[cleanKey])
+      ? nextOverlay.tableAdditions[cleanKey]
+      : [];
+    const entryId = String(entry.id || `hb_${Date.now()}`);
+    const normalized = { ...entry, id: entryId };
+    const idx = list.findIndex((x) => x.id === entryId);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
+    nextOverlay.tableAdditions[cleanKey] = list;
+  } else {
+    if (!(nextOverlay as any)[section]) (nextOverlay as any)[section] = {};
+    (nextOverlay as any)[section][cleanKey] = {
+      ...entry,
+      ...(section !== 'conditions' && section !== 'restraints' ? { key: cleanKey } : {}),
+      ...(section === 'conditions' ? { key: cleanKey } : {}),
+    };
+  }
+
+  const merged = applyManifestOverlay(baseManifest, nextOverlay);
+  const rep = validateManifest(merged, opts.registry || {});
+  return {
+    ok: rep.ok && errors.length === 0,
+    errors: [...errors, ...rep.errors],
+    warnings: [...warnings, ...rep.warnings],
+  };
 }

@@ -1,4 +1,4 @@
-import type { RulesetManifest } from '../core/types.ts';
+import type { RulesetManifest, RulesetOverlay } from '../core/types.ts';
 
 function cloneValue<T>(v: T): T {
   if (v === null || typeof v !== 'object') return v;
@@ -157,6 +157,10 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       };
       continue;
     }
+    if (k === 'contentCreator') {
+      out[k] = cloneValue(v);
+      continue;
+    }
     if (k === 'context') {
       const bc = out.context || { boxPrefix: '[System:', anLines: [], memoryLines: [] };
       const oc = v as any;
@@ -192,6 +196,79 @@ export function resolveManifestExtends(
   seen.add(manifest.id);
   const resolvedBase = resolveManifestExtends(base, registry, seen, depth + 1);
   return mergeManifestPair(resolvedBase, manifest);
+}
+
+/**
+ * Applies a RulesetOverlay (custom user additions) on top of a base manifest without mutating it.
+ */
+export function applyManifestOverlay(
+  base: RulesetManifest,
+  overlay?: RulesetOverlay | null
+): RulesetManifest {
+  const out: any = cloneValue(base);
+  if (!overlay || typeof overlay !== 'object') return out as RulesetManifest;
+
+  for (const sec of ['items', 'facilities', 'powers', 'conditions'] as const) {
+    const map = overlay[sec];
+    if (map && typeof map === 'object' && !Array.isArray(map)) {
+      out[sec] = { ...(out[sec] || {}), ...cloneValue(map) };
+    }
+  }
+
+  if (overlay.restraints && typeof overlay.restraints === 'object' && !Array.isArray(overlay.restraints)) {
+    if (!out.restraints) {
+      out.restraints = { enforceOuterLayerOcclusion: true, restraints: {} };
+    }
+    out.restraints.restraints = {
+      ...(out.restraints.restraints || {}),
+      ...cloneValue(overlay.restraints),
+    };
+  }
+
+  if (overlay.tableAdditions && typeof overlay.tableAdditions === 'object' && out.tables) {
+    for (const [tableId, addedList] of Object.entries(overlay.tableAdditions)) {
+      if (!Array.isArray(addedList) || addedList.length === 0) continue;
+      const tDef = out.tables[tableId];
+      if (!tDef || tDef.kind !== 'list_1d' || !Array.isArray(tDef.entries)) continue;
+
+      const origCount = tDef.entries.length;
+      const nextEntries = tDef.entries.map((e: any) => cloneValue(e));
+      let maxEnd = 0;
+      for (const e of nextEntries) {
+        const s = String(e?.range ?? '').trim();
+        const dash = s.indexOf('-');
+        const endNum = dash > 0 ? Number(s.slice(dash + 1).trim()) : Number(s);
+        if (Number.isFinite(endNum) && endNum > maxEnd) maxEnd = endNum;
+      }
+      if (maxEnd < origCount) maxEnd = origCount;
+
+      for (const add of addedList) {
+        if (!add || !add.label) continue;
+        const range = add.range && String(add.range).trim() ? String(add.range).trim() : String(++maxEnd);
+        const numEnd = Number(range.includes('-') ? range.split('-')[1] : range);
+        if (Number.isFinite(numEnd) && numEnd > maxEnd) maxEnd = numEnd;
+        const entryObj: Record<string, any> = {
+          range,
+          label: String(add.label),
+        };
+        if (add.proseCue) entryObj.proseCue = String(add.proseCue);
+        if (add.appearance) entryObj.appearance = cloneValue(add.appearance);
+        if (add.values) entryObj.values = cloneValue(add.values);
+        if (add.subtableRef) entryObj.subtableRef = String(add.subtableRef);
+        nextEntries.push(entryObj);
+      }
+      tDef.entries = nextEntries;
+
+      if (typeof tDef.dice === 'string') {
+        const dm = /^1?d(\d+)$/i.exec(tDef.dice.trim());
+        if (dm && Number(dm[1]) === origCount && maxEnd > origCount) {
+          tDef.dice = `1d${maxEnd}`;
+        }
+      }
+    }
+  }
+
+  return out as RulesetManifest;
 }
 
 /**
