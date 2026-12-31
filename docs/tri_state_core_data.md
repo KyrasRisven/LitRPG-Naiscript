@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.19` · **Schema:** `v21`
+> **ID:** `tri_state_core` · **Version:** `v1.0.20` · **Schema:** `v22`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -18,7 +18,7 @@
 - [Roles, Core Paths, Powers & Traits](#roles-core-paths-powers-traits)
 - [Achievements (12)](#achievements-12)
 - [Checks, Spend Actions, Defeat Conditions & Chargen](#checks-spend-actions-defeat-conditions-chargen)
-- [Scaling & Reference Tables (19)](#scaling-reference-tables-19)
+- [Scaling & Reference Tables (31)](#scaling-reference-tables-31)
 - [Hooks, Observer Routing & Context Summary](#hooks-observer-routing-context-summary)
 
 ---
@@ -367,7 +367,7 @@
 
 ---
 
-## Scaling & Reference Tables (19)
+## Scaling & Reference Tables (31)
 
 ### Age Curves — Mortal / Humanoid (`age_mortal_modifiers`)
 
@@ -579,6 +579,112 @@ Kind: `list_1d` · Dice: `1d4`
 | `3` | Curved | curved | a plush, rounded bare silhouette | curvy rear, nude | questionable |
 | `4` | Broad | broad | a solid, sculpted bare silhouette | sculpted rear, nude | questionable |
 
+### Gender Presentation (`actor_genders`)
+
+Kind: `list_1d` · Dice: `1d3`
+
+| Range | Label | `key` |
+| --- | --- | --- |
+| `1` | Female | female |
+| `2` | Male | male |
+| `3` | Androgynous | androgynous |
+
+### Appearance — Hair Style (Female) (`appearance_hair_style_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Loose Long | loose_long | worn loose past the shoulders | long hair, loose hair |
+| `2` | Low Bun | low_bun | gathered in a neat low bun | hair bun, low bun |
+| `3` | Side Braid | side_braid | in a loose side braid | side braid, long hair |
+| `4` | High Ponytail | high_ponytail | tied back in a high ponytail | high ponytail |
+| `5` | Sleek Bob | sleek_bob | cut in a sleek chin-length bob | bob cut, short hair |
+| `6` | Soft Waves | soft_waves | falling in soft shoulder-length waves | medium hair, wavy hair |
+| `7` | Twin Braids | twin_braids | woven into twin braids | twin braids |
+| `8` | Half-Up | half_up | styled half-up with trailing locks | half updo, long hair |
+
+### Appearance — Hair Style (Male) (`appearance_hair_style_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label | `key` | `prose` | `imageTags` |
+| --- | --- | --- | --- | --- |
+| `1` | Short Neat | short_neat | cropped neat and brushed cleanly | short hair, neat hair |
+| `2` | Tousled Crop | tousled_crop | cropped short and tousled | short hair, messy hair |
+| `3` | Swept Back | swept_back | swept back cleanly from the brow | short hair, slicked back |
+| `4` | Undercut | undercut | trimmed close at the sides with length on top | undercut, short hair |
+| `5` | Shoulder-Length | shoulder_length | falling loosely to the shoulders | medium hair, loose hair |
+| `6` | Low Tie | low_tie | tied back at the nape | low ponytail, long hair |
+| `7` | Warrior Knot | warrior_knot | gathered in a tight topknot | topknot, hair bun |
+| `8` | Shaggy Fringe | shaggy_fringe | falling in a layered shaggy fringe | medium hair, parted bangs |
+
+### Appearance — Base Chest Anatomy (Female) (`appearance_anatomy_chest_female`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Small | small | small, delicate breasts | small breasts, nude | explicit |
+| `2` | Medium | medium | balanced, softly rounded breasts | medium breasts, nude | explicit |
+| `3` | Full | full | full, generous breasts | large breasts, nude | explicit |
+| `4` | Flat | flat | a slender, flat chest | flat chest, nude | explicit |
+
+### Appearance — Base Chest Anatomy (Male) (`appearance_anatomy_chest_male`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Lean | lean | a lean, narrow bare chest | lean, male chest, nude | explicit |
+| `2` | Toned | toned | a toned, defined bare chest | toned, pectorals, nude | explicit |
+| `3` | Broad | broad | a broad, muscular bare chest | muscular male, pectorals, nude | explicit |
+| `4` | Soft | soft | a smooth, unhurried bare chest | male chest, nude | explicit |
+
+### Appearance — Base Front Anatomy (Female) (`appearance_anatomy_front_female`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Smooth | smooth | smooth bare skin along the lower hips | nude, bare hips, hairless | explicit |
+| `2` | Trimmed | trimmed | neatly kept bare lower contour | nude, bare hips, trimmed | explicit |
+| `3` | Toned | toned | lean, defined lower abdomen and hips | nude, toned abdomen, slim hips | explicit |
+| `4` | Soft | soft | softly curved bare hips and waist | nude, wide hips, soft stomach | explicit |
+
+### Appearance — Base Front Anatomy (Male) (`appearance_anatomy_front_male`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Lean | lean | narrow, lean bare hips and abdomen | nude, male, slim waist | explicit |
+| `2` | Defined | defined | a defined bare abdomen and tapered hips | nude, male, abs | explicit |
+| `3` | Trimmed | trimmed | neatly trimmed bare lower torso | nude, male, trimmed | explicit |
+| `4` | Broad | broad | a solid, thick-waisted bare torso | nude, male, broad hips | explicit |
+
+### Appearance — Base Rear Anatomy (Female) (`appearance_anatomy_rear_female`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Slender | slender | a slender, graceful bare silhouette | slender rear, nude | questionable |
+| `2` | Firm | firm | a firm, athletic bare silhouette | toned rear, nude | questionable |
+| `3` | Curved | curved | a plush, rounded bare silhouette | curvy rear, nude | questionable |
+| `4` | Full | full | a full, softly flared bare silhouette | large rear, nude | questionable |
+
+### Appearance — Base Rear Anatomy (Male) (`appearance_anatomy_rear_male`)
+
+Kind: `list_1d` · Dice: `1d4`
+
+| Range | Label | `key` | `prose` | `imageTags` | `imageRating` |
+| --- | --- | --- | --- | --- | --- |
+| `1` | Lean | lean | a lean, narrow bare rear silhouette | lean male, rear, nude | questionable |
+| `2` | Firm | firm | a firm, muscular bare rear silhouette | muscular rear, male, nude | questionable |
+| `3` | Tapered | tapered | a tapered, athletic bare back and hips | athletic male, rear, nude | questionable |
+| `4` | Broad | broad | a solid, broad-hipped bare silhouette | broad male, rear, nude | questionable |
+
 ### Toy Vibration Frequency, Strength & Reactive Mode Profiles (`toy_vibration_profiles`)
 
 Kind: `list_1d` · Dice: `1d8`
@@ -600,20 +706,77 @@ Kind: `list_1d` · Dice: `1d14`
 
 | Range | Label |
 | --- | --- |
-| `1` | Aiden |
-| `2` | Lyra |
-| `3` | Caelen |
-| `4` | Sera |
-| `5` | Kael |
-| `6` | Nadia |
-| `7` | Rowan |
-| `8` | Tessa |
-| `9` | Vesper |
-| `10` | Iris |
-| `11` | Dorian |
-| `12` | Mira |
-| `13` | Orin |
-| `14` | Freya |
+| `1` | Haldor |
+| `2` | Maren |
+| `3` | Tomas |
+| `4` | Britta |
+| `5` | Owen |
+| `6` | Signe |
+| `7` | Jules |
+| `8` | Hanna |
+| `9` | Linden |
+| `10` | Greta |
+| `11` | Martin |
+| `12` | Nora |
+| `13` | Conrad |
+| `14` | Ingrid |
+
+### Tri-State Character Names (Female) (`tri_state_names_female`)
+
+Kind: `list_1d` · Dice: `1d12`
+
+| Range | Label |
+| --- | --- |
+| `1` | Maren |
+| `2` | Britta |
+| `3` | Signe |
+| `4` | Hanna |
+| `5` | Greta |
+| `6` | Nora |
+| `7` | Ingrid |
+| `8` | Linnea |
+| `9` | Petra |
+| `10` | Sabine |
+| `11` | Tamsin |
+| `12` | Willa |
+
+### Tri-State Character Names (Male) (`tri_state_names_male`)
+
+Kind: `list_1d` · Dice: `1d12`
+
+| Range | Label |
+| --- | --- |
+| `1` | Haldor |
+| `2` | Tomas |
+| `3` | Owen |
+| `4` | Martin |
+| `5` | Conrad |
+| `6` | Bramwell |
+| `7` | Henrik |
+| `8` | Jonas |
+| `9` | Lukas |
+| `10` | Matthias |
+| `11` | Rasmus |
+| `12` | Willem |
+
+### Tri-State Character Names (Androgynous) (`tri_state_names_androgynous`)
+
+Kind: `list_1d` · Dice: `1d12`
+
+| Range | Label |
+| --- | --- |
+| `1` | Jules |
+| `2` | Linden |
+| `3` | Robin |
+| `4` | Ellis |
+| `5` | Hollis |
+| `6` | Maris |
+| `7` | Merritt |
+| `8` | Quinlan |
+| `9` | Sable |
+| `10` | Shiloh |
+| `11` | Sutton |
+| `12` | Vale |
 
 
 ---

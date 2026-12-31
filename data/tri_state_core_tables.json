@@ -1148,6 +1148,145 @@
       { "range": "4", "label": "Broad", "values": { "key": "broad", "prose": "a solid, sculpted bare silhouette", "imageTags": "sculpted rear, nude", "imageRating": "questionable" } }
     ]
   },
+  "actor_genders": {
+    "id": "actor_genders",
+    "label": "Gender Presentation",
+    "kind": "list_1d",
+    "dice": "1d3",
+    "columns": ["key"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Female",
+        "values": { "key": "female" },
+        "appearance": { "slot": "subject", "priority": 25, "imageTags": "1girl" }
+      },
+      {
+        "range": "2",
+        "label": "Male",
+        "values": { "key": "male" },
+        "appearance": { "slot": "subject", "priority": 25, "imageTags": "1boy" }
+      },
+      {
+        "range": "3",
+        "label": "Androgynous",
+        "values": { "key": "androgynous" },
+        "appearance": { "slot": "subject", "priority": 25, "imageTags": "androgynous" }
+      }
+    ]
+  },
+  "appearance_hair_style_female": {
+    "id": "appearance_hair_style_female",
+    "label": "Appearance — Hair Style (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Loose Long", "values": { "key": "loose_long", "prose": "worn loose past the shoulders", "imageTags": "long hair, loose hair" } },
+      { "range": "2", "label": "Low Bun", "values": { "key": "low_bun", "prose": "gathered in a neat low bun", "imageTags": "hair bun, low bun" } },
+      { "range": "3", "label": "Side Braid", "values": { "key": "side_braid", "prose": "in a loose side braid", "imageTags": "side braid, long hair" } },
+      { "range": "4", "label": "High Ponytail", "values": { "key": "high_ponytail", "prose": "tied back in a high ponytail", "imageTags": "high ponytail" } },
+      { "range": "5", "label": "Sleek Bob", "values": { "key": "sleek_bob", "prose": "cut in a sleek chin-length bob", "imageTags": "bob cut, short hair" } },
+      { "range": "6", "label": "Soft Waves", "values": { "key": "soft_waves", "prose": "falling in soft shoulder-length waves", "imageTags": "medium hair, wavy hair" } },
+      { "range": "7", "label": "Twin Braids", "values": { "key": "twin_braids", "prose": "woven into twin braids", "imageTags": "twin braids" } },
+      { "range": "8", "label": "Half-Up", "values": { "key": "half_up", "prose": "styled half-up with trailing locks", "imageTags": "half updo, long hair" } }
+    ]
+  },
+  "appearance_hair_style_male": {
+    "id": "appearance_hair_style_male",
+    "label": "Appearance — Hair Style (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "prose", "imageTags"],
+    "entries": [
+      { "range": "1", "label": "Short Neat", "values": { "key": "short_neat", "prose": "cropped neat and brushed cleanly", "imageTags": "short hair, neat hair" } },
+      { "range": "2", "label": "Tousled Crop", "values": { "key": "tousled_crop", "prose": "cropped short and tousled", "imageTags": "short hair, messy hair" } },
+      { "range": "3", "label": "Swept Back", "values": { "key": "swept_back", "prose": "swept back cleanly from the brow", "imageTags": "short hair, slicked back" } },
+      { "range": "4", "label": "Undercut", "values": { "key": "undercut", "prose": "trimmed close at the sides with length on top", "imageTags": "undercut, short hair" } },
+      { "range": "5", "label": "Shoulder-Length", "values": { "key": "shoulder_length", "prose": "falling loosely to the shoulders", "imageTags": "medium hair, loose hair" } },
+      { "range": "6", "label": "Low Tie", "values": { "key": "low_tie", "prose": "tied back at the nape", "imageTags": "low ponytail, long hair" } },
+      { "range": "7", "label": "Warrior Knot", "values": { "key": "warrior_knot", "prose": "gathered in a tight topknot", "imageTags": "topknot, hair bun" } },
+      { "range": "8", "label": "Shaggy Fringe", "values": { "key": "shaggy_fringe", "prose": "falling in a layered shaggy fringe", "imageTags": "medium hair, parted bangs" } }
+    ]
+  },
+  "appearance_anatomy_chest_female": {
+    "id": "appearance_anatomy_chest_female",
+    "label": "Appearance — Base Chest Anatomy (Female)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Small", "values": { "key": "small", "prose": "small, delicate breasts", "imageTags": "small breasts, nude", "imageRating": "explicit" } },
+      { "range": "2", "label": "Medium", "values": { "key": "medium", "prose": "balanced, softly rounded breasts", "imageTags": "medium breasts, nude", "imageRating": "explicit" } },
+      { "range": "3", "label": "Full", "values": { "key": "full", "prose": "full, generous breasts", "imageTags": "large breasts, nude", "imageRating": "explicit" } },
+      { "range": "4", "label": "Flat", "values": { "key": "flat", "prose": "a slender, flat chest", "imageTags": "flat chest, nude", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_chest_male": {
+    "id": "appearance_anatomy_chest_male",
+    "label": "Appearance — Base Chest Anatomy (Male)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Lean", "values": { "key": "lean", "prose": "a lean, narrow bare chest", "imageTags": "lean, male chest, nude", "imageRating": "explicit" } },
+      { "range": "2", "label": "Toned", "values": { "key": "toned", "prose": "a toned, defined bare chest", "imageTags": "toned, pectorals, nude", "imageRating": "explicit" } },
+      { "range": "3", "label": "Broad", "values": { "key": "broad", "prose": "a broad, muscular bare chest", "imageTags": "muscular male, pectorals, nude", "imageRating": "explicit" } },
+      { "range": "4", "label": "Soft", "values": { "key": "soft", "prose": "a smooth, unhurried bare chest", "imageTags": "male chest, nude", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_front_female": {
+    "id": "appearance_anatomy_front_female",
+    "label": "Appearance — Base Front Anatomy (Female)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Smooth", "values": { "key": "smooth", "prose": "smooth bare skin along the lower hips", "imageTags": "nude, bare hips, hairless", "imageRating": "explicit" } },
+      { "range": "2", "label": "Trimmed", "values": { "key": "trimmed", "prose": "neatly kept bare lower contour", "imageTags": "nude, bare hips, trimmed", "imageRating": "explicit" } },
+      { "range": "3", "label": "Toned", "values": { "key": "toned", "prose": "lean, defined lower abdomen and hips", "imageTags": "nude, toned abdomen, slim hips", "imageRating": "explicit" } },
+      { "range": "4", "label": "Soft", "values": { "key": "soft", "prose": "softly curved bare hips and waist", "imageTags": "nude, wide hips, soft stomach", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_front_male": {
+    "id": "appearance_anatomy_front_male",
+    "label": "Appearance — Base Front Anatomy (Male)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Lean", "values": { "key": "lean", "prose": "narrow, lean bare hips and abdomen", "imageTags": "nude, male, slim waist", "imageRating": "explicit" } },
+      { "range": "2", "label": "Defined", "values": { "key": "defined", "prose": "a defined bare abdomen and tapered hips", "imageTags": "nude, male, abs", "imageRating": "explicit" } },
+      { "range": "3", "label": "Trimmed", "values": { "key": "trimmed", "prose": "neatly trimmed bare lower torso", "imageTags": "nude, male, trimmed", "imageRating": "explicit" } },
+      { "range": "4", "label": "Broad", "values": { "key": "broad", "prose": "a solid, thick-waisted bare torso", "imageTags": "nude, male, broad hips", "imageRating": "explicit" } }
+    ]
+  },
+  "appearance_anatomy_rear_female": {
+    "id": "appearance_anatomy_rear_female",
+    "label": "Appearance — Base Rear Anatomy (Female)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Slender", "values": { "key": "slender", "prose": "a slender, graceful bare silhouette", "imageTags": "slender rear, nude", "imageRating": "questionable" } },
+      { "range": "2", "label": "Firm", "values": { "key": "firm", "prose": "a firm, athletic bare silhouette", "imageTags": "toned rear, nude", "imageRating": "questionable" } },
+      { "range": "3", "label": "Curved", "values": { "key": "curved", "prose": "a plush, rounded bare silhouette", "imageTags": "curvy rear, nude", "imageRating": "questionable" } },
+      { "range": "4", "label": "Full", "values": { "key": "full", "prose": "a full, softly flared bare silhouette", "imageTags": "large rear, nude", "imageRating": "questionable" } }
+    ]
+  },
+  "appearance_anatomy_rear_male": {
+    "id": "appearance_anatomy_rear_male",
+    "label": "Appearance — Base Rear Anatomy (Male)",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": ["key", "prose", "imageTags", "imageRating"],
+    "entries": [
+      { "range": "1", "label": "Lean", "values": { "key": "lean", "prose": "a lean, narrow bare rear silhouette", "imageTags": "lean male, rear, nude", "imageRating": "questionable" } },
+      { "range": "2", "label": "Firm", "values": { "key": "firm", "prose": "a firm, muscular bare rear silhouette", "imageTags": "muscular rear, male, nude", "imageRating": "questionable" } },
+      { "range": "3", "label": "Tapered", "values": { "key": "tapered", "prose": "a tapered, athletic bare back and hips", "imageTags": "athletic male, rear, nude", "imageRating": "questionable" } },
+      { "range": "4", "label": "Broad", "values": { "key": "broad", "prose": "a solid, broad-hipped bare silhouette", "imageTags": "broad male, rear, nude", "imageRating": "questionable" } }
+    ]
+  },
   "toy_vibration_profiles": {
     "id": "toy_vibration_profiles",
     "label": "Toy Vibration Frequency, Strength & Reactive Mode Profiles",

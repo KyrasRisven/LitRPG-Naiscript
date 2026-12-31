@@ -850,11 +850,11 @@ test('Exact age replaces humanoid Age/Size toggles and derives life stage and si
   store.ui.pendingDecision = {
     kind: 'actor_gen',
     prompt: 'Actor Studio',
-    draft: createActorGenDraft(loaded.compiled, { mode: 'npc_builder', role: 'pc', age: 24, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } }),
+    draft: createActorGenDraft(loaded.compiled, { mode: 'npc_builder', role: 'pc', age: 80, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } }),
   };
   let pcNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
   assert.ok(pcNodes.length <= 120, `pc npc_builder exceeded 120 nodes: ${pcNodes.length}`);
-  assert.ok(pcNodes.some((n) => n.type === 'text' && String(n.text).includes('Age 24 · Prime Adult · Size: Small')));
+  assert.ok(pcNodes.some((n) => n.type === 'text' && String(n.text).includes('Age 80 · Prime Adult · Size: Small')));
   assert.ok(!pcNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Size:')), 'Humanoid builder must not show Size toggle');
   assert.ok(!pcNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Age:')), 'Humanoid builder must not show Age curve toggle');
 
@@ -895,20 +895,20 @@ test('Exact age replaces humanoid Age/Size toggles and derives life stage and si
   const elfAdult = generateActorFromSpec(
     loaded.compiled,
     store,
-    { name: 'Liriel', role: 'npc', age: 120, axisValues: { roleTemplate: 'standard', species: 'elf', susceptibility: 'standard' } },
+    { name: 'Liriel', role: 'npc', age: 180, axisValues: { roleTemplate: 'standard', species: 'elf', susceptibility: 'standard' } },
     { rng: createRng(103), commit: true, switchTo: false }
   ).actor;
-  assert.equal(elfAdult.flags.age, 120);
+  assert.equal(elfAdult.flags.age, 180);
   assert.equal(elfAdult.flags.ageCurve, 'adult');
   assert.equal(elfAdult.flags.ageCurveLabel, 'Prime Adult');
   assert.equal(elfAdult.flags.size, 'medium');
   const elfProse = buildCharacterProse(loaded.compiled, store, elfAdult.id);
-  assert.ok(elfProse.includes('Liriel is a 120-year-old graceful elf with pointed ears'), elfProse);
+  assert.ok(elfProse.includes('Liriel is a 180-year-old graceful elf with pointed ears'), elfProse);
 
   const faeAdult = generateActorFromSpec(
     loaded.compiled,
     store,
-    { name: 'Tamsin', role: 'npc', age: 24, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } },
+    { name: 'Tamsin', role: 'npc', age: 80, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } },
     { rng: createRng(104), commit: true, switchTo: false }
   ).actor;
   assert.equal(faeAdult.flags.ageCurve, 'adult');
@@ -1122,4 +1122,114 @@ test('Gear menu Costumes button is hidden unless equipment.costumeConfig.showCos
   mStore.ui.activeTab = 'body';
   const mNodes = collectUiNodes(renderSidebarPanel(maidLoaded.compiled, mStore, {}));
   assert.ok(mNodes.some((n) => n.type === 'button' && n.text === 'Costumes'), 'Maid RPG Gear tab must show Costumes button');
+});
+
+test('Gender axis drives subject tags, gendered hair/anatomy pools, pruning, and species×gender name tables without AI clichés', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const {
+    createActorGenDraft,
+    generateActorFromSpec,
+    pruneDraftAppearance,
+    resolveNameTableId,
+    resolveAppearancePoolTableId,
+  } = await loadSrc('engine/actorGenerator.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. No banned AI cliché names in any tri_state_core or tri_state_fantasy name table
+  const banned = new Set([
+    'elara', 'lyra', 'kael', 'kaelen', 'caelen', 'seraphina', 'aurelia', 'cassian',
+    'lucian', 'corvus', 'vesper', 'nyx', 'nyxia', 'veyra', 'aldric', 'theron',
+  ]);
+  const coreLoaded = await (async () => {
+    const mock = createMockApi({ categories: core.categories, entries: core.entries });
+    const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+    return loadManifestFromLorebook(mock.api, {});
+  })();
+  for (const [label, comp] of [['tri_state_core', coreLoaded.compiled], ['tri_state_fantasy', loaded.compiled]]) {
+    for (const [tId, tDef] of Object.entries(comp.manifest.tables || {})) {
+      if (!tId.includes('names') || tId.includes('creature')) continue;
+      for (const e of tDef.entries || []) {
+        const low = String(e.label || '').trim().toLowerCase();
+        assert.ok(!banned.has(low), `Banned AI cliché name '${e.label}' found in ${label}.${tId}`);
+      }
+    }
+  }
+
+  // 2. resolveNameTableId picks species:gender in fantasy, gender fallback in core, and creature table for creatures
+  assert.equal(resolveNameTableId(loaded.compiled, 'pc', { species: 'elf', gender: 'female' }), 'fantasy_names_elf_female');
+  assert.equal(resolveNameTableId(loaded.compiled, 'npc', { species: 'dwarf', gender: 'male' }), 'fantasy_names_dwarf_male');
+  assert.equal(resolveNameTableId(loaded.compiled, 'companion', { species: 'fae_touched', gender: 'androgynous' }), 'fantasy_names_fae_touched_androgynous');
+  assert.equal(resolveNameTableId(loaded.compiled, 'creature', {}), 'fantasy_creature_names');
+  assert.equal(resolveNameTableId(coreLoaded.compiled, 'pc', { gender: 'male' }), 'tri_state_names_male');
+  assert.equal(resolveNameTableId(coreLoaded.compiled, 'pc', { gender: 'female' }), 'tri_state_names_female');
+
+  // 3. Default name rolls from the matching species×gender table, and gender drives subject tags + gendered hair/anatomy
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+  const elfFemale = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { role: 'npc', age: 120, axisValues: { roleTemplate: 'standard', gender: 'female', species: 'elf', susceptibility: 'standard' } },
+    { rng: createRng(11), commit: true, switchTo: false }
+  ).actor;
+  const elfFemaleNames = new Set(loaded.compiled.manifest.tables.fantasy_names_elf_female.entries.map((e) => e.label));
+  assert.ok(elfFemaleNames.has(elfFemale.name), `Expected elf:female name, got '${elfFemale.name}'`);
+  assert.ok(buildCharacterAppearance(loaded.compiled, store, { actorId: elfFemale.id }).imageTags.includes('1girl'));
+
+  const dwarfMale = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { role: 'npc', age: 80, axisValues: { roleTemplate: 'standard', gender: 'male', species: 'dwarf', susceptibility: 'standard' } },
+    { rng: createRng(12), commit: true, switchTo: false }
+  ).actor;
+  const dwarfMaleNames = new Set(loaded.compiled.manifest.tables.fantasy_names_dwarf_male.entries.map((e) => e.label));
+  assert.ok(dwarfMaleNames.has(dwarfMale.name), `Expected dwarf:male name, got '${dwarfMale.name}'`);
+  assert.ok(buildCharacterAppearance(loaded.compiled, store, { actorId: dwarfMale.id }).imageTags.includes('1boy'));
+
+  const hairPool = loaded.compiled.manifest.actorGenerator.appearancePools.find((p) => p.slot === 'hair_style');
+  const chestPool = loaded.compiled.manifest.actorGenerator.appearancePools.find((p) => p.slot === 'anatomy_chest');
+  assert.equal(resolveAppearancePoolTableId(hairPool, { gender: 'female' }), 'appearance_hair_style_female');
+  assert.equal(resolveAppearancePoolTableId(hairPool, { gender: 'male' }), 'appearance_hair_style_male');
+  assert.equal(resolveAppearancePoolTableId(hairPool, { gender: 'androgynous' }), 'appearance_hair_style');
+  assert.equal(resolveAppearancePoolTableId(chestPool, { gender: 'male' }), 'appearance_anatomy_chest_male');
+
+  // Juvenile male still strips adult anatomy
+  const youngMale = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { role: 'npc', age: 10, axisValues: { roleTemplate: 'civilian', gender: 'male', species: 'human', susceptibility: 'standard' } },
+    { rng: createRng(14), commit: false }
+  ).actor;
+  assert.ok(!(youngMale.profileMods?.appearanceEntries || []).some((e) => e.slot === 'anatomy_chest'));
+
+  // 4. Switching gender prunes incompatible pinned gendered hair style / anatomy
+  const draft = createActorGenDraft(loaded.compiled, {
+    mode: 'npc_builder',
+    role: 'npc',
+    age: 24,
+    axisValues: { roleTemplate: 'standard', gender: 'female', species: 'human', susceptibility: 'standard' },
+    appearanceSelections: { hair_style: 'twin_braids', anatomy_chest: 'full', eye_color: 'amber' },
+  });
+  draft.axisValues.gender = 'male';
+  pruneDraftAppearance(loaded.compiled, draft);
+  assert.equal(draft.appearanceSelections.hair_style, undefined, 'Female-only hair_style must prune when switching to male');
+  assert.equal(draft.appearanceSelections.anatomy_chest, undefined, 'Female-only anatomy_chest must prune when switching to male');
+  assert.equal(draft.appearanceSelections.eye_color, 'amber', 'Shared eye_color must remain pinned');
+
+  // 5. Actor Studio Core tab shows Gender button and stays <= 120 nodes
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === '+ Actor Studio').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Build Character').callback();
+  const coreNodes = getLastPanel();
+  assert.ok(coreNodes.length <= 120, `Core builder with Gender exceeded 120 nodes: ${coreNodes.length}`);
+  assert.ok(coreNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Gender:')));
 });

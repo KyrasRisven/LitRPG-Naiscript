@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.13` · **Schema:** `v21` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.14` · **Schema:** `v22` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -13,7 +13,7 @@
 - [Restraints Catalog (9)](#restraints-catalog-9)
 - [Roles, Core Paths, Powers & Traits](#roles-core-paths-powers-traits)
 - [Achievements (36)](#achievements-36)
-- [Scaling & Reference Tables (10)](#scaling-reference-tables-10)
+- [Scaling & Reference Tables (34)](#scaling-reference-tables-34)
 - [Hooks, Observer Routing & Context Summary](#hooks-observer-routing-context-summary)
 
 ---
@@ -234,7 +234,7 @@
 
 ---
 
-## Scaling & Reference Tables (10)
+## Scaling & Reference Tables (34)
 
 ### Fantasy Species / Lineage (`fantasy_species`)
 
@@ -243,12 +243,12 @@ Kind: `list_1d` · Dice: `1d8`
 | Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `defaultSize` | `childSize` | `teenAge` | `adultAge` | `matureAge` | `elderAge` | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `1` | Human | human | `0` | `0` | `0` | `0` | `0` | `0` | medium | small | `13` | `18` | `46` | `65` | Versatile mortal baseline. |
-| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | small | `13` | `18` | `350` | `550` | — |
-| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | small | `13` | `18` | `90` | `140` | — |
+| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | small | `30` | `150` | `350` | `550` | — |
+| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | small | `18` | `30` | `90` | `140` | — |
 | `4` | Mountain Dwarf | dwarf | `1` | `-1` | `2` | `0` | `0` | `0` | medium | small | `13` | `18` | `180` | `280` | — |
 | `5` | Fiend-Blooded (Tiefling) | tiefling | `0` | `0` | `0` | `1` | `-1` | `2` | medium | small | `13` | `18` | `55` | `85` | — |
 | `6` | Beastkin | beastkin | `0` | `2` | `0` | `1` | `-1` | `0` | medium | small | `13` | `18` | `42` | `60` | — |
-| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | small | tiny | `13` | `18` | `200` | `350` | — |
+| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | small | tiny | `20` | `70` | `200` | `350` | — |
 | `8` | Dragon-Blooded | dragonkin | `2` | `-1` | `0` | `0` | `1` | `0` | medium | small | `13` | `18` | `120` | `200` | — |
 
 ### Fantasy Character Names (`fantasy_names`)
@@ -257,22 +257,382 @@ Kind: `list_1d` · Dice: `1d16`
 
 | Range | Label |
 | --- | --- |
-| `1` | Aldric |
-| `2` | Seraphina |
-| `3` | Corvus |
-| `4` | Elara |
-| `5` | Theron |
-| `6` | Isolde |
-| `7` | Kaelen |
-| `8` | Veyra |
-| `9` | Garrick |
-| `10` | Sylvie |
-| `11` | Lucian |
-| `12` | Aurelia |
-| `13` | Bram |
-| `14` | Nyxia |
-| `15` | Cassian |
-| `16` | Rowena |
+| `1` | Maren |
+| `2` | Haldor |
+| `3` | Signe |
+| `4` | Tomas |
+| `5` | Britta |
+| `6` | Owen |
+| `7` | Linden |
+| `8` | Hanna |
+| `9` | Conrad |
+| `10` | Greta |
+| `11` | Henrik |
+| `12` | Nora |
+| `13` | Willem |
+| `14` | Ingrid |
+| `15` | Jules |
+| `16` | Willa |
+
+### Fantasy Names — Human (Female) (`fantasy_names_human_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Maren |
+| `2` | Britta |
+| `3` | Hanna |
+| `4` | Greta |
+| `5` | Nora |
+| `6` | Petra |
+| `7` | Sabine |
+| `8` | Willa |
+
+### Fantasy Names — Human (Male) (`fantasy_names_human_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Haldor |
+| `2` | Tomas |
+| `3` | Owen |
+| `4` | Martin |
+| `5` | Conrad |
+| `6` | Henrik |
+| `7` | Lukas |
+| `8` | Willem |
+
+### Fantasy Names — Human (Androgynous) (`fantasy_names_human_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Jules |
+| `2` | Robin |
+| `3` | Ellis |
+| `4` | Hollis |
+| `5` | Merritt |
+| `6` | Sutton |
+| `7` | Maris |
+| `8` | Quinlan |
+
+### Fantasy Names — Elf (Female) (`fantasy_names_elf_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Liriel |
+| `2` | Faelwen |
+| `3` | Naevys |
+| `4` | Saelis |
+| `5` | Elenya |
+| `6` | Thalia |
+| `7` | Ysil |
+| `8` | Caelis |
+
+### Fantasy Names — Elf (Male) (`fantasy_names_elf_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Aelindor |
+| `2` | Calen |
+| `3` | Eryndor |
+| `4` | Faelan |
+| `5` | Ilian |
+| `6` | Lorith |
+| `7` | Olorin |
+| `8` | Sylas |
+
+### Fantasy Names — Elf (Androgynous) (`fantasy_names_elf_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Aerin |
+| `2` | Calis |
+| `3` | Elyr |
+| `4` | Lir |
+| `5` | Nael |
+| `6` | Sael |
+| `7` | Therin |
+| `8` | Yllan |
+
+### Fantasy Names — Half-Elf (Female) (`fantasy_names_half_elf_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Amara |
+| `2` | Celine |
+| `3` | Elodie |
+| `4` | Linnea |
+| `5` | Mireille |
+| `6` | Noemi |
+| `7` | Seline |
+| `8` | Tamsin |
+
+### Fantasy Names — Half-Elf (Male) (`fantasy_names_half_elf_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Alden |
+| `2` | Cedric |
+| `3` | Damon |
+| `4` | Evander |
+| `5` | Joren |
+| `6` | Lorcan |
+| `7` | Matthias |
+| `8` | Ronan |
+
+### Fantasy Names — Half-Elf (Androgynous) (`fantasy_names_half_elf_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Arden |
+| `2` | Briar |
+| `3` | Corin |
+| `4` | Devon |
+| `5` | Linden |
+| `6` | Reese |
+| `7` | Sable |
+| `8` | Vale |
+
+### Fantasy Names — Dwarf (Female) (`fantasy_names_dwarf_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Astrid |
+| `2` | Brynhild |
+| `3` | Dagna |
+| `4` | Helga |
+| `5` | Hilde |
+| `6` | Inga |
+| `7` | Katla |
+| `8` | Runa |
+
+### Fantasy Names — Dwarf (Male) (`fantasy_names_dwarf_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Balin |
+| `2` | Borin |
+| `3` | Dain |
+| `4` | Dwalin |
+| `5` | Gunnar |
+| `6` | Harald |
+| `7` | Sigurd |
+| `8` | Torvald |
+
+### Fantasy Names — Dwarf (Androgynous) (`fantasy_names_dwarf_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Bryn |
+| `2` | Cinder |
+| `3` | Flint |
+| `4` | Onyx |
+| `5` | Quartz |
+| `6` | Rune |
+| `7` | Slate |
+| `8` | Tor |
+
+### Fantasy Names — Tiefling (Female) (`fantasy_names_tiefling_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Akta |
+| `2` | Bryseis |
+| `3` | Criella |
+| `4` | Damara |
+| `5` | Kallista |
+| `6` | Lerissa |
+| `7` | Phelaia |
+| `8` | Rieta |
+
+### Fantasy Names — Tiefling (Male) (`fantasy_names_tiefling_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Akmenos |
+| `2` | Barakas |
+| `3` | Damakos |
+| `4` | Iados |
+| `5` | Kairon |
+| `6` | Leucis |
+| `7` | Morthos |
+| `8` | Pelaios |
+
+### Fantasy Names — Tiefling (Androgynous) (`fantasy_names_tiefling_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Ash |
+| `2` | Carrion |
+| `3` | Creed |
+| `4` | Despair |
+| `5` | Ember |
+| `6` | Malice |
+| `7` | Reverence |
+| `8` | Temerity |
+
+### Fantasy Names — Beastkin (Female) (`fantasy_names_beastkin_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Bracken |
+| `2` | Clover |
+| `3` | Fawn |
+| `4` | Hazel |
+| `5` | Lark |
+| `6` | Nettle |
+| `7` | Sorrel |
+| `8` | Tansy |
+
+### Fantasy Names — Beastkin (Male) (`fantasy_names_beastkin_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Alder |
+| `2` | Badger |
+| `3` | Colt |
+| `4` | Finch |
+| `5` | Hawk |
+| `6` | Jasper |
+| `7` | Pike |
+| `8` | Talon |
+
+### Fantasy Names — Beastkin (Androgynous) (`fantasy_names_beastkin_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Birch |
+| `2` | Bramble |
+| `3` | Fern |
+| `4` | Gale |
+| `5` | Kestrel |
+| `6` | Moss |
+| `7` | Reed |
+| `8` | Wren |
+
+### Fantasy Names — Fae-Touched (Female) (`fantasy_names_fae_touched_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Aine |
+| `2` | Bramblebell |
+| `3` | Fior |
+| `4` | Gossamer |
+| `5` | Lilt |
+| `6` | Mabyn |
+| `7` | Niamh |
+| `8` | Puckrose |
+
+### Fantasy Names — Fae-Touched (Male) (`fantasy_names_fae_touched_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Aengus |
+| `2` | Cian |
+| `3` | Finnian |
+| `4` | Gwyn |
+| `5` | Lugh |
+| `6` | Oisin |
+| `7` | Padrig |
+| `8` | Tadgh |
+
+### Fantasy Names — Fae-Touched (Androgynous) (`fantasy_names_fae_touched_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Dew |
+| `2` | Glimmer |
+| `3` | Juniper |
+| `4` | Mist |
+| `5` | Petal |
+| `6` | Shimmer |
+| `7` | Thistle |
+| `8` | Wisp |
+
+### Fantasy Names — Dragonkin (Female) (`fantasy_names_dragonkin_female`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Akra |
+| `2` | Biri |
+| `3` | Daar |
+| `4` | Farideh |
+| `5` | Harann |
+| `6` | Kava |
+| `7` | Mishann |
+| `8` | Sora |
+
+### Fantasy Names — Dragonkin (Male) (`fantasy_names_dragonkin_male`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Arjhan |
+| `2` | Balasar |
+| `3` | Bharash |
+| `4` | Donaar |
+| `5` | Ghesh |
+| `6` | Heskan |
+| `7` | Kriv |
+| `8` | Rhogar |
+
+### Fantasy Names — Dragonkin (Androgynous) (`fantasy_names_dragonkin_androgynous`)
+
+Kind: `list_1d` · Dice: `1d8`
+
+| Range | Label |
+| --- | --- |
+| `1` | Ariz |
+| `2` | Drax |
+| `3` | Korr |
+| `4` | Medrash |
+| `5` | Nadar |
+| `6` | Pandjed |
+| `7` | Shamash |
+| `8` | Torinn |
 
 ### Fantasy Creature Names (`fantasy_creature_names`)
 

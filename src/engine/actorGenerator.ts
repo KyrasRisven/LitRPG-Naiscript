@@ -468,17 +468,81 @@ export function resolveAgeAndSizeFromSpecies(
   };
 }
 
+export function resolveAppearancePoolTableId(
+  pool: ActorGeneratorAppearancePoolDef,
+  axisValues?: Record<string, string | undefined>
+): string {
+  const byAxis = pool.tableByAxis;
+  if (byAxis?.axisKey && byAxis.tables && axisValues) {
+    const rawVal = String(axisValues[byAxis.axisKey] || '').trim();
+    if (rawVal) {
+      if (byAxis.tables[rawVal]) return byAxis.tables[rawVal];
+      const low = rawVal.toLowerCase();
+      for (const [k, tblId] of Object.entries(byAxis.tables)) {
+        if (k.toLowerCase() === low && tblId) return tblId;
+      }
+    }
+  }
+  return pool.tableId;
+}
+
+export function resolveNameTableId(
+  compiled: CompiledRuleset,
+  role: string,
+  axisValues?: Record<string, string | undefined>
+): string | undefined {
+  const ag = compiled.manifest.actorGenerator;
+  const byKey = ag?.nameTablesByKey;
+  if (byKey && typeof byKey === 'object') {
+    const keyAxes = Array.isArray(ag?.nameKeyAxes) && ag!.nameKeyAxes!.length > 0
+      ? ag!.nameKeyAxes!
+      : [];
+    const vals = keyAxes
+      .map((ak) => String(axisValues?.[ak] || '').trim().toLowerCase())
+      .filter((v) => v && v !== 'none' && v !== 'random');
+    const lookupKey = (k: string): string | undefined => {
+      if (byKey[k]) return byKey[k];
+      const low = k.toLowerCase();
+      for (const [bk, tblId] of Object.entries(byKey)) {
+        if (bk.toLowerCase() === low && tblId) return tblId;
+      }
+      return undefined;
+    };
+    if (vals.length > 0) {
+      const full = vals.join(':');
+      const roleFull = lookupKey(`${role}:${full}`);
+      if (roleFull) return roleFull;
+      const exactFull = lookupKey(full);
+      if (exactFull) return exactFull;
+      for (let i = 1; i < vals.length; i++) {
+        const suffixHit = lookupKey(vals.slice(i).join(':'));
+        if (suffixHit) return suffixHit;
+      }
+      for (let i = vals.length - 1; i >= 1; i--) {
+        const prefixHit = lookupKey(vals.slice(0, i).join(':'));
+        if (prefixHit) return prefixHit;
+      }
+    }
+  }
+  return ag?.nameTablesByRole?.[role];
+}
+
 export function getAppearancePoolLabel(
   compiled: CompiledRuleset,
-  pool: ActorGeneratorAppearancePoolDef
+  pool: ActorGeneratorAppearancePoolDef,
+  axisValues?: Record<string, string | undefined>
 ): string {
-  const raw = String(compiled.manifest.tables?.[pool.tableId]?.label || '').trim();
+  const tableId = resolveAppearancePoolTableId(pool, axisValues);
+  const raw = String(compiled.manifest.tables?.[tableId]?.label || compiled.manifest.tables?.[pool.tableId]?.label || '').trim();
   if (raw) {
     const cleaned = raw
       .replace(/^Appearance\s*[—–-]\s*/i, '')
       .replace(/^Base\s+/i, '')
+      .replace(/\s*[—–-]\s*(?:Female|Male|Androgynous)\s*$/i, '')
+      .replace(/\s*\((?:Female|Male|Androgynous)\)\s*$/i, '')
       .replace(/\s+Anatomy\s*\(Adult Only\)\s*$/i, '')
       .replace(/\s*\(Adult Only\)\s*$/i, '')
+      .replace(/\s+Anatomy\s*$/i, '')
       .trim();
     if (cleaned) return cleaned;
   }
@@ -489,9 +553,10 @@ export function getAppearancePoolLabel(
 
 export function getAppearancePoolOptions(
   compiled: CompiledRuleset,
-  pool: ActorGeneratorAppearancePoolDef
+  pool: ActorGeneratorAppearancePoolDef,
+  axisValues?: Record<string, string | undefined>
 ): Array<{ key: string; label: string; entry: any }> {
-  return getTableEntryOptions(compiled, pool.tableId, { key: 'random', label: 'Random' });
+  return getTableEntryOptions(compiled, resolveAppearancePoolTableId(pool, axisValues), { key: 'random', label: 'Random' });
 }
 
 export function isDraftAdultAppearanceAllowed(
@@ -534,10 +599,13 @@ export function pruneDraftAppearance(compiled: CompiledRuleset, draft: ActorGenD
   const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
     includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
   });
-  const allowedSlots = new Set<string>(allowedPools.map((p) => p.slot));
+  const poolBySlot = new Map(allowedPools.map((p) => [p.slot, p]));
   const nextSel: Record<string, string> = {};
   for (const [slot, val] of Object.entries(draft.appearanceSelections || {})) {
-    if (allowedSlots.has(slot) && val && val !== 'random') nextSel[slot] = val;
+    const pool = poolBySlot.get(slot as AppearanceSlot);
+    if (!pool || !val || val === 'random') continue;
+    const validKeys = new Set(getAppearancePoolOptions(compiled, pool, draft.axisValues).map((o) => o.key));
+    if (validKeys.has(val)) nextSel[slot] = val;
   }
   draft.appearanceSelections = nextSel;
   if (allowedPools.length === 0) draft.builderTab = 'core';
@@ -644,8 +712,62 @@ export function generateActorFromSpec(
     : undefined;
   let level = explicitLevel ?? Math.max(1, Math.min(maxLevel, ag?.defaultLevel ?? 1));
 
+  // Pre-resolve exact age, species, size, and nameKeyAxes before rolling default name
+  const exactAgeCfg = getExactAgeConfig(compiled);
+  const applicableAxes = getApplicableAxes(compiled, role);
+  const optsByAxisKey = new Map<string, TableEntryOption[]>();
+  const getCachedOpts = (ax: ActorGeneratorAxisDef): TableEntryOption[] => {
+    let cached = optsByAxisKey.get(ax.key);
+    if (!cached) {
+      cached = getAxisOptions(compiled, ax);
+      optsByAxisKey.set(ax.key, cached);
+    }
+    return cached;
+  };
+  const { ageFlagKey, ageAxisKey, speciesAxisKey, sizeAxisKey } = exactAgeCfg;
+  const effectiveAxisValues: Record<string, string | undefined> = { ...(spec.axisValues || {}) };
+  let resolvedAgeSize: ResolvedAgeAndSize | null = null;
+
+  for (const nameAxKey of ag?.nameKeyAxes || []) {
+    const ax = applicableAxes.find((a) => a.key === nameAxKey);
+    if (!ax) continue;
+    const picked = findAxisEntry(compiled, ax, effectiveAxisValues[nameAxKey], rng, getCachedOpts(ax));
+    if (picked?.key) effectiveAxisValues[nameAxKey] = picked.key;
+  }
+
+  if (isExactAgeEnabledForRole(compiled, role)) {
+    const speciesAxis = applicableAxes.find((ax) => ax.key === speciesAxisKey);
+    const ageAxis = applicableAxes.find((ax) => ax.key === ageAxisKey);
+    const pickedSpecies = speciesAxis
+      ? findAxisEntry(compiled, speciesAxis, effectiveAxisValues[speciesAxisKey], rng, getCachedOpts(speciesAxis))
+      : null;
+    if (pickedSpecies?.key) {
+      effectiveAxisValues[speciesAxisKey] = pickedSpecies.key;
+    }
+    let prePickedAgeCurve = spec.axisValues?.[ageAxisKey];
+    if (spec.age === undefined && ageAxis && String(prePickedAgeCurve || '').trim().toLowerCase() === 'random') {
+      const rolledAgeCurve = findAxisEntry(compiled, ageAxis, 'random', rng, getCachedOpts(ageAxis));
+      prePickedAgeCurve = rolledAgeCurve?.key;
+    }
+    resolvedAgeSize = resolveAgeAndSizeFromSpecies(compiled, {
+      role,
+      age: spec.age,
+      speciesKey: pickedSpecies?.key,
+      ageCurveKey: prePickedAgeCurve,
+      explicitSizeKey: spec.axisValues?.[sizeAxisKey],
+      applicableAxes,
+      getOpts: getCachedOpts,
+    });
+    if (resolvedAgeSize.ageCurveKey) {
+      effectiveAxisValues[ageAxisKey] = resolvedAgeSize.ageCurveKey;
+    }
+    if (resolvedAgeSize.sizeKey) {
+      effectiveAxisValues[sizeAxisKey] = resolvedAgeSize.sizeKey;
+    }
+  }
+
   const count = Object.keys(store.actors).length + 1;
-  const nameTblId = ag?.nameTablesByRole?.[role];
+  const nameTblId = resolveNameTableId(compiled, role, effectiveAxisValues);
   const rolledName = nameTblId ? pickTableLabel(m.tables?.[nameTblId], rng) : undefined;
   const name = (spec.name && spec.name.trim()) || rolledName || `${getRoleLabel(compiled, role)} ${count}`;
   const slug = slugifyKey(name).slice(0, 14) || 'actor';
@@ -659,6 +781,9 @@ export function generateActorFromSpec(
   });
   actor.level = level;
   actor.inScene = spec.inScene !== false;
+  if (resolvedAgeSize?.age !== undefined) {
+    actor.flags[ageFlagKey] = resolvedAgeSize.age;
+  }
 
   // Class / archetype
   const allowedClasses = getClassesForRole(compiled, role);
@@ -697,56 +822,6 @@ export function generateActorFromSpec(
   let shieldSpec: { key?: string; resource: string; ratio: number; label?: string } | null = null;
   const omittedSet = new Set<string>();
   const axisSummaryParts: string[] = [];
-
-  // Pre-resolve exact age & race-derived size before axis loop (independent of axis declaration order)
-  const exactAgeCfg = getExactAgeConfig(compiled);
-  const applicableAxes = getApplicableAxes(compiled, role);
-  const optsByAxisKey = new Map<string, TableEntryOption[]>();
-  const getCachedOpts = (ax: ActorGeneratorAxisDef): TableEntryOption[] => {
-    let cached = optsByAxisKey.get(ax.key);
-    if (!cached) {
-      cached = getAxisOptions(compiled, ax);
-      optsByAxisKey.set(ax.key, cached);
-    }
-    return cached;
-  };
-  const { ageFlagKey, ageAxisKey, speciesAxisKey, sizeAxisKey } = exactAgeCfg;
-  const effectiveAxisValues: Record<string, string | undefined> = { ...(spec.axisValues || {}) };
-  let resolvedAgeSize: ResolvedAgeAndSize | null = null;
-
-  if (isExactAgeEnabledForRole(compiled, role)) {
-    const speciesAxis = applicableAxes.find((ax) => ax.key === speciesAxisKey);
-    const ageAxis = applicableAxes.find((ax) => ax.key === ageAxisKey);
-    const pickedSpecies = speciesAxis
-      ? findAxisEntry(compiled, speciesAxis, spec.axisValues?.[speciesAxisKey], rng, getCachedOpts(speciesAxis))
-      : null;
-    if (pickedSpecies?.key) {
-      effectiveAxisValues[speciesAxisKey] = pickedSpecies.key;
-    }
-    let prePickedAgeCurve = spec.axisValues?.[ageAxisKey];
-    if (spec.age === undefined && ageAxis && String(prePickedAgeCurve || '').trim().toLowerCase() === 'random') {
-      const rolledAgeCurve = findAxisEntry(compiled, ageAxis, 'random', rng, getCachedOpts(ageAxis));
-      prePickedAgeCurve = rolledAgeCurve?.key;
-    }
-    resolvedAgeSize = resolveAgeAndSizeFromSpecies(compiled, {
-      role,
-      age: spec.age,
-      speciesKey: pickedSpecies?.key,
-      ageCurveKey: prePickedAgeCurve,
-      explicitSizeKey: spec.axisValues?.[sizeAxisKey],
-      applicableAxes,
-      getOpts: getCachedOpts,
-    });
-    if (resolvedAgeSize.age !== undefined) {
-      actor.flags[ageFlagKey] = resolvedAgeSize.age;
-    }
-    if (resolvedAgeSize.ageCurveKey) {
-      effectiveAxisValues[ageAxisKey] = resolvedAgeSize.ageCurveKey;
-    }
-    if (resolvedAgeSize.sizeKey) {
-      effectiveAxisValues[sizeAxisKey] = resolvedAgeSize.sizeKey;
-    }
-  }
 
   // Process compositional scaling axes
   for (const axis of applicableAxes) {
@@ -1046,8 +1121,9 @@ export function generateActorFromSpec(
     if (coveredSlots.has(pool.slot)) continue;
     if (!matchesRole(pool.appliesToRoles, role)) continue;
     if (pool.adultOnly && (isJuvenile || isMindless)) continue;
+    const poolTableId = resolveAppearancePoolTableId(pool, effectiveAxisValues);
     const resolved = resolveAppearancePoolEntry(
-      m.tables?.[pool.tableId],
+      m.tables?.[poolTableId],
       pool.slot,
       pool.priority ?? 32,
       spec.appearanceSelections?.[pool.slot],

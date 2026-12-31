@@ -119,7 +119,7 @@ test('AI Actor prompt & parser sanitize roles, axes, attributes, items, and appe
   });
   assert.ok(prompt.systemPrompt.includes(`Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}):`));
   assert.ok(prompt.systemPrompt.includes('roleTemplate'));
-  assert.ok(prompt.systemPrompt.includes('Captain Vane'));
+  assert.ok(prompt.systemPrompt.includes('Captain Henrik Hale'));
 
   const raw = '```json\n{"name":"Bram","role":"invalid_role","level":4,"archetype":"vanguard","axisValues":{"roleTemplate":"elite","size":"bogus_size","susceptibility":"stoic"},"attrPriorities":["MIGHT","fake_attr"],"grantItems":["balanced_blade","missing_item"],"appearance":[{"slot":"not_a_slot","prose":"scarred brow","imageTags":"scar, beard"}],"aiBehaviorHint":"Watches every exit."}\n```';
   const parsed = parseAiActorJson(raw, loaded.compiled, { role: 'npc' });

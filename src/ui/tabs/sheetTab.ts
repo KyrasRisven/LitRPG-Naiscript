@@ -102,11 +102,11 @@ function renderActorStudioModal(
 
     if (activeBuilderTab === 'appearance') {
       const makePoolBtn = (pool: any) => {
-        const opts = getAppearancePoolOptions(compiled, pool);
+        const opts = getAppearancePoolOptions(compiled, pool, draft.axisValues);
         const selKey = appSelections[pool.slot] || 'random';
         const cur = opts.find((o) => o.key === selKey) || opts[0];
         const isPinned = cur && cur.key !== 'random';
-        const label = getAppearancePoolLabel(compiled, pool);
+        const label = getAppearancePoolLabel(compiled, pool, draft.axisValues);
         return uiBtn(`${label}: ${(cur?.label || 'Random').slice(0, 11)} ▸`, () => actions.onActorGenCycleAppearance?.(pool.slot), {
           ...(isPinned ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
           fontSize: UI_FONT.xs,
@@ -706,7 +706,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
-    for (const line of flagSummary.slice(0, 8)) {
+    for (const line of flagSummary.slice(0, 9)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
     }
     if (behaviorText) {

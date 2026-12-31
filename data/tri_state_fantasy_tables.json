@@ -15,13 +15,13 @@
       {
         "range": "2",
         "label": "High / Wood Elf",
-        "values": { "key": "elf", "might": 0, "grace": 1, "vigor": -1, "wits": 0, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 350, "elderAge": 550 },
+        "values": { "key": "elf", "might": 0, "grace": 1, "vigor": -1, "wits": 0, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 30, "adultAge": 150, "matureAge": 350, "elderAge": 550 },
         "appearance": { "slot": "species", "priority": 32, "prose": "graceful elf with pointed ears", "imageTags": "elf, pointy ears" }
       },
       {
         "range": "3",
         "label": "Half-Elf",
-        "values": { "key": "half_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 90, "elderAge": 140 },
+        "values": { "key": "half_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 18, "adultAge": 30, "matureAge": 90, "elderAge": 140 },
         "appearance": { "slot": "species", "priority": 32, "prose": "half-elf with delicately tapered ears", "imageTags": "half-elf, pointy ears" }
       },
       {
@@ -45,7 +45,7 @@
       {
         "range": "7",
         "label": "Sylvan Fae-Touched",
-        "values": { "key": "fae_touched", "might": -2, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 2, "defaultSize": "small", "childSize": "tiny", "teenAge": 13, "adultAge": 18, "matureAge": 200, "elderAge": 350 },
+        "values": { "key": "fae_touched", "might": -2, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 2, "defaultSize": "small", "childSize": "tiny", "teenAge": 20, "adultAge": 70, "matureAge": 200, "elderAge": 350 },
         "appearance": { "slot": "species", "priority": 32, "prose": "luminous fae-touched with an ethereal woodland shimmer", "imageTags": "fairy, glowing eyes, ethereal" }
       },
       {
@@ -62,22 +62,406 @@
     "kind": "list_1d",
     "dice": "1d16",
     "entries": [
-      { "range": "1", "label": "Aldric" },
-      { "range": "2", "label": "Seraphina" },
-      { "range": "3", "label": "Corvus" },
-      { "range": "4", "label": "Elara" },
-      { "range": "5", "label": "Theron" },
-      { "range": "6", "label": "Isolde" },
-      { "range": "7", "label": "Kaelen" },
-      { "range": "8", "label": "Veyra" },
-      { "range": "9", "label": "Garrick" },
-      { "range": "10", "label": "Sylvie" },
-      { "range": "11", "label": "Lucian" },
-      { "range": "12", "label": "Aurelia" },
-      { "range": "13", "label": "Bram" },
-      { "range": "14", "label": "Nyxia" },
-      { "range": "15", "label": "Cassian" },
-      { "range": "16", "label": "Rowena" }
+      { "range": "1", "label": "Maren" },
+      { "range": "2", "label": "Haldor" },
+      { "range": "3", "label": "Signe" },
+      { "range": "4", "label": "Tomas" },
+      { "range": "5", "label": "Britta" },
+      { "range": "6", "label": "Owen" },
+      { "range": "7", "label": "Linden" },
+      { "range": "8", "label": "Hanna" },
+      { "range": "9", "label": "Conrad" },
+      { "range": "10", "label": "Greta" },
+      { "range": "11", "label": "Henrik" },
+      { "range": "12", "label": "Nora" },
+      { "range": "13", "label": "Willem" },
+      { "range": "14", "label": "Ingrid" },
+      { "range": "15", "label": "Jules" },
+      { "range": "16", "label": "Willa" }
+    ]
+  },
+  "fantasy_names_human_female": {
+    "id": "fantasy_names_human_female",
+    "label": "Fantasy Names — Human (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Maren" },
+      { "range": "2", "label": "Britta" },
+      { "range": "3", "label": "Hanna" },
+      { "range": "4", "label": "Greta" },
+      { "range": "5", "label": "Nora" },
+      { "range": "6", "label": "Petra" },
+      { "range": "7", "label": "Sabine" },
+      { "range": "8", "label": "Willa" }
+    ]
+  },
+  "fantasy_names_human_male": {
+    "id": "fantasy_names_human_male",
+    "label": "Fantasy Names — Human (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Haldor" },
+      { "range": "2", "label": "Tomas" },
+      { "range": "3", "label": "Owen" },
+      { "range": "4", "label": "Martin" },
+      { "range": "5", "label": "Conrad" },
+      { "range": "6", "label": "Henrik" },
+      { "range": "7", "label": "Lukas" },
+      { "range": "8", "label": "Willem" }
+    ]
+  },
+  "fantasy_names_human_androgynous": {
+    "id": "fantasy_names_human_androgynous",
+    "label": "Fantasy Names — Human (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Jules" },
+      { "range": "2", "label": "Robin" },
+      { "range": "3", "label": "Ellis" },
+      { "range": "4", "label": "Hollis" },
+      { "range": "5", "label": "Merritt" },
+      { "range": "6", "label": "Sutton" },
+      { "range": "7", "label": "Maris" },
+      { "range": "8", "label": "Quinlan" }
+    ]
+  },
+  "fantasy_names_elf_female": {
+    "id": "fantasy_names_elf_female",
+    "label": "Fantasy Names — Elf (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Liriel" },
+      { "range": "2", "label": "Faelwen" },
+      { "range": "3", "label": "Naevys" },
+      { "range": "4", "label": "Saelis" },
+      { "range": "5", "label": "Elenya" },
+      { "range": "6", "label": "Thalia" },
+      { "range": "7", "label": "Ysil" },
+      { "range": "8", "label": "Caelis" }
+    ]
+  },
+  "fantasy_names_elf_male": {
+    "id": "fantasy_names_elf_male",
+    "label": "Fantasy Names — Elf (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Aelindor" },
+      { "range": "2", "label": "Calen" },
+      { "range": "3", "label": "Eryndor" },
+      { "range": "4", "label": "Faelan" },
+      { "range": "5", "label": "Ilian" },
+      { "range": "6", "label": "Lorith" },
+      { "range": "7", "label": "Olorin" },
+      { "range": "8", "label": "Sylas" }
+    ]
+  },
+  "fantasy_names_elf_androgynous": {
+    "id": "fantasy_names_elf_androgynous",
+    "label": "Fantasy Names — Elf (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Aerin" },
+      { "range": "2", "label": "Calis" },
+      { "range": "3", "label": "Elyr" },
+      { "range": "4", "label": "Lir" },
+      { "range": "5", "label": "Nael" },
+      { "range": "6", "label": "Sael" },
+      { "range": "7", "label": "Therin" },
+      { "range": "8", "label": "Yllan" }
+    ]
+  },
+  "fantasy_names_half_elf_female": {
+    "id": "fantasy_names_half_elf_female",
+    "label": "Fantasy Names — Half-Elf (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Amara" },
+      { "range": "2", "label": "Celine" },
+      { "range": "3", "label": "Elodie" },
+      { "range": "4", "label": "Linnea" },
+      { "range": "5", "label": "Mireille" },
+      { "range": "6", "label": "Noemi" },
+      { "range": "7", "label": "Seline" },
+      { "range": "8", "label": "Tamsin" }
+    ]
+  },
+  "fantasy_names_half_elf_male": {
+    "id": "fantasy_names_half_elf_male",
+    "label": "Fantasy Names — Half-Elf (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Alden" },
+      { "range": "2", "label": "Cedric" },
+      { "range": "3", "label": "Damon" },
+      { "range": "4", "label": "Evander" },
+      { "range": "5", "label": "Joren" },
+      { "range": "6", "label": "Lorcan" },
+      { "range": "7", "label": "Matthias" },
+      { "range": "8", "label": "Ronan" }
+    ]
+  },
+  "fantasy_names_half_elf_androgynous": {
+    "id": "fantasy_names_half_elf_androgynous",
+    "label": "Fantasy Names — Half-Elf (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Arden" },
+      { "range": "2", "label": "Briar" },
+      { "range": "3", "label": "Corin" },
+      { "range": "4", "label": "Devon" },
+      { "range": "5", "label": "Linden" },
+      { "range": "6", "label": "Reese" },
+      { "range": "7", "label": "Sable" },
+      { "range": "8", "label": "Vale" }
+    ]
+  },
+  "fantasy_names_dwarf_female": {
+    "id": "fantasy_names_dwarf_female",
+    "label": "Fantasy Names — Dwarf (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Astrid" },
+      { "range": "2", "label": "Brynhild" },
+      { "range": "3", "label": "Dagna" },
+      { "range": "4", "label": "Helga" },
+      { "range": "5", "label": "Hilde" },
+      { "range": "6", "label": "Inga" },
+      { "range": "7", "label": "Katla" },
+      { "range": "8", "label": "Runa" }
+    ]
+  },
+  "fantasy_names_dwarf_male": {
+    "id": "fantasy_names_dwarf_male",
+    "label": "Fantasy Names — Dwarf (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Balin" },
+      { "range": "2", "label": "Borin" },
+      { "range": "3", "label": "Dain" },
+      { "range": "4", "label": "Dwalin" },
+      { "range": "5", "label": "Gunnar" },
+      { "range": "6", "label": "Harald" },
+      { "range": "7", "label": "Sigurd" },
+      { "range": "8", "label": "Torvald" }
+    ]
+  },
+  "fantasy_names_dwarf_androgynous": {
+    "id": "fantasy_names_dwarf_androgynous",
+    "label": "Fantasy Names — Dwarf (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Bryn" },
+      { "range": "2", "label": "Cinder" },
+      { "range": "3", "label": "Flint" },
+      { "range": "4", "label": "Onyx" },
+      { "range": "5", "label": "Quartz" },
+      { "range": "6", "label": "Rune" },
+      { "range": "7", "label": "Slate" },
+      { "range": "8", "label": "Tor" }
+    ]
+  },
+  "fantasy_names_tiefling_female": {
+    "id": "fantasy_names_tiefling_female",
+    "label": "Fantasy Names — Tiefling (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Akta" },
+      { "range": "2", "label": "Bryseis" },
+      { "range": "3", "label": "Criella" },
+      { "range": "4", "label": "Damara" },
+      { "range": "5", "label": "Kallista" },
+      { "range": "6", "label": "Lerissa" },
+      { "range": "7", "label": "Phelaia" },
+      { "range": "8", "label": "Rieta" }
+    ]
+  },
+  "fantasy_names_tiefling_male": {
+    "id": "fantasy_names_tiefling_male",
+    "label": "Fantasy Names — Tiefling (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Akmenos" },
+      { "range": "2", "label": "Barakas" },
+      { "range": "3", "label": "Damakos" },
+      { "range": "4", "label": "Iados" },
+      { "range": "5", "label": "Kairon" },
+      { "range": "6", "label": "Leucis" },
+      { "range": "7", "label": "Morthos" },
+      { "range": "8", "label": "Pelaios" }
+    ]
+  },
+  "fantasy_names_tiefling_androgynous": {
+    "id": "fantasy_names_tiefling_androgynous",
+    "label": "Fantasy Names — Tiefling (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Ash" },
+      { "range": "2", "label": "Carrion" },
+      { "range": "3", "label": "Creed" },
+      { "range": "4", "label": "Despair" },
+      { "range": "5", "label": "Ember" },
+      { "range": "6", "label": "Malice" },
+      { "range": "7", "label": "Reverence" },
+      { "range": "8", "label": "Temerity" }
+    ]
+  },
+  "fantasy_names_beastkin_female": {
+    "id": "fantasy_names_beastkin_female",
+    "label": "Fantasy Names — Beastkin (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Bracken" },
+      { "range": "2", "label": "Clover" },
+      { "range": "3", "label": "Fawn" },
+      { "range": "4", "label": "Hazel" },
+      { "range": "5", "label": "Lark" },
+      { "range": "6", "label": "Nettle" },
+      { "range": "7", "label": "Sorrel" },
+      { "range": "8", "label": "Tansy" }
+    ]
+  },
+  "fantasy_names_beastkin_male": {
+    "id": "fantasy_names_beastkin_male",
+    "label": "Fantasy Names — Beastkin (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Alder" },
+      { "range": "2", "label": "Badger" },
+      { "range": "3", "label": "Colt" },
+      { "range": "4", "label": "Finch" },
+      { "range": "5", "label": "Hawk" },
+      { "range": "6", "label": "Jasper" },
+      { "range": "7", "label": "Pike" },
+      { "range": "8", "label": "Talon" }
+    ]
+  },
+  "fantasy_names_beastkin_androgynous": {
+    "id": "fantasy_names_beastkin_androgynous",
+    "label": "Fantasy Names — Beastkin (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Birch" },
+      { "range": "2", "label": "Bramble" },
+      { "range": "3", "label": "Fern" },
+      { "range": "4", "label": "Gale" },
+      { "range": "5", "label": "Kestrel" },
+      { "range": "6", "label": "Moss" },
+      { "range": "7", "label": "Reed" },
+      { "range": "8", "label": "Wren" }
+    ]
+  },
+  "fantasy_names_fae_touched_female": {
+    "id": "fantasy_names_fae_touched_female",
+    "label": "Fantasy Names — Fae-Touched (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Aine" },
+      { "range": "2", "label": "Bramblebell" },
+      { "range": "3", "label": "Fior" },
+      { "range": "4", "label": "Gossamer" },
+      { "range": "5", "label": "Lilt" },
+      { "range": "6", "label": "Mabyn" },
+      { "range": "7", "label": "Niamh" },
+      { "range": "8", "label": "Puckrose" }
+    ]
+  },
+  "fantasy_names_fae_touched_male": {
+    "id": "fantasy_names_fae_touched_male",
+    "label": "Fantasy Names — Fae-Touched (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Aengus" },
+      { "range": "2", "label": "Cian" },
+      { "range": "3", "label": "Finnian" },
+      { "range": "4", "label": "Gwyn" },
+      { "range": "5", "label": "Lugh" },
+      { "range": "6", "label": "Oisin" },
+      { "range": "7", "label": "Padrig" },
+      { "range": "8", "label": "Tadgh" }
+    ]
+  },
+  "fantasy_names_fae_touched_androgynous": {
+    "id": "fantasy_names_fae_touched_androgynous",
+    "label": "Fantasy Names — Fae-Touched (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Dew" },
+      { "range": "2", "label": "Glimmer" },
+      { "range": "3", "label": "Juniper" },
+      { "range": "4", "label": "Mist" },
+      { "range": "5", "label": "Petal" },
+      { "range": "6", "label": "Shimmer" },
+      { "range": "7", "label": "Thistle" },
+      { "range": "8", "label": "Wisp" }
+    ]
+  },
+  "fantasy_names_dragonkin_female": {
+    "id": "fantasy_names_dragonkin_female",
+    "label": "Fantasy Names — Dragonkin (Female)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Akra" },
+      { "range": "2", "label": "Biri" },
+      { "range": "3", "label": "Daar" },
+      { "range": "4", "label": "Farideh" },
+      { "range": "5", "label": "Harann" },
+      { "range": "6", "label": "Kava" },
+      { "range": "7", "label": "Mishann" },
+      { "range": "8", "label": "Sora" }
+    ]
+  },
+  "fantasy_names_dragonkin_male": {
+    "id": "fantasy_names_dragonkin_male",
+    "label": "Fantasy Names — Dragonkin (Male)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Arjhan" },
+      { "range": "2", "label": "Balasar" },
+      { "range": "3", "label": "Bharash" },
+      { "range": "4", "label": "Donaar" },
+      { "range": "5", "label": "Ghesh" },
+      { "range": "6", "label": "Heskan" },
+      { "range": "7", "label": "Kriv" },
+      { "range": "8", "label": "Rhogar" }
+    ]
+  },
+  "fantasy_names_dragonkin_androgynous": {
+    "id": "fantasy_names_dragonkin_androgynous",
+    "label": "Fantasy Names — Dragonkin (Androgynous)",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "entries": [
+      { "range": "1", "label": "Ariz" },
+      { "range": "2", "label": "Drax" },
+      { "range": "3", "label": "Korr" },
+      { "range": "4", "label": "Medrash" },
+      { "range": "5", "label": "Nadar" },
+      { "range": "6", "label": "Pandjed" },
+      { "range": "7", "label": "Shamash" },
+      { "range": "8", "label": "Torinn" }
     ]
   },
   "fantasy_creature_names": {

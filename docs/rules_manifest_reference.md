@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `21`
-> **Schema Fingerprint:** `b72d64a415a5486f`
+> **Schema Version:** `22`
+> **Schema Fingerprint:** `550c6b7b32350591`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -436,8 +436,8 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ActorGeneratorExactAgeDef`: `enabled`, `appliesToRoles`, `defaultAge`, `minAge`, `maxAge`, `ageFlagKey`, `ageAxisKey`, `speciesAxisKey`, `sizeAxisKey`.
 - `EncounterSpawnDef`: `presetId`, `role`, `faction`, `countExpr`, `levelOffset`, `axisValues`, `namePrefix`.
 - `EncounterTemplateDef`: `id`, `label`, `mode`, `startTurns`, `venueTypes`, `spawns`.
-- `ActorGeneratorAppearancePoolDef`: `slot`, `tableId`, `appliesToRoles`, `adultOnly`, `priority`.
-- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `exactAge`, `presets`, `encounterTemplates`, `appearancePools`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
+- `ActorGeneratorAppearancePoolDef`: `slot`, `tableId`, `tableByAxis`, `appliesToRoles`, `adultOnly`, `priority`.
+- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `exactAge`, `presets`, `encounterTemplates`, `appearancePools`, `nameTablesByRole`, `nameKeyAxes`, `nameTablesByKey`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
 
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.

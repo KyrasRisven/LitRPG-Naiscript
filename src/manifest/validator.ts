@@ -974,6 +974,20 @@ export function validateManifest(
       if (!pool?.tableId || !(pool.tableId in tables)) {
         errors.push(`actorGenerator.appearancePools slot '${pool?.slot}' references unknown tableId '${pool?.tableId}'.`);
       }
+      if (pool?.tableByAxis?.tables && typeof pool.tableByAxis.tables === 'object') {
+        for (const [ak, tblId] of Object.entries(pool.tableByAxis.tables)) {
+          if (!tblId || !(tblId in tables)) {
+            errors.push(`actorGenerator.appearancePools slot '${pool?.slot}' tableByAxis['${ak}'] references unknown tableId '${tblId}'.`);
+          }
+        }
+      }
+    }
+    if (m.actorGenerator.nameTablesByKey && typeof m.actorGenerator.nameTablesByKey === 'object') {
+      for (const [nk, tblId] of Object.entries(m.actorGenerator.nameTablesByKey)) {
+        if (!tblId || !(tblId in tables)) {
+          errors.push(`actorGenerator.nameTablesByKey['${nk}'] references unknown tableId '${tblId}'.`);
+        }
+      }
     }
   }
   if (m.stage?.weatherTables) {

@@ -447,6 +447,7 @@ export interface EncounterTemplateDef {
 export interface ActorGeneratorAppearancePoolDef {
   slot: AppearanceSlot;
   tableId: string;
+  tableByAxis?: { axisKey: string; tables: Record<string, string> };
   appliesToRoles?: string[];
   adultOnly?: boolean;
   priority?: number;
@@ -467,6 +468,8 @@ export interface ActorGeneratorConfigDef {
   encounterTemplates?: EncounterTemplateDef[];
   appearancePools?: ActorGeneratorAppearancePoolDef[];
   nameTablesByRole?: Record<string, string>;
+  nameKeyAxes?: string[];
+  nameTablesByKey?: Record<string, string>;
   spawnEpithets?: string[];
   spawnEpithetsByRole?: Record<string, string[]>;
   spawnEpithetsByType?: Record<string, string[]>;

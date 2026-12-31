@@ -1627,7 +1627,7 @@ export async function registerInterpreterHost(
       });
       const pool = allowedPools.find((p) => p.slot === slot);
       if (!pool) return;
-      const opts = getAppearancePoolOptions(compiled, pool).map((o) => o.key);
+      const opts = getAppearancePoolOptions(compiled, pool, draft.axisValues).map((o) => o.key);
       if (opts.length === 0) return;
       const cur = draft.appearanceSelections?.[slot] || 'random';
       const idx = opts.indexOf(cur);
@@ -1650,7 +1650,7 @@ export async function registerInterpreterHost(
       });
       const nextSel: Record<string, string> = {};
       for (const pool of allowedPools) {
-        const opts = getAppearancePoolOptions(compiled, pool).filter((o) => o.key !== 'random');
+        const opts = getAppearancePoolOptions(compiled, pool, draft.axisValues).filter((o) => o.key !== 'random');
         if (opts.length > 0) {
           nextSel[pool.slot] = opts[Math.floor(Math.random() * opts.length)].key;
         }

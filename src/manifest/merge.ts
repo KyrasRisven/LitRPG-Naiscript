@@ -102,6 +102,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
         ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
         ...(og.exactAge ? { exactAge: { ...(bg.exactAge || {}), ...cloneValue(og.exactAge) } } : {}),
         ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
+        ...(og.nameTablesByKey ? { nameTablesByKey: { ...(bg.nameTablesByKey || {}), ...cloneValue(og.nameTablesByKey) } } : {}),
         ...(og.spawnEpithetsByRole ? { spawnEpithetsByRole: { ...(bg.spawnEpithetsByRole || {}), ...cloneValue(og.spawnEpithetsByRole) } } : {}),
         ...(og.spawnEpithetsByType ? { spawnEpithetsByType: { ...(bg.spawnEpithetsByType || {}), ...cloneValue(og.spawnEpithetsByType) } } : {}),
       };
