@@ -368,6 +368,8 @@ export interface ActorGeneratorAxisEffectsDef {
   skillMods?: Record<string, string>;
   trainedSkillCountKey?: string;
   flagKeys?: string[];
+  traitsKey?: string;
+  powersKey?: string;
   appearanceSlot?: AppearanceSlot;
   omitResourcesWhenKey?: { flagKey: string; resources: string[] };
 }
@@ -375,7 +377,8 @@ export interface ActorGeneratorAxisEffectsDef {
 export interface ActorGeneratorAxisDef {
   key: string;
   label: string;
-  tableId: string;
+  tableId?: string;
+  tableByAxis?: { axisKey: string; tables: Record<string, string> };
   appliesToRoles?: string[];
   defaultEntryKey?: string;
   optional?: boolean;

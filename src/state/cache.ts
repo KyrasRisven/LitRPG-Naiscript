@@ -93,9 +93,17 @@ export function getActorComputed(
   }
   for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
   const traitDefs = (m as any).traits;
-  if (Array.isArray(traitDefs)) {
+  if (traitDefs) {
+    const traitList = Array.isArray(traitDefs)
+      ? traitDefs
+      : (typeof traitDefs === 'object' ? Object.entries(traitDefs).map(([k, v]: [string, any]) => ({ key: k, ...(v || {}) })) : []);
     for (const tKey of actor.traits || []) {
-      const td = traitDefs.find((t: any) => t.key === tKey);
+      const needle = String(tKey || '').trim().toLowerCase();
+      if (!needle) continue;
+      const td = traitList.find((t: any) =>
+        String(t?.key || '').trim().toLowerCase() === needle ||
+        String(t?.name || '').trim().toLowerCase() === needle
+      );
       for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
     }
   }

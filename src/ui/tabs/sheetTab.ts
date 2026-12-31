@@ -55,7 +55,7 @@ function renderActorStudioModal(
   const studioImgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Tags';
   if (mode === 'npc_builder') {
     const allowedClasses = getClassesForRole(compiled, draft.role);
-    const axes = getEditableAxes(compiled, draft.role);
+    const axes = getEditableAxes(compiled, draft.role, draft.axisValues);
     const useExactAge = isExactAgeEnabledForRole(compiled, draft.role);
     const exactAgeCfg = getExactAgeConfig(compiled);
     const defaultAge = exactAgeCfg.defaultAge;
@@ -151,7 +151,7 @@ function renderActorStudioModal(
     }
 
     const axisBtns = axes.slice(0, 6).map((ax) => {
-      const opts = getAxisOptions(compiled, ax);
+      const opts = getAxisOptions(compiled, ax, draft.axisValues);
       const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
       return uiBtn(`${ax.label}: ${(cur?.label || '—').slice(0, 11)} ▸`, () => actions.onActorGenCycleAxis?.(ax.key), {
         ...UI_THEME.secondaryBtn,
@@ -286,6 +286,7 @@ function renderActorStudioModal(
       uiText(p.attrLine, { fontSize: UI_FONT.sm, marginTop: '2px' }),
       ...(p.poolLine ? [uiText(p.poolLine, { fontSize: UI_FONT.xs })] : []),
       ...(p.derivedLine ? [uiText(`Mods: ${p.derivedLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.traitsLine ? [uiText(`Traits: ${p.traitsLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
@@ -706,7 +707,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
-    for (const line of flagSummary.slice(0, 9)) {
+    for (const line of flagSummary.slice(0, 10)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
     }
     if (behaviorText) {

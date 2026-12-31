@@ -1233,3 +1233,125 @@ test('Gender axis drives subject tags, gendered hair/anatomy pools, pruning, and
   assert.ok(coreNodes.length <= 120, `Core builder with Gender exceeded 120 nodes: ${coreNodes.length}`);
   assert.ok(coreNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Gender:')));
 });
+
+test('Dependent subspecies axis, racial traits/powers, keyed-object capability bypass, and AI parsing', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const {
+    generateActorFromSpec,
+    getAxisOptions,
+    getEditableAxes,
+    parseAiActorJson,
+  } = await loadSrc('engine/actorGenerator.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. Host UI flow: Human hides Subspecies; Beastkin reveals Cat-kin (6 options); Elf swaps to 3; Human clears it
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === '+ Actor Studio').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Build Character').callback();
+
+  let nodes = getLastPanel();
+  assert.ok(nodes.length <= 120, `Core builder (Human) exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(!nodes.some((n) => n.type === 'button' && String(n.text).startsWith('Subspecies:')), 'Human must hide Subspecies button');
+
+  const subAxis = loaded.compiled.manifest.actorGenerator.axes.find((a) => a.key === 'subspecies');
+  assert.ok(subAxis, 'Expected subspecies axis in tri_state_fantasy');
+  assert.equal(getAxisOptions(loaded.compiled, subAxis, { species: 'beastkin' }).length, 6);
+  assert.equal(getAxisOptions(loaded.compiled, subAxis, { species: 'elf' }).length, 3);
+  assert.equal(getEditableAxes(loaded.compiled, 'npc', { species: 'human' }).some((a) => a.key === 'subspecies'), false);
+
+  // Cycle Species: human -> elf -> half_elf -> dwarf -> tiefling -> beastkin
+  for (let i = 0; i < 5; i++) {
+    await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Species:')).callback();
+  }
+  nodes = getLastPanel();
+  assert.ok(nodes.length <= 120, `Core builder (Beastkin) exceeded 120 nodes: ${nodes.length}`);
+  assert.equal(host.getState().store.ui.pendingDecision.draft.axisValues.species, 'beastkin');
+  assert.equal(host.getState().store.ui.pendingDecision.draft.axisValues.subspecies, 'cat_kin');
+  assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Subspecies: Cat-kin')));
+
+  // Switch Beastkin -> fae_touched -> dragonkin -> human
+  for (let i = 0; i < 3; i++) {
+    await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Species:')).callback();
+  }
+  nodes = getLastPanel();
+  assert.equal(host.getState().store.ui.pendingDecision.draft.axisValues.species, 'human');
+  assert.equal(host.getState().store.ui.pendingDecision.draft.axisValues.subspecies, undefined, 'Switching back to Human must clear subspecies');
+  assert.ok(!nodes.some((n) => n.type === 'button' && String(n.text).startsWith('Subspecies:')));
+
+  // 2. Beastkin + Cat-kin grants base + subspecies traits, applies statMods, and overrides species appearance
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+  const baseBeastkin = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'BaseBeast', role: 'npc', age: 24, axisValues: { roleTemplate: 'standard', species: 'beastkin', susceptibility: 'standard' } },
+    { rng: createRng(77), commit: true, switchTo: false }
+  ).actor;
+  const catKin = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Mina', role: 'npc', age: 24, axisValues: { roleTemplate: 'standard', species: 'beastkin', subspecies: 'cat_kin', susceptibility: 'standard' } },
+    { rng: createRng(77), commit: true, switchTo: false }
+  ).actor;
+  assert.ok(catKin.traits.includes('Keen Senses'), 'Expected base beastkin trait Keen Senses');
+  assert.ok(catKin.traits.includes('Feline Poise'), 'Expected subspecies trait Feline Poise');
+  assert.equal(catKin.flags.subspeciesLabel, 'Cat-kin');
+  const app = buildCharacterAppearance(loaded.compiled, store, { actorId: catKin.id });
+  assert.ok(app.prose.includes('cat-kin'), `Expected cat-kin prose override, got '${app.prose}'`);
+  assert.ok(app.imageTags.includes('cat ears'), `Expected cat ears imageTag, got '${app.imageTags}'`);
+  const catComp = getActorComputed(loaded.compiled, store, catKin.id);
+  const expectedBaseTempo = catComp.mod.grace + catComp.mod.wits;
+  const expectedBasePoise = 10 + catComp.mod.resolve + Math.floor(catComp.mod.allure / 2);
+  assert.equal(catComp.derived.tempo, expectedBaseTempo + 2, 'Keen Senses (+1) + Feline Poise (+1) must boost tempo by +2');
+  assert.equal(catComp.derived.poise, expectedBasePoise + 1, 'Feline Poise (+1) must boost poise by +1');
+  assert.ok(baseBeastkin.traits.includes('Keen Senses'), 'Base beastkin must include Keen Senses');
+
+  // 3. Keyed-object manifest.traits bypassCapabilities (Fleet Bound / Fey Step bypass 'flee' even when snared/webbed)
+  const bunnyKin = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Pip', role: 'npc', age: 22, axisValues: { roleTemplate: 'standard', species: 'beastkin', subspecies: 'bunny_kin', susceptibility: 'standard' } },
+    { rng: createRng(78), commit: true, switchTo: false }
+  ).actor;
+  assert.ok(bunnyKin.traits.includes('Fleet Bound'), 'Expected bunny_kin trait Fleet Bound');
+  bunnyKin.conditions.push({ key: 'webbed', stacks: 1, durationTurns: 2 });
+  store.stateRev++;
+  assert.equal(getActorComputed(loaded.compiled, store, bunnyKin.id).capabilities.has('flee'), true, 'Fleet Bound must bypass flee block');
+
+  const fae = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Thistle', role: 'npc', age: 85, axisValues: { roleTemplate: 'standard', species: 'fae_touched', subspecies: 'seelie_bloom', susceptibility: 'standard' } },
+    { rng: createRng(79), commit: true, switchTo: false }
+  ).actor;
+  assert.ok(fae.traits.includes('Fey Step'), 'Expected fae_touched trait Fey Step');
+  fae.conditions.push({ key: 'webbed', stacks: 1, durationTurns: 2 });
+  store.stateRev++;
+  assert.equal(getActorComputed(loaded.compiled, store, fae.id).capabilities.has('flee'), true, 'Fey Step must bypass flee block');
+
+  // 4. parseAiActorJson parses dependent subspecies when species: 'beastkin'
+  const aiParsed = parseAiActorJson(
+    JSON.stringify({
+      name: 'Kira',
+      role: 'npc',
+      age: 23,
+      axisValues: { species: 'beastkin', subspecies: 'fox_kin', gender: 'female' },
+    }),
+    loaded.compiled,
+    { role: 'npc' }
+  );
+  assert.equal(aiParsed.ok, true);
+  assert.equal(aiParsed.spec.axisValues.species, 'beastkin');
+  assert.equal(aiParsed.spec.axisValues.subspecies, 'fox_kin');
+});

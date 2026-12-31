@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.14` · **Schema:** `v22` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.16` · **Schema:** `v23` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -13,7 +13,7 @@
 - [Restraints Catalog (9)](#restraints-catalog-9)
 - [Roles, Core Paths, Powers & Traits](#roles-core-paths-powers-traits)
 - [Achievements (36)](#achievements-36)
-- [Scaling & Reference Tables (34)](#scaling-reference-tables-34)
+- [Scaling & Reference Tables (40)](#scaling-reference-tables-40)
 - [Hooks, Observer Routing & Context Summary](#hooks-observer-routing-context-summary)
 
 ---
@@ -152,7 +152,7 @@
 | `runic_alchemist` | Runic Alchemist | `wits`, `vigor` | `lore`, `endurance`, `perception` | `alchemist_bandolier`, `brigandine_coat`, `dryad_pollen_vial`, `ward_talisman` | Lv.1 **Volatile Flask**, Lv.3 **Clarifying Tincture**, Lv.5 **Counter-Signal**, Lv.7 **Mode Override** |
 | `court_minstrel` | Court Minstrel | `allure`, `resolve` | `persuasion`, `seduction`, `insight` | `gilded_lute`, `silk_cape`, `charm_fan` | Lv.1 **Velvet Ballad**, Lv.3 **Captivating Chorus**, Lv.5 **Leverage Call**, Lv.7 **Velvet Command** |
 
-### Powers & Perks (31)
+### Powers & Perks (56)
 
 | Key | Name | Mods | Summary |
 | --- | --- | --- | --- |
@@ -187,6 +187,31 @@
 | `devoted_pet_charm` | Devoted Pet Charm | allure +1 | Achievement Perk: +1 Allure and +1 to Intimate checks through disarming devotion. |
 | `silent_poise` | Silent Poise | resolve +1, poise +1 | Achievement Perk: +1 Resolve and +1 Poise while gagged, collared, or concealing hidden toys. |
 | `crimson_stamina` | Crimson Stamina | vigor +1, magnetism +1 | Achievement Perk: +1 Vigor and +1 Magnetism after enduring intense intimate marathons. |
+| `versatile_ambition` | Versatile Ambition | tempo +1 | Racial Trait (Human): +1 Tempo from adaptable mortal drive. |
+| `elven_trance` | Elven Trance | poise +1 | Racial Trait (Elf): +1 Poise from serene meditative focus. |
+| `bridge_of_worlds` | Bridge of Worlds | magnetism +1 | Racial Trait (Half-Elf): +1 Magnetism from easy rapport across cultures. |
+| `dwarven_resilience` | Dwarven Resilience | evasion +1 | Racial Trait (Dwarf): +1 Evasion from stout stone-born grit. |
+| `infernal_allure` | Infernal Allure | magnetism +1 | Racial Trait (Tiefling): +1 Magnetism from smoldering fiend-blooded presence. |
+| `keen_senses` | Keen Senses | tempo +1 | Racial Trait (Beastkin): +1 Tempo from sharp ears and hunter instincts. |
+| `draconic_presence` | Draconic Presence | evasion +1 | Racial Trait (Dragon-Blooded): +1 Evasion from dense collarbone scales and regal bearing. |
+| `feline_poise` | Feline Poise | tempo +1, poise +1 | Subspecies Trait (Cat-kin): +1 Tempo and +1 Poise from nimble catlike balance. |
+| `pack_instinct` | Pack Instinct | evasion +1 | Subspecies Trait (Wolf-kin): +1 Evasion from fierce pack-hound tenacity. |
+| `vulpine_guile` | Vulpine Guile | magnetism +1 | Subspecies Trait (Fox-kin): +1 Magnetism from clever, disarming charm. |
+| `stag_grace` | Stag Grace | poise +1 | Subspecies Trait (Deer-kin): +1 Poise from quiet woodland composure. |
+| `ursine_might` | Ursine Might | evasion +1 | Subspecies Trait (Bear-kin): +1 Evasion from heavy frame and iron endurance. |
+| `arcane_poise` | Arcane Poise | poise +1 | Subspecies Trait (High Elf): +1 Poise from disciplined high-elven training. |
+| `canopy_stride` | Canopy Stride | tempo +1 | Subspecies Trait (Wood Elf): +1 Tempo from effortless forest footing. |
+| `lunar_glamour` | Lunar Glamour | magnetism +1 | Subspecies Trait (Moon Elf): +1 Magnetism from pale moonlit mystique. |
+| `stone_steadfast` | Stone Steadfast | evasion +1 | Subspecies Trait (Mountain Dwarf): +1 Evasion when holding the line. |
+| `iron_will` | Iron Will | poise +1 | Subspecies Trait (Deep Dwarf): +1 Poise against dread and pressure. |
+| `velvet_whisper` | Velvet Whisper | magnetism +1 | Subspecies Trait (Velvet-Born Tiefling): +1 Magnetism in intimate and social exchanges. |
+| `ember_blood` | Ember Blood | evasion +1 | Subspecies Trait (Cinder-Born Tiefling): +1 Evasion from scorching resilience. |
+| `shade_slip` | Shade Slip | tempo +1 | Subspecies Trait (Gloom-Born Tiefling): +1 Tempo from darting shadow steps. |
+| `petal_charm` | Petal Charm | magnetism +1 | Subspecies Trait (Seelie Bloom): +1 Magnetism from sunlit fae warmth. |
+| `thorn_ward` | Thorn Ward | poise +1 | Subspecies Trait (Unseelie Briar): +1 Poise from cold briar detachment. |
+| `cinder_scale` | Cinder Scale | evasion +1 | Subspecies Trait (Crimson Scale): +1 Evasion from fiery scaled plating. |
+| `frost_ward` | Frost Ward | poise +1 | Subspecies Trait (Silver Scale): +1 Poise from cool silver discipline. |
+| `obsidian_hide` | Obsidian Hide | evasion +1 | Subspecies Trait (Obsidian Scale): +1 Evasion from dense volcanic scales. |
 
 
 ---
@@ -234,22 +259,83 @@
 
 ---
 
-## Scaling & Reference Tables (34)
+## Scaling & Reference Tables (40)
 
 ### Fantasy Species / Lineage (`fantasy_species`)
 
 Kind: `list_1d` · Dice: `1d8`
 
-| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `defaultSize` | `childSize` | `teenAge` | `adultAge` | `matureAge` | `elderAge` | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `1` | Human | human | `0` | `0` | `0` | `0` | `0` | `0` | medium | small | `13` | `18` | `46` | `65` | Versatile mortal baseline. |
-| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | small | `30` | `150` | `350` | `550` | — |
-| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | small | `18` | `30` | `90` | `140` | — |
-| `4` | Mountain Dwarf | dwarf | `1` | `-1` | `2` | `0` | `0` | `0` | medium | small | `13` | `18` | `180` | `280` | — |
-| `5` | Fiend-Blooded (Tiefling) | tiefling | `0` | `0` | `0` | `1` | `-1` | `2` | medium | small | `13` | `18` | `55` | `85` | — |
-| `6` | Beastkin | beastkin | `0` | `2` | `0` | `1` | `-1` | `0` | medium | small | `13` | `18` | `42` | `60` | — |
-| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | small | tiny | `20` | `70` | `200` | `350` | — |
-| `8` | Dragon-Blooded | dragonkin | `2` | `-1` | `0` | `0` | `1` | `0` | medium | small | `13` | `18` | `120` | `200` | — |
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `defaultSize` | `childSize` | `teenAge` | `adultAge` | `matureAge` | `elderAge` | `traits` | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Human | human | `0` | `0` | `0` | `0` | `0` | `0` | medium | small | `13` | `18` | `46` | `65` | versatile_ambition | Versatile mortal baseline. |
+| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | small | `30` | `150` | `350` | `550` | elven_trance | — |
+| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | small | `18` | `30` | `90` | `140` | bridge_of_worlds | — |
+| `4` | Mountain Dwarf | dwarf | `1` | `-1` | `2` | `0` | `0` | `0` | medium | small | `13` | `18` | `180` | `280` | dwarven_resilience | — |
+| `5` | Fiend-Blooded (Tiefling) | tiefling | `0` | `0` | `0` | `1` | `-1` | `2` | medium | small | `13` | `18` | `55` | `85` | infernal_allure | — |
+| `6` | Beastkin | beastkin | `0` | `2` | `0` | `1` | `-1` | `0` | medium | small | `13` | `18` | `42` | `60` | keen_senses | — |
+| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | small | tiny | `20` | `70` | `200` | `350` | fey_step | — |
+| `8` | Dragon-Blooded | dragonkin | `2` | `-1` | `0` | `0` | `1` | `0` | medium | small | `13` | `18` | `120` | `200` | draconic_presence | — |
+
+### Beastkin Subspecies (`fantasy_subspecies_beastkin`)
+
+Kind: `list_1d` · Dice: `1d6`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Cat-kin | cat_kin | `0` | `1` | `0` | `0` | `0` | `0` | feline_poise |
+| `2` | Wolf-kin | wolf_kin | `1` | `0` | `1` | `0` | `0` | `0` | pack_instinct |
+| `3` | Bunny-kin | bunny_kin | `0` | `1` | `0` | `0` | `0` | `1` | fleet_bound |
+| `4` | Fox-kin | fox_kin | `0` | `0` | `0` | `1` | `0` | `1` | vulpine_guile |
+| `5` | Deer-kin | deer_kin | `0` | `1` | `0` | `0` | `1` | `0` | stag_grace |
+| `6` | Bear-kin | bear_kin | `2` | `-1` | `1` | `0` | `0` | `0` | ursine_might |
+
+### Elf Subspecies (`fantasy_subspecies_elf`)
+
+Kind: `list_1d` · Dice: `1d3`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | High Elf | high_elf | `0` | `0` | `0` | `1` | `0` | `0` | arcane_poise |
+| `2` | Wood Elf | wood_elf | `0` | `1` | `1` | `0` | `0` | `0` | canopy_stride |
+| `3` | Moon Elf | moon_elf | `0` | `0` | `0` | `1` | `0` | `1` | lunar_glamour |
+
+### Dwarf Subspecies (`fantasy_subspecies_dwarf`)
+
+Kind: `list_1d` · Dice: `1d2`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Mountain Dwarf | mountain_dwarf | `1` | `0` | `0` | `0` | `0` | `0` | stone_steadfast |
+| `2` | Deep Dwarf | deep_dwarf | `0` | `0` | `1` | `0` | `1` | `0` | iron_will |
+
+### Tiefling Subspecies (`fantasy_subspecies_tiefling`)
+
+Kind: `list_1d` · Dice: `1d3`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Velvet-Born | velvet_born | `0` | `0` | `0` | `0` | `0` | `1` | velvet_whisper |
+| `2` | Cinder-Born | cinder_born | `1` | `0` | `1` | `0` | `0` | `0` | ember_blood |
+| `3` | Gloom-Born | gloom_born | `0` | `1` | `0` | `1` | `0` | `0` | shade_slip |
+
+### Fae-Touched Subspecies (`fantasy_subspecies_fae_touched`)
+
+Kind: `list_1d` · Dice: `1d2`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Seelie Bloom | seelie_bloom | `0` | `0` | `0` | `0` | `0` | `1` | petal_charm |
+| `2` | Unseelie Briar | unseelie_briar | `0` | `0` | `0` | `1` | `1` | `0` | thorn_ward |
+
+### Dragon-Blooded Subspecies (`fantasy_subspecies_dragonkin`)
+
+Kind: `list_1d` · Dice: `1d3`
+
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `traits` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Crimson Scale | crimson_scale | `1` | `0` | `0` | `0` | `0` | `0` | cinder_scale |
+| `2` | Silver Scale | silver_scale | `0` | `0` | `0` | `1` | `1` | `0` | frost_ward |
+| `3` | Obsidian Scale | obsidian_scale | `0` | `0` | `1` | `0` | `1` | `0` | obsidian_hide |
 
 ### Fantasy Character Names (`fantasy_names`)
 

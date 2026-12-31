@@ -59,6 +59,7 @@ import {
   spawnEncounter,
   spawnNarrativeHostiles,
   syncDraftAxesForRole,
+  syncDraftDependentAxes,
 } from '../engine/actorGenerator.ts';
 import {
   advanceChargenStep,
@@ -1719,12 +1720,13 @@ export async function registerInterpreterHost(
     onActorGenCycleAxis: async (axisKey: string) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
       const draft = store.ui.pendingDecision.draft;
-      const ax = getEditableAxes(compiled, draft.role).find((a) => a.key === axisKey);
+      const ax = getEditableAxes(compiled, draft.role, draft.axisValues).find((a) => a.key === axisKey);
       if (!ax) return;
-      const opts = getAxisOptions(compiled, ax).map((o) => o.key);
+      const opts = getAxisOptions(compiled, ax, draft.axisValues).map((o) => o.key);
       if (opts.length === 0) return;
       const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
       draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      syncDraftDependentAxes(compiled, draft);
       pruneDraftAppearance(compiled, draft);
       store.stateRev++;
       await commitMutation(false);
@@ -1734,8 +1736,18 @@ export async function registerInterpreterHost(
       const draft = store.ui.pendingDecision.draft;
       const allowed = getClassesForRole(compiled, draft.role);
       draft.archetype = allowed.length > 0 ? allowed[Math.floor(Math.random() * allowed.length)].key : 'none';
-      for (const ax of getEditableAxes(compiled, draft.role)) {
-        const opts = getAxisOptions(compiled, ax).filter((o) => o.key !== 'none');
+      const editable = getEditableAxes(compiled, draft.role);
+      for (const ax of editable) {
+        if (ax.tableByAxis) continue;
+        const opts = getAxisOptions(compiled, ax, draft.axisValues).filter((o) => o.key !== 'none');
+        if (opts.length > 0) {
+          draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      syncDraftDependentAxes(compiled, draft);
+      for (const ax of editable) {
+        if (!ax.tableByAxis) continue;
+        const opts = getAxisOptions(compiled, ax, draft.axisValues).filter((o) => o.key !== 'none');
         if (opts.length > 0) {
           draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
         }

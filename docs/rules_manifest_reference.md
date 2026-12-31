@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `22`
-> **Schema Fingerprint:** `550c6b7b32350591`
+> **Schema Version:** `23`
+> **Schema Fingerprint:** `d21484ced44d55ee`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -429,8 +429,8 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `RulesetOverlay`: `overlaySchemaVersion`, `targetRulesetId`, `updatedAt`, `items`, `facilities`, `powers`, `conditions`, `restraints`, `tableAdditions`, `meta`.
 
 ### `ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorAxisEffectsDef` / `ActorGeneratorLevelScalingDef` / `ActorGeneratorPresetDef` / `ActorGeneratorAppearancePoolDef`
-- `ActorGeneratorAxisEffectsDef`: `attrArrayKey`, `attrDeltas`, `attrBaselines`, `levelFromKey`, `resourceMults`, `shieldPool` (`resource`, `ratioKey`, `label`), `derivedMods`, `skillMods`, `trainedSkillCountKey`, `flagKeys`, `appearanceSlot`, `omitResourcesWhenKey` (`flagKey`, `resources`).
-- `ActorGeneratorAxisDef`: `key`, `label`, `tableId`, `appliesToRoles`, `defaultEntryKey`, `optional`, `effects`.
+- `ActorGeneratorAxisEffectsDef`: `attrArrayKey`, `attrDeltas`, `attrBaselines`, `levelFromKey`, `resourceMults`, `shieldPool` (`resource`, `ratioKey`, `label`), `derivedMods`, `skillMods`, `trainedSkillCountKey`, `flagKeys`, `traitsKey`, `powersKey`, `appearanceSlot`, `omitResourcesWhenKey` (`flagKey`, `resources`).
+- `ActorGeneratorAxisDef`: `key`, `label`, `tableId`, `tableByAxis` (`axisKey`, `tables`), `appliesToRoles`, `defaultEntryKey`, `optional`, `effects`.
 - `ActorGeneratorLevelScalingDef`: `evenLevelAttrStep`, `asiLevels`, `attrCap`, `grantClassFeaturesToLevel`, `tierTableId`.
 - `ActorGeneratorPresetDef`: `id`, `label`, `role`, `faction`, `level`, `age`, `playerControlled`, `archetype`, `axisValues`, `grantItems`, `runChargen`.
 - `ActorGeneratorExactAgeDef`: `enabled`, `appliesToRoles`, `defaultAge`, `minAge`, `maxAge`, `ageFlagKey`, `ageAxisKey`, `speciesAxisKey`, `sizeAxisKey`.

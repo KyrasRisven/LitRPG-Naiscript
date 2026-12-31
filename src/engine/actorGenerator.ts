@@ -102,15 +102,22 @@ function projectAxisFlags(
   extraFlags: Record<string, any> = {}
 ): Record<string, any> {
   const flags: Record<string, any> = {};
-  for (const axis of getApplicableAxes(compiled, role)) {
-    const nonNone = getAxisOptions(compiled, axis).filter((o) => o.key !== 'none');
+  const resolvedVals: Record<string, string | undefined> = { ...axisValues };
+  const applicable = getApplicableAxes(compiled, role);
+  const ordered = [
+    ...applicable.filter((a) => !a.tableByAxis),
+    ...applicable.filter((a) => Boolean(a.tableByAxis)),
+  ];
+  for (const axis of ordered) {
+    const nonNone = getAxisOptions(compiled, axis, resolvedVals).filter((o) => o.key !== 'none');
     if (nonNone.length === 0) continue;
-    const rawQ = String(axisValues[axis.key] ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
+    const rawQ = String(resolvedVals[axis.key] ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
     if (axis.optional && (!rawQ || rawQ === 'none' || rawQ === 'skip')) continue;
     const picked =
       (rawQ && rawQ !== 'random' ? matchOptionByKeyOrLabel(nonNone, rawQ, true) : undefined) ||
       (axis.optional ? undefined : matchOptionByKeyOrLabel(nonNone, axis.defaultEntryKey) || nonNone[0]);
     if (!picked || !picked.entry) continue;
+    resolvedVals[axis.key] = picked.key;
     flags[axis.key] = picked.key;
     flags[`${axis.key}Label`] = picked.label;
     const vals = picked.entry.values || {};
@@ -242,6 +249,7 @@ export interface ActorGenDraft {
     derivedLine: string;
     skillLine: string;
     gearLine: string;
+    traitsLine?: string;
     prose: string;
     imageTags: string;
     behaviorHint: string;
@@ -325,10 +333,51 @@ function buildEditableAxisDefaults(
   existing?: Record<string, string>
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const ax of getEditableAxes(compiled, role)) {
-    out[ax.key] = existing?.[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
+  const allAxes = getEditableAxes(compiled, role);
+  const applyAxis = (ax: ActorGeneratorAxisDef) => {
+    const opts = getAxisOptions(compiled, ax, out);
+    if (opts.length === 0) return;
+    const ex = existing?.[ax.key];
+    if (ex && opts.some((o) => o.key === ex)) {
+      out[ax.key] = ex;
+      return;
+    }
+    if (ax.defaultEntryKey && opts.some((o) => o.key === ax.defaultEntryKey)) {
+      out[ax.key] = ax.defaultEntryKey;
+      return;
+    }
+    out[ax.key] = ax.optional ? 'none' : opts[0]?.key || '';
+  };
+  for (const ax of allAxes) {
+    if (!ax.tableByAxis) applyAxis(ax);
+  }
+  for (const ax of allAxes) {
+    if (ax.tableByAxis) applyAxis(ax);
   }
   return out;
+}
+
+export function syncDraftDependentAxes(compiled: CompiledRuleset, draft: ActorGenDraft): void {
+  draft.axisValues = buildEditableAxisDefaults(compiled, draft.role, draft.axisValues);
+}
+
+export function resolveAxisTableId(
+  axis: ActorGeneratorAxisDef,
+  axisValues?: Record<string, string | undefined>
+): string | undefined {
+  const byAxis = axis.tableByAxis;
+  if (byAxis?.axisKey && byAxis.tables) {
+    const rawVal = String(axisValues?.[byAxis.axisKey] || '').trim();
+    if (rawVal) {
+      if (byAxis.tables[rawVal]) return byAxis.tables[rawVal];
+      const low = rawVal.toLowerCase();
+      for (const [k, tblId] of Object.entries(byAxis.tables)) {
+        if (k.toLowerCase() === low && tblId) return tblId;
+      }
+    }
+    return axis.tableId || undefined;
+  }
+  return axis.tableId || undefined;
 }
 
 export function getApplicableAxes(compiled: CompiledRuleset, role: string): ActorGeneratorAxisDef[] {
@@ -340,11 +389,20 @@ export function isExactAgeEnabledForRole(compiled: CompiledRuleset, role: string
   return cfg.enabled && matchesRole(cfg.appliesToRoles, role);
 }
 
-export function getEditableAxes(compiled: CompiledRuleset, role: string): ActorGeneratorAxisDef[] {
-  const axes = getApplicableAxes(compiled, role);
-  if (!isExactAgeEnabledForRole(compiled, role)) return axes;
-  const { ageAxisKey, sizeAxisKey } = getExactAgeConfig(compiled);
-  return axes.filter((ax) => ax.key !== ageAxisKey && ax.key !== sizeAxisKey);
+export function getEditableAxes(
+  compiled: CompiledRuleset,
+  role: string,
+  axisValues?: Record<string, string | undefined>
+): ActorGeneratorAxisDef[] {
+  let axes = getApplicableAxes(compiled, role);
+  if (isExactAgeEnabledForRole(compiled, role)) {
+    const { ageAxisKey, sizeAxisKey } = getExactAgeConfig(compiled);
+    axes = axes.filter((ax) => ax.key !== ageAxisKey && ax.key !== sizeAxisKey);
+  }
+  if (axisValues) {
+    axes = axes.filter((ax) => getAxisOptions(compiled, ax, axisValues).some((o) => o.key !== 'none'));
+  }
+  return axes;
 }
 
 export interface ResolvedAgeAndSize {
@@ -632,8 +690,14 @@ export function getAxisEntryKey(entry: any): string {
   return slugifyKey(String(entry?.label || ''));
 }
 
-export function getAxisOptions(compiled: CompiledRuleset, axis: ActorGeneratorAxisDef): Array<{ key: string; label: string; entry: any }> {
-  return getTableEntryOptions(compiled, axis.tableId, axis.optional ? { key: 'none', label: 'None' } : undefined);
+export function getAxisOptions(
+  compiled: CompiledRuleset,
+  axis: ActorGeneratorAxisDef,
+  axisValues?: Record<string, string | undefined>
+): Array<{ key: string; label: string; entry: any }> {
+  const tblId = resolveAxisTableId(axis, axisValues);
+  if (!tblId) return [];
+  return getTableEntryOptions(compiled, tblId, axis.optional ? { key: 'none', label: 'None' } : undefined);
 }
 
 function findAxisEntry(
@@ -641,9 +705,10 @@ function findAxisEntry(
   axis: ActorGeneratorAxisDef,
   rawVal: string | undefined,
   rng: Rng,
-  preloadedOpts?: TableEntryOption[]
+  preloadedOpts?: TableEntryOption[],
+  axisValues?: Record<string, string | undefined>
 ): TableEntryOption | null {
-  const nonNone = (preloadedOpts || getAxisOptions(compiled, axis)).filter((o) => o.key !== 'none');
+  const nonNone = (preloadedOpts || getAxisOptions(compiled, axis, axisValues)).filter((o) => o.key !== 'none');
   if (nonNone.length === 0) return null;
 
   const q = String(rawVal ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
@@ -717,10 +782,11 @@ export function generateActorFromSpec(
   const applicableAxes = getApplicableAxes(compiled, role);
   const optsByAxisKey = new Map<string, TableEntryOption[]>();
   const getCachedOpts = (ax: ActorGeneratorAxisDef): TableEntryOption[] => {
-    let cached = optsByAxisKey.get(ax.key);
+    const cacheKey = `${ax.key}:${resolveAxisTableId(ax, effectiveAxisValues) || ''}`;
+    let cached = optsByAxisKey.get(cacheKey);
     if (!cached) {
-      cached = getAxisOptions(compiled, ax);
-      optsByAxisKey.set(ax.key, cached);
+      cached = getAxisOptions(compiled, ax, effectiveAxisValues);
+      optsByAxisKey.set(cacheKey, cached);
     }
     return cached;
   };
@@ -728,11 +794,15 @@ export function generateActorFromSpec(
   const effectiveAxisValues: Record<string, string | undefined> = { ...(spec.axisValues || {}) };
   let resolvedAgeSize: ResolvedAgeAndSize | null = null;
 
-  for (const nameAxKey of ag?.nameKeyAxes || []) {
-    const ax = applicableAxes.find((a) => a.key === nameAxKey);
+  const preResolveKeys = new Set<string>(ag?.nameKeyAxes || []);
+  for (const ax of applicableAxes) {
+    if (ax.tableByAxis?.axisKey) preResolveKeys.add(ax.tableByAxis.axisKey);
+  }
+  for (const preKey of preResolveKeys) {
+    const ax = applicableAxes.find((a) => a.key === preKey);
     if (!ax) continue;
-    const picked = findAxisEntry(compiled, ax, effectiveAxisValues[nameAxKey], rng, getCachedOpts(ax));
-    if (picked?.key) effectiveAxisValues[nameAxKey] = picked.key;
+    const picked = findAxisEntry(compiled, ax, effectiveAxisValues[preKey], rng, getCachedOpts(ax), effectiveAxisValues);
+    if (picked?.key) effectiveAxisValues[preKey] = picked.key;
   }
 
   if (isExactAgeEnabledForRole(compiled, role)) {
@@ -907,6 +977,44 @@ export function generateActorFromSpec(
       for (const fk of eff.flagKeys) {
         if (vals[fk] !== undefined) actor.flags[fk] = vals[fk];
       }
+    }
+    const parseKeyList = (raw: unknown): string[] => {
+      if (Array.isArray(raw)) return raw.map((x) => String(x || '').trim()).filter(Boolean);
+      if (typeof raw === 'string') return raw.split(',').map((s) => s.trim()).filter(Boolean);
+      return [];
+    };
+    if (eff.traitsKey && vals[eff.traitsKey] !== undefined) {
+      const powerCatalog = m.powers || {};
+      const traitCatalog: any = (m as any).traits;
+      const findTraitDisplay = (rawKey: string): string => {
+        const lower = rawKey.toLowerCase();
+        const pDef = powerCatalog[rawKey] || Object.values(powerCatalog).find((p: any) => String(p?.key || '').toLowerCase() === lower || String(p?.name || '').toLowerCase() === lower);
+        if (pDef?.name) return pDef.name;
+        if (Array.isArray(traitCatalog)) {
+          const td = traitCatalog.find((t: any) => String(t?.key || '').toLowerCase() === lower || String(t?.name || '').toLowerCase() === lower);
+          if (td?.name) return td.name;
+        } else if (traitCatalog && typeof traitCatalog === 'object') {
+          const td = traitCatalog[rawKey] || Object.entries(traitCatalog).find(([k, v]: [string, any]) => k.toLowerCase() === lower || String(v?.name || '').toLowerCase() === lower)?.[1];
+          if (td?.name) return td.name;
+        }
+        return rawKey.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      };
+      for (const tk of parseKeyList(vals[eff.traitsKey])) {
+        const display = findTraitDisplay(tk);
+        if (display && !actor.traits.includes(display)) actor.traits.push(display);
+      }
+    }
+    if (eff.powersKey && vals[eff.powersKey] !== undefined) {
+      const powerCatalog = m.powers || {};
+      const existingPowers: string[] = Array.isArray(actor.flags.powers) ? [...actor.flags.powers] : [];
+      for (const pk of parseKeyList(vals[eff.powersKey])) {
+        const lower = pk.toLowerCase();
+        const canonKey = pk in powerCatalog
+          ? pk
+          : Object.keys(powerCatalog).find((k) => k.toLowerCase() === lower || String(powerCatalog[k]?.name || '').toLowerCase() === lower);
+        if (canonKey && !existingPowers.includes(canonKey)) existingPowers.push(canonKey);
+      }
+      if (existingPowers.length > 0) actor.flags.powers = existingPowers;
     }
     if (eff.omitResourcesWhenKey) {
       const triggerVal = Number(vals[eff.omitResourcesWhenKey.flagKey]);
@@ -1340,6 +1448,7 @@ export function buildActorPreview(
     derivedLine: dModParts.join(' · '),
     skillLine: skills.join(', '),
     gearLine: gear.join(', '),
+    traitsLine: actor.traits.length > 0 ? actor.traits.join(', ') : '',
     prose: app.prose,
     imageTags: app.imageTags,
     behaviorHint: String(actor.flags.aiBehaviorHint || ''),
@@ -1359,6 +1468,15 @@ export function buildAiActorPrompt(
   const items = Object.keys(m.items || {}).slice(0, 30).join(', ');
   const slots = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
   const axisLines = (ag?.axes || []).map((ax) => {
+    if (ax.tableByAxis?.tables && Object.keys(ax.tableByAxis.tables).length > 0) {
+      const grouped = Object.entries(ax.tableByAxis.tables)
+        .map(([parentVal, tblId]) => {
+          const keys = getTableEntryOptions(compiled, tblId).map((o) => o.key).join('|');
+          return `${parentVal}: ${keys}`;
+        })
+        .join('; ');
+      return `  - ${ax.key} (${ax.label}, depends on ${ax.tableByAxis.axisKey}): ${grouped}`;
+    }
     const keys = getAxisOptions(compiled, ax).map((o) => o.key).join('|');
     return `  - ${ax.key} (${ax.label}): ${keys}`;
   });
@@ -1427,16 +1545,24 @@ export function parseAiActorJson(
   }
 
   const axisValues: Record<string, string> = {};
-  for (const ax of getApplicableAxes(compiled, role)) {
+  const applicableForParse = getApplicableAxes(compiled, role);
+  const parseAxis = (ax: ActorGeneratorAxisDef) => {
     const rawVal = parsed.axisValues?.[ax.key];
-    const validOpts = getAxisOptions(compiled, ax);
+    const validOpts = getAxisOptions(compiled, ax, axisValues);
+    if (validOpts.length === 0) return;
     if (typeof rawVal === 'string' && rawVal.trim()) {
       const hit = matchOptionByKeyOrLabel(validOpts, rawVal);
       if (hit) axisValues[ax.key] = hit.key;
-      else if (ax.defaultEntryKey) axisValues[ax.key] = ax.defaultEntryKey;
-    } else if (ax.defaultEntryKey) {
+      else if (ax.defaultEntryKey && validOpts.some((o) => o.key === ax.defaultEntryKey)) axisValues[ax.key] = ax.defaultEntryKey;
+    } else if (ax.defaultEntryKey && validOpts.some((o) => o.key === ax.defaultEntryKey)) {
       axisValues[ax.key] = ax.defaultEntryKey;
     }
+  };
+  for (const ax of applicableForParse) {
+    if (!ax.tableByAxis) parseAxis(ax);
+  }
+  for (const ax of applicableForParse) {
+    if (ax.tableByAxis) parseAxis(ax);
   }
 
   const attrByLower: Record<string, string> = {};

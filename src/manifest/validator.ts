@@ -901,8 +901,26 @@ export function validateManifest(
     const roles = m.roles || {};
     const hasRoles = Object.keys(roles).length > 0;
     for (const ax of m.actorGenerator.axes || []) {
-      if (!ax?.tableId || !(ax.tableId in tables)) {
-        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax?.tableId}'.`);
+      const hasStaticTable = typeof ax?.tableId === 'string' && ax.tableId.trim().length > 0;
+      const byAxisTables = ax?.tableByAxis?.tables && typeof ax.tableByAxis.tables === 'object' ? ax.tableByAxis.tables : null;
+      const hasByAxisTables = !!byAxisTables && Object.keys(byAxisTables).length > 0;
+      if (!hasStaticTable && !hasByAxisTables) {
+        errors.push(`actorGenerator axis '${ax?.key}' must specify tableId or non-empty tableByAxis.tables.`);
+      }
+      if (hasStaticTable && !(ax.tableId! in tables)) {
+        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax.tableId}'.`);
+      }
+      if (ax?.tableByAxis !== undefined) {
+        if (!ax.tableByAxis || typeof ax.tableByAxis.axisKey !== 'string' || !ax.tableByAxis.axisKey.trim()) {
+          errors.push(`actorGenerator axis '${ax?.key}' tableByAxis.axisKey must be a non-empty string.`);
+        }
+        if (byAxisTables) {
+          for (const [ak, tblId] of Object.entries(byAxisTables)) {
+            if (!tblId || !(tblId in tables)) {
+              errors.push(`actorGenerator axis '${ax?.key}' tableByAxis['${ak}'] references unknown tableId '${tblId}'.`);
+            }
+          }
+        }
       }
     }
     const tierTbl = m.actorGenerator.levelScaling?.tierTableId;

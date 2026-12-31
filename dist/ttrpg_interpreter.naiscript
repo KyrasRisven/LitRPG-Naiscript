@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.97
+version: 0.1.98
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798737668323
+updatedAt: 1798738173959
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798737668323
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.97';
-const MANIFEST_SCHEMA_VERSION = 22;
+const INTERPRETER_VERSION = '0.1.98';
+const MANIFEST_SCHEMA_VERSION = 23;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -2603,8 +2603,26 @@ function validateManifest(
     const roles = m.roles || {};
     const hasRoles = Object.keys(roles).length > 0;
     for (const ax of m.actorGenerator.axes || []) {
-      if (!ax?.tableId || !(ax.tableId in tables)) {
-        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax?.tableId}'.`);
+      const hasStaticTable = typeof ax?.tableId === 'string' && ax.tableId.trim().length > 0;
+      const byAxisTables = ax?.tableByAxis?.tables && typeof ax.tableByAxis.tables === 'object' ? ax.tableByAxis.tables : null;
+      const hasByAxisTables = !!byAxisTables && Object.keys(byAxisTables).length > 0;
+      if (!hasStaticTable && !hasByAxisTables) {
+        errors.push(`actorGenerator axis '${ax?.key}' must specify tableId or non-empty tableByAxis.tables.`);
+      }
+      if (hasStaticTable && !(ax.tableId  in tables)) {
+        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax.tableId}'.`);
+      }
+      if (ax?.tableByAxis !== undefined) {
+        if (!ax.tableByAxis || typeof ax.tableByAxis.axisKey !== 'string' || !ax.tableByAxis.axisKey.trim()) {
+          errors.push(`actorGenerator axis '${ax?.key}' tableByAxis.axisKey must be a non-empty string.`);
+        }
+        if (byAxisTables) {
+          for (const [ak, tblId] of Object.entries(byAxisTables)) {
+            if (!tblId || !(tblId in tables)) {
+              errors.push(`actorGenerator axis '${ax?.key}' tableByAxis['${ak}'] references unknown tableId '${tblId}'.`);
+            }
+          }
+        }
       }
     }
     const tierTbl = m.actorGenerator.levelScaling?.tierTableId;
@@ -4602,9 +4620,17 @@ function getActorComputed(
   }
   for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
   const traitDefs = (m       ).traits;
-  if (Array.isArray(traitDefs)) {
+  if (traitDefs) {
+    const traitList = Array.isArray(traitDefs)
+      ? traitDefs
+      : (typeof traitDefs === 'object' ? Object.entries(traitDefs).map(([k, v]               ) => ({ key: k, ...(v || {}) })) : []);
     for (const tKey of actor.traits || []) {
-      const td = traitDefs.find((t     ) => t.key === tKey);
+      const needle = String(tKey || '').trim().toLowerCase();
+      if (!needle) continue;
+      const td = traitList.find((t     ) =>
+        String(t?.key || '').trim().toLowerCase() === needle ||
+        String(t?.name || '').trim().toLowerCase() === needle
+      );
       for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
     }
   }
@@ -10945,15 +10971,22 @@ function projectAxisFlags(
   extraFlags                      = {}
 )                      {
   const flags                      = {};
-  for (const axis of getApplicableAxes(compiled, role)) {
-    const nonNone = getAxisOptions(compiled, axis).filter((o) => o.key !== 'none');
+  const resolvedVals                                     = { ...axisValues };
+  const applicable = getApplicableAxes(compiled, role);
+  const ordered = [
+    ...applicable.filter((a) => !a.tableByAxis),
+    ...applicable.filter((a) => Boolean(a.tableByAxis)),
+  ];
+  for (const axis of ordered) {
+    const nonNone = getAxisOptions(compiled, axis, resolvedVals).filter((o) => o.key !== 'none');
     if (nonNone.length === 0) continue;
-    const rawQ = String(axisValues[axis.key] ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
+    const rawQ = String(resolvedVals[axis.key] ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
     if (axis.optional && (!rawQ || rawQ === 'none' || rawQ === 'skip')) continue;
     const picked =
       (rawQ && rawQ !== 'random' ? matchOptionByKeyOrLabel(nonNone, rawQ, true) : undefined) ||
       (axis.optional ? undefined : matchOptionByKeyOrLabel(nonNone, axis.defaultEntryKey) || nonNone[0]);
     if (!picked || !picked.entry) continue;
+    resolvedVals[axis.key] = picked.key;
     flags[axis.key] = picked.key;
     flags[`${axis.key}Label`] = picked.label;
     const vals = picked.entry.values || {};
@@ -11100,10 +11133,49 @@ function buildEditableAxisDefaults(
   existing
 )                         {
   const out                         = {};
-  for (const ax of getEditableAxes(compiled, role)) {
-    out[ax.key] = existing?.[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
+  const allAxes = getEditableAxes(compiled, role);
+  const applyAxis = (ax                       ) => {
+    const opts = getAxisOptions(compiled, ax, out);
+    if (opts.length === 0) return;
+    const ex = existing?.[ax.key];
+    if (ex && opts.some((o) => o.key === ex)) {
+      out[ax.key] = ex;
+      return;
+    }
+    if (ax.defaultEntryKey && opts.some((o) => o.key === ax.defaultEntryKey)) {
+      out[ax.key] = ax.defaultEntryKey;
+      return;
+    }
+    out[ax.key] = ax.optional ? 'none' : opts[0]?.key || '';
+  };
+  for (const ax of allAxes) {
+    if (!ax.tableByAxis) applyAxis(ax);
+  }
+  for (const ax of allAxes) {
+    if (ax.tableByAxis) applyAxis(ax);
   }
   return out;
+}
+function syncDraftDependentAxes(compiled                 , draft               )       {
+  draft.axisValues = buildEditableAxisDefaults(compiled, draft.role, draft.axisValues);
+}
+function resolveAxisTableId(
+  axis                       ,
+  axisValues
+)                     {
+  const byAxis = axis.tableByAxis;
+  if (byAxis?.axisKey && byAxis.tables) {
+    const rawVal = String(axisValues?.[byAxis.axisKey] || '').trim();
+    if (rawVal) {
+      if (byAxis.tables[rawVal]) return byAxis.tables[rawVal];
+      const low = rawVal.toLowerCase();
+      for (const [k, tblId] of Object.entries(byAxis.tables)) {
+        if (k.toLowerCase() === low && tblId) return tblId;
+      }
+    }
+    return axis.tableId || undefined;
+  }
+  return axis.tableId || undefined;
 }
 function getApplicableAxes(compiled                 , role        )                          {
   return (compiled.manifest.actorGenerator?.axes || []).filter((ax) => matchesRole(ax.appliesToRoles, role));
@@ -11112,11 +11184,20 @@ function isExactAgeEnabledForRole(compiled                 , role        )      
   const cfg = getExactAgeConfig(compiled);
   return cfg.enabled && matchesRole(cfg.appliesToRoles, role);
 }
-function getEditableAxes(compiled                 , role        )                          {
-  const axes = getApplicableAxes(compiled, role);
-  if (!isExactAgeEnabledForRole(compiled, role)) return axes;
-  const { ageAxisKey, sizeAxisKey } = getExactAgeConfig(compiled);
-  return axes.filter((ax) => ax.key !== ageAxisKey && ax.key !== sizeAxisKey);
+function getEditableAxes(
+  compiled                 ,
+  role        ,
+  axisValues
+)                          {
+  let axes = getApplicableAxes(compiled, role);
+  if (isExactAgeEnabledForRole(compiled, role)) {
+    const { ageAxisKey, sizeAxisKey } = getExactAgeConfig(compiled);
+    axes = axes.filter((ax) => ax.key !== ageAxisKey && ax.key !== sizeAxisKey);
+  }
+  if (axisValues) {
+    axes = axes.filter((ax) => getAxisOptions(compiled, ax, axisValues).some((o) => o.key !== 'none'));
+  }
+  return axes;
 }
 function resolveAgeAndSizeFromSpecies(
   compiled                 ,
@@ -11375,8 +11456,14 @@ function getAxisEntryKey(entry     )         {
   if (vk !== undefined && vk !== null && String(vk).trim()) return String(vk).trim();
   return slugifyKey(String(entry?.label || ''));
 }
-function getAxisOptions(compiled                 , axis                       )                                                    {
-  return getTableEntryOptions(compiled, axis.tableId, axis.optional ? { key: 'none', label: 'None' } : undefined);
+function getAxisOptions(
+  compiled                 ,
+  axis                       ,
+  axisValues
+)                                                    {
+  const tblId = resolveAxisTableId(axis, axisValues);
+  if (!tblId) return [];
+  return getTableEntryOptions(compiled, tblId, axis.optional ? { key: 'none', label: 'None' } : undefined);
 }
 
 function findAxisEntry(
@@ -11384,9 +11471,10 @@ function findAxisEntry(
   axis                       ,
   rawVal                    ,
   rng     ,
-  preloadedOpts
+  preloadedOpts                     ,
+  axisValues
 )                          {
-  const nonNone = (preloadedOpts || getAxisOptions(compiled, axis)).filter((o) => o.key !== 'none');
+  const nonNone = (preloadedOpts || getAxisOptions(compiled, axis, axisValues)).filter((o) => o.key !== 'none');
   if (nonNone.length === 0) return null;
 
   const q = String(rawVal ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
@@ -11459,10 +11547,11 @@ function generateActorFromSpec(
   const applicableAxes = getApplicableAxes(compiled, role);
   const optsByAxisKey = new Map                            ();
   const getCachedOpts = (ax                       )                     => {
-    let cached = optsByAxisKey.get(ax.key);
+    const cacheKey = `${ax.key}:${resolveAxisTableId(ax, effectiveAxisValues) || ''}`;
+    let cached = optsByAxisKey.get(cacheKey);
     if (!cached) {
-      cached = getAxisOptions(compiled, ax);
-      optsByAxisKey.set(ax.key, cached);
+      cached = getAxisOptions(compiled, ax, effectiveAxisValues);
+      optsByAxisKey.set(cacheKey, cached);
     }
     return cached;
   };
@@ -11470,11 +11559,15 @@ function generateActorFromSpec(
   const effectiveAxisValues                                     = { ...(spec.axisValues || {}) };
   let resolvedAgeSize                            = null;
 
-  for (const nameAxKey of ag?.nameKeyAxes || []) {
-    const ax = applicableAxes.find((a) => a.key === nameAxKey);
+  const preResolveKeys = new Set        (ag?.nameKeyAxes || []);
+  for (const ax of applicableAxes) {
+    if (ax.tableByAxis?.axisKey) preResolveKeys.add(ax.tableByAxis.axisKey);
+  }
+  for (const preKey of preResolveKeys) {
+    const ax = applicableAxes.find((a) => a.key === preKey);
     if (!ax) continue;
-    const picked = findAxisEntry(compiled, ax, effectiveAxisValues[nameAxKey], rng, getCachedOpts(ax));
-    if (picked?.key) effectiveAxisValues[nameAxKey] = picked.key;
+    const picked = findAxisEntry(compiled, ax, effectiveAxisValues[preKey], rng, getCachedOpts(ax), effectiveAxisValues);
+    if (picked?.key) effectiveAxisValues[preKey] = picked.key;
   }
 
   if (isExactAgeEnabledForRole(compiled, role)) {
@@ -11649,6 +11742,44 @@ function generateActorFromSpec(
       for (const fk of eff.flagKeys) {
         if (vals[fk] !== undefined) actor.flags[fk] = vals[fk];
       }
+    }
+    const parseKeyList = (raw         )           => {
+      if (Array.isArray(raw)) return raw.map((x) => String(x || '').trim()).filter(Boolean);
+      if (typeof raw === 'string') return raw.split(',').map((s) => s.trim()).filter(Boolean);
+      return [];
+    };
+    if (eff.traitsKey && vals[eff.traitsKey] !== undefined) {
+      const powerCatalog = m.powers || {};
+      const traitCatalog      = (m       ).traits;
+      const findTraitDisplay = (rawKey        )         => {
+        const lower = rawKey.toLowerCase();
+        const pDef = powerCatalog[rawKey] || Object.values(powerCatalog).find((p     ) => String(p?.key || '').toLowerCase() === lower || String(p?.name || '').toLowerCase() === lower);
+        if (pDef?.name) return pDef.name;
+        if (Array.isArray(traitCatalog)) {
+          const td = traitCatalog.find((t     ) => String(t?.key || '').toLowerCase() === lower || String(t?.name || '').toLowerCase() === lower);
+          if (td?.name) return td.name;
+        } else if (traitCatalog && typeof traitCatalog === 'object') {
+          const td = traitCatalog[rawKey] || Object.entries(traitCatalog).find(([k, v]               ) => k.toLowerCase() === lower || String(v?.name || '').toLowerCase() === lower)?.[1];
+          if (td?.name) return td.name;
+        }
+        return rawKey.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      };
+      for (const tk of parseKeyList(vals[eff.traitsKey])) {
+        const display = findTraitDisplay(tk);
+        if (display && !actor.traits.includes(display)) actor.traits.push(display);
+      }
+    }
+    if (eff.powersKey && vals[eff.powersKey] !== undefined) {
+      const powerCatalog = m.powers || {};
+      const existingPowers           = Array.isArray(actor.flags.powers) ? [...actor.flags.powers] : [];
+      for (const pk of parseKeyList(vals[eff.powersKey])) {
+        const lower = pk.toLowerCase();
+        const canonKey = pk in powerCatalog
+          ? pk
+          : Object.keys(powerCatalog).find((k) => k.toLowerCase() === lower || String(powerCatalog[k]?.name || '').toLowerCase() === lower);
+        if (canonKey && !existingPowers.includes(canonKey)) existingPowers.push(canonKey);
+      }
+      if (existingPowers.length > 0) actor.flags.powers = existingPowers;
     }
     if (eff.omitResourcesWhenKey) {
       const triggerVal = Number(vals[eff.omitResourcesWhenKey.flagKey]);
@@ -12077,6 +12208,7 @@ function buildActorPreview(
     derivedLine: dModParts.join(' · '),
     skillLine: skills.join(', '),
     gearLine: gear.join(', '),
+    traitsLine: actor.traits.length > 0 ? actor.traits.join(', ') : '',
     prose: app.prose,
     imageTags: app.imageTags,
     behaviorHint: String(actor.flags.aiBehaviorHint || ''),
@@ -12095,6 +12227,15 @@ function buildAiActorPrompt(
   const items = Object.keys(m.items || {}).slice(0, 30).join(', ');
   const slots = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
   const axisLines = (ag?.axes || []).map((ax) => {
+    if (ax.tableByAxis?.tables && Object.keys(ax.tableByAxis.tables).length > 0) {
+      const grouped = Object.entries(ax.tableByAxis.tables)
+        .map(([parentVal, tblId]) => {
+          const keys = getTableEntryOptions(compiled, tblId).map((o) => o.key).join('|');
+          return `${parentVal}: ${keys}`;
+        })
+        .join('; ');
+      return `  - ${ax.key} (${ax.label}, depends on ${ax.tableByAxis.axisKey}): ${grouped}`;
+    }
     const keys = getAxisOptions(compiled, ax).map((o) => o.key).join('|');
     return `  - ${ax.key} (${ax.label}): ${keys}`;
   });
@@ -12162,16 +12303,24 @@ function parseAiActorJson(
   }
 
   const axisValues                         = {};
-  for (const ax of getApplicableAxes(compiled, role)) {
+  const applicableForParse = getApplicableAxes(compiled, role);
+  const parseAxis = (ax                       ) => {
     const rawVal = parsed.axisValues?.[ax.key];
-    const validOpts = getAxisOptions(compiled, ax);
+    const validOpts = getAxisOptions(compiled, ax, axisValues);
+    if (validOpts.length === 0) return;
     if (typeof rawVal === 'string' && rawVal.trim()) {
       const hit = matchOptionByKeyOrLabel(validOpts, rawVal);
       if (hit) axisValues[ax.key] = hit.key;
-      else if (ax.defaultEntryKey) axisValues[ax.key] = ax.defaultEntryKey;
-    } else if (ax.defaultEntryKey) {
+      else if (ax.defaultEntryKey && validOpts.some((o) => o.key === ax.defaultEntryKey)) axisValues[ax.key] = ax.defaultEntryKey;
+    } else if (ax.defaultEntryKey && validOpts.some((o) => o.key === ax.defaultEntryKey)) {
       axisValues[ax.key] = ax.defaultEntryKey;
     }
+  };
+  for (const ax of applicableForParse) {
+    if (!ax.tableByAxis) parseAxis(ax);
+  }
+  for (const ax of applicableForParse) {
+    if (ax.tableByAxis) parseAxis(ax);
   }
 
   const attrByLower                         = {};
@@ -20098,7 +20247,7 @@ function renderActorStudioModal(
   const studioImgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Tags';
   if (mode === 'npc_builder') {
     const allowedClasses = getClassesForRole(compiled, draft.role);
-    const axes = getEditableAxes(compiled, draft.role);
+    const axes = getEditableAxes(compiled, draft.role, draft.axisValues);
     const useExactAge = isExactAgeEnabledForRole(compiled, draft.role);
     const exactAgeCfg = getExactAgeConfig(compiled);
     const defaultAge = exactAgeCfg.defaultAge;
@@ -20194,7 +20343,7 @@ function renderActorStudioModal(
     }
 
     const axisBtns = axes.slice(0, 6).map((ax) => {
-      const opts = getAxisOptions(compiled, ax);
+      const opts = getAxisOptions(compiled, ax, draft.axisValues);
       const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
       return uiBtn(`${ax.label}: ${(cur?.label || '—').slice(0, 11)} ▸`, () => actions.onActorGenCycleAxis?.(ax.key), {
         ...UI_THEME.secondaryBtn,
@@ -20329,6 +20478,7 @@ function renderActorStudioModal(
       uiText(p.attrLine, { fontSize: UI_FONT.sm, marginTop: '2px' }),
       ...(p.poolLine ? [uiText(p.poolLine, { fontSize: UI_FONT.xs })] : []),
       ...(p.derivedLine ? [uiText(`Mods: ${p.derivedLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.traitsLine ? [uiText(`Traits: ${p.traitsLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
@@ -20748,7 +20898,7 @@ function renderSheetTab(compiled                 , store            , actions   
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
-    for (const line of flagSummary.slice(0, 9)) {
+    for (const line of flagSummary.slice(0, 10)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
     }
     if (behaviorText) {
@@ -26287,12 +26437,13 @@ async function registerInterpreterHost(
     onActorGenCycleAxis: async (axisKey        ) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
       const draft = store.ui.pendingDecision.draft;
-      const ax = getEditableAxes(compiled, draft.role).find((a) => a.key === axisKey);
+      const ax = getEditableAxes(compiled, draft.role, draft.axisValues).find((a) => a.key === axisKey);
       if (!ax) return;
-      const opts = getAxisOptions(compiled, ax).map((o) => o.key);
+      const opts = getAxisOptions(compiled, ax, draft.axisValues).map((o) => o.key);
       if (opts.length === 0) return;
       const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
       draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      syncDraftDependentAxes(compiled, draft);
       pruneDraftAppearance(compiled, draft);
       store.stateRev++;
       await commitMutation(false);
@@ -26302,8 +26453,18 @@ async function registerInterpreterHost(
       const draft = store.ui.pendingDecision.draft;
       const allowed = getClassesForRole(compiled, draft.role);
       draft.archetype = allowed.length > 0 ? allowed[Math.floor(Math.random() * allowed.length)].key : 'none';
-      for (const ax of getEditableAxes(compiled, draft.role)) {
-        const opts = getAxisOptions(compiled, ax).filter((o) => o.key !== 'none');
+      const editable = getEditableAxes(compiled, draft.role);
+      for (const ax of editable) {
+        if (ax.tableByAxis) continue;
+        const opts = getAxisOptions(compiled, ax, draft.axisValues).filter((o) => o.key !== 'none');
+        if (opts.length > 0) {
+          draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      syncDraftDependentAxes(compiled, draft);
+      for (const ax of editable) {
+        if (!ax.tableByAxis) continue;
+        const opts = getAxisOptions(compiled, ax, draft.axisValues).filter((o) => o.key !== 'none');
         if (opts.length > 0) {
           draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
         }

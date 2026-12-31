@@ -4,55 +4,223 @@
     "label": "Fantasy Species / Lineage",
     "kind": "list_1d",
     "dice": "1d8",
-    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "defaultSize", "childSize", "teenAge", "adultAge", "matureAge", "elderAge"],
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "defaultSize", "childSize", "teenAge", "adultAge", "matureAge", "elderAge", "traits"],
     "entries": [
       {
         "range": "1",
         "label": "Human",
-        "values": { "key": "human", "might": 0, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 46, "elderAge": 65 },
+        "values": { "key": "human", "might": 0, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 46, "elderAge": 65, "traits": "versatile_ambition" },
         "proseCue": "Versatile mortal baseline."
       },
       {
         "range": "2",
         "label": "High / Wood Elf",
-        "values": { "key": "elf", "might": 0, "grace": 1, "vigor": -1, "wits": 0, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 30, "adultAge": 150, "matureAge": 350, "elderAge": 550 },
+        "values": { "key": "elf", "might": 0, "grace": 1, "vigor": -1, "wits": 0, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 30, "adultAge": 150, "matureAge": 350, "elderAge": 550, "traits": "elven_trance" },
         "appearance": { "slot": "species", "priority": 32, "prose": "graceful elf with pointed ears", "imageTags": "elf, pointy ears" }
       },
       {
         "range": "3",
         "label": "Half-Elf",
-        "values": { "key": "half_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 18, "adultAge": 30, "matureAge": 90, "elderAge": 140 },
+        "values": { "key": "half_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "defaultSize": "medium", "childSize": "small", "teenAge": 18, "adultAge": 30, "matureAge": 90, "elderAge": 140, "traits": "bridge_of_worlds" },
         "appearance": { "slot": "species", "priority": 32, "prose": "half-elf with delicately tapered ears", "imageTags": "half-elf, pointy ears" }
       },
       {
         "range": "4",
         "label": "Mountain Dwarf",
-        "values": { "key": "dwarf", "might": 1, "grace": -1, "vigor": 2, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 180, "elderAge": 280 },
+        "values": { "key": "dwarf", "might": 1, "grace": -1, "vigor": 2, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 180, "elderAge": 280, "traits": "dwarven_resilience" },
         "appearance": { "slot": "species", "priority": 32, "prose": "sturdy mountain dwarf", "imageTags": "dwarf, sturdy build" }
       },
       {
         "range": "5",
         "label": "Fiend-Blooded (Tiefling)",
-        "values": { "key": "tiefling", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": -1, "allure": 2, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 55, "elderAge": 85 },
+        "values": { "key": "tiefling", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": -1, "allure": 2, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 55, "elderAge": 85, "traits": "infernal_allure" },
         "appearance": { "slot": "species", "priority": 32, "prose": "fiend-blooded with curved dark horns and slender tail", "imageTags": "demon horns, demon tail, tiefling" }
       },
       {
         "range": "6",
         "label": "Beastkin",
-        "values": { "key": "beastkin", "might": 0, "grace": 2, "vigor": 0, "wits": 1, "resolve": -1, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 42, "elderAge": 60 },
+        "values": { "key": "beastkin", "might": 0, "grace": 2, "vigor": 0, "wits": 1, "resolve": -1, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 42, "elderAge": 60, "traits": "keen_senses" },
         "appearance": { "slot": "species", "priority": 32, "prose": "agile beastkin with expressive ears and swaying tail", "imageTags": "animal ears, tail, kemonomimi" }
       },
       {
         "range": "7",
         "label": "Sylvan Fae-Touched",
-        "values": { "key": "fae_touched", "might": -2, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 2, "defaultSize": "small", "childSize": "tiny", "teenAge": 20, "adultAge": 70, "matureAge": 200, "elderAge": 350 },
+        "values": { "key": "fae_touched", "might": -2, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 2, "defaultSize": "small", "childSize": "tiny", "teenAge": 20, "adultAge": 70, "matureAge": 200, "elderAge": 350, "traits": "fey_step" },
         "appearance": { "slot": "species", "priority": 32, "prose": "luminous fae-touched with an ethereal woodland shimmer", "imageTags": "fairy, glowing eyes, ethereal" }
       },
       {
         "range": "8",
         "label": "Dragon-Blooded",
-        "values": { "key": "dragonkin", "might": 2, "grace": -1, "vigor": 0, "wits": 0, "resolve": 1, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 120, "elderAge": 200 },
+        "values": { "key": "dragonkin", "might": 2, "grace": -1, "vigor": 0, "wits": 0, "resolve": 1, "allure": 0, "defaultSize": "medium", "childSize": "small", "teenAge": 13, "adultAge": 18, "matureAge": 120, "elderAge": 200, "traits": "draconic_presence" },
         "appearance": { "slot": "species", "priority": 32, "prose": "dragon-blooded with iridescent collarbone scales and horned brow", "imageTags": "dragon horns, scales, dragon girl" }
+      }
+    ]
+  },
+  "fantasy_subspecies_beastkin": {
+    "id": "fantasy_subspecies_beastkin",
+    "label": "Beastkin Subspecies",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Cat-kin",
+        "values": { "key": "cat_kin", "might": 0, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "traits": "feline_poise" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "lithe cat-kin with soft pointed ears and a sinuous tail", "imageTags": "cat ears, cat tail, kemonomimi" }
+      },
+      {
+        "range": "2",
+        "label": "Wolf-kin",
+        "values": { "key": "wolf_kin", "might": 1, "grace": 0, "vigor": 1, "wits": 0, "resolve": 0, "allure": 0, "traits": "pack_instinct" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "keen-eyed wolf-kin with tufted ears and a bushy tail", "imageTags": "wolf ears, wolf tail, kemonomimi" }
+      },
+      {
+        "range": "3",
+        "label": "Bunny-kin",
+        "values": { "key": "bunny_kin", "might": 0, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 1, "traits": "fleet_bound" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "nimble bunny-kin with tall velvety ears and a cotton tail", "imageTags": "rabbit ears, rabbit tail, kemonomimi" }
+      },
+      {
+        "range": "4",
+        "label": "Fox-kin",
+        "values": { "key": "fox_kin", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "traits": "vulpine_guile" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "sly fox-kin with russet ears and a plush fluffy tail", "imageTags": "fox ears, fox tail, kemonomimi" }
+      },
+      {
+        "range": "5",
+        "label": "Deer-kin",
+        "values": { "key": "deer_kin", "might": 0, "grace": 1, "vigor": 0, "wits": 0, "resolve": 1, "allure": 0, "traits": "stag_grace" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "serene deer-kin with delicate antlers and velvet ears", "imageTags": "antlers, deer ears, deer tail" }
+      },
+      {
+        "range": "6",
+        "label": "Bear-kin",
+        "values": { "key": "bear_kin", "might": 2, "grace": -1, "vigor": 1, "wits": 0, "resolve": 0, "allure": 0, "traits": "ursine_might" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "broad-shouldered bear-kin with rounded ears and sturdy bearing", "imageTags": "bear ears, sturdy build, kemonomimi" }
+      }
+    ]
+  },
+  "fantasy_subspecies_elf": {
+    "id": "fantasy_subspecies_elf",
+    "label": "Elf Subspecies",
+    "kind": "list_1d",
+    "dice": "1d3",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "High Elf",
+        "values": { "key": "high_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 0, "traits": "arcane_poise" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "graceful elf with pointed ears", "imageTags": "high elf, pointy ears" }
+      },
+      {
+        "range": "2",
+        "label": "Wood Elf",
+        "values": { "key": "wood_elf", "might": 0, "grace": 1, "vigor": 1, "wits": 0, "resolve": 0, "allure": 0, "traits": "canopy_stride" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "lithe wood elf with pointed ears and sun-kissed poise", "imageTags": "wood elf, pointy ears" }
+      },
+      {
+        "range": "3",
+        "label": "Moon Elf",
+        "values": { "key": "moon_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "traits": "lunar_glamour" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "silver-touched moon elf with long pointed ears", "imageTags": "moon elf, pointy ears, pale skin" }
+      }
+    ]
+  },
+  "fantasy_subspecies_dwarf": {
+    "id": "fantasy_subspecies_dwarf",
+    "label": "Dwarf Subspecies",
+    "kind": "list_1d",
+    "dice": "1d2",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Mountain Dwarf",
+        "values": { "key": "mountain_dwarf", "might": 1, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "traits": "stone_steadfast" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "broad mountain dwarf carved like granite", "imageTags": "dwarf, sturdy build" }
+      },
+      {
+        "range": "2",
+        "label": "Deep Dwarf",
+        "values": { "key": "deep_dwarf", "might": 0, "grace": 0, "vigor": 1, "wits": 0, "resolve": 1, "allure": 0, "traits": "iron_will" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "compact deep dwarf with mineral-flecked eyes", "imageTags": "dwarf, dark skin, glowing eyes" }
+      }
+    ]
+  },
+  "fantasy_subspecies_tiefling": {
+    "id": "fantasy_subspecies_tiefling",
+    "label": "Tiefling Subspecies",
+    "kind": "list_1d",
+    "dice": "1d3",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Velvet-Born",
+        "values": { "key": "velvet_born", "might": 0, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 1, "traits": "velvet_whisper" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "velvet-born tiefling with swept dark horns and a spaded tail", "imageTags": "demon horns, demon tail, tiefling" }
+      },
+      {
+        "range": "2",
+        "label": "Cinder-Born",
+        "values": { "key": "cinder_born", "might": 1, "grace": 0, "vigor": 1, "wits": 0, "resolve": 0, "allure": 0, "traits": "ember_blood" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "cinder-born tiefling with ember-tipped horns and warm skin", "imageTags": "demon horns, demon tail, glowing eyes" }
+      },
+      {
+        "range": "3",
+        "label": "Gloom-Born",
+        "values": { "key": "gloom_born", "might": 0, "grace": 1, "vigor": 0, "wits": 1, "resolve": 0, "allure": 0, "traits": "shade_slip" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "gloom-born tiefling with obsidian horns and shadowed eyes", "imageTags": "demon horns, demon tail, dark sclera" }
+      }
+    ]
+  },
+  "fantasy_subspecies_fae_touched": {
+    "id": "fantasy_subspecies_fae_touched",
+    "label": "Fae-Touched Subspecies",
+    "kind": "list_1d",
+    "dice": "1d2",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Seelie Bloom",
+        "values": { "key": "seelie_bloom", "might": 0, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 1, "traits": "petal_charm" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "luminous seelie fae-touched trailing faint petal light", "imageTags": "fairy, glowing eyes, petals" }
+      },
+      {
+        "range": "2",
+        "label": "Unseelie Briar",
+        "values": { "key": "unseelie_briar", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 1, "allure": 0, "traits": "thorn_ward" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "pale unseelie fae-touched crowned with a hint of briar glamour", "imageTags": "fairy, pale skin, sharp eyes" }
+      }
+    ]
+  },
+  "fantasy_subspecies_dragonkin": {
+    "id": "fantasy_subspecies_dragonkin",
+    "label": "Dragon-Blooded Subspecies",
+    "kind": "list_1d",
+    "dice": "1d3",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "traits"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Crimson Scale",
+        "values": { "key": "crimson_scale", "might": 1, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "traits": "cinder_scale" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "crimson-scaled dragonkin with ruby collarbone scales and swept horns", "imageTags": "dragon horns, red scales, dragon girl" }
+      },
+      {
+        "range": "2",
+        "label": "Silver Scale",
+        "values": { "key": "silver_scale", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 1, "allure": 0, "traits": "frost_ward" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "silver-scaled dragonkin with pale shimmering scales and curved horns", "imageTags": "dragon horns, silver scales, dragon girl" }
+      },
+      {
+        "range": "3",
+        "label": "Obsidian Scale",
+        "values": { "key": "obsidian_scale", "might": 0, "grace": 0, "vigor": 1, "wits": 0, "resolve": 1, "allure": 0, "traits": "obsidian_hide" },
+        "appearance": { "slot": "species", "priority": 36, "prose": "obsidian-scaled dragonkin with glossy dark scales and heavy horns", "imageTags": "dragon horns, black scales, dragon girl" }
       }
     ]
   },
