@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.84
+version: 0.1.86
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798733052544
+updatedAt: 1798734070167
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798733052544
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.84';
+const INTERPRETER_VERSION = '0.1.86';
 const MANIFEST_SCHEMA_VERSION = 19;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -20871,14 +20871,21 @@ function renderSystemTab(compiled                 , store            , actions  
 
   const activeCatLabel = store.activeCategoryName || (compiled.id === 'unloaded' ? 'None' : 'Built-in');
   const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
-  const showSwitcher = manifestList.length > 1 || (compiled.id === 'unloaded' && manifestList.length === 1);
+  const extendedBaseIds = new Set(
+    manifestList
+      .map((m) => m.extends)
+      .filter((id)               => typeof id === 'string' && id.trim().length > 0)
+  );
+  const selectableManifests = manifestList.filter((m) => !extendedBaseIds.has(m.id));
+  const displayList = selectableManifests.length > 0 ? selectableManifests : manifestList;
+  const showSwitcher = displayList.length > 1 || (compiled.id === 'unloaded' && displayList.length === 1);
   const switcherNodes        = showSwitcher
     ? [
         uiRow(
-          manifestList.slice(0, 6).map((m) =>
+          displayList.slice(0, 6).map((m) =>
             uiBtn(
               m.name,
-              () => actions.onSelectManifest?.(m.id, m.categoryId),
+              () => actions.onRequestSelectManifest?.(m.id, m.name, m.categoryId),
               {
                 ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
                   ? UI_THEME.primaryBtn
@@ -20894,13 +20901,46 @@ function renderSystemTab(compiled                 , store            , actions  
       ? [uiText('Import a Ruleset Manifest .lorebook file, then click Reload LB.', { fontSize: UI_FONT.xs, opacity: '0.85' })]
       : [];
 
+  const pendLb = store.ui.pendingLorebookConfirm;
+  const confirmLbNodes        = pendLb
+    ? [
+        uiBox(
+          [
+            uiText(
+              pendLb.kind === 'select'
+                ? `⚠ Switch lorebook to ${pendLb.manifestName || pendLb.manifestId}? Current characters and session state will be reset.`
+                : '⚠ Reload Lorebook entries? Current session state will reset.',
+              { fontSize: UI_FONT.xs }
+            ),
+            uiRow(
+              [
+                uiBtn(
+                  pendLb.kind === 'select' ? 'Confirm Switch' : 'Confirm Reload',
+                  () => actions.onConfirmLorebookAction?.(),
+                  { ...UI_THEME.dangerBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 5px' }
+                ),
+                uiBtn('Cancel', () => actions.onCancelLorebookAction?.(), {
+                  ...UI_THEME.secondaryBtn,
+                  fontSize: UI_FONT.xs,
+                  padding: '2px 5px',
+                }),
+              ],
+              { marginTop: '3px' }
+            ),
+          ],
+          UI_THEME.warnBox
+        ),
+      ]
+    : [];
+
   const out        = [
     uiBox([
       uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
       ...switcherNodes,
+      ...confirmLbNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
-        uiBtn('Reload LB', () => actions.onReload?.(), UI_THEME.accentBtn),
+        uiBtn('Reload LB', () => actions.onRequestReload?.(), UI_THEME.accentBtn),
       ]),
       uiRow([
         uiBtn(
@@ -23259,10 +23299,29 @@ function buildCategoryChain(
   }
   return chain;
 }
+
+function resolveLeafExpansion(
+  start                    ,
+  discovered
+)                     {
+  let cur = start;
+  const seen = new Set        ([cur.id]);
+  for (let depth = 0; depth < 5; depth++) {
+    const child = discovered.find(
+      (d) => d.manifest.extends === cur.id && !seen.has(d.id)
+    );
+    if (!child) break;
+    seen.add(child.id);
+    cur = child;
+  }
+  return cur;
+}
 async function loadManifestFromLorebook(
   api     ,
   registry                                  = {},
-  opts                                                                                                                                           = {}
+  opts
+
+    = {}
 )
 
    {
@@ -23310,7 +23369,12 @@ async function loadManifestFromLorebook(
         (!opts.selectedCategoryId || d.categoryId === opts.selectedCategoryId)
     );
   }
-  if (!selected) selected = discovered[0];
+  if (selected && opts.upgradeExtendedBase) {
+    selected = resolveLeafExpansion(selected, discovered);
+  }
+  if (!selected) {
+    selected = resolveLeafExpansion(discovered[0], discovered);
+  }
 
   const report = validateManifest(selected.manifest, combinedRegistry);
   if (!report.ok) {
@@ -24069,14 +24133,28 @@ async function registerInterpreterHost(
     hostApi.v1.ui?.toast?.(msg, { type });
   };
 
+  function toAvailableManifestList(discovered                                                                                                                       ) {
+    return discovered.map((d) => ({
+      id: d.id,
+      name: d.name,
+      categoryId: d.categoryId,
+      categoryName: d.categoryName,
+      ...(d.manifest?.extends ? { extends: d.manifest.extends } : {}),
+    }));
+  }
+
   async function applyLoadedManifest(
     selectedManifestId         ,
     selectedCategoryId                ,
-    loadOpts                                                                    = {}
+    loadOpts                                                                                                   = {}
   )                                                                     {
     const prevManifestId = compiled.id;
     const prevCategoryId = activeCategoryId;
-    const loaded = await loadManifestFromLorebook(hostApi, registry, { selectedManifestId, selectedCategoryId });
+    const loaded = await loadManifestFromLorebook(hostApi, registry, {
+      selectedManifestId,
+      selectedCategoryId,
+      upgradeExtendedBase: loadOpts.upgradeExtendedBase,
+    });
     if (loaded.ok) {
       const lorebookChanged =
         loaded.compiled.id !== prevManifestId ||
@@ -24096,12 +24174,7 @@ async function registerInterpreterHost(
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
-      store.availableManifests = loaded.discovered.map((d) => ({
-        id: d.id,
-        name: d.name,
-        categoryId: d.categoryId,
-        categoryName: d.categoryName,
-      }));
+      store.availableManifests = toAvailableManifestList(loaded.discovered);
       return {
         ok: true,
         clearedCharacters: emptyActors,
@@ -24110,12 +24183,7 @@ async function registerInterpreterHost(
           : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
       };
     }
-    store.availableManifests = loaded.discovered.map((d) => ({
-      id: d.id,
-      name: d.name,
-      categoryId: d.categoryId,
-      categoryName: d.categoryName,
-    }));
+    store.availableManifests = toAvailableManifestList(loaded.discovered);
     return { ok: false, msg: `Fallback: ${loaded.errors[0] || 'default'}` };
   }
 
@@ -25029,16 +25097,12 @@ async function registerInterpreterHost(
     store = createInitialStore(compiled);
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
+    store.ui.pendingLorebookConfirm = null;
     store.activeCategoryId = null;
     store.activeCategoryName = '';
     try {
       const disc = await discoverLorebookManifests(hostApi);
-      store.availableManifests = disc.manifests.map((d) => ({
-        id: d.id,
-        name: d.name,
-        categoryId: d.categoryId,
-        categoryName: d.categoryName,
-      }));
+      store.availableManifests = toAvailableManifestList(disc.manifests);
     } catch {
       store.availableManifests = [];
     }
@@ -25050,7 +25114,10 @@ async function registerInterpreterHost(
 
   const actions                      = {
     onSwitchTab: async (tab                                               ) => {
-      if (tab !== 'system') store.ui.clearDataConfirmStep = 0;
+      if (tab !== 'system') {
+        store.ui.clearDataConfirmStep = 0;
+        store.ui.pendingLorebookConfirm = null;
+      }
       store.ui.activeTab = tab;
       await commitMutation(false);
     },
@@ -25859,8 +25926,14 @@ async function registerInterpreterHost(
       toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onRequestReload: async () => {
+      store.ui.clearDataConfirmStep = 0;
+      store.ui.pendingLorebookConfirm = { kind: 'reload' };
+      await dispatcher.requestUpdate();
+    },
     onReload: async () => {
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
+      store.ui.pendingLorebookConfirm = null;
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true, upgradeExtendedBase: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -26071,7 +26144,27 @@ async function registerInterpreterHost(
       const res = await copyTextWithPermission(text, 'Homebrew Lorebook overlay');
       toast(res.message, res.ok ? 'success' : 'warning');
     },
+    onRequestSelectManifest: async (manifestId        , manifestName        , categoryId               ) => {
+      store.ui.clearDataConfirmStep = 0;
+      store.ui.pendingLorebookConfirm = { kind: 'select', manifestId, manifestName, categoryId };
+      await dispatcher.requestUpdate();
+    },
+    onCancelLorebookAction: async () => {
+      store.ui.pendingLorebookConfirm = null;
+      await dispatcher.requestUpdate();
+    },
+    onConfirmLorebookAction: async () => {
+      const pend = store.ui.pendingLorebookConfirm;
+      if (!pend) return;
+      store.ui.pendingLorebookConfirm = null;
+      if (pend.kind === 'select' && pend.manifestId) {
+        await actions.onSelectManifest(pend.manifestId, pend.categoryId ?? null);
+      } else {
+        await actions.onReload();
+      }
+    },
     onSelectManifest: async (manifestId        , categoryId               ) => {
+      store.ui.pendingLorebookConfirm = null;
       const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
@@ -26408,7 +26501,7 @@ async function registerInterpreterHost(
       ? await hostApi.v1.storyStorage.get(STORE_STORAGE_KEY)
       : undefined;
     const peek = peekStoredRuleset(rawSaved);
-    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId);
+    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId, { upgradeExtendedBase: true });
     if (rawSaved) {
       const restored = deserializeStoreFromStorage(compiled, rawSaved);
       if (restored) {

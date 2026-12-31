@@ -192,14 +192,28 @@ export async function registerInterpreterHost(
     hostApi.v1.ui?.toast?.(msg, { type });
   };
 
+  function toAvailableManifestList(discovered: Array<{ id: string; name: string; categoryId: string | null; categoryName: string; manifest?: { extends?: string } }>) {
+    return discovered.map((d) => ({
+      id: d.id,
+      name: d.name,
+      categoryId: d.categoryId,
+      categoryName: d.categoryName,
+      ...(d.manifest?.extends ? { extends: d.manifest.extends } : {}),
+    }));
+  }
+
   async function applyLoadedManifest(
     selectedManifestId?: string,
     selectedCategoryId?: string | null,
-    loadOpts: { clearCharacters?: boolean; clearCharactersIfChanged?: boolean } = {}
+    loadOpts: { clearCharacters?: boolean; clearCharactersIfChanged?: boolean; upgradeExtendedBase?: boolean } = {}
   ): Promise<{ ok: boolean; msg: string; clearedCharacters?: boolean }> {
     const prevManifestId = compiled.id;
     const prevCategoryId = activeCategoryId;
-    const loaded = await loadManifestFromLorebook(hostApi, registry, { selectedManifestId, selectedCategoryId });
+    const loaded = await loadManifestFromLorebook(hostApi, registry, {
+      selectedManifestId,
+      selectedCategoryId,
+      upgradeExtendedBase: loadOpts.upgradeExtendedBase,
+    });
     if (loaded.ok) {
       const lorebookChanged =
         loaded.compiled.id !== prevManifestId ||
@@ -219,12 +233,7 @@ export async function registerInterpreterHost(
       guard = createAutoStopGuard(compiled);
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
-      store.availableManifests = loaded.discovered.map((d) => ({
-        id: d.id,
-        name: d.name,
-        categoryId: d.categoryId,
-        categoryName: d.categoryName,
-      }));
+      store.availableManifests = toAvailableManifestList(loaded.discovered);
       return {
         ok: true,
         clearedCharacters: emptyActors,
@@ -233,12 +242,7 @@ export async function registerInterpreterHost(
           : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
       };
     }
-    store.availableManifests = loaded.discovered.map((d) => ({
-      id: d.id,
-      name: d.name,
-      categoryId: d.categoryId,
-      categoryName: d.categoryName,
-    }));
+    store.availableManifests = toAvailableManifestList(loaded.discovered);
     return { ok: false, msg: `Fallback: ${loaded.errors[0] || 'default'}` };
   }
 
@@ -1169,16 +1173,12 @@ export async function registerInterpreterHost(
     store = createInitialStore(compiled);
     store.ui.activeTab = 'system';
     store.ui.clearDataConfirmStep = 0;
+    store.ui.pendingLorebookConfirm = null;
     store.activeCategoryId = null;
     store.activeCategoryName = '';
     try {
       const disc = await discoverLorebookManifests(hostApi);
-      store.availableManifests = disc.manifests.map((d) => ({
-        id: d.id,
-        name: d.name,
-        categoryId: d.categoryId,
-        categoryName: d.categoryName,
-      }));
+      store.availableManifests = toAvailableManifestList(disc.manifests);
     } catch {
       store.availableManifests = [];
     }
@@ -1190,7 +1190,10 @@ export async function registerInterpreterHost(
 
   const actions: Record<string, any> = {
     onSwitchTab: async (tab: 'play' | 'roll' | 'sheet' | 'body' | 'system') => {
-      if (tab !== 'system') store.ui.clearDataConfirmStep = 0;
+      if (tab !== 'system') {
+        store.ui.clearDataConfirmStep = 0;
+        store.ui.pendingLorebookConfirm = null;
+      }
       store.ui.activeTab = tab;
       await commitMutation(false);
     },
@@ -1999,8 +2002,14 @@ export async function registerInterpreterHost(
       toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onRequestReload: async () => {
+      store.ui.clearDataConfirmStep = 0;
+      store.ui.pendingLorebookConfirm = { kind: 'reload' };
+      await dispatcher.requestUpdate();
+    },
     onReload: async () => {
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true });
+      store.ui.pendingLorebookConfirm = null;
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true, upgradeExtendedBase: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -2211,7 +2220,27 @@ export async function registerInterpreterHost(
       const res = await copyTextWithPermission(text, 'Homebrew Lorebook overlay');
       toast(res.message, res.ok ? 'success' : 'warning');
     },
+    onRequestSelectManifest: async (manifestId: string, manifestName: string, categoryId: string | null) => {
+      store.ui.clearDataConfirmStep = 0;
+      store.ui.pendingLorebookConfirm = { kind: 'select', manifestId, manifestName, categoryId };
+      await dispatcher.requestUpdate();
+    },
+    onCancelLorebookAction: async () => {
+      store.ui.pendingLorebookConfirm = null;
+      await dispatcher.requestUpdate();
+    },
+    onConfirmLorebookAction: async () => {
+      const pend = store.ui.pendingLorebookConfirm;
+      if (!pend) return;
+      store.ui.pendingLorebookConfirm = null;
+      if (pend.kind === 'select' && pend.manifestId) {
+        await actions.onSelectManifest(pend.manifestId, pend.categoryId ?? null);
+      } else {
+        await actions.onReload();
+      }
+    },
     onSelectManifest: async (manifestId: string, categoryId: string | null) => {
+      store.ui.pendingLorebookConfirm = null;
       const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
@@ -2548,7 +2577,7 @@ export async function registerInterpreterHost(
       ? await hostApi.v1.storyStorage.get(STORE_STORAGE_KEY)
       : undefined;
     const peek = peekStoredRuleset(rawSaved);
-    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId);
+    await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId, { upgradeExtendedBase: true });
     if (rawSaved) {
       const restored = deserializeStoreFromStorage(compiled, rawSaved);
       if (restored) {

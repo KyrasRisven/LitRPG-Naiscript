@@ -311,10 +311,33 @@ function buildCategoryChain(
   return chain;
 }
 
+function resolveLeafExpansion(
+  start: DiscoveredManifest,
+  discovered: DiscoveredManifest[]
+): DiscoveredManifest {
+  let cur = start;
+  const seen = new Set<string>([cur.id]);
+  for (let depth = 0; depth < 5; depth++) {
+    const child = discovered.find(
+      (d) => d.manifest.extends === cur.id && !seen.has(d.id)
+    );
+    if (!child) break;
+    seen.add(child.id);
+    cur = child;
+  }
+  return cur;
+}
+
 export async function loadManifestFromLorebook(
   api: any,
   registry: Record<string, RulesetManifest> = {},
-  opts: { selectedManifestId?: string; selectedCategoryId?: string | null; fallbackOverlay?: RulesetOverlay | null; defaultManifestId?: string } = {}
+  opts: {
+    selectedManifestId?: string;
+    selectedCategoryId?: string | null;
+    fallbackOverlay?: RulesetOverlay | null;
+    defaultManifestId?: string;
+    upgradeExtendedBase?: boolean;
+  } = {}
 ): Promise<{
   ok: boolean;
   fallback: boolean;
@@ -373,7 +396,12 @@ export async function loadManifestFromLorebook(
         (!opts.selectedCategoryId || d.categoryId === opts.selectedCategoryId)
     );
   }
-  if (!selected) selected = discovered[0];
+  if (selected && opts.upgradeExtendedBase) {
+    selected = resolveLeafExpansion(selected, discovered);
+  }
+  if (!selected) {
+    selected = resolveLeafExpansion(discovered[0], discovered);
+  }
 
   const report = validateManifest(selected.manifest, combinedRegistry);
   if (!report.ok) {

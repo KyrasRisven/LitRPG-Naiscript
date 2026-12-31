@@ -1934,6 +1934,12 @@ export interface StoreState {
       summary: string;
     }>;
     clearDataConfirmStep?: 0 | 1 | 2;
+    pendingLorebookConfirm?: {
+      kind: 'select' | 'reload';
+      manifestId?: string;
+      manifestName?: string;
+      categoryId?: string | null;
+    } | null;
     storyEditMissing?: boolean;
     documentEditMissing?: boolean;
     lorebookEditMissing?: boolean;
@@ -1947,5 +1953,5 @@ export interface StoreState {
   shardCacheSize?: number;
   activeCategoryId?: string | null;
   activeCategoryName?: string;
-  availableManifests?: Array<{ id: string; name: string; categoryId: string | null; categoryName: string }>;
+  availableManifests?: Array<{ id: string; name: string; categoryId: string | null; categoryName: string; extends?: string }>;
 }

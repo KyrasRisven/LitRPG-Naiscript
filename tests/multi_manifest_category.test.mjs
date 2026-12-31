@@ -117,15 +117,34 @@ test('multi-manifest: loading a new lorebook clears existing characters and show
   const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
   const getLastBar = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][1]);
 
-  // Give initial D&D character a custom name
+  // Give initial character a custom name (auto-selects leaf expansion velvet_labyrinth over base dnd55_srd)
   const first = host.getState();
+  const initialId = first.compiled.id;
+  assert.equal(initialId, 'velvet_labyrinth');
   first.store.actors[first.store.activeActorId].name = 'Eldrin';
   assert.equal(Object.keys(first.store.actors).length, 1);
 
-  // Switch to System tab and click 'Maid RPG' to load a whole new lorebook
+  // Switch to System tab and test two-step confirmation on Reload LB (Cancel keeps Eldrin intact)
   await getLastPanel().find((n) => n.type === 'button' && n.text === 'System').callback();
-  const sysNodes = getLastPanel();
+  let sysNodes = getLastPanel();
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Reload LB').callback();
+  sysNodes = getLastPanel();
+  assert.ok(sysNodes.length <= 120, `System tab with reload confirm exceeded 120 nodes (${sysNodes.length})`);
+  assert.ok(sysNodes.some((n) => n.type === 'button' && n.text === 'Confirm Reload'), 'Reload LB must require confirmation');
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Cancel').callback();
+  assert.equal(host.getState().compiled.id, initialId);
+  assert.equal(Object.keys(host.getState().store.actors).length, 1, 'Cancel must not clear characters');
+
+  // Click 'Maid RPG' -> opens two-step confirm WITHOUT switching or clearing Eldrin yet
+  sysNodes = getLastPanel();
   await sysNodes.find((n) => n.type === 'button' && n.text === 'Maid RPG').callback();
+  sysNodes = getLastPanel();
+  assert.ok(sysNodes.length <= 120, `System tab with switch confirm exceeded 120 nodes (${sysNodes.length})`);
+  assert.equal(host.getState().compiled.id, initialId, 'Must not switch before confirmation');
+  assert.equal(Object.keys(host.getState().store.actors).length, 1, 'Must not clear Eldrin before confirmation');
+  const confirmSwitchBtn = sysNodes.find((n) => n.type === 'button' && n.text === 'Confirm Switch');
+  assert.ok(confirmSwitchBtn, 'Expected Confirm Switch button');
+  await confirmSwitchBtn.callback();
 
   const switched = host.getState();
   assert.equal(switched.compiled.id, 'maid_rpg');
@@ -156,4 +175,58 @@ test('multi-manifest: loading a new lorebook clears existing characters and show
   const afterCreate = host.getState();
   assert.equal(Object.keys(afterCreate.store.actors).length, 1, 'Quick-add button should create a fresh character');
   assert.ok(afterCreate.store.activeActorId.length > 0);
+});
+
+test('multi-manifest: extended base lorebook auto-selects leaf expansion and hides switcher when no choice exists', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const core = JSON.parse(fs.readFileSync(path.resolve('lorebooks/tri_state_core.lorebook'), 'utf8'));
+  const fantasy = JSON.parse(fs.readFileSync(path.resolve('lorebooks/tri_state_fantasy.lorebook'), 'utf8'));
+  const maid = JSON.parse(fs.readFileSync(path.resolve('lorebooks/maid_rpg.lorebook'), 'utf8'));
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+
+  // 1. Only core + fantasy loaded (core listed first): auto-selects fantasy and shows NO switcher buttons
+  const pairMock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const pairHost = await registerInterpreterHost(pairMock.api);
+  await pairMock.triggerHook('onScriptsLoaded');
+  const pairState = pairHost.getState();
+  assert.equal(pairState.compiled.id, 'tri_state_fantasy');
+  pairState.store.ui.activeTab = 'system';
+  const pairNodes = collectUiNodes(renderSidebarPanel(pairState.compiled, pairState.store, {}));
+  assert.ok(!pairNodes.some((n) => n.type === 'button' && n.text === 'Tri-State LitRPG Core'), 'Base core button must be hidden');
+  assert.ok(!pairNodes.some((n) => n.type === 'button' && n.text === 'Tri-State LitRPG: Fantasy'), 'Single expansion button must be hidden when no choice exists');
+
+  // 2. Core + fantasy + maid loaded: switcher shows ONLY leaf choices (fantasy + maid), hiding core
+  const trioMock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories, ...maid.categories],
+    entries: [...core.entries, ...fantasy.entries, ...maid.entries],
+  });
+  const trioHost = await registerInterpreterHost(trioMock.api);
+  await trioMock.triggerHook('onScriptsLoaded');
+  const trioState = trioHost.getState();
+  trioState.store.ui.activeTab = 'system';
+  const trioNodes = collectUiNodes(renderSidebarPanel(trioState.compiled, trioState.store, {}));
+  assert.ok(!trioNodes.some((n) => n.type === 'button' && n.text === 'Tri-State LitRPG Core'), 'Extended base must be omitted from switcher');
+  assert.ok(trioNodes.some((n) => n.type === 'button' && n.text === 'Tri-State LitRPG: Fantasy'), 'Leaf expansion must be selectable');
+  assert.ok(trioNodes.some((n) => n.type === 'button' && n.text === 'Maid: The Role-Playing Game'), 'Unrelated ruleset must be selectable');
+
+  // 3. Starting on saved core and reloading after fantasy is added upgrades to fantasy
+  const upgradeMock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+    storage: {
+      'litrpg.interpreter.state.v1': JSON.stringify({
+        schemaVersion: 1,
+        rulesetId: 'tri_state_core',
+        activeCategoryId: 'cat-tri-state-core-database',
+      }),
+    },
+  });
+  const upgradeHost = await registerInterpreterHost(upgradeMock.api);
+  await upgradeMock.triggerHook('onScriptsLoaded');
+  assert.equal(upgradeHost.getState().compiled.id, 'tri_state_fantasy');
 });

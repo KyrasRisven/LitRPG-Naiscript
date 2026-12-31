@@ -337,14 +337,21 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
 
   const activeCatLabel = store.activeCategoryName || (compiled.id === 'unloaded' ? 'None' : 'Built-in');
   const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
-  const showSwitcher = manifestList.length > 1 || (compiled.id === 'unloaded' && manifestList.length === 1);
+  const extendedBaseIds = new Set(
+    manifestList
+      .map((m) => m.extends)
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+  );
+  const selectableManifests = manifestList.filter((m) => !extendedBaseIds.has(m.id));
+  const displayList = selectableManifests.length > 0 ? selectableManifests : manifestList;
+  const showSwitcher = displayList.length > 1 || (compiled.id === 'unloaded' && displayList.length === 1);
   const switcherNodes: any[] = showSwitcher
     ? [
         uiRow(
-          manifestList.slice(0, 6).map((m) =>
+          displayList.slice(0, 6).map((m) =>
             uiBtn(
               m.name,
-              () => actions.onSelectManifest?.(m.id, m.categoryId),
+              () => actions.onRequestSelectManifest?.(m.id, m.name, m.categoryId),
               {
                 ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
                   ? UI_THEME.primaryBtn
@@ -360,13 +367,46 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
       ? [uiText('Import a Ruleset Manifest .lorebook file, then click Reload LB.', { fontSize: UI_FONT.xs, opacity: '0.85' })]
       : [];
 
+  const pendLb = store.ui.pendingLorebookConfirm;
+  const confirmLbNodes: any[] = pendLb
+    ? [
+        uiBox(
+          [
+            uiText(
+              pendLb.kind === 'select'
+                ? `⚠ Switch lorebook to ${pendLb.manifestName || pendLb.manifestId}? Current characters and session state will be reset.`
+                : '⚠ Reload Lorebook entries? Current session state will reset.',
+              { fontSize: UI_FONT.xs }
+            ),
+            uiRow(
+              [
+                uiBtn(
+                  pendLb.kind === 'select' ? 'Confirm Switch' : 'Confirm Reload',
+                  () => actions.onConfirmLorebookAction?.(),
+                  { ...UI_THEME.dangerBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 5px' }
+                ),
+                uiBtn('Cancel', () => actions.onCancelLorebookAction?.(), {
+                  ...UI_THEME.secondaryBtn,
+                  fontSize: UI_FONT.xs,
+                  padding: '2px 5px',
+                }),
+              ],
+              { marginTop: '3px' }
+            ),
+          ],
+          UI_THEME.warnBox
+        ),
+      ]
+    : [];
+
   const out: any[] = [
     uiBox([
       uiText(`${compiled.manifest.name} [${activeCatLabel}] (v${INTERPRETER_VERSION} · ${compiled.contentHash})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
       ...switcherNodes,
+      ...confirmLbNodes,
       uiRow([
         uiBtn(`Undo (${(store.snapshots || []).length}/${LIMITS.maxSnapshots})`, () => actions.onUndo?.(), UI_THEME.secondaryBtn),
-        uiBtn('Reload LB', () => actions.onReload?.(), UI_THEME.accentBtn),
+        uiBtn('Reload LB', () => actions.onRequestReload?.(), UI_THEME.accentBtn),
       ]),
       uiRow([
         uiBtn(
