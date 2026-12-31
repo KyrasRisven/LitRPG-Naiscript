@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.90
+version: 0.1.91
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798735034682
+updatedAt: 1798735473122
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798735034682
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.90';
+const INTERPRETER_VERSION = '0.1.91';
 const MANIFEST_SCHEMA_VERSION = 20;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -10875,15 +10875,11 @@ const ADULT_ONLY_ANATOMY_SLOTS                              = new Set([
   'intimate_rear',
 ]);
 
-function rollAppearancePoolEntry(
-  tDef                      ,
+function entryToAppearanceDef(
+  entry     ,
   slot                ,
-  priority        ,
-  rng
+  priority
 )                       {
-  const entries = Array.isArray(tDef?.entries) ? tDef .entries  : [];
-  if (entries.length === 0) return null;
-  const entry = entries[rng.rollDie(entries.length) - 1];
   if (!entry) return null;
   if (entry.appearance && typeof entry.appearance === 'object') {
     return {
@@ -10912,6 +10908,26 @@ function rollAppearancePoolEntry(
     ...(imageTags ? { imageTags } : {}),
     ...(imageRating ? { imageRating } : {}),
   };
+}
+
+function resolveAppearancePoolEntry(
+  tDef                      ,
+  slot                ,
+  priority        ,
+  selectionKey                    ,
+  rng
+)                       {
+  const entries = Array.isArray(tDef?.entries) ? tDef .entries  : [];
+  if (entries.length === 0) return null;
+  const q = String(selectionKey || '').trim().toLowerCase();
+  if (q && q !== 'random') {
+    const hit = entries.find(
+      (e) => getAxisEntryKey(e).toLowerCase() === q || String(e?.label || '').trim().toLowerCase() === q
+    );
+    if (hit) return entryToAppearanceDef(hit, slot, priority);
+  }
+  const entry = entries[rng.rollDie(entries.length) - 1];
+  return entryToAppearanceDef(entry, slot, priority);
 }
 function getActorGeneratorRoles(compiled                 )           {
   const m = compiled.manifest;
@@ -11050,6 +11066,98 @@ function resolveAgeAndSizeFromSpecies(
     matureAge,
     elderAge,
   };
+}
+function getAppearancePoolLabel(
+  compiled                 ,
+  pool
+)         {
+  const raw = String(compiled.manifest.tables?.[pool.tableId]?.label || '').trim();
+  if (raw) {
+    const cleaned = raw
+      .replace(/^Appearance\s*[—–-]\s*/i, '')
+      .replace(/^Base\s+/i, '')
+      .replace(/\s+Anatomy\s*\(Adult Only\)\s*$/i, '')
+      .replace(/\s*\(Adult Only\)\s*$/i, '')
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return String(pool.slot || 'trait')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+function getAppearancePoolOptions(
+  compiled                 ,
+  pool
+)                                                    {
+  const tDef = compiled.manifest.tables?.[pool.tableId];
+  const entries = Array.isArray(tDef?.entries) ? tDef .entries  : [];
+  return [
+    { key: 'random', label: 'Random', entry: null },
+    ...entries.map((entry) => ({
+      key: getAxisEntryKey(entry),
+      label: String(entry.label || getAxisEntryKey(entry)),
+      entry,
+    })),
+  ];
+}
+function isDraftAdultAppearanceAllowed(
+  compiled                 ,
+  draft
+)          {
+  const ag = compiled.manifest.actorGenerator;
+  const role = draft.role || ag?.defaultRole || 'npc';
+  const exactAgeCfg = ag?.exactAge;
+  const ageAxisKey = exactAgeCfg?.ageAxisKey || 'ageCurve';
+  const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
+  const useExactAge = isExactAgeEnabledForRole(compiled, role);
+  const rawAge = String(draft.age ?? '').trim();
+  const defaultAge = exactAgeCfg?.defaultAge ?? 24;
+  let ageCurve = draft.axisValues?.[ageAxisKey] || 'adult';
+  if (useExactAge) {
+    const parsedAge = rawAge !== '' && Number.isFinite(Number(rawAge)) ? Number(rawAge) : defaultAge;
+    const resolved = resolveAgeAndSizeFromSpecies(compiled, {
+      role,
+      age: parsedAge,
+      speciesKey: draft.axisValues?.[speciesAxisKey],
+      ageCurveKey: ageCurve,
+    });
+    if (resolved.ageCurveKey) ageCurve = resolved.ageCurveKey;
+  }
+  const allowIntimate = ageCurve === 'child' || ageCurve === 'teen' ? 0 : 1;
+  const susceptibility = draft.axisValues?.susceptibility;
+  const mindless = susceptibility === 'immune' ? 1 : 0;
+  const flags                      = {
+    ...(draft.axisValues || {}),
+    [ageAxisKey]: ageCurve,
+    allowIntimate,
+    susceptibility,
+    mindless,
+  };
+  const gateCtx = { actor: { flags }, self: { flags }, flags, attr: {}, res: {} };
+  const isJuvenile = ag?.juvenileWhenExpr
+    ? Boolean(evalExpr(ag.juvenileWhenExpr, gateCtx).value)
+    : (allowIntimate === 0 || ageCurve === 'child' || ageCurve === 'teen');
+  const isMindless = ag?.suppressAdultAppearanceWhenExpr
+    ? Boolean(evalExpr(ag.suppressAdultAppearanceWhenExpr, gateCtx).value)
+    : (mindless > 0 || susceptibility === 'immune');
+  return !(isJuvenile || isMindless);
+}
+function getApplicableAppearancePools(
+  compiled                 ,
+  role        ,
+  opts                                 = {}
+)                                    {
+  const includeAdultOnly = opts.includeAdultOnly !== false;
+  const pools = compiled.manifest.actorGenerator?.appearancePools || [];
+  return pools.filter((pool) => {
+    if (!pool || !isValidAppearanceSlot(pool.slot)) return false;
+    if (Array.isArray(pool.appliesToRoles) && pool.appliesToRoles.length > 0 && !pool.appliesToRoles.includes(role)) {
+      return false;
+    }
+    if (!includeAdultOnly && pool.adultOnly) return false;
+    const entries = compiled.manifest.tables?.[pool.tableId]?.entries;
+    return Array.isArray(entries) && entries.length > 0;
+  });
 }
 function getAxisEntryKey(entry     )         {
   const vk = entry?.values?.key;
@@ -11574,9 +11682,15 @@ function generateActorFromSpec(
       continue;
     }
     if (pool.adultOnly && (isJuvenile || isMindless)) continue;
-    const rolled = rollAppearancePoolEntry(m.tables?.[pool.tableId], pool.slot, pool.priority ?? 32, rng);
-    if (rolled && (rolled.prose || rolled.imageTags)) {
-      profileMods.appearanceEntries .push(rolled);
+    const resolved = resolveAppearancePoolEntry(
+      m.tables?.[pool.tableId],
+      pool.slot,
+      pool.priority ?? 32,
+      spec.appearanceSelections?.[pool.slot],
+      rng
+    );
+    if (resolved && (resolved.prose || resolved.imageTags)) {
+      profileMods.appearanceEntries .push(resolved);
       coveredSlots.add(pool.slot);
     }
   }
@@ -11654,6 +11768,7 @@ function createActorGenDraft(
     : '';
   return {
     mode: overrides.mode || 'pick_mode',
+    builderTab: overrides.builderTab || 'core',
     name: overrides.name || '',
     role,
     level: overrides.level ?? (compiled.manifest.actorGenerator?.defaultLevel ?? 1),
@@ -11661,6 +11776,8 @@ function createActorGenDraft(
     playerControlled: overrides.playerControlled ?? (typeof draftRolePc === 'boolean' ? draftRolePc : role === 'pc'),
     archetype: overrides.archetype || 'none',
     axisValues,
+    appearanceSelections: { ...(overrides.appearanceSelections || {}) },
+    customAppearance: overrides.customAppearance || '',
     concept: overrides.concept || '',
     builtSpec: overrides.builtSpec || null,
     preview: overrides.preview || null,
@@ -11680,6 +11797,20 @@ function syncDraftAxesForRole(compiled                 , draft               )  
   } else {
     draft.age = '';
   }
+  const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+    includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+  });
+  const allowedPoolSlots = new Set        (allowedPools.map((p) => p.slot));
+  const nextSel                         = {};
+  for (const [slot, val] of Object.entries(draft.appearanceSelections || {})) {
+    if (allowedPoolSlots.has(slot) && val && val !== 'random') {
+      nextSel[slot] = val;
+    }
+  }
+  draft.appearanceSelections = nextSel;
+  if (allowedPools.length === 0) {
+    draft.builderTab = 'core';
+  }
   const allowed = getClassesForRole(compiled, draft.role);
   if (draft.archetype !== 'none' && draft.archetype !== 'random' && !allowed.some((c) => c.key === draft.archetype || c.label === draft.archetype)) {
     draft.archetype = 'none';
@@ -11688,7 +11819,19 @@ function syncDraftAxesForRole(compiled                 , draft               )  
 function buildSpecFromDraft(draft               )               {
   const rawAge = String(draft.age ?? '').trim();
   const parsedAge = rawAge !== '' && Number.isFinite(Number(rawAge)) ? Math.trunc(Number(rawAge)) : undefined;
+  const appearanceSelections                         = {};
+  for (const [slot, val] of Object.entries(draft.appearanceSelections || {})) {
+    if (val && val !== 'random') appearanceSelections[slot] = val;
+  }
+  const hasSelections = Object.keys(appearanceSelections).length > 0;
+  const customLook = String(draft.customAppearance || '').trim();
   if (draft.builtSpec) {
+    const mergedExtra = customLook
+      ? [
+          ...(draft.builtSpec.extraAppearance || []),
+          { slot: 'other'                  , priority: 42, prose: customLook },
+        ]
+      : draft.builtSpec.extraAppearance;
     return {
       ...draft.builtSpec,
       name: draft.name.trim() || draft.builtSpec.name,
@@ -11696,6 +11839,8 @@ function buildSpecFromDraft(draft               )               {
       level: draft.level || draft.builtSpec.level,
       ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       playerControlled: draft.playerControlled,
+      ...(hasSelections ? { appearanceSelections } : {}),
+      ...(mergedExtra && mergedExtra.length > 0 ? { extraAppearance: mergedExtra } : {}),
     };
   }
   return {
@@ -11706,6 +11851,8 @@ function buildSpecFromDraft(draft               )               {
     playerControlled: draft.playerControlled,
     archetype: draft.archetype && draft.archetype !== 'none' ? draft.archetype : undefined,
     axisValues: { ...draft.axisValues },
+    ...(hasSelections ? { appearanceSelections } : {}),
+    ...(customLook ? { extraAppearance: [{ slot: 'other'                  , priority: 42, prose: customLook }] } : {}),
   };
 }
 function applyPresetToSpec(preset                         , nameOverride         )               {
@@ -19825,6 +19972,90 @@ function renderActorStudioModal(
           speciesKey: draft.axisValues?.[speciesAxisKey],
         })
       : null;
+
+    const allowAdultAppearance = isDraftAdultAppearanceAllowed(compiled, draft);
+    const visiblePools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: false });
+    const allPools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: allowAdultAppearance });
+    const adultPools = allPools.filter((p) => p.adultOnly);
+    const hasAppearanceTab = allPools.length > 0;
+    const activeBuilderTab = hasAppearanceTab && draft.builderTab === 'appearance' ? 'appearance' : 'core';
+    const poolSlotSet = new Set        (allPools.map((p) => p.slot));
+    const appSelections                         = draft.appearanceSelections || {};
+    let pinnedCount = 0;
+    for (const [slot, val] of Object.entries(appSelections)) {
+      if (poolSlotSet.has(slot) && val && val !== 'random') pinnedCount++;
+    }
+    if (String(draft.customAppearance || '').trim()) pinnedCount++;
+
+    const subTabRow = hasAppearanceTab
+      ? [
+          uiRow([
+            uiBtn('Core', () => actions.onActorGenBuilderTab?.('core'), {
+              ...(activeBuilderTab === 'core' ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+              flex: '1',
+            }),
+            uiBtn(`Appearance${pinnedCount > 0 ? ` (${pinnedCount})` : ''}`, () => actions.onActorGenBuilderTab?.('appearance'), {
+              ...(activeBuilderTab === 'appearance' ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+              flex: '1',
+            }),
+          ], { marginTop: '3px', marginBottom: '2px' }),
+        ]
+      : [];
+
+    if (activeBuilderTab === 'appearance') {
+      const makePoolBtn = (pool     ) => {
+        const opts = getAppearancePoolOptions(compiled, pool);
+        const selKey = appSelections[pool.slot] || 'random';
+        const cur = opts.find((o) => o.key === selKey) || opts[0];
+        const isPinned = cur && cur.key !== 'random';
+        const label = getAppearancePoolLabel(compiled, pool);
+        return uiBtn(`${label}: ${(cur?.label || 'Random').slice(0, 11)} ▸`, () => actions.onActorGenCycleAppearance?.(pool.slot), {
+          ...(isPinned ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        });
+      };
+      const visibleBtns = visiblePools.map(makePoolBtn);
+      const adultBtns = adultPools.map(makePoolBtn);
+      return uiBox([
+        uiText('Actor Studio — Character Builder', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        ...subTabRow,
+        ...(visibleBtns.length > 0
+          ? [
+              uiText('Visible Traits (default: Random):', { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '2px' }),
+              ...chunkRows(visibleBtns, 2),
+            ]
+          : []),
+        ...(adultBtns.length > 0
+          ? [
+              uiText('Base Anatomy (Adult, occluded when clothed):', { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '3px' }),
+              ...chunkRows(adultBtns, 2),
+            ]
+          : []),
+        uiRow([
+          {
+            type: 'textInput',
+            placeholder: draft.customAppearance || 'Extra look detail (optional)...',
+            style: { flex: '1', fontSize: UI_FONT.xs },
+            onChange: (v        ) => actions.onActorGenInput?.('customAppearance', v),
+          },
+        ], { marginTop: '3px' }),
+        uiRow([
+          uiBtn('Roll Looks', () => actions.onActorGenRollAppearance?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px', flex: '1' }),
+          uiBtn('All Random', () => actions.onActorGenResetAppearance?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px', flex: '1' }),
+        ], { marginTop: '3px' }),
+        uiRow([
+          uiBtn('Preview', () => actions.onActorGenPreview?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+          uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox);
+    }
+
     const axisBtns = axes.slice(0, 6).map((ax) => {
       const opts = getAxisOptions(compiled, ax);
       const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
@@ -19840,6 +20071,7 @@ function renderActorStudioModal(
 
     return uiBox([
       uiText('Actor Studio — Character Builder', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      ...subTabRow,
       uiRow([
         {
           type: 'textInput',
@@ -25796,10 +26028,76 @@ async function registerInterpreterHost(
       store.stateRev++;
       await commitMutation(false);
     },
-    onActorGenInput: (field                            , value        ) => {
+    onActorGenInput: (field                                                 , value        ) => {
       if (store.ui.pendingDecision?.kind === 'actor_gen') {
-        store.ui.pendingDecision.draft[field] = String(value ?? '');
+        const draft = store.ui.pendingDecision.draft;
+        draft[field] = String(value ?? '');
+        if (field === 'customAppearance') draft.builtSpec = null;
       }
+    },
+    onActorGenBuilderTab: async (tab                       ) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      if (tab === 'appearance') {
+        const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+          includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+        });
+        draft.builderTab = allowedPools.length > 0 ? 'appearance' : 'core';
+      } else {
+        draft.builderTab = 'core';
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleAppearance: async (slot        ) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+        includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+      });
+      const pool = allowedPools.find((p) => p.slot === slot);
+      if (!pool) return;
+      const opts = getAppearancePoolOptions(compiled, pool).map((o) => o.key);
+      if (opts.length === 0) return;
+      const cur = draft.appearanceSelections?.[slot] || 'random';
+      const idx = opts.indexOf(cur);
+      const next = opts[(idx + 1) % opts.length];
+      draft.appearanceSelections = { ...(draft.appearanceSelections || {}) };
+      if (!next || next === 'random') {
+        delete draft.appearanceSelections[slot];
+      } else {
+        draft.appearanceSelections[slot] = next;
+      }
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenRollAppearance: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+        includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+      });
+      const nextSel                         = {};
+      for (const pool of allowedPools) {
+        const opts = getAppearancePoolOptions(compiled, pool).filter((o) => o.key !== 'random');
+        if (opts.length > 0) {
+          nextSel[pool.slot] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      draft.appearanceSelections = nextSel;
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenResetAppearance: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      draft.appearanceSelections = {};
+      draft.customAppearance = '';
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
     },
     onActorGenAge: async (delta        ) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
@@ -25811,6 +26109,14 @@ async function registerInterpreterHost(
       const raw = String(draft.age ?? '').trim();
       const cur = raw !== '' && Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : defAge;
       draft.age = String(Math.max(minAge, Math.min(maxAge, cur + delta)));
+      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
+        const adultSlots = new Set(
+          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
+            .filter((p) => p.adultOnly)
+            .map((p) => p.slot)
+        );
+        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
+      }
       store.stateRev++;
       await commitMutation(false);
     },
@@ -25860,6 +26166,14 @@ async function registerInterpreterHost(
       if (opts.length === 0) return;
       const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
       draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
+        const adultSlots = new Set(
+          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
+            .filter((p) => p.adultOnly)
+            .map((p) => p.slot)
+        );
+        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
+      }
       store.stateRev++;
       await commitMutation(false);
     },

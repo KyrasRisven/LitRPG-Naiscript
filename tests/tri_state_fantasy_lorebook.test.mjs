@@ -969,3 +969,118 @@ test('Exact age replaces humanoid Age/Size toggles and derives life stage and si
   await agePlus[1].callback();
   assert.ok(host.getState().store.ui.pendingDecision.draft.age === '29');
 });
+
+test('Actor Studio Appearance tab pins exact traits, defaults to Random, respects juvenile gate, and stays <= 120 nodes', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const { createActorGenDraft, generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+
+  // 1. Creature role has no appearancePools -> Appearance tab hidden
+  store.ui.activeTab = 'sheet';
+  store.ui.pendingDecision = {
+    kind: 'actor_gen',
+    prompt: 'Actor Studio',
+    draft: createActorGenDraft(loaded.compiled, { mode: 'npc_builder', role: 'creature' }),
+  };
+  const creatureNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
+  assert.ok(!creatureNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Appearance')));
+
+  // 2. Host flow: open Actor Studio -> Build Character -> Appearance tab (defaults to Random)
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === '+ Actor Studio').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Build Character').callback();
+
+  let nodes = getLastPanel();
+  assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Core'));
+  assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Appearance'));
+  await nodes.find((n) => n.type === 'button' && n.text === 'Appearance').callback();
+
+  nodes = getLastPanel();
+  assert.ok(nodes.length <= 120, `Appearance tab exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Hair Color: Random')));
+  assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Eye Color: Random')));
+  assert.ok(nodes.some((n) => n.type === 'text' && String(n.text).includes('Base Anatomy (Adult')));
+
+  // Cycle Hair Color once -> pinned to first concrete entry ('raven'), tab shows badge (1)
+  await nodes.find((n) => n.type === 'button' && String(n.text).startsWith('Hair Color:')).callback();
+  nodes = getLastPanel();
+  assert.equal(host.getState().store.ui.pendingDecision.draft.appearanceSelections.hair_color, 'raven');
+  assert.ok(nodes.some((n) => n.type === 'button' && n.text === 'Appearance (1)'));
+
+  // Roll Looks fills all applicable slots; All Random clears them back to empty
+  await nodes.find((n) => n.type === 'button' && n.text === 'Roll Looks').callback();
+  const rolledSel = host.getState().store.ui.pendingDecision.draft.appearanceSelections;
+  assert.ok(Object.keys(rolledSel).length >= 8, `Expected >= 8 rolled appearance slots, got ${Object.keys(rolledSel).length}`);
+  nodes = getLastPanel();
+  await nodes.find((n) => n.type === 'button' && n.text === 'All Random').callback();
+  assert.equal(Object.keys(host.getState().store.ui.pendingDecision.draft.appearanceSelections).length, 0);
+
+  // Pin hair_color, eye_color, build + customAppearance -> Preview -> Create & Switch keeps exact traits
+  await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Hair Color:')).callback();
+  await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Eye Color:')).callback();
+  await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Build:')).callback();
+  const lookInput = getLastPanel().find((n) => n.type === 'textInput' && String(n.placeholder).includes('Extra look detail'));
+  assert.ok(lookInput, 'Expected custom appearance input');
+  lookInput.onChange('faint scar across left brow');
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Preview').callback();
+  nodes = getLastPanel();
+  const previewText = JSON.stringify(nodes);
+  assert.ok(previewText.includes('raven-black hair'), 'Preview should include pinned hair color');
+  assert.ok(previewText.includes('amber eyes'), 'Preview should include pinned eye color');
+  assert.ok(previewText.includes('slender'), 'Preview should include pinned build');
+  assert.ok(previewText.includes('faint scar across left brow'), 'Preview should include custom appearance detail');
+
+  await nodes.find((n) => n.type === 'button' && n.text === 'Create & Switch').callback();
+  const created = host.getState().store.actors[host.getState().store.activeActorId];
+  const entries = created.profileMods?.appearanceEntries || [];
+  assert.ok(entries.some((e) => e.slot === 'hair_color' && String(e.prose).includes('raven-black')));
+  assert.ok(entries.some((e) => e.slot === 'eye_color' && String(e.prose).includes('amber')));
+  assert.ok(entries.some((e) => e.slot === 'build' && String(e.prose).includes('slender')));
+  assert.ok(entries.some((e) => e.slot === 'other' && String(e.prose).includes('faint scar across left brow')));
+
+  // 3. Juvenile safety gate: lowering age to 10 hides adult-only anatomy pools, prunes selections, and blocks spec override
+  await getLastPanel().find((n) => n.type === 'button' && n.text === '+ Actor Studio').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Build Character').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Appearance').callback();
+  await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Chest:')).callback();
+  assert.ok(host.getState().store.ui.pendingDecision.draft.appearanceSelections.anatomy_chest, 'Adult should allow selecting chest');
+
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Core').callback();
+  // Drop age from 24 -> 9 (3 clicks of -5)
+  for (let i = 0; i < 3; i++) {
+    await getLastPanel().filter((n) => n.type === 'button' && n.text === '-5')[1].callback();
+  }
+  assert.equal(host.getState().store.ui.pendingDecision.draft.age, '9');
+  assert.equal(host.getState().store.ui.pendingDecision.draft.appearanceSelections.anatomy_chest, undefined, 'Juvenile age must prune adult anatomy selection');
+  await getLastPanel().find((n) => n.type === 'button' && String(n.text).startsWith('Appearance')).callback();
+  nodes = getLastPanel();
+  assert.ok(!nodes.some((n) => n.type === 'text' && String(n.text).includes('Base Anatomy (Adult')), 'Juvenile Appearance tab must hide adult anatomy pools');
+
+  const blocked = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    {
+      name: 'BlockedCheck',
+      role: 'npc',
+      age: 10,
+      axisValues: { roleTemplate: 'civilian', species: 'human', susceptibility: 'standard' },
+      appearanceSelections: { hair_color: 'copper', anatomy_chest: 'full' },
+    },
+    { rng: createRng(55), commit: false }
+  ).actor;
+  assert.ok((blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'hair_color' && String(e.prose).includes('copper')));
+  assert.ok(!(blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'anatomy_chest'), 'Engine must block adult anatomy selection for juveniles');
+});

@@ -2,6 +2,7 @@ import { APPEARANCE_SLOT_DEFS, isValidAppearanceSlot } from '../core/appearanceS
 import { createRng } from '../core/rng.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import type {
+  ActorGeneratorAppearancePoolDef,
   ActorGeneratorAxisDef,
   ActorGeneratorPresetDef,
   ActorProfileMods,
@@ -41,15 +42,11 @@ const ADULT_ONLY_ANATOMY_SLOTS: ReadonlySet<AppearanceSlot> = new Set([
   'intimate_rear',
 ]);
 
-function rollAppearancePoolEntry(
-  tDef: TableDef | undefined,
+function entryToAppearanceDef(
+  entry: any,
   slot: AppearanceSlot,
-  priority: number,
-  rng: Rng
+  priority: number
 ): AppearanceDef | null {
-  const entries = Array.isArray(tDef?.entries) ? tDef!.entries! : [];
-  if (entries.length === 0) return null;
-  const entry = entries[rng.rollDie(entries.length) - 1];
   if (!entry) return null;
   if (entry.appearance && typeof entry.appearance === 'object') {
     return {
@@ -80,6 +77,26 @@ function rollAppearancePoolEntry(
   };
 }
 
+function resolveAppearancePoolEntry(
+  tDef: TableDef | undefined,
+  slot: AppearanceSlot,
+  priority: number,
+  selectionKey: string | undefined,
+  rng: Rng
+): AppearanceDef | null {
+  const entries = Array.isArray(tDef?.entries) ? tDef!.entries! : [];
+  if (entries.length === 0) return null;
+  const q = String(selectionKey || '').trim().toLowerCase();
+  if (q && q !== 'random') {
+    const hit = entries.find(
+      (e) => getAxisEntryKey(e).toLowerCase() === q || String(e?.label || '').trim().toLowerCase() === q
+    );
+    if (hit) return entryToAppearanceDef(hit, slot, priority);
+  }
+  const entry = entries[rng.rollDie(entries.length) - 1];
+  return entryToAppearanceDef(entry, slot, priority);
+}
+
 export interface ActorGenSpec {
   name?: string;
   role?: string;
@@ -92,6 +109,7 @@ export interface ActorGenSpec {
   attrPriorities?: string[];
   grantItems?: string[];
   extraAppearance?: AppearanceDef[];
+  appearanceSelections?: Record<string, string>;
   traits?: string[];
   aiBehaviorHint?: string;
   notes?: string;
@@ -101,6 +119,7 @@ export interface ActorGenSpec {
 
 export interface ActorGenDraft {
   mode: 'pick_mode' | 'npc_builder' | 'ai' | 'preview';
+  builderTab?: 'core' | 'appearance';
   name: string;
   role: string;
   level: number;
@@ -108,6 +127,8 @@ export interface ActorGenDraft {
   playerControlled: boolean;
   archetype: string;
   axisValues: Record<string, string>;
+  appearanceSelections: Record<string, string>;
+  customAppearance?: string;
   concept: string;
   builtSpec: ActorGenSpec | null;
   preview: {
@@ -286,6 +307,102 @@ export function resolveAgeAndSizeFromSpecies(
     matureAge,
     elderAge,
   };
+}
+
+export function getAppearancePoolLabel(
+  compiled: CompiledRuleset,
+  pool: ActorGeneratorAppearancePoolDef
+): string {
+  const raw = String(compiled.manifest.tables?.[pool.tableId]?.label || '').trim();
+  if (raw) {
+    const cleaned = raw
+      .replace(/^Appearance\s*[—–-]\s*/i, '')
+      .replace(/^Base\s+/i, '')
+      .replace(/\s+Anatomy\s*\(Adult Only\)\s*$/i, '')
+      .replace(/\s*\(Adult Only\)\s*$/i, '')
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return String(pool.slot || 'trait')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function getAppearancePoolOptions(
+  compiled: CompiledRuleset,
+  pool: ActorGeneratorAppearancePoolDef
+): Array<{ key: string; label: string; entry: any }> {
+  const tDef = compiled.manifest.tables?.[pool.tableId];
+  const entries = Array.isArray(tDef?.entries) ? tDef!.entries! : [];
+  return [
+    { key: 'random', label: 'Random', entry: null },
+    ...entries.map((entry) => ({
+      key: getAxisEntryKey(entry),
+      label: String(entry.label || getAxisEntryKey(entry)),
+      entry,
+    })),
+  ];
+}
+
+export function isDraftAdultAppearanceAllowed(
+  compiled: CompiledRuleset,
+  draft: Partial<ActorGenDraft>
+): boolean {
+  const ag = compiled.manifest.actorGenerator;
+  const role = draft.role || ag?.defaultRole || 'npc';
+  const exactAgeCfg = ag?.exactAge;
+  const ageAxisKey = exactAgeCfg?.ageAxisKey || 'ageCurve';
+  const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
+  const useExactAge = isExactAgeEnabledForRole(compiled, role);
+  const rawAge = String(draft.age ?? '').trim();
+  const defaultAge = exactAgeCfg?.defaultAge ?? 24;
+  let ageCurve = draft.axisValues?.[ageAxisKey] || 'adult';
+  if (useExactAge) {
+    const parsedAge = rawAge !== '' && Number.isFinite(Number(rawAge)) ? Number(rawAge) : defaultAge;
+    const resolved = resolveAgeAndSizeFromSpecies(compiled, {
+      role,
+      age: parsedAge,
+      speciesKey: draft.axisValues?.[speciesAxisKey],
+      ageCurveKey: ageCurve,
+    });
+    if (resolved.ageCurveKey) ageCurve = resolved.ageCurveKey;
+  }
+  const allowIntimate = ageCurve === 'child' || ageCurve === 'teen' ? 0 : 1;
+  const susceptibility = draft.axisValues?.susceptibility;
+  const mindless = susceptibility === 'immune' ? 1 : 0;
+  const flags: Record<string, any> = {
+    ...(draft.axisValues || {}),
+    [ageAxisKey]: ageCurve,
+    allowIntimate,
+    susceptibility,
+    mindless,
+  };
+  const gateCtx = { actor: { flags }, self: { flags }, flags, attr: {}, res: {} };
+  const isJuvenile = ag?.juvenileWhenExpr
+    ? Boolean(evalExpr(ag.juvenileWhenExpr, gateCtx).value)
+    : (allowIntimate === 0 || ageCurve === 'child' || ageCurve === 'teen');
+  const isMindless = ag?.suppressAdultAppearanceWhenExpr
+    ? Boolean(evalExpr(ag.suppressAdultAppearanceWhenExpr, gateCtx).value)
+    : (mindless > 0 || susceptibility === 'immune');
+  return !(isJuvenile || isMindless);
+}
+
+export function getApplicableAppearancePools(
+  compiled: CompiledRuleset,
+  role: string,
+  opts: { includeAdultOnly?: boolean } = {}
+): ActorGeneratorAppearancePoolDef[] {
+  const includeAdultOnly = opts.includeAdultOnly !== false;
+  const pools = compiled.manifest.actorGenerator?.appearancePools || [];
+  return pools.filter((pool) => {
+    if (!pool || !isValidAppearanceSlot(pool.slot)) return false;
+    if (Array.isArray(pool.appliesToRoles) && pool.appliesToRoles.length > 0 && !pool.appliesToRoles.includes(role)) {
+      return false;
+    }
+    if (!includeAdultOnly && pool.adultOnly) return false;
+    const entries = compiled.manifest.tables?.[pool.tableId]?.entries;
+    return Array.isArray(entries) && entries.length > 0;
+  });
 }
 
 export function getAxisEntryKey(entry: any): string {
@@ -813,9 +930,15 @@ export function generateActorFromSpec(
       continue;
     }
     if (pool.adultOnly && (isJuvenile || isMindless)) continue;
-    const rolled = rollAppearancePoolEntry(m.tables?.[pool.tableId], pool.slot, pool.priority ?? 32, rng);
-    if (rolled && (rolled.prose || rolled.imageTags)) {
-      profileMods.appearanceEntries!.push(rolled);
+    const resolved = resolveAppearancePoolEntry(
+      m.tables?.[pool.tableId],
+      pool.slot,
+      pool.priority ?? 32,
+      spec.appearanceSelections?.[pool.slot],
+      rng
+    );
+    if (resolved && (resolved.prose || resolved.imageTags)) {
+      profileMods.appearanceEntries!.push(resolved);
       coveredSlots.add(pool.slot);
     }
   }
@@ -894,6 +1017,7 @@ export function createActorGenDraft(
     : '';
   return {
     mode: overrides.mode || 'pick_mode',
+    builderTab: overrides.builderTab || 'core',
     name: overrides.name || '',
     role,
     level: overrides.level ?? (compiled.manifest.actorGenerator?.defaultLevel ?? 1),
@@ -901,6 +1025,8 @@ export function createActorGenDraft(
     playerControlled: overrides.playerControlled ?? (typeof draftRolePc === 'boolean' ? draftRolePc : role === 'pc'),
     archetype: overrides.archetype || 'none',
     axisValues,
+    appearanceSelections: { ...(overrides.appearanceSelections || {}) },
+    customAppearance: overrides.customAppearance || '',
     concept: overrides.concept || '',
     builtSpec: overrides.builtSpec || null,
     preview: overrides.preview || null,
@@ -921,6 +1047,20 @@ export function syncDraftAxesForRole(compiled: CompiledRuleset, draft: ActorGenD
   } else {
     draft.age = '';
   }
+  const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+    includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+  });
+  const allowedPoolSlots = new Set<string>(allowedPools.map((p) => p.slot));
+  const nextSel: Record<string, string> = {};
+  for (const [slot, val] of Object.entries(draft.appearanceSelections || {})) {
+    if (allowedPoolSlots.has(slot) && val && val !== 'random') {
+      nextSel[slot] = val;
+    }
+  }
+  draft.appearanceSelections = nextSel;
+  if (allowedPools.length === 0) {
+    draft.builderTab = 'core';
+  }
   const allowed = getClassesForRole(compiled, draft.role);
   if (draft.archetype !== 'none' && draft.archetype !== 'random' && !allowed.some((c) => c.key === draft.archetype || c.label === draft.archetype)) {
     draft.archetype = 'none';
@@ -930,7 +1070,19 @@ export function syncDraftAxesForRole(compiled: CompiledRuleset, draft: ActorGenD
 export function buildSpecFromDraft(draft: ActorGenDraft): ActorGenSpec {
   const rawAge = String(draft.age ?? '').trim();
   const parsedAge = rawAge !== '' && Number.isFinite(Number(rawAge)) ? Math.trunc(Number(rawAge)) : undefined;
+  const appearanceSelections: Record<string, string> = {};
+  for (const [slot, val] of Object.entries(draft.appearanceSelections || {})) {
+    if (val && val !== 'random') appearanceSelections[slot] = val;
+  }
+  const hasSelections = Object.keys(appearanceSelections).length > 0;
+  const customLook = String(draft.customAppearance || '').trim();
   if (draft.builtSpec) {
+    const mergedExtra = customLook
+      ? [
+          ...(draft.builtSpec.extraAppearance || []),
+          { slot: 'other' as AppearanceSlot, priority: 42, prose: customLook },
+        ]
+      : draft.builtSpec.extraAppearance;
     return {
       ...draft.builtSpec,
       name: draft.name.trim() || draft.builtSpec.name,
@@ -938,6 +1090,8 @@ export function buildSpecFromDraft(draft: ActorGenDraft): ActorGenSpec {
       level: draft.level || draft.builtSpec.level,
       ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       playerControlled: draft.playerControlled,
+      ...(hasSelections ? { appearanceSelections } : {}),
+      ...(mergedExtra && mergedExtra.length > 0 ? { extraAppearance: mergedExtra } : {}),
     };
   }
   return {
@@ -948,6 +1102,8 @@ export function buildSpecFromDraft(draft: ActorGenDraft): ActorGenSpec {
     playerControlled: draft.playerControlled,
     archetype: draft.archetype && draft.archetype !== 'none' ? draft.archetype : undefined,
     axisValues: { ...draft.axisValues },
+    ...(hasSelections ? { appearanceSelections } : {}),
+    ...(customLook ? { extraAppearance: [{ slot: 'other' as AppearanceSlot, priority: 42, prose: customLook }] } : {}),
   };
 }
 

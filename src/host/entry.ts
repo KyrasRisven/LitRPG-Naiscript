@@ -44,8 +44,11 @@ import {
   endEncounter,
   generateActorFromSpec,
   getActorGeneratorRoles,
+  getAppearancePoolOptions,
+  getApplicableAppearancePools,
   getAxisOptions,
   getEditableAxes,
+  isDraftAdultAppearanceAllowed,
   isExactAgeEnabledForRole,
   resolveAgeAndSizeFromSpecies,
   parseAiActorJson,
@@ -1591,10 +1594,76 @@ export async function registerInterpreterHost(
       store.stateRev++;
       await commitMutation(false);
     },
-    onActorGenInput: (field: 'name' | 'concept' | 'age', value: string) => {
+    onActorGenInput: (field: 'name' | 'concept' | 'age' | 'customAppearance', value: string) => {
       if (store.ui.pendingDecision?.kind === 'actor_gen') {
-        store.ui.pendingDecision.draft[field] = String(value ?? '');
+        const draft = store.ui.pendingDecision.draft;
+        draft[field] = String(value ?? '');
+        if (field === 'customAppearance') draft.builtSpec = null;
       }
+    },
+    onActorGenBuilderTab: async (tab: 'core' | 'appearance') => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      if (tab === 'appearance') {
+        const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+          includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+        });
+        draft.builderTab = allowedPools.length > 0 ? 'appearance' : 'core';
+      } else {
+        draft.builderTab = 'core';
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleAppearance: async (slot: string) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+        includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+      });
+      const pool = allowedPools.find((p) => p.slot === slot);
+      if (!pool) return;
+      const opts = getAppearancePoolOptions(compiled, pool).map((o) => o.key);
+      if (opts.length === 0) return;
+      const cur = draft.appearanceSelections?.[slot] || 'random';
+      const idx = opts.indexOf(cur);
+      const next = opts[(idx + 1) % opts.length];
+      draft.appearanceSelections = { ...(draft.appearanceSelections || {}) };
+      if (!next || next === 'random') {
+        delete draft.appearanceSelections[slot];
+      } else {
+        draft.appearanceSelections[slot] = next;
+      }
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenRollAppearance: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowedPools = getApplicableAppearancePools(compiled, draft.role, {
+        includeAdultOnly: isDraftAdultAppearanceAllowed(compiled, draft),
+      });
+      const nextSel: Record<string, string> = {};
+      for (const pool of allowedPools) {
+        const opts = getAppearancePoolOptions(compiled, pool).filter((o) => o.key !== 'random');
+        if (opts.length > 0) {
+          nextSel[pool.slot] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      draft.appearanceSelections = nextSel;
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenResetAppearance: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      draft.appearanceSelections = {};
+      draft.customAppearance = '';
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
     },
     onActorGenAge: async (delta: number) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
@@ -1606,6 +1675,14 @@ export async function registerInterpreterHost(
       const raw = String(draft.age ?? '').trim();
       const cur = raw !== '' && Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : defAge;
       draft.age = String(Math.max(minAge, Math.min(maxAge, cur + delta)));
+      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
+        const adultSlots = new Set(
+          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
+            .filter((p) => p.adultOnly)
+            .map((p) => p.slot)
+        );
+        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
+      }
       store.stateRev++;
       await commitMutation(false);
     },
@@ -1655,6 +1732,14 @@ export async function registerInterpreterHost(
       if (opts.length === 0) return;
       const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
       draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      if (!isDraftAdultAppearanceAllowed(compiled, draft) && draft.appearanceSelections) {
+        const adultSlots = new Set(
+          getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: true })
+            .filter((p) => p.adultOnly)
+            .map((p) => p.slot)
+        );
+        for (const slot of adultSlots) delete draft.appearanceSelections[slot];
+      }
       store.stateRev++;
       await commitMutation(false);
     },

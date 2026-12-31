@@ -1,8 +1,12 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import {
   getActorGeneratorRoles,
+  getAppearancePoolLabel,
+  getAppearancePoolOptions,
+  getApplicableAppearancePools,
   getAxisOptions,
   getEditableAxes,
+  isDraftAdultAppearanceAllowed,
   isExactAgeEnabledForRole,
   resolveAgeAndSizeFromSpecies,
 } from '../../engine/actorGenerator.ts';
@@ -65,6 +69,90 @@ function renderActorStudioModal(
           speciesKey: draft.axisValues?.[speciesAxisKey],
         })
       : null;
+
+    const allowAdultAppearance = isDraftAdultAppearanceAllowed(compiled, draft);
+    const visiblePools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: false });
+    const allPools = getApplicableAppearancePools(compiled, draft.role, { includeAdultOnly: allowAdultAppearance });
+    const adultPools = allPools.filter((p) => p.adultOnly);
+    const hasAppearanceTab = allPools.length > 0;
+    const activeBuilderTab = hasAppearanceTab && draft.builderTab === 'appearance' ? 'appearance' : 'core';
+    const poolSlotSet = new Set<string>(allPools.map((p) => p.slot));
+    const appSelections: Record<string, string> = draft.appearanceSelections || {};
+    let pinnedCount = 0;
+    for (const [slot, val] of Object.entries(appSelections)) {
+      if (poolSlotSet.has(slot) && val && val !== 'random') pinnedCount++;
+    }
+    if (String(draft.customAppearance || '').trim()) pinnedCount++;
+
+    const subTabRow = hasAppearanceTab
+      ? [
+          uiRow([
+            uiBtn('Core', () => actions.onActorGenBuilderTab?.('core'), {
+              ...(activeBuilderTab === 'core' ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+              flex: '1',
+            }),
+            uiBtn(`Appearance${pinnedCount > 0 ? ` (${pinnedCount})` : ''}`, () => actions.onActorGenBuilderTab?.('appearance'), {
+              ...(activeBuilderTab === 'appearance' ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+              flex: '1',
+            }),
+          ], { marginTop: '3px', marginBottom: '2px' }),
+        ]
+      : [];
+
+    if (activeBuilderTab === 'appearance') {
+      const makePoolBtn = (pool: any) => {
+        const opts = getAppearancePoolOptions(compiled, pool);
+        const selKey = appSelections[pool.slot] || 'random';
+        const cur = opts.find((o) => o.key === selKey) || opts[0];
+        const isPinned = cur && cur.key !== 'random';
+        const label = getAppearancePoolLabel(compiled, pool);
+        return uiBtn(`${label}: ${(cur?.label || 'Random').slice(0, 11)} ▸`, () => actions.onActorGenCycleAppearance?.(pool.slot), {
+          ...(isPinned ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        });
+      };
+      const visibleBtns = visiblePools.map(makePoolBtn);
+      const adultBtns = adultPools.map(makePoolBtn);
+      return uiBox([
+        uiText('Actor Studio — Character Builder', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        ...subTabRow,
+        ...(visibleBtns.length > 0
+          ? [
+              uiText('Visible Traits (default: Random):', { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '2px' }),
+              ...chunkRows(visibleBtns, 2),
+            ]
+          : []),
+        ...(adultBtns.length > 0
+          ? [
+              uiText('Base Anatomy (Adult, occluded when clothed):', { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '3px' }),
+              ...chunkRows(adultBtns, 2),
+            ]
+          : []),
+        uiRow([
+          {
+            type: 'textInput',
+            placeholder: draft.customAppearance || 'Extra look detail (optional)...',
+            style: { flex: '1', fontSize: UI_FONT.xs },
+            onChange: (v: string) => actions.onActorGenInput?.('customAppearance', v),
+          },
+        ], { marginTop: '3px' }),
+        uiRow([
+          uiBtn('Roll Looks', () => actions.onActorGenRollAppearance?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px', flex: '1' }),
+          uiBtn('All Random', () => actions.onActorGenResetAppearance?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px', flex: '1' }),
+        ], { marginTop: '3px' }),
+        uiRow([
+          uiBtn('Preview', () => actions.onActorGenPreview?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+          uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+        ], { marginTop: '3px' }),
+      ], UI_THEME.warnBox);
+    }
+
     const axisBtns = axes.slice(0, 6).map((ax) => {
       const opts = getAxisOptions(compiled, ax);
       const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
@@ -80,6 +168,7 @@ function renderActorStudioModal(
 
     return uiBox([
       uiText('Actor Studio — Character Builder', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      ...subTabRow,
       uiRow([
         {
           type: 'textInput',
