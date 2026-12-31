@@ -100,6 +100,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
         ...(og.presets ? { presets: mergeKeyedArray(bg.presets || [], og.presets, 'id') } : {}),
         ...(og.encounterTemplates ? { encounterTemplates: mergeKeyedArray(bg.encounterTemplates || [], og.encounterTemplates, 'id') } : {}),
         ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
+        ...(og.exactAge ? { exactAge: { ...(bg.exactAge || {}), ...cloneValue(og.exactAge) } } : {}),
         ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
         ...(og.spawnEpithetsByRole ? { spawnEpithetsByRole: { ...(bg.spawnEpithetsByRole || {}), ...cloneValue(og.spawnEpithetsByRole) } } : {}),
         ...(og.spawnEpithetsByType ? { spawnEpithetsByType: { ...(bg.spawnEpithetsByType || {}), ...cloneValue(og.spawnEpithetsByType) } } : {}),

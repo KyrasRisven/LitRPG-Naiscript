@@ -780,12 +780,24 @@ export function buildCharacterAppearance(
     }
   }
 
-  // Smooth hair color + style combinations without altering imageTags
-  const mergedHair: string[] = [];
-  const hairParticipleRe = /^(?:worn|woven|gathered|tied|cropped|cut|falling|in|styled|pulled)\s+/i;
+  // Smooth exact age + species and hair color + style combinations without altering imageTags
+  const mergedAgeSpecies: Array<{ slot: AppearanceSlot; text: string }> = [];
   for (let i = 0; i < proseItems.length; i++) {
     const cur = proseItems[i];
     const next = proseItems[i + 1];
+    if (cur.slot === 'age' && /^\d+-year-old$/i.test(cur.text) && next?.slot === 'species') {
+      mergedAgeSpecies.push({ slot: 'species', text: `${cur.text} ${next.text}` });
+      i++;
+      continue;
+    }
+    mergedAgeSpecies.push(cur);
+  }
+
+  const mergedHair: string[] = [];
+  const hairParticipleRe = /^(?:worn|woven|gathered|tied|cropped|cut|falling|in|styled|pulled)\s+/i;
+  for (let i = 0; i < mergedAgeSpecies.length; i++) {
+    const cur = mergedAgeSpecies[i];
+    const next = mergedAgeSpecies[i + 1];
     if (cur.slot === 'hair_color' && next?.slot === 'hair_style') {
       const styleText = next.text;
       if (/\s+hair$/i.test(styleText)) {

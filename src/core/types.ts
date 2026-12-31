@@ -397,12 +397,25 @@ export interface ActorGeneratorLevelScalingDef {
   currencyColumnKey?: string;
 }
 
+export interface ActorGeneratorExactAgeDef {
+  enabled?: boolean;
+  appliesToRoles?: string[];
+  defaultAge?: number;
+  minAge?: number;
+  maxAge?: number;
+  ageFlagKey?: string;
+  ageAxisKey?: string;
+  speciesAxisKey?: string;
+  sizeAxisKey?: string;
+}
+
 export interface ActorGeneratorPresetDef {
   id: string;
   label: string;
   role: string;
   faction?: string;
   level?: number;
+  age?: number;
   playerControlled?: boolean;
   archetype?: string;
   axisValues?: Record<string, string>;
@@ -449,6 +462,7 @@ export interface ActorGeneratorConfigDef {
   suppressAdultAppearanceWhenExpr?: string;
   axes?: ActorGeneratorAxisDef[];
   levelScaling?: ActorGeneratorLevelScalingDef;
+  exactAge?: ActorGeneratorExactAgeDef;
   presets?: ActorGeneratorPresetDef[];
   encounterTemplates?: EncounterTemplateDef[];
   appearancePools?: ActorGeneratorAppearancePoolDef[];

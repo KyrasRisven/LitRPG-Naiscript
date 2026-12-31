@@ -194,10 +194,28 @@ export function buildCharacterProse(
   const appProse = String(app.prose || '').trim();
 
   if (appProse) {
+    const exactAgeStart = appProse.match(/^(\d+)-year-old\b/i);
     const startsWithArticle = /^(?:a|an|the)\s+/i.test(appProse);
     const startsWithDesc = /^(?:wearing|dressed|clad|draped|small|tall|tiny|slender|lean|broad|sturdy|wiry|curvy|average|fair|pale|golden|olive|bronze|umber)\b/i.test(appProse);
     const startsWithAgeOrNoun = /^(?:child|teenager|teen|middle-aged|elderly|human|elf|half-elf|dwarf|fiend-blooded|beastkin|fae-touched|dragon-blooded|graceful|agile|luminous|man|woman|boy|girl)\b/i.test(appProse);
-    if (startsWithArticle) {
+    if (exactAgeStart) {
+      const ageNum = Number(exactAgeStart[1]);
+      const firstComma = appProse.indexOf(',');
+      const firstPart = firstComma > 0 ? appProse.slice(0, firstComma).trim() : appProse;
+      const rest = firstComma > 0 ? appProse.slice(firstComma + 1).trim() : '';
+      if (/^(\d+)-year-old$/i.test(firstPart)) {
+        sentences.push(ensurePeriod(rest ? `${actor.name} is ${ageNum} years old, ${rest}` : `${actor.name} is ${ageNum} years old`));
+      } else {
+        const useAn =
+          ageNum === 8 ||
+          ageNum === 11 ||
+          ageNum === 18 ||
+          (ageNum >= 80 && ageNum <= 89) ||
+          (ageNum >= 800 && ageNum <= 899);
+        const article = useAn ? 'an' : 'a';
+        sentences.push(ensurePeriod(`${actor.name} is ${article} ${appProse}`));
+      }
+    } else if (startsWithArticle) {
       sentences.push(ensurePeriod(`${actor.name} is ${appProse}`));
     } else if (startsWithAgeOrNoun) {
       const article = /^[aeiou]/i.test(appProse) ? 'an' : 'a';

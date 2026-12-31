@@ -85,6 +85,7 @@ export interface ActorGenSpec {
   role?: string;
   faction?: string;
   level?: number;
+  age?: number;
   playerControlled?: boolean;
   archetype?: string;
   axisValues?: Record<string, string>;
@@ -103,6 +104,7 @@ export interface ActorGenDraft {
   name: string;
   role: string;
   level: number;
+  age: string;
   playerControlled: boolean;
   archetype: string;
   axisValues: Record<string, string>;
@@ -140,6 +142,150 @@ export function getApplicableAxes(compiled: CompiledRuleset, role: string): Acto
   return axes.filter(
     (ax) => !Array.isArray(ax.appliesToRoles) || ax.appliesToRoles.length === 0 || ax.appliesToRoles.includes(role)
   );
+}
+
+export function isExactAgeEnabledForRole(compiled: CompiledRuleset, role: string): boolean {
+  const cfg = compiled.manifest.actorGenerator?.exactAge;
+  if (!cfg || cfg.enabled !== true) return false;
+  return !Array.isArray(cfg.appliesToRoles) || cfg.appliesToRoles.length === 0 || cfg.appliesToRoles.includes(role);
+}
+
+export function getEditableAxes(compiled: CompiledRuleset, role: string): ActorGeneratorAxisDef[] {
+  const axes = getApplicableAxes(compiled, role);
+  if (!isExactAgeEnabledForRole(compiled, role)) return axes;
+  const cfg = compiled.manifest.actorGenerator?.exactAge;
+  const ageAxisKey = cfg?.ageAxisKey || 'ageCurve';
+  const sizeAxisKey = cfg?.sizeAxisKey || 'size';
+  return axes.filter((ax) => ax.key !== ageAxisKey && ax.key !== sizeAxisKey);
+}
+
+export interface ResolvedAgeAndSize {
+  age?: number;
+  ageCurveKey?: string;
+  ageCurveLabel?: string;
+  sizeKey?: string;
+  sizeLabel?: string;
+  teenAge: number;
+  adultAge: number;
+  matureAge: number;
+  elderAge: number;
+}
+
+function cleanAxisLabel(raw: string | undefined): string {
+  return String(raw || '').replace(/\s*\([^)]*\)\s*/g, '').trim();
+}
+
+export function resolveAgeAndSizeFromSpecies(
+  compiled: CompiledRuleset,
+  opts: {
+    role: string;
+    age?: number;
+    speciesKey?: string;
+    ageCurveKey?: string;
+    explicitSizeKey?: string;
+  }
+): ResolvedAgeAndSize {
+  const cfg = compiled.manifest.actorGenerator?.exactAge;
+  const ageAxisKey = cfg?.ageAxisKey || 'ageCurve';
+  const speciesAxisKey = cfg?.speciesAxisKey || 'species';
+  const sizeAxisKey = cfg?.sizeAxisKey || 'size';
+  const minAge = typeof cfg?.minAge === 'number' && Number.isFinite(cfg.minAge) ? Math.trunc(cfg.minAge) : 6;
+  const maxAge = typeof cfg?.maxAge === 'number' && Number.isFinite(cfg.maxAge) ? Math.trunc(cfg.maxAge) : 999;
+
+  const applicable = getApplicableAxes(compiled, opts.role);
+  const speciesAxis = applicable.find((ax) => ax.key === speciesAxisKey);
+  const ageAxis = applicable.find((ax) => ax.key === ageAxisKey);
+  const sizeAxis = applicable.find((ax) => ax.key === sizeAxisKey);
+
+  const speciesOpts = speciesAxis ? getAxisOptions(compiled, speciesAxis).filter((o) => o.key !== 'none') : [];
+  const rawSpeciesQ = String(opts.speciesKey ?? speciesAxis?.defaultEntryKey ?? '').trim().toLowerCase();
+  const speciesOpt =
+    speciesOpts.find((o) => o.key.toLowerCase() === rawSpeciesQ || o.label.toLowerCase() === rawSpeciesQ) ||
+    speciesOpts.find((o) => o.key.toLowerCase() === String(speciesAxis?.defaultEntryKey || '').toLowerCase()) ||
+    speciesOpts[0];
+  const speciesVals = speciesOpt?.entry?.values || {};
+
+  const numOr = (v: any, fallback: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const teenAge = numOr(speciesVals.teenAge, 13);
+  const adultAge = numOr(speciesVals.adultAge, 18);
+  const matureAge = numOr(speciesVals.matureAge, 46);
+  const elderAge = numOr(speciesVals.elderAge, 65);
+
+  const hasExactAge = typeof opts.age === 'number' && Number.isFinite(opts.age);
+  const age = hasExactAge ? Math.max(minAge, Math.min(maxAge, Math.trunc(opts.age!))) : undefined;
+
+  let ageCurveKey: string | undefined;
+  if (age !== undefined) {
+    if (age < teenAge) ageCurveKey = 'child';
+    else if (age < adultAge) ageCurveKey = 'teen';
+    else if (age < matureAge) ageCurveKey = 'adult';
+    else if (age < elderAge) ageCurveKey = 'mature';
+    else ageCurveKey = 'elder';
+  } else {
+    ageCurveKey = opts.ageCurveKey || ageAxis?.defaultEntryKey || 'adult';
+  }
+
+  const ageOpts = ageAxis ? getAxisOptions(compiled, ageAxis).filter((o) => o.key !== 'none') : [];
+  const ageOpt =
+    ageOpts.find((o) => o.key.toLowerCase() === String(ageCurveKey || '').toLowerCase()) ||
+    ageOpts.find((o) => o.key.toLowerCase() === String(ageAxis?.defaultEntryKey || '').toLowerCase()) ||
+    ageOpts[0];
+  if (ageOpt) ageCurveKey = ageOpt.key;
+  const ageEntryVals = ageOpt?.entry?.values || {};
+  const ageCurveLabel = ageOpt ? cleanAxisLabel(ageOpt.label) : ageCurveKey;
+
+  const sizeOpts = sizeAxis ? getAxisOptions(compiled, sizeAxis).filter((o) => o.key !== 'none') : [];
+  let sizeKey: string | undefined;
+  let sizeLabel: string | undefined;
+
+  if (sizeOpts.length > 0) {
+    const explicitQ = String(opts.explicitSizeKey || '').trim().toLowerCase();
+    const explicitMatch =
+      !hasExactAge && explicitQ
+        ? sizeOpts.find((o) => o.key.toLowerCase() === explicitQ || o.label.toLowerCase() === explicitQ)
+        : undefined;
+
+    if (explicitMatch) {
+      sizeKey = explicitMatch.key;
+      sizeLabel = cleanAxisLabel(explicitMatch.label);
+    } else {
+      const stageSizeCol = ageCurveKey ? `${ageCurveKey}Size` : '';
+      const stageSizeVal = stageSizeCol && speciesVals[stageSizeCol] ? String(speciesVals[stageSizeCol]).trim().toLowerCase() : '';
+      const stageSizeHit = stageSizeVal ? sizeOpts.find((o) => o.key.toLowerCase() === stageSizeVal) : undefined;
+      if (stageSizeHit) {
+        sizeKey = stageSizeHit.key;
+        sizeLabel = cleanAxisLabel(stageSizeHit.label);
+      } else {
+        const baseSizeKey = String(speciesVals.defaultSize || 'medium').trim().toLowerCase();
+        const baseSizeOpt = sizeOpts.find((o) => o.key.toLowerCase() === baseSizeKey) || sizeOpts.find((o) => o.key.toLowerCase() === 'medium') || sizeOpts[0];
+        const baseStep = numOr(baseSizeOpt?.entry?.values?.sizeStep, 0);
+        const rawDelta = Number(ageEntryVals.sizeStepDelta);
+        const delta = Number.isFinite(rawDelta) ? rawDelta : (ageCurveKey === 'child' ? -1 : 0);
+        const stepRows = sizeOpts.map((o) => ({ opt: o, step: numOr(o.entry?.values?.sizeStep, 0) }));
+        const minStep = Math.min(...stepRows.map((r) => r.step));
+        const maxStep = Math.max(...stepRows.map((r) => r.step));
+        const targetStep = Math.max(minStep, Math.min(maxStep, baseStep + delta));
+        const matched = stepRows.find((r) => r.step === targetStep)?.opt || baseSizeOpt;
+        sizeKey = matched?.key;
+        sizeLabel = matched ? cleanAxisLabel(matched.label) : sizeKey;
+      }
+    }
+  }
+
+  return {
+    ...(age !== undefined ? { age } : {}),
+    ...(ageCurveKey ? { ageCurveKey } : {}),
+    ...(ageCurveLabel ? { ageCurveLabel } : {}),
+    ...(sizeKey ? { sizeKey } : {}),
+    ...(sizeLabel ? { sizeLabel } : {}),
+    teenAge,
+    adultAge,
+    matureAge,
+    elderAge,
+  };
 }
 
 export function getAxisEntryKey(entry: any): string {
@@ -312,14 +458,64 @@ export function generateActorFromSpec(
   const omittedSet = new Set<string>();
   const axisSummaryParts: string[] = [];
 
+  // Pre-resolve exact age & race-derived size before axis loop (independent of axis declaration order)
+  const exactAgeCfg = ag?.exactAge;
+  const useExactAge = isExactAgeEnabledForRole(compiled, role);
+  const ageFlagKey = exactAgeCfg?.ageFlagKey || 'age';
+  const ageAxisKey = exactAgeCfg?.ageAxisKey || 'ageCurve';
+  const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
+  const sizeAxisKey = exactAgeCfg?.sizeAxisKey || 'size';
+  const effectiveAxisValues: Record<string, string | undefined> = { ...(spec.axisValues || {}) };
+  let resolvedAgeSize: ResolvedAgeAndSize | null = null;
+
+  if (useExactAge) {
+    const applicableAxes = getApplicableAxes(compiled, role);
+    const speciesAxis = applicableAxes.find((ax) => ax.key === speciesAxisKey);
+    const ageAxis = applicableAxes.find((ax) => ax.key === ageAxisKey);
+    const pickedSpecies = speciesAxis
+      ? findAxisEntry(compiled, speciesAxis, spec.axisValues?.[speciesAxisKey], rng)
+      : null;
+    if (pickedSpecies?.key) {
+      effectiveAxisValues[speciesAxisKey] = pickedSpecies.key;
+    }
+    let prePickedAgeCurve = spec.axisValues?.[ageAxisKey];
+    if (spec.age === undefined && ageAxis && String(prePickedAgeCurve || '').trim().toLowerCase() === 'random') {
+      const rolledAgeCurve = findAxisEntry(compiled, ageAxis, 'random', rng);
+      prePickedAgeCurve = rolledAgeCurve?.key;
+    }
+    resolvedAgeSize = resolveAgeAndSizeFromSpecies(compiled, {
+      role,
+      age: spec.age,
+      speciesKey: pickedSpecies?.key,
+      ageCurveKey: prePickedAgeCurve,
+      explicitSizeKey: spec.axisValues?.[sizeAxisKey],
+    });
+    if (resolvedAgeSize.age !== undefined) {
+      actor.flags[ageFlagKey] = resolvedAgeSize.age;
+    }
+    if (resolvedAgeSize.ageCurveKey) {
+      effectiveAxisValues[ageAxisKey] = resolvedAgeSize.ageCurveKey;
+    }
+    if (resolvedAgeSize.sizeKey) {
+      effectiveAxisValues[sizeAxisKey] = resolvedAgeSize.sizeKey;
+    }
+  }
+
   // Process compositional scaling axes
   for (const axis of getApplicableAxes(compiled, role)) {
-    const picked = findAxisEntry(compiled, axis, spec.axisValues?.[axis.key], rng);
+    const picked = findAxisEntry(compiled, axis, effectiveAxisValues[axis.key], rng);
     if (!picked || !picked.entry) continue;
     const vals = picked.entry.values || {};
+    const isExactAgeAxis = Boolean(resolvedAgeSize?.age !== undefined && axis.key === ageAxisKey);
     actor.flags[axis.key] = picked.key;
-    actor.flags[`${axis.key}Label`] = picked.label;
-    axisSummaryParts.push(`${axis.label}: ${picked.label}`);
+    actor.flags[`${axis.key}Label`] = isExactAgeAxis
+      ? (resolvedAgeSize!.ageCurveLabel || cleanAxisLabel(picked.label))
+      : picked.label;
+    axisSummaryParts.push(
+      isExactAgeAxis
+        ? `${axis.label}: ${resolvedAgeSize!.age} (${actor.flags[`${axis.key}Label`]})`
+        : `${axis.label}: ${picked.label}`
+    );
 
     const eff = axis.effects || {};
     if (eff.levelFromKey && explicitLevel === undefined) {
@@ -397,7 +593,22 @@ export function generateActorFromSpec(
       }
     }
     if (eff.appearanceSlot) {
-      if (picked.entry.appearance && typeof picked.entry.appearance === 'object') {
+      if (isExactAgeAxis && eff.appearanceSlot === 'age') {
+        const exactAgeNum = resolvedAgeSize!.age!;
+        const ageProse =
+          picked.key === 'child'
+            ? `${exactAgeNum}-year-old child`
+            : picked.key === 'teen'
+              ? `${exactAgeNum}-year-old teenager`
+              : `${exactAgeNum}-year-old`;
+        const baseTags = picked.entry.appearance?.imageTags;
+        profileMods.appearanceEntries!.push({
+          slot: 'age',
+          priority: picked.entry.appearance?.priority ?? axis.appearancePriority ?? 35,
+          prose: ageProse,
+          ...(baseTags ? { imageTags: baseTags } : {}),
+        });
+      } else if (picked.entry.appearance && typeof picked.entry.appearance === 'object') {
         profileMods.appearanceEntries!.push({
           ...picked.entry.appearance,
           slot: isValidAppearanceSlot(picked.entry.appearance.slot) ? picked.entry.appearance.slot : eff.appearanceSlot,
@@ -673,15 +884,20 @@ export function createActorGenDraft(
           ? 'npc'
           : roles[0] || 'pc';
   const draftRolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
+  const exactAgeCfg = compiled.manifest.actorGenerator?.exactAge;
   const axisValues: Record<string, string> = {};
-  for (const ax of getApplicableAxes(compiled, role)) {
+  for (const ax of getEditableAxes(compiled, role)) {
     axisValues[ax.key] = overrides.axisValues?.[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
   }
+  const defaultAgeStr = isExactAgeEnabledForRole(compiled, role)
+    ? String(exactAgeCfg?.defaultAge ?? 24)
+    : '';
   return {
     mode: overrides.mode || 'pick_mode',
     name: overrides.name || '',
     role,
     level: overrides.level ?? (compiled.manifest.actorGenerator?.defaultLevel ?? 1),
+    age: overrides.age !== undefined ? String(overrides.age) : defaultAgeStr,
     playerControlled: overrides.playerControlled ?? (typeof draftRolePc === 'boolean' ? draftRolePc : role === 'pc'),
     archetype: overrides.archetype || 'none',
     axisValues,
@@ -694,10 +910,17 @@ export function createActorGenDraft(
 
 export function syncDraftAxesForRole(compiled: CompiledRuleset, draft: ActorGenDraft): void {
   const nextAxes: Record<string, string> = {};
-  for (const ax of getApplicableAxes(compiled, draft.role)) {
+  for (const ax of getEditableAxes(compiled, draft.role)) {
     nextAxes[ax.key] = draft.axisValues[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
   }
   draft.axisValues = nextAxes;
+  if (isExactAgeEnabledForRole(compiled, draft.role)) {
+    if (!String(draft.age || '').trim()) {
+      draft.age = String(compiled.manifest.actorGenerator?.exactAge?.defaultAge ?? 24);
+    }
+  } else {
+    draft.age = '';
+  }
   const allowed = getClassesForRole(compiled, draft.role);
   if (draft.archetype !== 'none' && draft.archetype !== 'random' && !allowed.some((c) => c.key === draft.archetype || c.label === draft.archetype)) {
     draft.archetype = 'none';
@@ -705,12 +928,15 @@ export function syncDraftAxesForRole(compiled: CompiledRuleset, draft: ActorGenD
 }
 
 export function buildSpecFromDraft(draft: ActorGenDraft): ActorGenSpec {
+  const rawAge = String(draft.age ?? '').trim();
+  const parsedAge = rawAge !== '' && Number.isFinite(Number(rawAge)) ? Math.trunc(Number(rawAge)) : undefined;
   if (draft.builtSpec) {
     return {
       ...draft.builtSpec,
       name: draft.name.trim() || draft.builtSpec.name,
       role: draft.role || draft.builtSpec.role,
       level: draft.level || draft.builtSpec.level,
+      ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       playerControlled: draft.playerControlled,
     };
   }
@@ -718,6 +944,7 @@ export function buildSpecFromDraft(draft: ActorGenDraft): ActorGenSpec {
     name: draft.name.trim() || undefined,
     role: draft.role,
     level: draft.level,
+    ...(parsedAge !== undefined ? { age: parsedAge } : {}),
     playerControlled: draft.playerControlled,
     archetype: draft.archetype && draft.archetype !== 'none' ? draft.archetype : undefined,
     axisValues: { ...draft.axisValues },
@@ -730,6 +957,7 @@ export function applyPresetToSpec(preset: ActorGeneratorPresetDef, nameOverride?
     role: preset.role,
     faction: preset.faction,
     level: preset.level,
+    ...(preset.age !== undefined ? { age: preset.age } : {}),
     playerControlled: preset.playerControlled,
     archetype: preset.archetype,
     axisValues: preset.axisValues ? { ...preset.axisValues } : undefined,
@@ -770,8 +998,18 @@ export function buildActorPreview(
   const dModParts = Object.entries(dMods).map(([k, v]) => `${k} ${v >= 0 ? `+${v}` : v}`);
   const skills = Object.keys(actor.skillState || {}).filter((sk) => (actor.skillState[sk]?.pts ?? 0) > 0);
   const gear = (actor.inventory || []).map((i) => i.name || i.key).slice(0, 6);
+  const exactAgeCfg = compiled.manifest.actorGenerator?.exactAge;
+  const ageFlagKey = exactAgeCfg?.ageFlagKey || 'age';
+  const ageAxisKey = exactAgeCfg?.ageAxisKey || 'ageCurve';
   const axisSummary = getApplicableAxes(compiled, actor.role)
-    .map((ax) => actor.flags[`${ax.key}Label`])
+    .map((ax) => {
+      const lbl = actor.flags[`${ax.key}Label`];
+      if (!lbl) return '';
+      if (ax.key === ageAxisKey && typeof actor.flags[ageFlagKey] === 'number' && Number.isFinite(actor.flags[ageFlagKey])) {
+        return `Age ${actor.flags[ageFlagKey]} (${lbl})`;
+      }
+      return lbl;
+    })
     .filter(Boolean);
 
   return {
@@ -811,11 +1049,12 @@ export function buildAiActorPrompt(
   const systemPrompt = [
     `You are a JSON character & NPC designer for the TTRPG "${m.name}" (${m.id}).`,
     `Return ONLY valid JSON with NO markdown or commentary.`,
-    `Output shape: { "name": "...", "role": "<role>", "level": 1, "archetype": "<classKey|null>", "axisValues": { "<axisKey>": "<rowKey>" }, "attrPriorities": ["<attrKey>", ...], "grantItems": ["<itemKey>", ...], "appearance": [{ "slot": "<slotId>", "priority": 40, "prose": "...", "imageTags": "comma-separated Danbooru tags", "imageRating": "general|sensitive|questionable|explicit" }], "aiBehaviorHint": "1 short behavioral sentence", "notes": "brief GM note" }`,
+    `Output shape: { "name": "...", "role": "<role>", "level": 1${ag?.exactAge?.enabled ? ', "age": 24' : ''}, "archetype": "<classKey|null>", "axisValues": { "<axisKey>": "<rowKey>" }, "attrPriorities": ["<attrKey>", ...], "grantItems": ["<itemKey>", ...], "appearance": [{ "slot": "<slotId>", "priority": 40, "prose": "...", "imageTags": "comma-separated Danbooru tags", "imageRating": "general|sensitive|questionable|explicit" }], "aiBehaviorHint": "1 short behavioral sentence", "notes": "brief GM note" }`,
     `Valid roles: ${roles}`,
     `Valid classes/archetypes: ${classes || 'none'}`,
     `Valid attributes (case-sensitive): ${attrs}`,
     ...(axisLines.length > 0 ? [`Valid axisValues:\n${axisLines.join('\n')}`] : []),
+    ...(ag?.exactAge?.enabled ? [`Exact age rule: for mortal roles (${(ag.exactAge.appliesToRoles || ['pc', 'companion', 'npc']).join(', ')}), provide an integer "age" and species (when applicable); ageCurve and size are derived automatically from age + species. Creatures still set size directly.`] : []),
     `Valid items (optional starter gear): ${items || 'none'}`,
     `Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}): ${slots}`,
     `Appearance guidance: keep each slot's prose to 3-6 words (noun/modifier phrase). Prefer visible identity slots (subject, build, skin, hair_color, hair_style, eye_color). For consenting adult characters only (never child/teen), you may optionally include auto-occluded base anatomy slots (anatomy_chest, anatomy_front, anatomy_rear with imageRating); omitted base slots are filled deterministically and stay hidden while clothed.`,
@@ -908,8 +1147,33 @@ export function parseAiActorJson(
   const parsedAdultOnlySlots = Array.isArray(m.appearanceConfig?.adultOnlySlots)
     ? new Set<string>(m.appearanceConfig!.adultOnlySlots)
     : ADULT_ONLY_ANATOMY_SLOTS;
+  const rawAge = parsed.age !== undefined && parsed.age !== null && String(parsed.age).trim() !== '' ? Number(parsed.age) : NaN;
+  const exactAgeCfg = m.actorGenerator?.exactAge;
+  const ageAxisKey = exactAgeCfg?.ageAxisKey || 'ageCurve';
+  const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
+  const sizeAxisKey = exactAgeCfg?.sizeAxisKey || 'size';
+  let parsedAge: number | undefined;
+  let derivedAllowIntimate: number | undefined;
+  if (isExactAgeEnabledForRole(compiled, role)) {
+    const resolved = resolveAgeAndSizeFromSpecies(compiled, {
+      role,
+      age: Number.isFinite(rawAge) ? rawAge : undefined,
+      speciesKey: axisValues[speciesAxisKey],
+      ageCurveKey: axisValues[ageAxisKey],
+      explicitSizeKey: Number.isFinite(rawAge) ? undefined : axisValues[sizeAxisKey],
+    });
+    parsedAge = resolved.age;
+    if (resolved.ageCurveKey) {
+      axisValues[ageAxisKey] = resolved.ageCurveKey;
+      derivedAllowIntimate = resolved.ageCurveKey === 'child' || resolved.ageCurveKey === 'teen' ? 0 : 1;
+    }
+    if (resolved.sizeKey) {
+      axisValues[sizeAxisKey] = resolved.sizeKey;
+    }
+  }
+  const juvFlags = derivedAllowIntimate !== undefined ? { ...axisValues, allowIntimate: derivedAllowIntimate } : axisValues;
   const parsedJuvenile = m.actorGenerator?.juvenileWhenExpr
-    ? Boolean(evalExpr(m.actorGenerator.juvenileWhenExpr, { flags: axisValues, actor: { flags: axisValues } }).value)
+    ? Boolean(evalExpr(m.actorGenerator.juvenileWhenExpr, { flags: juvFlags, actor: { flags: juvFlags } }).value)
     : (axisValues.ageCurve === 'child' || axisValues.ageCurve === 'teen');
   const extraAppearance: AppearanceDef[] = [];
   if (Array.isArray(parsed.appearance)) {
@@ -941,6 +1205,7 @@ export function parseAiActorJson(
       name,
       role,
       level,
+      ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       playerControlled: fallback.playerControlled ?? (typeof m.roles?.[role]?.defaultPlayerControlled === 'boolean' ? m.roles[role].defaultPlayerControlled : role === 'pc'),
       archetype,
       axisValues,

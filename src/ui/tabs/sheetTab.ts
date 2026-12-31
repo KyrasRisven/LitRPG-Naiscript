@@ -1,8 +1,10 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import {
   getActorGeneratorRoles,
-  getApplicableAxes,
   getAxisOptions,
+  getEditableAxes,
+  isExactAgeEnabledForRole,
+  resolveAgeAndSizeFromSpecies,
 } from '../../engine/actorGenerator.ts';
 import { getActorUnlockedAchievements } from '../../engine/achievements.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
@@ -47,7 +49,22 @@ function renderActorStudioModal(
   const studioImgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Tags';
   if (mode === 'npc_builder') {
     const allowedClasses = getClassesForRole(compiled, draft.role);
-    const axes = getApplicableAxes(compiled, draft.role);
+    const axes = getEditableAxes(compiled, draft.role);
+    const useExactAge = isExactAgeEnabledForRole(compiled, draft.role);
+    const exactAgeCfg = compiled.manifest.actorGenerator?.exactAge;
+    const speciesAxisKey = exactAgeCfg?.speciesAxisKey || 'species';
+    const rawDraftAge = String(draft.age ?? '').trim();
+    const defaultAge = exactAgeCfg?.defaultAge ?? 24;
+    const parsedDraftAge = rawDraftAge !== '' && Number.isFinite(Number(rawDraftAge))
+      ? Number(rawDraftAge)
+      : defaultAge;
+    const resolvedAge = useExactAge
+      ? resolveAgeAndSizeFromSpecies(compiled, {
+          role: draft.role,
+          age: parsedDraftAge,
+          speciesKey: draft.axisValues?.[speciesAxisKey],
+        })
+      : null;
     const axisBtns = axes.slice(0, 6).map((ax) => {
       const opts = getAxisOptions(compiled, ax);
       const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
@@ -93,6 +110,27 @@ function renderActorStudioModal(
               uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
               uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
             ], { marginTop: '2px', alignItems: 'center' }),
+          ]
+        : []),
+      ...(useExactAge && resolvedAge
+        ? [
+            uiRow([
+              uiText('Age:', { fontSize: UI_FONT.xs, fontWeight: '600', marginRight: '3px' }),
+              {
+                type: 'textInput',
+                placeholder: String(resolvedAge.age ?? defaultAge),
+                style: { width: '54px', fontSize: UI_FONT.xs },
+                onChange: (v: string) => actions.onActorGenInput?.('age', v),
+              },
+              uiBtn('-5', () => actions.onActorGenAge?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 4px' }),
+              uiBtn('-1', () => actions.onActorGenAge?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 4px' }),
+              uiBtn('+1', () => actions.onActorGenAge?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 4px' }),
+              uiBtn('+5', () => actions.onActorGenAge?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 4px' }),
+            ], { marginTop: '2px', alignItems: 'center' }),
+            uiText(
+              `Age ${resolvedAge.age} · ${resolvedAge.ageCurveLabel || 'Adult'} · Size: ${resolvedAge.sizeLabel || 'Medium'}`,
+              { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '1px' }
+            ),
           ]
         : []),
       ...(allowedClasses.length > 0
@@ -582,7 +620,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     if (actor.traits.length > 0) {
       detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
-    for (const line of flagSummary.slice(0, 6)) {
+    for (const line of flagSummary.slice(0, 8)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
     }
     if (behaviorText) {

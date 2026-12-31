@@ -829,3 +829,143 @@ test('Cast Roster delete button requires two-step confirmation', async () => {
   assert.equal(host.getState().store.actors[ally.id], undefined, 'Confirm must remove actor');
   assert.ok(host.getState().store.actors[hero.id], 'Other actors must remain intact');
 });
+
+test('Exact age replaces humanoid Age/Size toggles and derives life stage and size from species', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const {
+    createActorGenDraft,
+    generateActorFromSpec,
+    parseAiActorJson,
+  } = await loadSrc('engine/actorGenerator.ts');
+  const { buildCharacterProse } = await loadSrc('host/characterLorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+
+  // 1. Actor Studio UI hides Age/Size axis toggles for pc/npc, shows exact Age controls; creature shows Size toggle
+  store.ui.activeTab = 'sheet';
+  store.ui.pendingDecision = {
+    kind: 'actor_gen',
+    prompt: 'Actor Studio',
+    draft: createActorGenDraft(loaded.compiled, { mode: 'npc_builder', role: 'pc', age: 24, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } }),
+  };
+  let pcNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
+  assert.ok(pcNodes.length <= 120, `pc npc_builder exceeded 120 nodes: ${pcNodes.length}`);
+  assert.ok(pcNodes.some((n) => n.type === 'text' && String(n.text).includes('Age 24 · Prime Adult · Size: Small')));
+  assert.ok(!pcNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Size:')), 'Humanoid builder must not show Size toggle');
+  assert.ok(!pcNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Age:')), 'Humanoid builder must not show Age curve toggle');
+
+  store.ui.pendingDecision = {
+    kind: 'actor_gen',
+    prompt: 'Actor Studio',
+    draft: createActorGenDraft(loaded.compiled, { mode: 'npc_builder', role: 'creature' }),
+  };
+  const creatureNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
+  assert.ok(creatureNodes.length <= 120, `creature npc_builder exceeded 120 nodes: ${creatureNodes.length}`);
+  assert.ok(creatureNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Size:')), 'Creature builder must keep Size toggle');
+  assert.ok(!creatureNodes.some((n) => n.type === 'text' && String(n.text) === 'Age:'), 'Creature builder must not show exact Age input');
+
+  // 2. Species + exact age derivation and prose smoothing
+  const humanChild = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Pip', role: 'npc', age: 9, axisValues: { roleTemplate: 'civilian', species: 'human', susceptibility: 'standard' } },
+    { rng: createRng(101), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(humanChild.flags.age, 9);
+  assert.equal(humanChild.flags.ageCurve, 'child');
+  assert.equal(humanChild.flags.size, 'small');
+  assert.equal(humanChild.flags.allowIntimate, 0);
+  assert.ok(!(humanChild.profileMods?.appearanceEntries || []).some((e) => e.slot === 'anatomy_chest'));
+
+  const humanAdult = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Aldric', role: 'pc', age: 24, axisValues: { roleTemplate: 'standard', species: 'human', susceptibility: 'standard' } },
+    { rng: createRng(102), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(humanAdult.flags.age, 24);
+  assert.equal(humanAdult.flags.ageCurve, 'adult');
+  assert.equal(humanAdult.flags.size, 'medium');
+  assert.ok(buildCharacterProse(loaded.compiled, store, humanAdult.id).includes('Aldric is 24 years old'));
+
+  const elfAdult = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Liriel', role: 'npc', age: 120, axisValues: { roleTemplate: 'standard', species: 'elf', susceptibility: 'standard' } },
+    { rng: createRng(103), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(elfAdult.flags.age, 120);
+  assert.equal(elfAdult.flags.ageCurve, 'adult');
+  assert.equal(elfAdult.flags.ageCurveLabel, 'Prime Adult');
+  assert.equal(elfAdult.flags.size, 'medium');
+  const elfProse = buildCharacterProse(loaded.compiled, store, elfAdult.id);
+  assert.ok(elfProse.includes('Liriel is a 120-year-old graceful elf with pointed ears'), elfProse);
+
+  const faeAdult = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Tamsin', role: 'npc', age: 24, axisValues: { roleTemplate: 'standard', species: 'fae_touched', susceptibility: 'standard' } },
+    { rng: createRng(104), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(faeAdult.flags.ageCurve, 'adult');
+  assert.equal(faeAdult.flags.size, 'small');
+
+  const faeChild = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    { name: 'Nori', role: 'npc', age: 9, axisValues: { roleTemplate: 'civilian', species: 'fae_touched', susceptibility: 'standard' } },
+    { rng: createRng(105), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(faeChild.flags.ageCurve, 'child');
+  assert.equal(faeChild.flags.size, 'tiny');
+  assert.equal(faeChild.flags.allowIntimate, 0);
+
+  // 3. AI parser strips adult-only anatomy slots for exact juvenile age and derives size
+  const aiParsed = parseAiActorJson(
+    JSON.stringify({
+      name: 'Wisp',
+      role: 'npc',
+      age: 10,
+      axisValues: { species: 'fae_touched', size: 'large' },
+      appearance: [
+        { slot: 'eye_color', prose: 'silver eyes', imageTags: 'silver eyes' },
+        { slot: 'anatomy_chest', prose: 'adult chest', imageTags: 'nsfw', imageRating: 'explicit' },
+      ],
+    }),
+    loaded.compiled,
+    { role: 'npc' }
+  );
+  assert.equal(aiParsed.ok, true);
+  assert.equal(aiParsed.spec.age, 10);
+  assert.equal(aiParsed.spec.axisValues.ageCurve, 'child');
+  assert.equal(aiParsed.spec.axisValues.size, 'tiny');
+  assert.ok(aiParsed.spec.extraAppearance.every((e) => e.slot === 'eye_color'));
+
+  // 4. Slash command /npc gen supports numeric exact age
+  const cmdRes = await runSlashCommand(loaded.compiled, store, '/npc gen npc age=10 name=TinyPip');
+  assert.equal(cmdRes.ok, true, cmdRes.message);
+  const cmdActor = store.actors[store.activeActorId];
+  assert.equal(cmdActor.flags.age, 10);
+  assert.equal(cmdActor.flags.ageCurve, 'child');
+  assert.equal(cmdActor.flags.size, 'small');
+
+  // 5. Actor Studio age stepper updates live readout through host handler
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === '+ Actor Studio').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Build Character').callback();
+  const agePlus = getLastPanel().filter((n) => n.type === 'button' && n.text === '+5');
+  assert.ok(agePlus.length >= 2, 'Expected +5 buttons for level and age');
+  await agePlus[1].callback();
+  assert.ok(host.getState().store.ui.pendingDecision.draft.age === '29');
+});

@@ -14,6 +14,7 @@
       "resolve",
       "allure",
       "defaultSize",
+      "sizeStepDelta",
       "allowIntimate",
       "statusPoiseBonus"
     ],
@@ -31,6 +32,7 @@
           "resolve": -3,
           "allure": -1,
           "defaultSize": "small",
+          "sizeStepDelta": -1,
           "allowIntimate": 0,
           "statusPoiseBonus": 0
         },
@@ -50,6 +52,7 @@
           "resolve": -2,
           "allure": 0,
           "defaultSize": "medium",
+          "sizeStepDelta": 0,
           "allowIntimate": 0,
           "statusPoiseBonus": 0
         },
@@ -69,6 +72,7 @@
           "resolve": 0,
           "allure": 0,
           "defaultSize": "medium",
+          "sizeStepDelta": 0,
           "allowIntimate": 1,
           "statusPoiseBonus": 0
         },
@@ -87,6 +91,7 @@
           "resolve": 1,
           "allure": 0,
           "defaultSize": "medium",
+          "sizeStepDelta": 0,
           "allowIntimate": 1,
           "statusPoiseBonus": 0
         },
@@ -106,6 +111,7 @@
           "resolve": 3,
           "allure": 0,
           "defaultSize": "medium",
+          "sizeStepDelta": 0,
           "allowIntimate": 1,
           "statusPoiseBonus": 1
         },

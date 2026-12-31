@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 19,
+  schemaVersion: 20,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.16',
+  version: '1.0.17',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1946,21 +1946,33 @@ const TRI_STATE_CORE_MANIFEST = {
       currencyResourceKey: 'coin',
       currencyColumnKey: 'priceMinSp',
     },
+    exactAge: {
+      enabled: true,
+      appliesToRoles: ['pc', 'companion', 'npc'],
+      defaultAge: 24,
+      minAge: 6,
+      maxAge: 999,
+      ageFlagKey: 'age',
+      ageAxisKey: 'ageCurve',
+      speciesAxisKey: 'species',
+      sizeAxisKey: 'size',
+    },
     presets: [
       {
         id: 'pc_starter',
         label: 'New PC (Lv.1)',
         role: 'pc',
         level: 1,
+        age: 24,
         playerControlled: true,
         archetype: 'random',
-        axisValues: { roleTemplate: 'standard', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' },
+        axisValues: { roleTemplate: 'standard', susceptibility: 'standard' },
         grantItems: ['everyday_top', 'everyday_bottom', 'travel_boots', 'underwear_top', 'underwear_bottom', 'recovery_tonic'],
       },
-      { id: 'companion_std', label: 'Companion', role: 'companion', level: 1, archetype: 'random', axisValues: { roleTemplate: 'standard', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' } },
-      { id: 'civilian', label: 'Civilian NPC', role: 'npc', level: 1, axisValues: { roleTemplate: 'civilian', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' } },
+      { id: 'companion_std', label: 'Companion', role: 'companion', level: 1, age: 24, archetype: 'random', axisValues: { roleTemplate: 'standard', susceptibility: 'standard' } },
+      { id: 'civilian', label: 'Civilian NPC', role: 'npc', level: 1, age: 24, axisValues: { roleTemplate: 'civilian', susceptibility: 'standard' } },
       { id: 'minion', label: 'Minion', role: 'creature', level: 1, axisValues: { roleTemplate: 'minion', apexAge: 'none', size: 'medium', susceptibility: 'standard' } },
-      { id: 'elite_rival', label: 'Elite Rival', role: 'npc', faction: 'hostile', level: 4, archetype: 'random', axisValues: { roleTemplate: 'elite', ageCurve: 'adult', size: 'medium', susceptibility: 'stoic' } },
+      { id: 'elite_rival', label: 'Elite Rival', role: 'npc', faction: 'hostile', level: 4, age: 32, archetype: 'random', axisValues: { roleTemplate: 'elite', susceptibility: 'stoic' } },
       { id: 'apex_boss', label: 'Apex Boss', role: 'creature', faction: 'hostile', level: 9, axisValues: { roleTemplate: 'boss', apexAge: 'young', size: 'large', susceptibility: 'imperious' } },
     ],
     encounterTemplates: [
@@ -2026,13 +2038,14 @@ const TRI_STATE_CORE_MANIFEST = {
     aiDraftEnabled: true,
     aiDraftMaxTokens: 900,
     aiDraftTemperature: 0.5,
-    aiPromptHint: 'Use lowercase attribute keys (might, grace, vigor, wits, resolve, allure). Choose fitting axisValues for roleTemplate, ageCurve (pc/companion/npc) or apexAge (creature), size, and susceptibility. Provide Danbooru-style imageTags.',
+    aiPromptHint: 'Use lowercase attribute keys (might, grace, vigor, wits, resolve, allure). For pc/companion/npc provide an exact integer age (ageCurve and size are derived automatically from age + species). For creatures choose apexAge and size. Provide Danbooru-style imageTags.',
     aiExample: {
       name: 'Captain Vane',
       role: 'npc',
       level: 4,
+      age: 48,
       archetype: 'vanguard',
-      axisValues: { roleTemplate: 'elite', ageCurve: 'mature', size: 'medium', susceptibility: 'stoic' },
+      axisValues: { roleTemplate: 'elite', susceptibility: 'stoic' },
       attrPriorities: ['might', 'vigor', 'resolve'],
       grantItems: ['balanced_blade', 'reinforced_vest'],
       appearance: [
@@ -2385,7 +2398,9 @@ const TRI_STATE_CORE_MANIFEST = {
     nodeBudget: { maxVisibleListRows: 10, maxLogEntries: 3 },
     profileFields: [
       { key: 'roleTemplateLabel', label: 'Template', exposeToMemory: false },
-      { key: 'ageCurveLabel', label: 'Age', exposeToMemory: false },
+      { key: 'speciesLabel', label: 'Species', exposeToMemory: false },
+      { key: 'age', label: 'Age', exposeToMemory: false },
+      { key: 'ageCurveLabel', label: 'Life Stage', exposeToMemory: false },
       { key: 'apexAgeLabel', label: 'Apex Growth', exposeToMemory: false },
       { key: 'sizeLabel', label: 'Size', exposeToMemory: false },
       { key: 'susceptibilityLabel', label: 'Susceptibility', exposeToMemory: false },

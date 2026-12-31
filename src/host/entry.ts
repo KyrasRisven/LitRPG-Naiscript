@@ -44,8 +44,10 @@ import {
   endEncounter,
   generateActorFromSpec,
   getActorGeneratorRoles,
-  getApplicableAxes,
   getAxisOptions,
+  getEditableAxes,
+  isExactAgeEnabledForRole,
+  resolveAgeAndSizeFromSpecies,
   parseAiActorJson,
   spawnEncounter,
   spawnNarrativeHostiles,
@@ -1589,10 +1591,23 @@ export async function registerInterpreterHost(
       store.stateRev++;
       await commitMutation(false);
     },
-    onActorGenInput: (field: 'name' | 'concept', value: string) => {
+    onActorGenInput: (field: 'name' | 'concept' | 'age', value: string) => {
       if (store.ui.pendingDecision?.kind === 'actor_gen') {
         store.ui.pendingDecision.draft[field] = String(value ?? '');
       }
+    },
+    onActorGenAge: async (delta: number) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const cfg = compiled.manifest.actorGenerator?.exactAge;
+      const minAge = typeof cfg?.minAge === 'number' && Number.isFinite(cfg.minAge) ? Math.trunc(cfg.minAge) : 6;
+      const maxAge = typeof cfg?.maxAge === 'number' && Number.isFinite(cfg.maxAge) ? Math.trunc(cfg.maxAge) : 999;
+      const defAge = typeof cfg?.defaultAge === 'number' && Number.isFinite(cfg.defaultAge) ? Math.trunc(cfg.defaultAge) : 24;
+      const raw = String(draft.age ?? '').trim();
+      const cur = raw !== '' && Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : defAge;
+      draft.age = String(Math.max(minAge, Math.min(maxAge, cur + delta)));
+      store.stateRev++;
+      await commitMutation(false);
     },
     onActorGenCycleRole: async () => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
@@ -1634,7 +1649,7 @@ export async function registerInterpreterHost(
     onActorGenCycleAxis: async (axisKey: string) => {
       if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
       const draft = store.ui.pendingDecision.draft;
-      const ax = getApplicableAxes(compiled, draft.role).find((a) => a.key === axisKey);
+      const ax = getEditableAxes(compiled, draft.role).find((a) => a.key === axisKey);
       if (!ax) return;
       const opts = getAxisOptions(compiled, ax).map((o) => o.key);
       if (opts.length === 0) return;
@@ -1648,11 +1663,23 @@ export async function registerInterpreterHost(
       const draft = store.ui.pendingDecision.draft;
       const allowed = getClassesForRole(compiled, draft.role);
       draft.archetype = allowed.length > 0 ? allowed[Math.floor(Math.random() * allowed.length)].key : 'none';
-      for (const ax of getApplicableAxes(compiled, draft.role)) {
+      for (const ax of getEditableAxes(compiled, draft.role)) {
         const opts = getAxisOptions(compiled, ax).filter((o) => o.key !== 'none');
         if (opts.length > 0) {
           draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
         }
+      }
+      if (isExactAgeEnabledForRole(compiled, draft.role)) {
+        const cfg = compiled.manifest.actorGenerator?.exactAge;
+        const speciesAxisKey = cfg?.speciesAxisKey || 'species';
+        const maxAge = typeof cfg?.maxAge === 'number' && Number.isFinite(cfg.maxAge) ? Math.trunc(cfg.maxAge) : 999;
+        const bounds = resolveAgeAndSizeFromSpecies(compiled, {
+          role: draft.role,
+          speciesKey: draft.axisValues?.[speciesAxisKey],
+        });
+        const lo = bounds.adultAge;
+        const hi = Math.max(lo, Math.min(maxAge, Math.max(lo + 35, Math.round(bounds.matureAge * 1.1))));
+        draft.age = String(lo + Math.floor(Math.random() * (hi - lo + 1)));
       }
       draft.builtSpec = null;
       store.stateRev++;

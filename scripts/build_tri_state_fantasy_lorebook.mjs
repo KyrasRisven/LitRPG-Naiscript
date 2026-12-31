@@ -29,10 +29,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const TRI_STATE_FANTASY_MANIFEST = {
-  schemaVersion: 19,
+  schemaVersion: 20,
   id: 'tri_state_fantasy',
   name: 'Tri-State LitRPG: Fantasy',
-  version: '1.0.11',
+  version: '1.0.12',
   extends: 'tri_state_core',
   description:
     'High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.',
@@ -2013,11 +2013,11 @@ const TRI_STATE_FANTASY_MANIFEST = {
       },
     ],
     presets: [
-      { id: 'cutpurse_t0', label: 'Cutpurse (Lv.1)', role: 'npc', level: 1, axisValues: { roleTemplate: 'standard', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' }, grantItems: ['iron_dagger'] },
+      { id: 'cutpurse_t0', label: 'Cutpurse (Lv.1)', role: 'npc', level: 1, age: 22, axisValues: { roleTemplate: 'standard', species: 'human', susceptibility: 'standard' }, grantItems: ['iron_dagger'] },
       { id: 'mire_slime_t0', label: 'Mire Slime (Lv.2)', role: 'creature', level: 2, axisValues: { roleTemplate: 'minion', apexAge: 'none', size: 'medium', susceptibility: 'immune' } },
-      { id: 'watchman_t1', label: 'Watchman (Lv.4)', role: 'npc', level: 4, axisValues: { roleTemplate: 'standard', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' }, grantItems: ['watch_baton', 'brigandine_coat'] },
+      { id: 'watchman_t1', label: 'Watchman (Lv.4)', role: 'npc', level: 4, age: 34, axisValues: { roleTemplate: 'standard', species: 'human', susceptibility: 'standard' }, grantItems: ['watch_baton', 'brigandine_coat'] },
       { id: 'briar_dryad_t1', label: 'Briar Dryad (Lv.5)', role: 'creature', level: 5, axisValues: { roleTemplate: 'standard', apexAge: 'none', size: 'medium', susceptibility: 'vulnerable' }, grantItems: ['living_vine_sash'] },
-      { id: 'velvet_duelist_t2', label: 'Velvet Duelist (Lv.7)', role: 'npc', level: 7, archetype: 'blade_dancer', axisValues: { roleTemplate: 'elite', ageCurve: 'adult', species: 'human', size: 'medium', susceptibility: 'standard' }, grantItems: ['duelist_rapier', 'silk_mail_doublet', 'silk_cape'] },
+      { id: 'velvet_duelist_t2', label: 'Velvet Duelist (Lv.7)', role: 'npc', level: 7, age: 28, archetype: 'blade_dancer', axisValues: { roleTemplate: 'elite', species: 'human', susceptibility: 'standard' }, grantItems: ['duelist_rapier', 'silk_mail_doublet', 'silk_cape'] },
       { id: 'abyssal_dragon_t4', label: 'Abyssal Dragon (Lv.19)', role: 'creature', level: 19, axisValues: { roleTemplate: 'boss', apexAge: 'ancient', size: 'gargantuan', susceptibility: 'imperious' }, spawnEpithets: ['Abyss-Born', 'Cinder-Crowned', 'Obsidian', 'Ruin-Mawed', 'Void-Scaled', 'Ash-Winged'] },
       { id: 'goblin_pilferer_t0', label: 'Goblin Pilferer (Lv.1)', role: 'creature', level: 1, axisValues: { roleTemplate: 'minion', apexAge: 'none', size: 'small', susceptibility: 'standard' }, grantItems: ['iron_dagger'] },
       { id: 'velvet_mimic_t0', label: 'Velvet Chest Mimic (Lv.3)', role: 'creature', level: 3, axisValues: { roleTemplate: 'standard', apexAge: 'none', size: 'medium', susceptibility: 'immune' } },
@@ -2057,13 +2057,14 @@ const TRI_STATE_FANTASY_MANIFEST = {
       fiend: ['Eclipse-Crowned', 'Brimstone', 'Contract-Bound', 'Velvet-Horned', 'Abyss-Sworn'],
     },
     aiPromptHint:
-      'High-fantasy Tri-State character. Choose a fitting fantasy species (human, elf, half_elf, dwarf, tiefling, beastkin, fae_touched, dragonkin) and class (knight_errant, arcanist, blade_dancer, sylvan_warden, dawn_cleric, shadow_rogue, runic_alchemist, court_minstrel).',
+      'High-fantasy Tri-State character. Choose a fitting fantasy species (human, elf, half_elf, dwarf, tiefling, beastkin, fae_touched, dragonkin), exact integer age (life stage & size derive automatically from age + species), and class (knight_errant, arcanist, blade_dancer, sylvan_warden, dawn_cleric, shadow_rogue, runic_alchemist, court_minstrel).',
     aiExample: {
       name: 'Seraphina Vale',
       role: 'npc',
       level: 5,
+      age: 115,
       archetype: 'blade_dancer',
-      axisValues: { roleTemplate: 'elite', ageCurve: 'adult', species: 'elf', size: 'medium', susceptibility: 'standard' },
+      axisValues: { roleTemplate: 'elite', species: 'elf', susceptibility: 'standard' },
       attrPriorities: ['grace', 'allure', 'wits'],
       grantItems: ['duelist_rapier', 'silk_cape'],
       appearance: [

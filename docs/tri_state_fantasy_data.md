@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.11` · **Schema:** `v19` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.12` · **Schema:** `v20` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -240,16 +240,16 @@
 
 Kind: `list_1d` · Dice: `1d8`
 
-| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `defaultSize` | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `1` | Human | human | `0` | `0` | `0` | `0` | `0` | `0` | medium | Versatile mortal baseline. |
-| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | — |
-| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | — |
-| `4` | Mountain Dwarf | dwarf | `1` | `-1` | `2` | `0` | `0` | `0` | medium | — |
-| `5` | Fiend-Blooded (Tiefling) | tiefling | `0` | `0` | `0` | `1` | `-1` | `2` | medium | — |
-| `6` | Beastkin | beastkin | `0` | `2` | `0` | `1` | `-1` | `0` | medium | — |
-| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | medium | — |
-| `8` | Dragon-Blooded | dragonkin | `2` | `-1` | `0` | `0` | `1` | `0` | medium | — |
+| Range | Label | `key` | `might` | `grace` | `vigor` | `wits` | `resolve` | `allure` | `defaultSize` | `childSize` | `teenAge` | `adultAge` | `matureAge` | `elderAge` | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1` | Human | human | `0` | `0` | `0` | `0` | `0` | `0` | medium | small | `13` | `18` | `46` | `65` | Versatile mortal baseline. |
+| `2` | High / Wood Elf | elf | `0` | `1` | `-1` | `0` | `0` | `1` | medium | small | `13` | `18` | `350` | `550` | — |
+| `3` | Half-Elf | half_elf | `0` | `0` | `0` | `1` | `0` | `1` | medium | small | `13` | `18` | `90` | `140` | — |
+| `4` | Mountain Dwarf | dwarf | `1` | `-1` | `2` | `0` | `0` | `0` | medium | small | `13` | `18` | `180` | `280` | — |
+| `5` | Fiend-Blooded (Tiefling) | tiefling | `0` | `0` | `0` | `1` | `-1` | `2` | medium | small | `13` | `18` | `55` | `85` | — |
+| `6` | Beastkin | beastkin | `0` | `2` | `0` | `1` | `-1` | `0` | medium | small | `13` | `18` | `42` | `60` | — |
+| `7` | Sylvan Fae-Touched | fae_touched | `-2` | `1` | `0` | `0` | `0` | `2` | small | tiny | `13` | `18` | `200` | `350` | — |
+| `8` | Dragon-Blooded | dragonkin | `2` | `-1` | `0` | `0` | `1` | `0` | medium | small | `13` | `18` | `120` | `200` | — |
 
 ### Fantasy Character Names (`fantasy_names`)
 

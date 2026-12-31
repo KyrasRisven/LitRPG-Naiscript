@@ -31,6 +31,7 @@ import {
   createActorGenDraft,
   endEncounter,
   generateActorFromSpec,
+  isExactAgeEnabledForRole,
   spawnEncounter,
 } from '../engine/actorGenerator.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
@@ -358,15 +359,21 @@ export async function runSlashCommand(
         axisAliasMap[ax.key.toLowerCase()] = ax.key;
         for (const al of ax.cliAliases || []) axisAliasMap[al.toLowerCase()] = ax.key;
       }
+      const numericAge = kv.age && /^\d+$/.test(kv.age) && isExactAgeEnabledForRole(compiled, role)
+        ? Number(kv.age)
+        : undefined;
       if (Object.keys(axisAliasMap).length > 0) {
         for (const [k, v] of Object.entries(kv)) {
+          if (numericAge !== undefined && (k === 'age' || axisAliasMap[k] === (compiled.manifest.actorGenerator?.exactAge?.ageAxisKey || 'ageCurve'))) {
+            continue;
+          }
           if (axisAliasMap[k]) axisValues[axisAliasMap[k]] = v;
         }
       }
       if (Object.keys(axisValues).length === 0) {
         if (kv.template) axisValues.roleTemplate = kv.template;
         if (kv.roletemplate) axisValues.roleTemplate = kv.roletemplate;
-        if (kv.age) axisValues.ageCurve = kv.age;
+        if (numericAge === undefined && kv.age) axisValues.ageCurve = kv.age;
         if (kv.agecurve) axisValues.ageCurve = kv.agecurve;
         if (kv.apex) axisValues.apexAge = kv.apex;
         if (kv.apexage) axisValues.apexAge = kv.apexage;
@@ -378,6 +385,7 @@ export async function runSlashCommand(
         role,
         name: kv.name ? kv.name.replace(/_/g, ' ') : undefined,
         level: kv.lv ? Number(kv.lv) : kv.level ? Number(kv.level) : undefined,
+        ...(numericAge !== undefined ? { age: numericAge } : {}),
         archetype: kv.class || kv.archetype,
         axisValues,
       };

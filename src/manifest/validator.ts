@@ -950,6 +950,23 @@ export function validateManifest(
     checkEpithetMap('actorGenerator.spawnEpithetsByType', m.actorGenerator.spawnEpithetsByType);
     checkAst('actorGenerator.juvenileWhenExpr', m.actorGenerator.juvenileWhenExpr);
     checkAst('actorGenerator.suppressAdultAppearanceWhenExpr', m.actorGenerator.suppressAdultAppearanceWhenExpr);
+    if (m.actorGenerator.exactAge) {
+      const ea = m.actorGenerator.exactAge;
+      for (const k of ['minAge', 'maxAge', 'defaultAge'] as const) {
+        if (ea[k] !== undefined && (typeof ea[k] !== 'number' || !Number.isFinite(ea[k]))) {
+          errors.push(`actorGenerator.exactAge.${k} must be a finite number.`);
+        }
+      }
+      if (
+        typeof ea.minAge === 'number' &&
+        Number.isFinite(ea.minAge) &&
+        typeof ea.maxAge === 'number' &&
+        Number.isFinite(ea.maxAge) &&
+        ea.minAge > ea.maxAge
+      ) {
+        errors.push(`actorGenerator.exactAge.minAge (${ea.minAge}) must be <= maxAge (${ea.maxAge}).`);
+      }
+    }
     for (const pool of m.actorGenerator.appearancePools || []) {
       if (!isAllowedSlot(pool?.slot)) {
         errors.push(`actorGenerator.appearancePools references invalid appearance slot '${pool?.slot}'.`);
