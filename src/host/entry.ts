@@ -41,11 +41,13 @@ import {
   buildAiActorPrompt,
   buildSpecFromDraft,
   createActorGenDraft,
+  endEncounter,
   generateActorFromSpec,
   getActorGeneratorRoles,
   getApplicableAxes,
   getAxisOptions,
   parseAiActorJson,
+  spawnEncounter,
   syncDraftAxesForRole,
 } from '../engine/actorGenerator.ts';
 import {
@@ -785,10 +787,12 @@ export async function registerInterpreterHost(
     },
     onRunCheck: async (checkId: string) => {
       const draft = store.ui.rollDraft || {};
+      const cDef = compiled.manifest.resolution?.checks?.[checkId];
+      const dcArg = cDef?.mode === 'target_number' && draft.dc !== undefined ? `${draft.dc}` : '';
       const res = await runSlashCommand(
         compiled,
         store,
-        `/roll ${checkId} ${draft.attr || ''} ${draft.dc ?? ''}`.trim(),
+        `/roll ${checkId} ${draft.attr || ''} ${dcArg}`.trim(),
         { readShard, onSelectManifest: actions.onSelectManifest }
       );
       appendLog(store, res.message);
@@ -920,6 +924,24 @@ export async function registerInterpreterHost(
         store.stateRev++;
         await commitMutation(false);
       }
+    },
+    onCycleActionTarget: async () => {
+      const others = Object.values(store.actors).filter((a) => a.id !== store.activeActorId && a.inScene);
+      if (others.length === 0) return;
+      const idx = others.findIndex((a) => a.id === store.ui.actionTargetId);
+      store.ui.actionTargetId = others[(idx + 1) % others.length].id;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onCycleActorFaction: async (actorId: string) => {
+      const target = store.actors[actorId];
+      if (!target) return;
+      const order = ['party', 'neutral', 'hostile'];
+      const cur = order.indexOf(target.faction || 'neutral');
+      target.faction = order[(cur + 1) % order.length];
+      store.stateRev++;
+      appendLog(store, `${target.name} faction → ${target.faction}`);
+      await commitMutation(true);
     },
     onCopyText: async (text: string, label = 'Text') => {
       const clean = String(text || '').trim();
@@ -1386,10 +1408,25 @@ export async function registerInterpreterHost(
     },
     onRollEncounter: async () => {
       pushSnapshot(store);
+      const hasTemplates = (compiled.manifest.actorGenerator?.encounterTemplates?.length || 0) > 0;
+      if (hasTemplates && !compiled.manifest.stage?.encounterTableSize) {
+        const res = spawnEncounter(compiled, store, 'random');
+        appendLog(store, res.message);
+        toast(res.message, res.ok ? 'success' : 'warning');
+        await commitMutation(true);
+        return;
+      }
       const res = rollStageEncounter(compiled, store);
       const msg = res.ok && res.entry ? `Encounter [${res.roll}]: ${res.entry.label}` : 'No encounter table.';
       appendLog(store, msg);
       toast(msg, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onEndEncounter: async () => {
+      pushSnapshot(store);
+      const res = endEncounter(compiled, store, { removeDefeated: true });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
     onAdvanceTime: async (minutes: number) => {

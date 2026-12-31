@@ -9,6 +9,7 @@ import type {
   AppearanceDef,
   AppearanceSlot,
   CompiledRuleset,
+  EncounterTemplateDef,
   ImageRating,
   Rng,
   StoreState,
@@ -24,7 +25,8 @@ import {
   rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
 import { createInitialActor } from '../state/store.ts';
-import { buildEncounterTable } from './stage.ts';
+import { buildEncounterTable, setSceneMode } from './stage.ts';
+import { endTurnTracker, startTurnTracker } from './turns.ts';
 
 const ACTOR_GEN_IMAGE_RATINGS: readonly ImageRating[] = ['general', 'sensitive', 'questionable', 'explicit'];
 
@@ -79,6 +81,7 @@ function rollAppearancePoolEntry(
 export interface ActorGenSpec {
   name?: string;
   role?: string;
+  faction?: string;
   level?: number;
   playerControlled?: boolean;
   archetype?: string;
@@ -260,7 +263,12 @@ export function generateActorFromSpec(
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 14) || 'actor';
   const id = `${role}_${slug}_${count}_${rng.rollDie(999)}`;
 
-  const actor = createInitialActor(compiled, id, name, { role, playerControlled, seed: rng.rollDie(100000) });
+  const actor = createInitialActor(compiled, id, name, {
+    role,
+    faction: spec.faction ?? m.roles?.[role]?.defaultFaction ?? (role === 'pc' || role === 'companion' ? 'party' : role === 'creature' ? 'hostile' : 'neutral'),
+    playerControlled,
+    seed: rng.rollDie(100000),
+  });
   actor.level = level;
   actor.inScene = spec.inScene !== false;
 
@@ -718,6 +726,7 @@ export function applyPresetToSpec(preset: ActorGeneratorPresetDef, nameOverride?
   return {
     name: nameOverride?.trim() || undefined,
     role: preset.role,
+    faction: preset.faction,
     level: preset.level,
     playerControlled: preset.playerControlled,
     archetype: preset.archetype,
@@ -939,5 +948,121 @@ export function parseAiActorJson(
       aiBehaviorHint,
       notes,
     },
+  };
+}
+
+export function spawnEncounter(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  templateIdOrRandom = 'random',
+  opts: { rng?: Rng } = {}
+): { ok: boolean; template?: EncounterTemplateDef; spawned: ActorRuntimeState[]; message: string } {
+  const rng = opts.rng ?? createRng();
+  const templates = compiled.manifest.actorGenerator?.encounterTemplates || [];
+  if (templates.length === 0) {
+    return { ok: false, spawned: [], message: 'No encounterTemplates defined for this ruleset.' };
+  }
+  const q = String(templateIdOrRandom || 'random').trim().toLowerCase();
+  let template: EncounterTemplateDef | undefined;
+  if (!q || q === 'random') {
+    const venue = store.stage.fields?.venueType;
+    const matching = venue
+      ? templates.filter((t) => !t.venueTypes?.length || t.venueTypes.includes(venue))
+      : templates;
+    const pool = matching.length > 0 ? matching : templates;
+    template = pool[rng.rollDie(pool.length) - 1];
+  } else {
+    template = templates.find((t) => t.id.toLowerCase() === q || t.label.toLowerCase() === q)
+      || templates.find((t) => t.id.toLowerCase().includes(q) || t.label.toLowerCase().includes(q));
+  }
+  if (!template) {
+    return { ok: false, spawned: [], message: `Unknown encounter '${templateIdOrRandom}'. Available: ${templates.map((t) => t.id).join(', ')}` };
+  }
+
+  const activeActor = store.actors[store.activeActorId];
+  const baseLevel = Math.max(1, activeActor?.level || 1);
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const spawned: ActorRuntimeState[] = [];
+
+  for (const sp of template.spawns || []) {
+    const preset = sp.presetId ? presets.find((p) => p.id === sp.presetId) : undefined;
+    const rawCount = sp.countExpr ? Number(evalExpr(sp.countExpr, { actor: activeActor, stage: store.stage, world: store.world }, { rng }).value ?? 1) : 1;
+    const count = Math.max(1, Math.min(6, Math.round(rawCount)));
+    for (let i = 0; i < count; i++) {
+      const baseSpec = preset ? applyPresetToSpec(preset) : {};
+      const role = sp.role || baseSpec.role || 'creature';
+      const faction = sp.faction || baseSpec.faction || (role === 'npc' ? 'neutral' : 'hostile');
+      const lv = Math.max(1, baseLevel + (sp.levelOffset ?? 0));
+      const baseName = sp.namePrefix || preset?.label || getRoleLabel(compiled, role);
+      const name = count > 1 ? `${baseName} ${i + 1}` : baseName;
+      const gen = generateActorFromSpec(
+        compiled,
+        store,
+        {
+          ...baseSpec,
+          name,
+          role,
+          faction,
+          level: lv,
+          playerControlled: false,
+          axisValues: { ...(baseSpec.axisValues || {}), ...(sp.axisValues || {}) },
+        },
+        { rng, commit: true, switchTo: false }
+      );
+      spawned.push(gen.actor);
+    }
+  }
+
+  const firstHostile = spawned.find((a) => a.faction === 'hostile') || spawned[0];
+  if (firstHostile) store.ui.actionTargetId = firstHostile.id;
+  if (template.mode && compiled.manifest.sceneModes?.[template.mode]) {
+    setSceneMode(compiled, store, template.mode, { rng });
+  }
+  if (template.startTurns) {
+    startTurnTracker(compiled, store, { rng });
+  }
+  store.stateRev++;
+  const summary = `Encounter: ${template.label} (${spawned.map((a) => `${a.name} Lv.${a.level}`).join(', ')})`;
+  return { ok: true, template, spawned, message: summary };
+}
+
+export function endEncounter(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  opts: { removeDefeated?: boolean; rng?: Rng } = {}
+): { ok: boolean; removedCount: number; message: string } {
+  const removeDefeated = opts.removeDefeated !== false;
+  if (store.turns?.active) {
+    endTurnTracker(store);
+  }
+  let removedCount = 0;
+  for (const [id, actor] of Object.entries(store.actors)) {
+    if (actor.playerControlled || actor.faction === 'party') continue;
+    const isHostile = actor.faction === 'hostile';
+    const defeated = (actor.res?.hp ?? 1) <= 0 || (actor.conditions || []).some((c) => c.key === 'swayed');
+    if (isHostile && defeated) {
+      if (removeDefeated) {
+        delete store.actors[id];
+        removedCount++;
+      } else {
+        actor.inScene = false;
+      }
+    }
+  }
+  if (store.ui.actionTargetId && (!store.actors[store.ui.actionTargetId] || !store.actors[store.ui.actionTargetId].inScene)) {
+    store.ui.actionTargetId = undefined;
+  }
+  if (store.activeActorId && !store.actors[store.activeActorId]) {
+    store.activeActorId = Object.keys(store.actors)[0] || '';
+  }
+  const defMode = compiled.manifest.defaultSceneMode || 'social';
+  if (store.stage.mode === 'combat' && compiled.manifest.sceneModes?.[defMode]) {
+    setSceneMode(compiled, store, defMode, { rng: opts.rng });
+  }
+  store.stateRev++;
+  return {
+    ok: true,
+    removedCount,
+    message: `Encounter ended${removedCount > 0 ? ` (${removedCount} defeated hostile${removedCount === 1 ? '' : 's'} cleared)` : ''}.`,
   };
 }

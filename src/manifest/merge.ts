@@ -98,6 +98,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
         ...cloneValue(og),
         ...(og.axes ? { axes: mergeKeyedArray(bg.axes || [], og.axes, 'key') } : {}),
         ...(og.presets ? { presets: mergeKeyedArray(bg.presets || [], og.presets, 'id') } : {}),
+        ...(og.encounterTemplates ? { encounterTemplates: mergeKeyedArray(bg.encounterTemplates || [], og.encounterTemplates, 'id') } : {}),
         ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
         ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
       };

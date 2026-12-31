@@ -188,18 +188,21 @@ export function executeHookActions(
         break;
       }
       case 'delta_resource': {
+        if (act.target === 'target' && !ctx.target && !ctx.defender) break;
         const targetId = resolveTargetActorId(store, act.target, ctx);
+        const resKey = act.resource === '$weapon.damageResource' ? (ctx.weapon?.damageResource || 'hp') : act.resource;
+        const dmgType = act.damageType === '$weapon.damageType' ? (ctx.weapon?.damageType || '') : act.damageType;
         const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         if (deps.applyResourceDelta) {
           const sub = deps.applyResourceDelta(
             compiled,
             store,
-            { targetId, resource: act.resource, delta, sourceTag: act.sourceTag, damageType: act.damageType },
+            { targetId, resource: resKey, delta, sourceTag: act.sourceTag, damageType: dmgType, causedBy: ctx.actor?.id || ctx.self?.id },
             { ...deps, depth: depth + 1 }
           );
           if (sub?.cues) out.cues.push(...sub.cues);
         } else if (store.actors[targetId]) {
-          store.actors[targetId].res[act.resource] = (store.actors[targetId].res[act.resource] ?? 0) + delta;
+          store.actors[targetId].res[resKey] = (store.actors[targetId].res[resKey] ?? 0) + delta;
           store.stateRev++;
         }
         break;
@@ -216,6 +219,7 @@ export function executeHookActions(
         break;
       }
       case 'remove_condition': {
+        if (act.target === 'target' && !ctx.target && !ctx.defender) break;
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
         if (actor) {

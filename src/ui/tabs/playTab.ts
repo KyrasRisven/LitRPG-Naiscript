@@ -267,29 +267,39 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       let targetRows: any[] = [];
       let selectedTargetId = '';
       if (ag.targetActorPicker) {
-        const eligible = Object.values(store.actors).filter(
-          (a) => a.id !== actor.id && (!ag.targetRoles?.length || ag.targetRoles.includes(a.role))
-        );
-        if (eligible.length === 0) continue;
-        selectedTargetId = eligible.some((a) => a.id === store.ui.actionTargetId)
-          ? store.ui.actionTargetId!
-          : eligible[0].id;
-        targetRows = [
-          uiRow(
-            eligible.slice(0, 4).map((a) =>
-              uiBtn(
-                a.name.slice(0, 10),
-                () => actions.onSetActionTarget?.(a.id),
-                {
-                  ...(a.id === selectedTargetId ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
-                  fontSize: UI_FONT.xxs,
-                  padding: '1px 4px',
-                }
-              )
+        const eligible = Object.values(store.actors)
+          .filter((a) => a.id !== actor.id && a.inScene && (!ag.targetRoles?.length || ag.targetRoles.includes(a.role)))
+          .sort((a, b) => {
+            const aOpp = actor.faction && a.faction && a.faction !== actor.faction ? 0 : 1;
+            const bOpp = actor.faction && b.faction && b.faction !== actor.faction ? 0 : 1;
+            if (aOpp !== bOpp) return aOpp - bOpp;
+            const aLive = (a.res?.hp ?? 1) > 0 ? 0 : 1;
+            const bLive = (b.res?.hp ?? 1) > 0 ? 0 : 1;
+            return aLive - bLive;
+          });
+        if (eligible.length > 0) {
+          selectedTargetId = eligible.some((a) => a.id === store.ui.actionTargetId)
+            ? store.ui.actionTargetId!
+            : eligible[0].id;
+          targetRows = [
+            uiRow(
+              eligible.slice(0, 4).map((a) => {
+                const hpBit = a.resMax?.hp > 0 ? ` ${a.res.hp ?? 0}` : '';
+                const shBit = a.shields?.ward && a.shields.ward.cur > 0 ? `+${a.shields.ward.cur}S` : '';
+                return uiBtn(
+                  `${a.name.slice(0, 9)}${hpBit}${shBit}`,
+                  () => actions.onSetActionTarget?.(a.id),
+                  {
+                    ...(a.id === selectedTargetId ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+                    fontSize: UI_FONT.xxs,
+                    padding: '1px 4px',
+                  }
+                );
+              }),
+              { marginBottom: '2px' }
             ),
-            { marginBottom: '2px' }
-          ),
-        ];
+          ];
+        }
       }
       const safetyCmd = compiled.manifest.safetyOverride?.command?.toLowerCase();
       const btns = (ag.buttons || [])
@@ -322,8 +332,12 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     if (stageDef) {
       ctrlBtns.push(uiBtn(`Roll ${stageDef.label}`, () => actions.onGenerateStage?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
-    if (stageDef?.encounterTableSize) {
+    const hasEncTemplates = (compiled.manifest.actorGenerator?.encounterTemplates?.length || 0) > 0;
+    if (stageDef?.encounterTableSize || hasEncTemplates) {
       ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
+    }
+    if (hasEncTemplates && store.turns?.active) {
+      ctrlBtns.push(uiBtn('End Enc', () => actions.onEndEncounter?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
     const timeBtns = compiled.manifest.ui?.timeAdvanceButtons || [
       { label: '+10m', minutes: 10 },

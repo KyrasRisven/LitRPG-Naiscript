@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `13`
-> **Schema Fingerprint:** `b98b6a5d46fc929f`
+> **Schema Version:** `14`
+> **Schema Fingerprint:** `c31ed00e75f14f4d`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -430,9 +430,11 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ActorGeneratorAxisEffectsDef`: `attrArrayKey`, `attrDeltas`, `attrBaselines`, `levelFromKey`, `resourceMults`, `shieldPool` (`resource`, `ratioKey`, `label`), `derivedMods`, `skillMods`, `trainedSkillCountKey`, `flagKeys`, `appearanceSlot`, `omitResourcesWhenKey` (`flagKey`, `resources`).
 - `ActorGeneratorAxisDef`: `key`, `label`, `tableId`, `appliesToRoles`, `defaultEntryKey`, `optional`, `effects`.
 - `ActorGeneratorLevelScalingDef`: `evenLevelAttrStep`, `asiLevels`, `attrCap`, `grantClassFeaturesToLevel`, `tierTableId`.
-- `ActorGeneratorPresetDef`: `id`, `label`, `role`, `level`, `playerControlled`, `archetype`, `axisValues`, `grantItems`, `runChargen`.
+- `ActorGeneratorPresetDef`: `id`, `label`, `role`, `faction`, `level`, `playerControlled`, `archetype`, `axisValues`, `grantItems`, `runChargen`.
+- `EncounterSpawnDef`: `presetId`, `role`, `faction`, `countExpr`, `levelOffset`, `axisValues`, `namePrefix`.
+- `EncounterTemplateDef`: `id`, `label`, `mode`, `startTurns`, `venueTypes`, `spawns`.
 - `ActorGeneratorAppearancePoolDef`: `slot`, `tableId`, `appliesToRoles`, `adultOnly`, `priority`.
-- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `presets`, `appearancePools`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
+- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `presets`, `encounterTemplates`, `appearancePools`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
 
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.
@@ -885,7 +887,8 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 - **`AppearanceConfigDef`:** `slots`, `adultOnlySlots`, `garmentStateFallbacks` (`proseSuffix`, `imageTagsSuffix`).
 - **`ItemDef`:** `alwaysActive`, `equippable`, `immuneSlotGroupIds`, `actsAsSlotGroupIds`, `blocksItemTags`, `damagePoolGainMod`, `damagePoolGainMult`, `resourceCapExpr`, `shieldPool.label`, `splitResourceGain.promoteCueTemplate`, `petTemplate.resources`.
 - **`CheckDef`:** `moduleFlag`.
-- **`RoleDef`:** `defaultPlayerControlled`.
+- **`RoleDef`:** `defaultPlayerControlled`, `defaultFaction`.
+- **`ResolutionDef` & `CheckDef` & `ItemDef`:** `unarmedWeapon` (`WeaponStatsDef`: `damageExpr`, `critDamageExpr`, `damageResource`, `damageType`, `attackAttr`, `requiresCapability`, `onHitActions`), `dcExpr`, `opposedDefendExpr`, `weapon`.
 - **`ClassDef` & `SkillSystemDef`:** `startingSkillPts`, `defaultStartingPts`.
 - **`EquipmentDef`:** `defaultLayerId`, `slotGroups[].clothingStateEnabled`, `slotGroups[].tidyActionLabel`, `slotGroups[].slots[].skipPenaltyWhen`.
 - **`CurseDef`:** `removalRules[].proseCue`.

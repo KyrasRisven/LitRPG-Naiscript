@@ -1,7 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, HookAction, Rng, StoreState } from '../core/types.ts';
 import { evalExpr, rollDiceChannel } from '../expr/evaluator.ts';
-import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
+import { aggregateActorItemMods, getItemDef } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { computeSlotGroupPenalties } from './bodyGear.ts';
@@ -12,6 +12,11 @@ export interface CheckResult {
   checkId: string;
   mode: string;
   total: number;
+  dc?: number;
+  defenderId?: string;
+  defenderName?: string;
+  defenderRoll?: number;
+  weaponName?: string;
   outcomeId: string;
   outcomeLabel: string;
   isFailure?: boolean;
@@ -94,14 +99,42 @@ export function runCheck(
   }
   const computed = getActorComputed(compiled, store, actorId);
   let resolvedDefenderId = opts.defenderId;
-  if (!resolvedDefenderId && cDef.mode === 'opposed') {
-    const others = Object.values(store.actors).filter((a) => a.id !== actorId && a.inScene);
-    const fillRole = compiled.manifest.stage?.encounterFillRole;
-    const preferred = fillRole ? others.find((a) => a.role === fillRole) : undefined;
-    resolvedDefenderId = preferred?.id || others[0]?.id;
+  if (!resolvedDefenderId && (cDef.mode === 'opposed' || cDef.mode === 'attack_vs_derived')) {
+    const activeTarget = store.ui.actionTargetId ? store.actors[store.ui.actionTargetId] : undefined;
+    if (activeTarget && activeTarget.id !== actorId && activeTarget.inScene) {
+      resolvedDefenderId = activeTarget.id;
+    } else {
+      const others = Object.values(store.actors).filter((a) => a.id !== actorId && a.inScene);
+      const living = others.filter((a) => (a.res?.hp ?? 1) > 0);
+      const pool = living.length > 0 ? living : others;
+      const oppFaction = actor.faction ? pool.find((a) => a.faction && a.faction !== actor.faction) : undefined;
+      const fillRole = compiled.manifest.stage?.encounterFillRole;
+      const preferred = oppFaction || (fillRole ? pool.find((a) => a.role === fillRole) : undefined);
+      resolvedDefenderId = preferred?.id || pool[0]?.id;
+    }
   }
   const defender = resolvedDefenderId ? store.actors[resolvedDefenderId] : undefined;
   const defenderComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
+
+  // Resolve active weapon (or unarmed baseline)
+  const equippedWeapons = (actor.inventory || [])
+    .filter((i) => i?.equipped)
+    .map((i) => ({ item: i, def: getItemDef(compiled, i.key) }))
+    .filter((x) => Boolean(x.def?.weapon));
+  equippedWeapons.sort((a, b) => (a.def?.slot === 'held_main' ? -1 : b.def?.slot === 'held_main' ? 1 : 0));
+  const usableWeapon = equippedWeapons.find(({ def }) => {
+    const req = def?.weapon?.requiresCapability;
+    return !req || computed.capabilities.has(req);
+  });
+  const unarmedDef = compiled.manifest.resolution?.unarmedWeapon || {
+    damageExpr: '1d4 + max(mod.might, mod.grace)',
+    critDamageExpr: '2d4 + max(mod.might, mod.grace)',
+    damageResource: 'hp',
+    damageType: 'bludgeoning',
+  };
+  const activeWeaponDef = usableWeapon?.def?.weapon || unarmedDef;
+  const activeWeaponName = usableWeapon?.def?.name || 'Unarmed';
+  const activeWeaponIsUnarmed = !usableWeapon;
 
   const choice: Record<string, any> = {};
   for (const inp of cDef.inputs || []) {
@@ -115,7 +148,7 @@ export function runCheck(
     for (const [k, v] of Object.entries(opts.inputs)) choice[k] = v;
   }
 
-  let effectiveAttrKey = opts.attr || '';
+  let effectiveAttrKey = opts.attr || activeWeaponDef.attackAttr || '';
   const activeCombatMods = (itemMods?.combatMods || []).filter((cm) => {
     if (Array.isArray(cm.checkIds) && cm.checkIds.length > 0 && !cm.checkIds.includes(checkId)) return false;
     if (cm.when) {
@@ -206,10 +239,14 @@ export function runCheck(
     }
   }
   const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
+  const defenderCtx = defender
+    ? { ...defender, derived: defenderComputed?.derived, attr: defenderComputed?.attr, mod: defenderComputed?.mod }
+    : undefined;
   const baseCtx: Record<string, any> = {
     actor,
     self: actor,
-    defender: defender ? { ...defender, derived: defenderComputed?.derived, attr: defenderComputed?.attr, mod: defenderComputed?.mod } : undefined,
+    defender: defenderCtx,
+    target: defenderCtx,
     attr: computed.attr,
     attrDieSizes: computed.attrDieSizes,
     mod: computed.mod,
@@ -225,9 +262,42 @@ export function runCheck(
     defenderAttr: opts.defenderAttr ?? (defenderComputed && effectiveAttrKey ? (defenderComputed.attr[effectiveAttrKey] ?? 0) : 0),
     dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0) + pDieMod,
     resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0) + pResMod,
-    dc: opts.dc ?? cDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10,
+    dc: typeof opts.dc === 'number' ? opts.dc : (cDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10),
     bp: opts.bp ?? 0,
     sim: {},
+  };
+
+  // Dynamic DC & True Opposed Roll
+  let defenderRoll: number | undefined;
+  if (typeof opts.dc !== 'number') {
+    if (cDef.mode === 'opposed' && defender && cDef.opposedDefendExpr) {
+      defenderRoll = Math.round(
+        Number(evalExpr(compiled.astCache.get(cDef.opposedDefendExpr) ?? cDef.opposedDefendExpr, baseCtx, { rng, helpers }).value ?? baseCtx.dc)
+      );
+      baseCtx.dc = defenderRoll;
+    } else if (cDef.dcExpr) {
+      baseCtx.dc = Math.round(
+        Number(evalExpr(compiled.astCache.get(cDef.dcExpr) ?? cDef.dcExpr, baseCtx, { rng, helpers }).value ?? baseCtx.dc)
+      );
+    }
+  }
+
+  // Weapon damage context (rolled once per attack check)
+  const doubleLeadingDice = (expr: string) =>
+    expr.replace(/^(\s*)(\d+)d(\d+)/i, (_, sp, n, s) => `${sp}${Number(n) * 2}d${s}`);
+  const dmgExpr = activeWeaponDef.damageExpr || '1d4 + max(mod.might, mod.grace)';
+  const critExpr = activeWeaponDef.critDamageExpr || doubleLeadingDice(dmgExpr);
+  const rolledDmg = Math.max(1, Math.round(Number(evalExpr(dmgExpr, baseCtx, { rng, helpers }).value ?? 1)));
+  const rolledCritDmg = Math.max(2, Math.round(Number(evalExpr(critExpr, baseCtx, { rng, helpers }).value ?? rolledDmg * 2)));
+  baseCtx.weapon = {
+    name: activeWeaponName,
+    key: usableWeapon?.def?.key || 'unarmed',
+    isUnarmed: activeWeaponIsUnarmed,
+    damageResource: activeWeaponDef.damageResource || 'hp',
+    damageType: activeWeaponDef.damageType || 'bludgeoning',
+    attackAttr: activeWeaponDef.attackAttr || effectiveAttrKey,
+    damage: rolledDmg,
+    critDamage: rolledCritDmg,
   };
 
   // Handle chained mode
@@ -480,6 +550,8 @@ export function runCheck(
         runOrDefer(m.onFailActions, baseCtx);
       }
     }
+  } else if (cDef.mode === 'attack_vs_derived' && Array.isArray(activeWeaponDef.onHitActions) && activeWeaponDef.onHitActions.length > 0) {
+    runOrDefer(activeWeaponDef.onHitActions, baseCtx);
   }
 
   const resultSummary = matchedOutcomeDef?.resultSummaryExpr
@@ -513,6 +585,10 @@ export function runCheck(
     checkId,
     mode: cDef.mode,
     total,
+    dc: baseCtx.dc,
+    ...(defender ? { defenderId: defender.id, defenderName: defender.name } : {}),
+    ...(defenderRoll !== undefined ? { defenderRoll } : {}),
+    weaponName: activeWeaponName,
     outcomeId,
     outcomeLabel,
     isFailure: isFailOutcome,

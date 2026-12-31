@@ -29,7 +29,9 @@ import {
 import {
   applyPresetToSpec,
   createActorGenDraft,
+  endEncounter,
   generateActorFromSpec,
+  spawnEncounter,
 } from '../engine/actorGenerator.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
@@ -274,6 +276,22 @@ export async function runSlashCommand(
   const cmd = String(rawCmd || '').trim();
   if (!cmd) return { ok: false, message: 'Empty command.' };
   const low = cmd.toLowerCase();
+
+  if (low === '/encounter' || low.startsWith('/encounter ')) {
+    const rest = cmd.slice(10).trim();
+    const restLow = rest.toLowerCase();
+    const templates = compiled.manifest.actorGenerator?.encounterTemplates || [];
+    if (restLow === 'list') {
+      return templates.length > 0
+        ? { ok: true, message: `Encounters: ${templates.map((t) => `${t.id} (${t.label})`).join(', ')}` }
+        : { ok: false, message: 'No encounterTemplates defined for this ruleset.' };
+    }
+    if (restLow === 'end') {
+      return endEncounter(compiled, store, { rng: deps.rng });
+    }
+    const arg = restLow.startsWith('spawn ') ? rest.slice(6).trim() : (rest || 'random');
+    return spawnEncounter(compiled, store, arg, { rng: deps.rng });
+  }
 
   if (low === '/npc' || low.startsWith('/npc ')) {
     const rest = cmd.slice(4).trim();
@@ -1256,6 +1274,21 @@ export async function runSlashCommand(
       store.stateRev++;
       return { ok: true, message: `${found.name} is now ${found.inScene ? 'In Scene' : 'Offstage'}.` };
     }
+    if (restLow.startsWith('faction ')) {
+      const args = rest.slice(8).trim().split(/\s+/).filter(Boolean);
+      const faction = (args[args.length - 1] || '').toLowerCase();
+      const targetName = args.slice(0, -1).join(' ').trim().toLowerCase();
+      if (!targetName || !['party', 'hostile', 'neutral'].includes(faction)) {
+        return { ok: false, message: 'Usage: /actor faction <nameOrId> <party|hostile|neutral>' };
+      }
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === targetName || a.name.toLowerCase() === targetName
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${targetName}` };
+      found.faction = faction;
+      store.stateRev++;
+      return { ok: true, message: `${found.name} faction set to ${faction}.` };
+    }
     if (restLow.startsWith('remove ')) {
       const target = rest.slice(7).trim().toLowerCase();
       const found = Object.values(store.actors).find(
@@ -1281,15 +1314,14 @@ export async function runSlashCommand(
     const attrs = compiled.manifest.attributes || [];
     let checkId = compiled.manifest.resolution?.defaultCheckId;
     let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
-    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 10;
-    let dc = store.ui.rollDraft?.dc ?? defaultDc;
+    let explicitDc: number | undefined;
 
     const unmatchedTokens: string[] = [];
     for (const tok of parts) {
       if (tok in checks) {
         checkId = tok;
       } else if (/^\d+$/.test(tok)) {
-        dc = Number(tok);
+        explicitDc = Number(tok);
       } else {
         const aHit = attrs.find((a) => a.key.toLowerCase() === tok.toLowerCase() || (a.shortLabel || '').toLowerCase() === tok.toLowerCase());
         if (aHit) attrKey = aHit.key;
@@ -1297,6 +1329,11 @@ export async function runSlashCommand(
       }
     }
     if (!checkId) return { ok: false, message: 'No default check defined.' };
+
+    const cDef = checks[checkId];
+    const dcForCheck = explicitDc !== undefined
+      ? explicitDc
+      : (cDef?.mode === 'target_number' ? store.ui.rollDraft?.dc : undefined);
 
     let defenderId: string | undefined;
     if (unmatchedTokens.length > 0) {
@@ -1306,8 +1343,13 @@ export async function runSlashCommand(
       );
       if (hit) defenderId = hit.id;
     }
+    if (!defenderId && store.ui.actionTargetId) {
+      const curTarget = store.actors[store.ui.actionTargetId];
+      if (curTarget && curTarget.id !== store.activeActorId && curTarget.inScene) {
+        defenderId = curTarget.id;
+      }
+    }
 
-    const cDef = checks[checkId];
     const canSpend = cDef?.attackerCanSpend !== false;
     const actor = store.actors[store.activeActorId];
     const hasPendingMod = Boolean(actor?.flags?.pendingCheckMod);
@@ -1322,7 +1364,7 @@ export async function runSlashCommand(
       compiled,
       store,
       checkId,
-      { attr: attrKey, dc, dieMod: boostDie, fixedRoll: deps.fixedRoll, defenderId },
+      { attr: attrKey, ...(dcForCheck !== undefined ? { dc: dcForCheck } : {}), dieMod: boostDie, fixedRoll: deps.fixedRoll, defenderId },
       { rng: deps.rng }
     );
 
@@ -1334,10 +1376,14 @@ export async function runSlashCommand(
       store.ui.rollDraft.boostAttr = 0;
     }
 
+    const shownDc = res.dc ?? dcForCheck ?? cDef?.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10;
+    const vsBit = res.defenderName ? ` vs ${res.defenderName}` : '';
+    const wpnBit = cDef?.mode === 'attack_vs_derived' && res.weaponName ? res.weaponName : attrKey;
+    const oppBit = res.defenderRoll !== undefined ? ' opposed' : '';
     const extra = res.resultSummary ? ` · ${res.resultSummary}` : '';
     return {
       ok: true,
-      message: `${checkId}${attrKey ? ` (${attrKey})` : ''}: ${res.outcomeLabel} (${res.total} vs ${dc})${extra}`,
+      message: `${checkId}${wpnBit ? ` (${wpnBit})` : ''}${vsBit}: ${res.outcomeLabel} (${res.total} vs ${shownDc}${oppBit})${extra}`,
     };
   }
   return { ok: false, message: `Unknown command: ${cmd}` };

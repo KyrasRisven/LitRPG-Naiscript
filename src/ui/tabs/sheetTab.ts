@@ -733,6 +733,11 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
           fontSize: UI_FONT.xs,
           flex: '1',
         }),
+        uiBtn((a.faction || 'neutral')[0].toUpperCase(), () => actions.onCycleActorFaction?.(a.id), {
+          ...(a.faction === 'hostile' ? UI_THEME.dangerBtn : a.faction === 'party' ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
         uiBtn(a.inScene ? 'In' : 'Off', () => actions.onToggleActorInScene?.(a.id), {
           ...(a.inScene ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
           fontSize: UI_FONT.xxs,

@@ -88,9 +88,25 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     uiBtn(c.label, () => actions.onRunCheck?.(c.id), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 4px' })
   );
 
+  const otherInScene = actor ? Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene) : [];
+  const targetActor = otherInScene.find((a) => a.id === store.ui.actionTargetId) || otherInScene[0];
+  const targetRow = targetActor
+    ? [
+        uiRow([
+          uiBtn(`Target: ${targetActor.name.slice(0, 14)} ▸`, () => actions.onCycleActionTarget?.(), {
+            ...UI_THEME.secondaryBtn,
+            flex: '1',
+            fontSize: UI_FONT.xs,
+            padding: '2px 4px',
+          }),
+        ], { marginBottom: '2px' }),
+      ]
+    : [];
+
   out.push(
     uiBox([
       uiText('CHECKS', { fontSize: UI_FONT.base, fontWeight: '600' }),
+      ...targetRow,
       uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: UI_FONT.body })]),
       uiBtn(
         compiled.manifest.resolution?.checks?.[compiled.manifest.resolution.defaultCheckId]?.label || 'Roll Check',

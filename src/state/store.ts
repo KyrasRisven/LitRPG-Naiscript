@@ -26,7 +26,7 @@ export function createInitialActor(
   compiled: CompiledRuleset,
   id: string,
   name: string,
-  opts: { role?: string; seed?: number; playerControlled?: boolean } = {}
+  opts: { role?: string; faction?: string; seed?: number; playerControlled?: boolean } = {}
 ): ActorRuntimeState {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
@@ -99,6 +99,7 @@ export function createInitialActor(
     id,
     name,
     role,
+    ...(opts.faction ?? m.roles?.[role]?.defaultFaction ? { faction: opts.faction ?? m.roles?.[role]?.defaultFaction } : {}),
     inScene: true,
     playerControlled: Boolean(opts.playerControlled),
     level: 1,

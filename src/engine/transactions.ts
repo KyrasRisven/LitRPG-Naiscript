@@ -132,6 +132,28 @@ export function applyResourceDelta(
 
   let remaining = tx.delta;
 
+  // Deplete-pool shield absorption (e.g. HP Ward Shields absorbing incoming negative deltas)
+  if (isDamagePool && rDef?.direction === 'deplete' && remaining < 0 && actor.shields) {
+    let incoming = -remaining;
+    for (const [sKey, shield] of Object.entries(actor.shields)) {
+      if (incoming <= 0) break;
+      if (!shield || shield.cur <= 0) continue;
+      const absorb = Math.min(shield.cur, incoming);
+      shield.cur -= absorb;
+      incoming -= absorb;
+      if (shield.cur <= 0) {
+        const srcDef = getItemDef(compiled, shield.sourceKey);
+        const onBreak = srcDef?.shieldPool?.onBreak;
+        if (onBreak) {
+          const br = executeHookActions(compiled, store, onBreak, { self: actor, actor, target: actor, res: actor.res, derived: computedBefore.derived, tx }, { rng, depth: depth + 1, seenHookIds: seen, applyResourceDelta });
+          out.cues.push(...br.cues);
+        }
+        delete actor.shields[sKey];
+      }
+    }
+    remaining = -incoming;
+  }
+
   // Apply item & facility resource/stress modifiers
   if (remaining > 0) {
     if (itemMods.blockResourceGain.has(tx.resource)) {

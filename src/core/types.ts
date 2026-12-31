@@ -341,12 +341,32 @@ export interface ActorGeneratorPresetDef {
   id: string;
   label: string;
   role: string;
+  faction?: string;
   level?: number;
   playerControlled?: boolean;
   archetype?: string;
   axisValues?: Record<string, string>;
   grantItems?: string[];
   runChargen?: boolean;
+}
+
+export interface EncounterSpawnDef {
+  presetId?: string;
+  role?: string;
+  faction?: string;
+  countExpr?: string;
+  levelOffset?: number;
+  axisValues?: Record<string, string>;
+  namePrefix?: string;
+}
+
+export interface EncounterTemplateDef {
+  id: string;
+  label: string;
+  mode?: string;
+  startTurns?: boolean;
+  venueTypes?: string[];
+  spawns: EncounterSpawnDef[];
 }
 
 export interface ActorGeneratorAppearancePoolDef {
@@ -368,6 +388,7 @@ export interface ActorGeneratorConfigDef {
   axes?: ActorGeneratorAxisDef[];
   levelScaling?: ActorGeneratorLevelScalingDef;
   presets?: ActorGeneratorPresetDef[];
+  encounterTemplates?: EncounterTemplateDef[];
   appearancePools?: ActorGeneratorAppearancePoolDef[];
   nameTablesByRole?: Record<string, string>;
   aiDraftEnabled?: boolean;
@@ -599,10 +620,21 @@ export interface ProgressionDef {
   onLevelUp?: HookAction[];
 }
 
+export interface WeaponStatsDef {
+  damageExpr: string;
+  critDamageExpr?: string;
+  damageResource?: string;
+  damageType?: string;
+  attackAttr?: string;
+  requiresCapability?: string;
+  onHitActions?: HookAction[];
+}
+
 export interface ResolutionDef {
   defaultCheckId: string;
   defaultDc?: number;
   opposedProfBonusDerivedKey?: string;
+  unarmedWeapon?: WeaponStatsDef;
   roundScales?: Record<string, { label: string; secondsPerRound: number; narrative?: NarrativeHook }>;
   defaultRoundScale?: string;
   initiativeSource?: {
@@ -666,6 +698,8 @@ export interface CheckDef {
   mode: 'target_number' | 'opposed' | 'attack_vs_derived' | 'multi_axis' | 'deck_draw' | 'chained' | 'simulation';
   moduleFlag?: string;
   defaultDc?: number;
+  dcExpr?: string;
+  opposedDefendExpr?: string;
   inputs?: Array<{
     key: string;
     label: string;
@@ -881,6 +915,7 @@ export interface ItemDef extends ModifierBundle {
   splitResourceGain?: { resource: string; ratio: number; counterKey: string; promoteAt?: number; promoteRole?: string; promoteName?: string; promoteTraits?: string[]; promoteCueTemplate?: string };
   petTemplate?: { name: string; role?: string; attrs?: Record<string, number>; traits?: string[]; spirit?: number; resources?: Record<string, number> };
   combat?: ItemCombatModDef;
+  weapon?: WeaponStatsDef;
   modes?: ItemModeDef[];
   timers?: ItemTimerDef[];
   activeActions?: ItemActiveActionDef[];
@@ -940,6 +975,7 @@ export interface ClassDef extends ActorTemplateBase {
 export interface RoleDef extends ActorTemplateBase {
   uniqueInStage?: boolean;
   defaultName?: string;
+  defaultFaction?: string;
   defaultPlayerControlled?: boolean;
   allowClasses?: boolean;
   classCount?: number;

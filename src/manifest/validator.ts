@@ -813,6 +813,8 @@ export function validateManifest(
   }
   for (const chk of Object.values(m.resolution?.checks || {})) {
     if (chk.totalExpr) checkAst(`check.${chk.id}.totalExpr`, chk.totalExpr);
+    if (chk.dcExpr) checkAst(`check.${chk.id}.dcExpr`, chk.dcExpr);
+    if (chk.opposedDefendExpr) checkAst(`check.${chk.id}.opposedDefendExpr`, chk.opposedDefendExpr);
     for (const v of chk.variables || []) checkAst(`check.${chk.id}.var.${v.key}`, v.expr);
     for (const out of chk.outcomes || []) checkAst(`check.${chk.id}.outcome.${out.id}.when`, out.when);
     for (const mod of chk.modifiers || []) checkAst(`check.${chk.id}.modifier.${mod.id}.when`, mod.when);
@@ -820,6 +822,16 @@ export function validateManifest(
       if (st.checkId && !checkIds.has(st.checkId)) {
         errors.push(`Check '${chk.id}' step '${st.id}' references unknown checkId '${st.checkId}'.`);
       }
+    }
+  }
+  if (m.resolution?.unarmedWeapon) {
+    checkAst('resolution.unarmedWeapon.damageExpr', m.resolution.unarmedWeapon.damageExpr);
+    checkAst('resolution.unarmedWeapon.critDamageExpr', m.resolution.unarmedWeapon.critDamageExpr);
+  }
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    if (iDef?.weapon) {
+      checkAst(`item.${iKey}.weapon.damageExpr`, iDef.weapon.damageExpr);
+      checkAst(`item.${iKey}.weapon.critDamageExpr`, iDef.weapon.critDamageExpr);
     }
   }
   for (const sa of m.spendActions || []) {
@@ -862,6 +874,15 @@ export function validateManifest(
         if (preset?.role && !(preset.role in roles)) {
           errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
         }
+      }
+    }
+    const presetIds = new Set((m.actorGenerator.presets || []).map((p) => p.id));
+    for (const enc of m.actorGenerator.encounterTemplates || []) {
+      for (const sp of enc.spawns || []) {
+        if (sp.presetId && presetIds.size > 0 && !presetIds.has(sp.presetId)) {
+          errors.push(`actorGenerator encounterTemplate '${enc.id}' references unknown presetId '${sp.presetId}'.`);
+        }
+        if (sp.countExpr) checkAst(`actorGenerator.encounterTemplate.${enc.id}.countExpr`, sp.countExpr);
       }
     }
     checkAst('actorGenerator.juvenileWhenExpr', m.actorGenerator.juvenileWhenExpr);
