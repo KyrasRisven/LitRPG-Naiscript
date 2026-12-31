@@ -36,9 +36,9 @@ Each attribute feeds **at least two derived stats or resource caps**, ensuring b
 | Attribute | Key | Feeds Into | Combat | Social | Intimate |
 | --- | --- | --- | --- | --- | --- |
 | **Might** | `might` | `force`, `stamina` max | Melee damage, grappling, breaking restraints | Intimidation, imposing physical presence | Physical power, pinning, lifting, dominance |
-| **Grace** | `grace` | `evasion`, `tempo` | Accuracy, dodge, initiative, stealth | Poise, sleight of hand, subtle body language | Finesse, flexibility, technique, slipping free |
+| **Grace** | `grace` | `evasion`, `tempo`, `magnetism` | Accuracy, dodge, initiative, stealth | Poise, sleight of hand, subtle body language | Finesse, flexibility, technique, slipping free |
 | **Vigor** | `vigor` | `hp` max, `stamina` max, `force` | Health pool, stamina, resisting stun/poison | Outlasting long galas, holding liquor, stamina | Physical endurance, pacing, resisting exhaustion |
-| **Wits** | `wits` | `evasion`, `tempo`, `magnetism`, `composure` max | Magic/tech potency, tactics, spotting traps | Deduction, catching lies, strategy, lore | Reading subtle cues, clever teasing, clarity |
+| **Wits** | `wits` | `evasion`, `tempo`, `composure` max | Magic/tech potency, tactics, spotting traps | Deduction, catching lies, strategy, lore | Reading subtle cues, clever teasing, clarity |
 | **Resolve** | `resolve` | `poise`, `composure` max | Mental saves, resisting fear/charm/hexes | Composure under pressure, reading motives | Self-control, resisting arousal/trance/submission |
 | **Allure** | `allure` | `poise`, `magnetism` | Morale, taunts, charm/distraction effects | Persuasion, negotiation, leadership, charm | Chemistry, seduction, magnetism, driving desire |
 
@@ -109,7 +109,7 @@ flowchart LR
   resolve["Resolve"] --> poise["Poise"]
   allure["Allure"] --> poise
   allure --> magnetism["Magnetism"]
-  wits --> magnetism
+  grace --> magnetism
 ```
 
 ### Derived Stat Specifications
@@ -120,7 +120,7 @@ flowchart LR
 | **Poise** | `poise` | `10 + mod.resolve + floor(mod.allure / 2)` | Resolve + Allure |
 | **Tempo** | `tempo` | `mod.grace + mod.wits` | Grace + Wits |
 | **Force** | `force` | `mod.might + floor(mod.vigor / 2)` | Might + Vigor |
-| **Magnetism** | `magnetism` | `mod.allure + floor(mod.wits / 2)` | Allure + Wits |
+| **Magnetism** | `magnetism` | `mod.allure + floor(mod.grace / 2)` | Allure + Grace |
 
 *(Optional 6th scaling helper: **`mastery` = `floor((actor.level - 1) / 4) + 2`** — `+2` at Lv. 1–4, `+3` at Lv. 5–8, `+4` at Lv. 9–12, `+5` at Lv. 13–16, `+6` at Lv. 17–20 — used as a universal proficiency bonus on trained combat, social, and intimate skills.)*
 
@@ -151,7 +151,7 @@ flowchart LR
 - **Intimate:** Measures strength for lifting, pinning, holding positions effortlessly, or overpowering/resisting physical restraint.
 
 #### 5. Magnetism (`magnetism`) — *Social & Emotional Pull*
-`mod.allure + floor(mod.wits / 2)`
+`mod.allure + floor(mod.grace / 2)`
 - **Combat:** Potency bonus for taunts, charm/distraction tactics, rallying morale, and hex/seduction attacks that drain enemy `composure`.
 - **Social:** Core modifier for persuasion, negotiation, flirting, leadership, and earning `trust`/`affection` edges.
 - **Intimate:** Directly amplifies how strongly the character's voice, gaze, and touch wear down a partner's `composure` and build `arousal`.
@@ -164,10 +164,10 @@ All 4 active pools stay meaningful in every mode via `stateBands` (qualitative A
 
 | Resource | Key | Direction & Cap | Regen / Decay | Combat | Social | Intimate |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Vitality** | `hp` | Deplete `0 .. (10 + vigor*2 + level*4)` | Slow rest regen | Physical health; `0` = defeat/incapacitated | Low HP triggers visible wound cues that shift NPC sympathy or opportunism | Tracks roughness/aftercare threshold; low HP biases pacing toward gentleness |
-| **Stamina** | `stamina` | Deplete `0 .. (8 + vigor + might + level*2)` | `regenPerHourExpr: "floor(max / 3)"` | Fuels heavy attacks, dodges, spells, escape attempts | Spent on `spendAction` boosts, long galas, holding a facade | Fuels endurance and active pacing; at `0`, applies *Exhausted* |
-| **Composure** | `composure` | Deplete `0 .. (8 + resolve*2 + wits + level*2)` | `regenPerHourExpr: "floor(max / 2)"` | Mental shield vs. fear, taunts, charm, distraction | Social "HP" / poker face; at `0`, blush/slip/lose leverage | Inhibition shield; while `> 0` you keep control; at `0`, `arousal` gains amplify |
-| **Arousal / Heat** | `arousal` | Accumulate `0 .. 100` | `decayPerMinuteExpr: "1"` *(when not escalating)* | Raised by charm/traps; high bands penalize focus & evasion | Creates flustered tension in polite company (e.g., 70+ Heat) | Primary escalation gauge; `100` fires `onMaxCycle` (*Climax* / *Overwhelmed*, drains `stamina`, increments cycle counter) |
+| **Vitality** | `hp` | Deplete `0 .. (12 + vigor + level*4)` | Short Rest `25%`, Long Rest `100%` | Physical health; `0` = defeat/incapacitated | Low HP triggers visible wound cues that shift NPC sympathy or opportunism | Tracks roughness/aftercare threshold; low HP biases pacing toward gentleness |
+| **Stamina** | `stamina` | Deplete `0 .. (10 + floor((vigor + might) / 2) + level*2)` | `regenPerHourExpr: "floor(max / 3)"` | Fuels heavy attacks, dodges, special strikes, escape attempts | Spent on `spendAction` boosts, long galas, holding a facade | Fuels endurance and active pacing; at `0`, applies *Exhausted* |
+| **Composure** | `composure` | Deplete `0 .. (10 + resolve + floor(wits / 2) + level*2)` | `regenPerHourExpr: "floor(max / 2)"` | Mental shield vs. fear, taunts, charm, distraction | Social "HP" / poker face; at `0`, blush/slip/lose leverage | Inhibition shield; while `> 0` you keep control; at `0`, `arousal` gains amplify |
+| **Arousal / Heat** | `arousal` | Accumulate `0 .. 100` | `decayPerMinuteExpr: "1"` *(paused via `decayBlockedWhen` while wearing active/inserted stimulation gear or during `intimate` escalation; static inserts hold a floor of `25`)* | Raised by charm/traps; high bands penalize focus & evasion | Creates flustered tension in polite company (e.g., 60+ Heat) | Primary escalation gauge; `100` fires `onMaxCycle` (*Climax* / *Overwhelmed*, drains `stamina`, increments cycle counter) |
 | **XP** | `xp` | Accumulate counter | N/A | Earned from defeating/surviving threats | Earned from key checks, alliances, secrets, achievements | Earned from bond milestones, composure tests, achievements |
 
 ### Cross-Pool Synergy: The Composure Shield
@@ -175,6 +175,21 @@ When a social slight, taunt, charm attack, or intimate tease hits:
 1. Damage hits **`composure`** first (resisted by `poise`).
 2. While `composure > 0`, the character remains visibly collected.
 3. Once **`composure == 0`**, overflow spills into **`arousal`** (or applies *Flustered* / *Exposed*), giving the AI a crisp qualitative cue that the character's mask has cracked.
+
+### 4.1 Unified Arousal State Bands (`stateBands`) & `onMaxCycle` Resolution
+
+| Band | Label | Mechanical Penalty | Narrative / AN Cue |
+| :---: | --- | --- | --- |
+| **`0–29`** | **Calm / Steady** | None | Composed and focused |
+| **`30–59`** | **Flushed / Distracted** | `-1` `discipline` / `stealth` facade checks; triggers **Stage 1** reaction cues | Subtle warmth, quickened pulse, slightly distracted |
+| **`60–79`** | **Heated / Pressured** | `-1 evasion`, `-2` `discipline` / `persuasion` facade checks; failed facade ticks `+1 social_heat` | Visibly flustered; breath shallow, composure strained |
+| **`80–99`** | **On the Edge** | `-2 evasion`, `-2 poise`, `disadvantage` on focus checks; pushes `composure == 0` targets toward **Stage 3 Swayed** | Barely holding back; trembling, tunnel vision |
+| **`100`** | **`onMaxCycle` — Climax / Overwhelmed** | Optional `discipline` resist (`resistDcExpr: '12 + cycleCount * 2'`, costs `2 stamina`) holds at `95`. On fail/yield: `resetToExpr: '25'`, increments `climax_count`, drains `max(6, floor(stamina_max * 0.25))` `stamina`, applies **`overwhelmed`** (`1` combat turn / `5` narrative min), and adds `+15%` sensitivity (`incomingMultPerCycle: 1.15`, cap `×1.6`) | Peak release / overwhelm; breathless, momentarily unfocused |
+
+### 4.2 Rest, Recovery & `blocksRestRecovery`
+- **Short Rest (`1 hr`, safe):** Restores **`+25% max hp`**, **`+33% max stamina`**, **`+50% max composure`**.
+- **Long Rest (`8 hr` sleep):** Restores **`100%` `hp` / `stamina` / `composure`**, clears **`exhausted`** and **`overwhelmed`**, and resets `climax_count` to `0`.
+- **Restraint / `blocksRestRecovery`:** Sleeping restrained or wearing cursed/locked gear flagged `blocksRestRecovery: true` halves Long Rest recovery (`50%`) and prevents clearing `exhausted`.
 
 ---
 
@@ -204,7 +219,7 @@ These profiles configure `LitRPG-Naiscript`'s Stage 1–4 mode system directly:
 | `observer.maxRelationshipDeltaPerTurn` | `1` | `2` | `2` |
 | `observer.maxTrackDeltaPerTurn` | `2` | `2` | `2` |
 
-*(Safety `lines` and `veils` remain pinned at priority `1000` / `990` in all three modes.)*
+*(Safety `lines` and `veils` remain pinned at priority `1000` / `990` in all three modes. `trackClothingState: false` in `combat`/`social` is intentional: clothing shifts in those modes happen via deterministic actions—**Expose**, **Bold Gambit**, **Tidy**—while the Observer tracks freeform prose clothing changes in `intimate`.)*
 
 ---
 
@@ -224,8 +239,8 @@ Recommended edge types (bounded `-5..5` or `0..10`):
 - **`rival`** — competitive edge (boosts tension and preferred combat targeting)
 
 ### 3. Background Clocks (`tracks`)
-- **`privacy_risk`** *(clock, 4–6 segments)*: Active in semi-public Social/Intimate scenes; emits qualitative `stateBands` (e.g., *Footsteps echo nearby*) and fires an interruption cue on `onFull`.
-- **`social_heat`** *(clock, 6 segments)*: Tracks gossip, scandal, or guards taking notice across scenes.
+- **`privacy_risk`** *(clock, 4–6 segments)*: Active in semi-public Social/Intimate scenes; emits qualitative `stateBands` (e.g., *Footsteps echo nearby*) and fires an interruption cue on `onFull`. Resets when moving to a `private` venue or passing a quiet `perception` check.
+- **`social_heat`** *(clock, 6 segments)*: Tracks gossip, scandal, or guards taking notice across scenes. Adds **`+1` to Social DCs per `2` segments**; decays by `1` per day of keeping a low profile, or clears via `coin` / `favor`.
 
 ### 4. Predefined Narrative Achievements (`achievements`)
 - **Deterministic** (`aiEvaluated: false` + `when`): zero-token milestones (e.g., *Battle Tested* at `actor.level >= 2`, *Iron Will* for surviving `arousal >= 80` with `composure > 0`).
@@ -247,17 +262,21 @@ Recommended edge types (bounded `-5..5` or `0..10`):
 ### Deterministic Damage & Impact
 | Effect Type | Formula | Target Pool |
 | --- | --- | --- |
-| Melee / Unarmed | `1d6 + max(0, derived.force)` *(or weapon die)* | `hp` |
-| Finesse / Ranged | `1d6 + max(0, mod.grace)` *(or weapon die)* | `hp` |
-| Arcane / Tactical | `1d6 + max(0, mod.wits)` | `hp` or `stamina` |
-| Taunt / Social Strike | `1d6 + max(0, derived.magnetism)` | `composure` |
-| Tease / Seduction | `5 + max(0, derived.magnetism) * 3` *(doubled if `composure == 0`)* | `composure` → overflow to `arousal` |
+| Unarmed | `1d4 + max(0, derived.force)` *(`1d6` with unarmed perk/knuckles)* | `hp` |
+| Melee | `weapon die + max(0, derived.force)` *(Section 10.2)* | `hp` |
+| Finesse / Ranged | `weapon die + max(0, mod.grace)` *(Section 10.2)* | `hp` |
+| Tactical / Focus | `focus/tier die + max(0, mod.wits)` *(Section 10.2)* | `hp` or `stamina` |
+| Taunt / Social Strike | `1d6 + max(0, derived.magnetism)` *(+ Charm implement tier bonus)* | `composure` |
+| Tease / Seduction | `1d6 + 3 + max(0, derived.magnetism) * 2` *(+ Charm implement tier bonus)* | `composure` → overflow to `arousal` |
+
+- **Critical Hits (`Nat 20` or `total >= DC + 5`):** Roll base weapon/effect dice **twice** (add flat modifiers once), plus **`+50%` `wear`** on physical crits or **`+1` Disposition step** on social/intimate crits.
+- **Additive `arousal` Multiplier Cap:** Stacking amplifiers (`composure == 0` **`+50%`**, **Bold Gambit** **`+50%`**, target **Exposed** **`+50%`**, **Blindfold + Gag** **`+25%`**) combine **additively** up to a **hard cap of `×2.5` (`+150%`) per action** so single turns cannot trigger runaway double-climaxes.
 
 ### Balanced Cross-Pillar XP Loop
-So players never feel forced to grind combat to progress:
-- **Combat:** Defeating a threat awards `enemyXpExpr` (e.g., `25–100 XP`).
-- **Social:** Winning a high-stakes inflection check, resolving a conflict peacefully, or discovering a major secret awards `15–50 XP` (via check outcome or achievement `onUnlock`).
-- **Intimate:** Reaching bond milestones, enduring high-stakes composure/privacy checks, or unlocking narrative achievements awards `15–50 XP` (via `onUnlock`).
+So players never feel forced to grind combat to progress, **all three pillars scale with level/tier** (exact table in **Section 15.4**):
+- **Combat:** Defeating a threat awards `enemyXpExpr` (e.g., `35 XP` at Lv. 1 up to `750 XP` at Lv. 19).
+- **Social:** Winning high-stakes inflection checks, resolving conflicts peacefully, or uncovering major secrets awards tier-scaled XP matching Combat parity.
+- **Intimate:** Reaching bond milestones, enduring high-stakes composure/privacy checks, or unlocking narrative achievements awards tier-scaled XP via `onUnlock`.
 
 ---
 
@@ -352,7 +371,11 @@ Multi-part sets populate multiple canonical slots cleanly via `appearance.parts[
 ### 9.4 Integrity (`wear`) vs. Positioning (`GarmentState`)
 
 Keep physical damage and positioning strictly separate:
-- **`wear` / `damaged` (Combat / Traps):** Degrades through `degradationBands` (*Intact → Scuffed → Torn/Breached*) and requires **Repair / Mend** or replacement.
+- **`wear` / `damaged` (Combat / Traps):** Attacks apply **`floor(damage * 0.25)`** *(min `1`)* `wear` to the outermost worn layer (**`×2`** on Crits, acid, or shredding attacks; **halved** while Guarding). Degrades through `degradationBands`:
+  - **`67–100%` — Intact:** Full protection and style bonuses.
+  - **`34–66%` — Scuffed:** Minor tears; `-1 poise` in formal scenes.
+  - **`1–33%` — Torn:** Halves armor `evasion` bonus and reveals underlayers (`showBeneath: true`).
+  - **`0%` — Breached:** `0` armor bonus; forces `exposed` until repaired (**Repair / Mend**) or replaced.
 - **`GarmentState` (Social / Intimate):** Tracks `'intact' | 'disheveled' | 'shifted' | 'removed'`, enforces `occludesLower` / `locked` / `curse` guardrails, and resets via `/tidy` / `Tidy / Redress` (as long as the item is not `damaged`).
 
 ### 9.5 Context Budget Rules (Anti-Bloat)
@@ -445,27 +468,27 @@ Restraints are modeled along **3 modular axes**—**Body Zone × Binding Geometr
 | Binding Configuration | `evasion` / `tempo` | Check / Stat Debuffs | `blocksCapabilities` | Cross-Pillar Impact |
 | --- | :---: | --- | --- | --- |
 | **Unlinked Wrist Cuffs** | `0` | `0` | None *(ready anchor)* | **Social:** Suspicious if visible; **Combat/Intimate:** Can be clipped/linked in 1 action |
-| **Wrists in Front — Long Chain** *(~18–24")* | `-1 evasion`, `-1 tempo` | `-1` melee/ranged attacks; `-1` fine tasks | `two_handed_weapons` | Can still hold a 1H weapon/focus, drink, write, or attempt `pick` (`-1`) |
-| **Wrists in Front — Short Chain / Close-Bound** *(~2–6")* | `-2 evasion`, `-2 tempo` | `-3` melee/ranged & `force` grapples; `-2` fine tasks | `two_handed_weapons`, `climbing`, `wide_somatic` | Hands forced to move together; `pick` self-lock at `-3` (`disadvantage`) |
-| **Wrists Linked to Waist Belt** *(front/side D-rings)* | `-2 evasion`, `-2 tempo` | `-3` arm reach; cannot guard face/chest | `two_handed_weapons`, `weapon_use`, `climbing`, `parry` | Arms pinned to hips; **Social:** Clear captivity unless concealed under `outerwear` |
-| **Wrists Behind Back — Long Chain** | `-3 evasion`, `-2 tempo` | `-4` arm/balance checks; cannot reach front | `weapon_use`, `fine_manipulation`, `climbing`, `front_reach` | **Combat:** Cannot attack with arms or break a fall; **Intimate:** Front exposed (`-1 poise`) |
-| **Wrists Behind Back — Short / Rigid / Elbow-Bound** | `-4 evasion`, `-3 tempo` | Auto-fail arm checks; `-2 grace` balance; `-2 poise` | `weapon_use`, `fine_manipulation`, `somatic_focus`, `self_pick_lock`, `climbing` | **Combat:** Escape (`struggle`/`slip`) only; **Intimate:** Forces posture/arch and cedes physical control |
+| **Wrists in Front — Long Chain** *(~18–24")* | `-1 evasion`, `-1 tempo` | `-1` melee/ranged attacks; `-1` fine tasks | `two_handed` | Can still hold a 1H weapon/focus, drink, write, or attempt `pick` (`-1`) |
+| **Wrists in Front — Short Chain / Close-Bound** *(~2–6")* | `-2 evasion`, `-2 tempo` | `-3` melee/ranged & `force` grapples; `-2` fine tasks; hard to climb | `two_handed` | Hands forced to move together; wide gestures impossible; `pick` self-lock at `-3` (`disadvantage`) |
+| **Wrists Linked to Waist Belt** *(front/side D-rings)* | `-2 evasion`, `-2 tempo` | `-3` arm reach; cannot guard face/chest or parry | `two_handed`, `weapon_use` | Arms pinned to hips; **Social:** Clear captivity unless concealed under `outerwear` |
+| **Wrists Behind Back — Long Chain** | `-3 evasion`, `-2 tempo` | `-4` arm/balance checks; cannot reach front | `weapon_use`, `two_handed`, `fine_manipulation` | **Combat:** Cannot attack with arms or break a fall; **Intimate:** Front exposed (`-1 poise`) |
+| **Wrists Behind Back — Short / Rigid / Elbow-Bound** | `-4 evasion`, `-3 tempo` | Auto-fail arm checks; `-2 grace` balance; `-2 poise`; cannot self-pick lock | `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | **Combat:** Escape (`struggle`/`slip`) only; **Intimate:** Forces posture/arch and cedes physical control |
 
 ### 11.2 Hands & Arms Enclosure (`hands` / `full_enclosure`)
 
 | Configuration | Stat / Roll Debuffs | `blocksCapabilities` | Notes |
 | --- | --- | --- | --- |
-| **Hoof / Paw / Padded Mittens** | `-2` balance/climbing | `weapon_use`, `fine_manipulation`, `self_pick_lock`, `somatic_focus` | Even with arms free, fingers cannot grip hilts, keys, or knots; forces `struggle`, `slip`, or `ally_rescue` |
-| **Straitjacket / Bondage Sleeves** | `-4 evasion`, `-3 tempo` | `weapon_use`, `fine_manipulation`, `somatic_focus`, `climbing`, `unequip_inner` | Multi-slot `coversSlots` + `occludesLower: true` blocks reaching inner layers |
+| **Hoof / Paw / Padded Mittens** | `-2` balance/climbing | `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | Even with arms free, fingers cannot grip hilts, keys, or knots; forces `struggle`, `slip`, or `ally_rescue` |
+| **Straitjacket / Bondage Sleeves** | `-4 evasion`, `-3 tempo` | `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | Multi-slot `coversSlots` + `occludesLower: true` blocks reaching inner layers or self-picking locks |
 
 ### 11.3 Legs, Ankles & Restrictive Footwear (`restraints_legs` / `footwear`)
 
 | Configuration | `evasion` / `tempo` | Movement & Check Debuffs | `blocksCapabilities` |
 | --- | :---: | --- | --- |
-| **Ankle Cuffs — Long Chain / Hobble** | `-1 evasion`, `-2 tempo` | Half movement; `-2` acrobatics (`grace`) | `sprint`, `jump` |
-| **Ankle Cuffs — Short Chain / Close-Bound** | `-3 evasion`, `-3 tempo` | Shuffle/hop only; `-4` dodge/balance; shove risks Prone | `sprint`, `jump`, `kick`, `flee` |
-| **Spreader Bar** *(ankles or knees held wide)* | `-4 evasion`, `-4 tempo` | Awkward tiny steps or stationary; `-2 poise` in Social/Intimate | `sprint`, `jump`, `flee`, `close_legs` |
-| **Knees + Ankles Bound / Frogtie** | `-5 evasion`, `-5 tempo` | Floor-bound/stationary; melee foes gain `advantage` | `walk`, `stand`, `sprint`, `flee`, `kick` |
+| **Ankle Cuffs — Long Chain / Hobble** | `-1 evasion`, `-2 tempo` | Half movement; `-2` acrobatics (`grace`); cannot jump well | `sprint` |
+| **Ankle Cuffs — Short Chain / Close-Bound** | `-3 evasion`, `-3 tempo` | Shuffle/hop only; `-4` dodge/balance; cannot kick; shove risks Prone | `sprint`, `flee` |
+| **Spreader Bar** *(ankles or knees held wide)* | `-4 evasion`, `-4 tempo` | Awkward tiny steps or stationary; cannot close legs; `-2 poise` in Social/Intimate | `sprint`, `flee` |
+| **Knees + Ankles Bound / Frogtie** | `-5 evasion`, `-5 tempo` | Floor-bound/stationary; cannot stand or kick; melee foes gain `advantage` | `walk`, `sprint`, `flee` |
 | **Restrictive Footwear** *(pony / ballet boots)* | `-1 evasion`, `-2 tempo` | `-1` stealth (loud hooves/heels); `grace` check on rough terrain | `sprint` *(unless trained trait)* |
 
 ### 11.4 Mouth & Sensory Restraints (`mouth_inner`, `mouth_outer`, `eyewear`, `hood`)
@@ -473,10 +496,10 @@ Restraints are modeled along **3 modular axes**—**Body Zone × Binding Geometr
 | Configuration | Stat / Check Debuffs | `blocksCapabilities` | Cross-Pillar Effect |
 | --- | --- | --- | --- |
 | **Bit-Gag / O-Ring / Ring Gag** | `-2` verbal persuasion/bluff; `-1 poise` | `verbal_focus`, `clear_speech` | **Combat:** Stops incantations/callouts; **Social:** Cannot negotiate clearly; **Intimate:** Exposed mouth cues |
-| **Ball Gag / Stuffed / Cleave Gag** | Auto-fail verbal checks (`magnetism` via body language only at `-3`) | `speech`, `verbal_focus`, `call_for_help` | **Social:** Cannot argue or call guards; **Intimate:** Muffled sounds only; heightens vulnerability |
+| **Ball Gag / Stuffed / Cleave Gag** | Auto-fail verbal checks (`magnetism` via body language only at `-3`) | `speech`, `clear_speech`, `verbal_focus` | **Social:** Cannot argue or call for help; **Intimate:** Muffled sounds only; heightens vulnerability |
 | **Blinkers (`eyewear`)** | `-1 evasion`, `-2` peripheral awareness (`wits`) | None | Narrows tunnel vision in Combat/Social without full blindness |
-| **Blindfold (`eyewear`)** | `-4 evasion`, `-3 tempo`; attacks at `disadvantage` | `sight`, `ranged_attacks`, `read`, `spot_traps` | **Intimate:** Tactile focus amplifies incoming `arousal` (`+15–20%` via `resourceGainMult`) |
-| **Sensory Hood (`hood`)** | `-4 evasion`, `-4 tempo`, `-2` orientation | `sight`, `ranged_attacks`, `clear_hearing` *(+ `speech` if gagged)* | Strongly amplifies `arousal` (`+25%`) and conceals identity/expression in Social scenes |
+| **Blindfold (`eyewear`)** | `-4 evasion`, `-3 tempo`; attacks at `disadvantage`; cannot read or spot visual traps | `sight` | **Intimate:** Tactile focus amplifies incoming `arousal` (`+15–20%` via `resourceGainMult`) |
+| **Sensory Hood (`hood`)** | `-4 evasion`, `-4 tempo`, `-2` orientation; muffled hearing | `sight`, `hearing` *(+ `speech` if gagged)* | Strongly amplifies `arousal` (`+25%`) and conceals identity/expression in Social scenes |
 
 ### 11.5 Neck, Anchors & Cross-Zone Tethers (`neck_restraint`, `pose`)
 
@@ -484,8 +507,8 @@ Restraints are modeled along **3 modular axes**—**Body Zone × Binding Geometr
 | --- | --- | --- | --- |
 | **Collar (Unleashed)** | `0` *(unless cursed/enchanted)* | None | **Social:** Visible status/ownership signal (`-1` to `-2 poise` in polite company unless hidden); leash attachment point |
 | **Leashed / Reined (Held by Actor)** | `-2 evasion`, `-2 tempo` | `flee` | Cannot leave tether radius without winning an opposed `force` check; holder can tug to pressure `composure` |
-| **Anchored to Wall / Post / Ring** | `-3 evasion` | `flee`, `reposition` | Combat reach capped to chain length; requires `unlock`, `pick`, `cut`, `force` break, or `ally_rescue` |
-| **Hogtie / Strict Full-Body Tie** *(wrists linked to ankles behind back)* | `-6 evasion`, `-6 tempo` *(Helpless / `sidelined`)* | `walk`, `stand`, `weapon_use`, `fine_manipulation`, `somatic_focus`, `flee` | Effectively `sidelined` in Combat; escape limited to high-DC `struggle`/`slip` or `ally_rescue` |
+| **Anchored to Wall / Post / Ring** | `-3 evasion` | `flee`, `sprint` | Combat reach capped to chain length; requires `unlock`, `pick`, `cut`, `force` break, or `ally_rescue` |
+| **Hogtie / Strict Full-Body Tie** *(wrists linked to ankles behind back)* | `-6 evasion`, `-6 tempo` *(Helpless / `sidelined`)* | `walk`, `sprint`, `flee`, `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | Effectively `sidelined` in Combat; cannot stand; escape limited to high-DC `struggle`/`slip` or `ally_rescue` |
 
 ### 11.6 Stacking, Tightness & Escape Guardrails
 
@@ -514,10 +537,10 @@ Restraints are modeled along **3 modular axes**—**Body Zone × Binding Geometr
 
 In a tri-state system with restraints, sensory gear, and outfit restrictions, separating **binary physical capabilities** from **rolled skills** keeps NovelAI from allowing impossible actions while preventing arbitrary penalties from stacking unfairly.
 
-- **Capabilities** (`equipment.capabilities`) are yes/no physical gates computed deterministically from base capabilities minus `blocksCapabilities` on active **restraints**, **conditions**, **equipped items**, and **active item modes** (with `TraitDef.bypassCapabilities` able to override specific blocks):
+- **Capabilities** (`equipment.capabilities` — **12 canonical keys**) are yes/no physical gates computed deterministically from base capabilities minus `blocksCapabilities` on active **restraints**, **conditions**, **equipped items**, and **active item modes** (with `TraitDef.bypassCapabilities` able to override specific blocks):
   - `fine_manipulation` (lockpicking, disarming traps, tying knots, handling small tools)
-  - `weapon_use` (wielding weapons or tools in hand)
-  - `walk` / `sprint` (standard locomotion vs. rapid movement/fleeing)
+  - `weapon_use` / `two_handed` (wielding 1H weapons/tools in hand vs. 2H grips)
+  - `walk` / `sprint` / `flee` (standard locomotion, rapid movement, and disengaging)
   - `speech` / `clear_speech` (any intelligible speech vs. crisp articulation)
   - `verbal_focus` / `somatic_focus` (incantations, voice commands, psionic triggers vs. hand signs, consoles, fine tech operation)
   - `sight` / `hearing` (visual vs. auditory perception)
@@ -547,7 +570,7 @@ Rather than bloating the sheet with 30+ narrow proficiencies, the system uses **
 
 ### 12.3 Training Ranks & Bounded-Accuracy Formula
 
-Skills use a compact **3-rank training ladder** mapped directly onto `SkillDef.pointCurveExpr`, keeping bounded accuracy tightly aligned with the game's `derived.mastery` progression (`+2` to `+4`):
+Skills use a compact **3-rank training ladder** mapped directly onto `SkillDef.pointCurveExpr`, keeping bounded accuracy tightly aligned with the game's `derived.mastery` progression (`+2` to `+6` across Lv. 1–20):
 
 | Rank | Label | Bonus (`pointCurveExpr`) | Typical Source |
 | :---: | --- | --- | --- |
@@ -655,8 +678,8 @@ Actions use a **single unified resolution engine** (`resolution.checks` + `spend
 | Action | Check / Roll | Cost | Capability Gate | Effect |
 | --- | --- | --- | --- | --- |
 | **Strike** *(melee / finesse / ranged)* | `1d20 + attackMod` vs `derived.evasion` | Main | `weapon_use` *(unarmed exempt)* | Weapon die + `max(0, derived.force)` (melee) or `mod.grace` (finesse/ranged) to `hp` |
-| **Heavy / Power Strike** | `1d20 + mod.might + mastery - 2` vs `derived.evasion` | Main + `3 stamina` | `weapon_use` | Weapon die + `derived.force + 4` to `hp`; crit also lowers target `composure` / wear |
-| **Tactical / Special Strike** | `1d20 + mod.wits + mastery` vs `evasion` / `poise` | Main + `2–4 stamina` | `verbal_focus` / `somatic_focus` | Tech/arcane/psionic damage (`1d6 + mod.wits`), applies status/debuff, or exposes weakness |
+| **Heavy / Power Strike** | `1d20 + mod.might + mastery - 2` vs `derived.evasion` | Main + `3 stamina` | `weapon_use` | Weapon die + `derived.force + (derived.mastery * 2)` to `hp`; crit also lowers target `composure` / `wear` |
+| **Tactical / Special Strike** | `1d20 + mod.wits + mastery` vs `evasion` / `poise` | Main + `2–4 stamina` | `verbal_focus` / `somatic_focus` | Focus/tier die + `max(0, mod.wits)` (`Section 10.2`) to `hp` or `stamina`; applies status/debuff or exposes weakness |
 | **Grapple / Pin / Restrain** | `athletics` vs target `evasion` *(or opposed `athletics`/`acrobatics`)* | Main + `2 stamina` | `walk` + free hands *(soft if restricted)* | Applies grab/restraint (`apply_restraint` or tightens `+1`); supports **Snare / Entangle** & **Expose / Shift Gear** *(see Section 14.7)* |
 | **Taunt / Feint / Distract** | `intimidation` / `seduction` vs target `derived.poise` | Main or Minor | `speech` *(soft: `-2` if blocked)* | `1d6 + max(0, derived.magnetism)` to `composure` (overflows to `arousal` / *Flustered*) |
 | **Guard / Brace** | None | Main | — | `+2 evasion` and `+2 poise` until next turn; halves next incoming `wear` hit |
@@ -681,7 +704,7 @@ Actions use a **single unified resolution engine** (`resolution.checks` + `spend
 
 | Action | Check / Mechanic | Cost / Trigger | Effect |
 | --- | --- | --- | --- |
-| **Tease / Escalate** | `seduction` vs `derived.poise` *(or passive prose)* | Beats / Observer | Deals `5 + max(0, derived.magnetism) * 3` to `composure` (doubled when `composure == 0`), overflowing directly into `arousal` |
+| **Tease / Escalate** | `seduction` vs `derived.poise` *(or passive prose)* | Beats / Observer | Deals `1d6 + 3 + max(0, derived.magnetism) * 2` (+ Charm tier bonus) to `composure`, overflowing directly into `arousal` (additive **`×2.5`** multiplier cap) |
 | **Take Lead / Pin / Control Pace** | `athletics` (`force`) or `acrobatics` (`tempo`) vs target | `1–2 stamina` | Shifts pacing control to the actor; enables applying/tightening restraints or advancing escalation |
 | **Shift / Remove Garment** | `setSlotGarmentState` *(enforces lock & occlusion rules)* | Free / Minor | Moves clothing between `intact` → `disheveled` → `shifted` → `removed`, revealing inner layers via `showBeneath: true` |
 | **Apply / Tighten / Toggle Gear & Bonds** | `set_item_mode` / `apply_restraint` | Minor | Toggles active items (e.g., `off` → `high`), activates `dotResource` & `ItemTimerDef`s, or raises restraint `tightness` (`1..3`) |
@@ -741,13 +764,13 @@ Keeps the scene **in `social` mode** so onlookers, `social_heat`, and `privacy_r
 - **Non-Lethal Capture Win Condition (`defeatConditions`):** **Captured / Subdued** ends combat cleanly when a target has **2+ major zones bound at `tightness >= 2`**, or is **pinned with arms bound and `composure == 0`**.
 
 #### 4. In-Combat Seduction & Bold / Exposed Gambit (`Intimate → Combat`)
-- **Bold / Exposed Gambit:** Voluntarily drop guard (`-2 evasion` until next turn) or shift your own garment (`intact` → `disheveled`/`shifted`) to gain **`advantage`** and **double `composure`/`arousal` impact** on an in-combat `seduction` or intimate grapple maneuver.
+- **Bold / Exposed Gambit:** Voluntarily drop guard (`-2 evasion` until next turn) or shift your own garment (`intact` → `disheveled`/`shifted`) to gain **`advantage`** and **`+50%` `composure`/`arousal` impact** (stacks additively up to the **`×2.5` cap**, Section 7) on an in-combat `seduction` or intimate grapple maneuver.
 - **Target Susceptibility Gating:** Add target's `attraction` edge value to `seduction` rolls; impose `disadvantage` vs. stoic/hostile strangers; mindless foes are `immune` (rewarding `insight` checks first to read who can be swayed).
 
 #### 5. Sex Wrestling / Sensual Grappling (`Combat + Intimate` Hybrid)
 Runs inside **`combat`** using `stage.vars.combatRules = 'lethal' | 'subdual' | 'sensual_grapple'` (no 4th scene mode required), driven by a **3-part loop**:
 1. **Positional Control (`Dominant` / `Neutral` / `Pinned`):** Contested with `athletics` (`force`) or `acrobatics` (`grace`). **Dominant** grants `+2` / `advantage` on **Expose/Shift Garment**, **Restrain**, and **Stimulate / Overwhelm**; **Pinned** restricts options to **Reverse / Slip**, **Resist / Edge**, or **Counter-Tease**.
-2. **Garment Exposure Multiplier (`GarmentState`):** Moving clothing `intact → disheveled → shifted → removed` amplifies sensual pressure (**`×1.5` `arousal` when exposed**, **`×2` when both exposed and `composure == 0`**).
+2. **Garment Exposure Multiplier (`GarmentState`):** Moving clothing `intact → disheveled → shifted → removed` amplifies sensual pressure (**`+50%` `arousal` when exposed**; stacks additively with `composure == 0` **`+50%`**, **Bold Gambit** **`+50%`**, and **Blindfold + Gag** **`+25%`**, capped at **`×2.5` total**).
 3. **Non-Lethal Submission Win Conditions (`defeatConditions`):** Moves drain **`stamina` + `composure` → `arousal`** instead of `hp`. **Subdued / Submitted** triggers when a fighter hits an **`arousal` `onMaxCycle`** while `Pinned` or `composure == 0`, reaches **`0 stamina` while `Pinned`**, has **2+ major zones bound at `tightness >= 2`**, or voluntarily **Yields / Submits**—ending `turnsMode` and pivoting cleanly into **`intimate`** aftermath with the winner holding control.
 
 ---
@@ -829,12 +852,14 @@ Expected rewards per completed scene or contract across the 5 tiers:
 | **Lv. 5 → 10** | `500–900 XP` | `4–6` scenes / level | Classic mid-novel pace; achievements bridge gaps |
 | **Lv. 10 → 20** | `1,000–1,900 XP` | `6–10` scenes / level | Epic progression driven by major arcs & relics |
 
-#### Cross-Pillar XP Parity
-| Beat Size | Combat | Social | Intimate | XP Award |
-| --- | --- | --- | --- | :---: |
-| **Minor Beat** | Skirmish / trap cleared | Small secret or minor favor won | Meaningful composure/privacy beat | **`15–25 XP`** |
-| **Standard Scene** | Full level-appropriate fight | High-stakes negotiation / bluff / crisis | Tense escalation, endurance test, or bond step | **`30–50 XP`** |
-| **Major Climax** | Boss / ambush survived | Arc-defining court win / major alliance | Defining romance/trust milestone or epic achievement | **`60–100 XP`** |
+#### Cross-Pillar XP Parity (Tier-Scaled)
+All three pillars scale with tier to match `xpCurveExpr: "100 * actor.level"` and Section 16 enemy XP:
+
+| Beat Size | Combat | Social | Intimate | T0 *(Lv.1–3)* | T1 *(Lv.3–6)* | T2 *(Lv.6–10)* | T3 *(Lv.10–15)* | T4 *(Lv.15–20)* |
+| --- | --- | --- | --- | :---: | :---: | :---: | :---: | :---: |
+| **Minor Beat** *(~15×level)* | Skirmish / trap cleared | Small secret or minor favor won | Meaningful composure/privacy beat | **`20`** | **`40`** | **`75`** | **`140`** | **`225`** |
+| **Standard Scene** *(~25×level)* | Level-appropriate fight | High-stakes negotiation / bluff / crisis | Tense escalation, endurance test, or bond step | **`35`** | **`75`** | **`150`** | **`280`** | **`450`** |
+| **Major Climax** *(~40×level)* | Boss / ambush survived | Arc-defining court win / major alliance | Defining romance/trust milestone or epic achievement | **`60`** | **`125`** | **`250`** | **`450`** | **`750`** |
 
 ### 15.5 Level 1–20 Progression Schedule
 
@@ -858,7 +883,7 @@ This 10-enemy starter roster spans **T0–T4 (Levels 1–19)** with **5 intellig
 Every Tri-State enemy entry specifies:
 - **Core 6 Attributes:** `MGT` / `GRC` / `VIG` / `WIT` / `RSV` / `ALR` (with `mod = floor((val - 10) / 2)`).
 - **Derived Stats:** `evasion`, `poise`, `tempo`, `force`, `magnetism`, `mastery` (plus equipped gear bonuses noted in parentheses).
-- **Dynamic Pools:** `hp` (`10 + vigor*2 + level*4`), `stamina` (`8 + vigor + might + level*2`), `composure` (`8 + resolve*2 + wits + level*2`, or `—` if Mindless), `arousal` (`0–100`), and **Susceptibility** (`Vulnerable` / `Standard` / `Stoic` / `Imperious` / `Immune`).
+- **Dynamic Pools:** `hp` (`12 + vigor + level*4`), `stamina` (`10 + floor((vigor + might) / 2) + level*2`), `composure` (`10 + resolve + floor(wits / 2) + level*2`, or `—` if Mindless), `arousal` (`0–100`), and **Susceptibility** (`Vulnerable` / `Standard` / `Stoic` / `Imperious` / `Immune`).
 - **Loadout & Rewards:** Weapons, restraints, escape DCs, `XP`, `coin`, and `favor`.
 - **Tri-State Behavior:** **Combat** (`aiTurnActions`), **Social / Parley** leverage, and **Intimate / Bondage / Sensual Grapple** reactions & capture aftermath.
 
@@ -866,117 +891,117 @@ Every Tri-State enemy entry specifies:
 
 ### 16.2 At-a-Glance Roster (5 Humans · 5 Monsters)
 
-| # | Enemy | Type | Tier / Lv | `HP / Comp` | `Eva / Poise` | Susceptibility | Primary Pillar Hook |
+| # | Enemy | Type | Size · Tier / Lv | `HP / Comp` | `Eva / Poise` | Susceptibility | Primary Pillar Hook |
 | :---: | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| **1** | **Back-Alley Cutpurse** | Human | T0 · Lv. 1 | `34 / 38` | `12 / 8` | Standard | Quick mugger, easily intimidated or parleyed |
-| **2** | **Mire Slime** | Monster | T0 · Lv. 2 | `46 / —` | `7 / 9` | **Immune** *(Mindless)* | Gear `wear` & enveloping snare hazard |
-| **3** | **Corrupt City Watchman** | Human | T1 · Lv. 4 | `52 / 51` | `12 / 12` | Standard | Wrist cuffs, bribeable (`coin`/`favor`), Social heat |
-| **4** | **Briar Dryad** | Monster | T1 · Lv. 5 | `54 / 57` | `13 / 12` | Vulnerable *(peaceful)* | Vine snares & pheromone `composure` drain |
-| **5** | **Velvet Duelist** | Human | T2 · Lv. 7 | `62 / 62` | `16 / 14` | High Attraction | Expose/disarm flourish & `sensual_grapple` wagers |
-| **6** | **Incubus / Succubus Infiltrator** | Monster | T2 · Lv. 8 | `68 / 67` | `15 / 15` | Standard *(reverse pin)* | Covert Touch, remote gear trigger, sensual grapple |
-| **7** | **Iron Warden / Inquisitor Captain** | Human | T3 · Lv. 11 | `86 / 76` | `18 / 15` | Stoic *(comp > 50%)* | Heavy plate, cut-resistant runic manacles |
-| **8** | **Arachne Weaver / Silk Matriarch** | Monster | T3 · Lv. 13 | `92 / 80` | `17 / 14` | Standard | Web snare volley, aphrodisiac venom, cocoon wrap |
-| **9** | **Grand Court Archmage / Velvet Sovereign** | Human | T4 · Lv. 16 | `102 (+30) / 96` | `17 / 18` | Stoic *(seeks equal)* | Telekinetic bind, command-word gear, mind glamour |
-| **10** | **Abyssal Dragon / Crystalline Empress** | Monster | T4 · Lv. 19 | `126 (190) / 100` | `19 / 18` | Imperious *(Lv 15+ / tribute)* | Apex boss, crystal-locked keepsakes, endgame parley |
+| **1** | **Back-Alley Cutpurse** | Human | M · T0 · Lv. 1 | `26 / 26` | `12 / 8` | Standard | Quick mugger, easily intimidated or parleyed |
+| **2** | **Mire Slime** | Monster | M · T0 · Lv. 2 | `34 / —` | `7 / 9` | **Immune** *(Mindless)* | Gear `wear` & enveloping snare hazard |
+| **3** | **Corrupt City Watchman** | Human | M · T1 · Lv. 4 | `41 / 35` | `12 / 12` | Standard | Wrist cuffs, bribeable (`coin`/`favor`), Social heat |
+| **4** | **Briar Dryad** | Monster | M · T1 · Lv. 5 | `44 / 39` | `13 / 12` | Vulnerable *(peaceful)* | Vine snares & pheromone `composure` drain |
+| **5** | **Velvet Duelist** | Human | M · T2 · Lv. 7 | `52 / 44` | `16 / 14` | High Attraction | Expose/disarm flourish & `sensual_grapple` wagers |
+| **6** | **Incubus / Succubus Infiltrator** | Monster | M · T2 · Lv. 8 | `57 / 47` | `15 / 15` | Standard *(reverse pin)* | Covert Touch, remote gear trigger, sensual grapple |
+| **7** | **Iron Warden / Inquisitor Captain** | Human | M · T3 · Lv. 11 | `72 / 55` | `18 / 15` | Stoic *(comp > 50%)* | Heavy plate, cut-resistant runic manacles |
+| **8** | **Arachne Weaver / Silk Matriarch** | Monster | **L** · T3 · Lv. 13 | `91 / 59` | `17 / 14` | Standard | Web snare volley, aphrodisiac venom, cocoon wrap |
+| **9** | **Grand Court Archmage / Velvet Sovereign** | Human | M · T4 · Lv. 16 | `90 (+30) / 70` | `17 / 18` | Stoic *(seeks equal)* | Telekinetic bind, command-word gear, mind glamour |
+| **10** | **Abyssal Dragon / Crystalline Empress** | Monster | **G** · T4 · Lv. 19 | `162 / 75` | `18 / 18` | Imperious *(Lv 15+ / tribute)* | Apex boss, crystal-locked keepsakes, endgame parley |
 
 ---
 
 ### 16.3 Detailed Enemy Stat Blocks
 
-#### 1. Back-Alley Cutpurse *(Human · T0 · Lv. 1)*
+#### 1. Back-Alley Cutpurse *(Human · Medium · T0 · Lv. 1)*
 - **Attributes:** `MGT 11 (+0)` · `GRC 12 (+1)` · `VIG 10 (+0)` · `WIT 10 (+0)` · `RSV 9 (-1)` · `ALR 9 (-1)`
 - **Derived:** `Eva 12` *(11 + 1 leather)* · `Poise 8` · `Tempo +1` · `Force 0` · `Mag -1` · `Mastery +2`
-- **Pools:** `HP 34` · `STA 31` · `COMP 38` · `Susceptibility: Standard`
-- **Loadout & Rewards:** T0 Dagger (`+3`, `1d6 + 1`), Hemp Rope (`DC 10`), ragged cloak. Drops **`30 XP`**, `25–45 sp`.
+- **Pools:** `HP 26` · `STA 22` · `COMP 26` · `Susceptibility: Standard`
+- **Loadout & Rewards:** T0 Dagger (`+3`, `1d6 + 1`), Hemp Rope (`DC 10`), ragged cloak. Drops **`35 XP`**, `25–45 sp`.
 - **Tri-State Behavior:**
   - **Combat:** Opens from stealth (`Strike`), flees or **Yields** below `35% HP`.
   - **Social / Parley:** Easily cowed (`+2` leverage if armed/confident); accepts `20–30 sp` bribe to share local gossip.
   - **Intimate / Bondage:** Panics if wrists are bound; attempts `slip` (`+3`), surrenders swiftly when pinned.
 
-#### 2. Mire Slime *(Monster · T0 · Lv. 2)*
+#### 2. Mire Slime *(Monster · Medium · T0 · Lv. 2)*
 - **Attributes:** `MGT 12 (+1)` · `GRC 8 (-1)` · `VIG 14 (+2)` · `WIT 4 (-3)` · `RSV 10 (+0)` · `ALR 6 (-2)`
-- **Derived:** `Eva 7` · `Poise 9` · `Tempo -4` · `Force +2` · `Mag -4` · `Mastery +2`
-- **Pools:** `HP 46` · `STA 38` · `COMP —` *(Mindless)* · `Susceptibility: Immune (Mindless)`
+- **Derived:** `Eva 7` · `Poise 9` · `Tempo -4` · `Force +2` · `Mag -3` · `Mastery +2`
+- **Pools:** `HP 34` · `STA 27` · `COMP —` *(Mindless)* · `Susceptibility: Immune (Mindless)`
 - **Loadout & Rewards:** *Slick Coating* (`+1 arousal/min` while grappled/coated). Drops **`45 XP`**, `35 sp` *(Slime Gel)*.
 - **Tri-State Behavior:**
   - **Combat:** Slow but tough; **Acidic Pseudopod** (`+3`, `1d6 + 2` + extra garment `wear`) and **Enveloping Snare** (`DC 10`).
   - **Social / Parley:** Cannot be reasoned with, taunted, or seduced (`insight` immediately flags `Immune`).
   - **Intimate / Bondage:** Non-lethal threat revolves around dissolved outer layers (`garmentState: 'removed'` / `damaged`) and creeping slick engulfment; escapes cleanly via `struggle` (`DC 10`).
 
-#### 3. Corrupt City Watchman *(Human · T1 · Lv. 4)*
+#### 3. Corrupt City Watchman *(Human · Medium · T1 · Lv. 4)*
 - **Attributes:** `MGT 14 (+2)` · `GRC 11 (+0)` · `VIG 13 (+1)` · `WIT 11 (+0)` · `RSV 12 (+1)` · `ALR 10 (+0)`
 - **Derived:** `Eva 12` *(10 + 2 brigandine)* · `Poise 12` *(11 + 1 badge)* · `Tempo 0` · `Force +2` · `Mag 0` · `Mastery +2`
-- **Pools:** `HP 52` · `STA 43` · `COMP 51` · `Susceptibility: Standard`
-- **Loadout & Rewards:** T1 Baton/Shortsword (`+5`, `1d8 + 3`), Iron Wrist Cuffs (`DC 12`, key on belt), Watch Whistle (`+1 social_heat` alarm). Drops **`70 XP`**, `1–2 gp`.
+- **Pools:** `HP 41` · `STA 31` · `COMP 35` · `Susceptibility: Standard`
+- **Loadout & Rewards:** T1 Baton/Shortsword (`+5`, `1d8 + 3`), Iron Wrist Cuffs (`DC 12`, key on belt), Watch Whistle (`+1 social_heat` alarm). Drops **`75 XP`**, `1–2 gp`.
 - **Tri-State Behavior:**
   - **Combat:** **Grapple → Wrist Cuffs** (`tightness 1→2`) preferred over killing; blows whistle if pushed below `50% HP`.
   - **Social / Parley:** Corrupt and transactional—`1 gp` or `1 favor` turns hostility into looking the other way.
   - **Intimate / Bondage:** Susceptible to **Covert Touch** during "inspections" or **Bold Gambit**; if compromised (`composure == 0`), easily steered into quiet side-alley hush-agreements.
 
-#### 4. Briar Dryad *(Monster · T1 · Lv. 5)*
+#### 4. Briar Dryad *(Monster · Medium · T1 · Lv. 5)*
 - **Attributes:** `MGT 11 (+0)` · `GRC 15 (+2)` · `VIG 12 (+1)` · `WIT 13 (+1)` · `RSV 13 (+1)` · `ALR 15 (+2)`
-- **Derived:** `Eva 13` *(12 + 1 bark-veil)* · `Poise 12` · `Tempo +3` · `Force 0` · `Mag +2` · `Mastery +3`
-- **Pools:** `HP 54` · `STA 41` · `COMP 57` · `Susceptibility: Vulnerable (if approached peacefully)`
-- **Loadout & Rewards:** T1 Living Vine Sash. Drops **`90 XP`**, `1–2 gp` *(rare pollen / salve reagent)*.
+- **Derived:** `Eva 13` *(12 + 1 bark-veil)* · `Poise 12` · `Tempo +3` · `Force 0` · `Mag +3` · `Mastery +3`
+- **Pools:** `HP 44` · `STA 31` · `COMP 39` · `Susceptibility: Vulnerable (if approached peacefully)`
+- **Loadout & Rewards:** T1 Living Vine Sash. Drops **`95 XP`**, `1–2 gp` *(rare pollen / salve reagent)*.
 - **Tri-State Behavior:**
-  - **Combat:** Opens with **Snaring Vines** (`+5`, `DC 12`) and **Pheromone Mist** (`+5` vs `poise`, `1d6 + 2 comp` + *Flushed* `+1 arousal/min`).
+  - **Combat:** Opens with **Snaring Vines** (`+5`, `DC 12`) and **Pheromone Mist** (`+6` vs `poise`, `1d6 + 3 comp` + *Flushed* `+1 arousal/min`).
   - **Social / Parley:** Territorial, not evil; respecting her grove or trading water/favors shifts straight to **`Hesitant`** / **`Swayed`**.
   - **Intimate / Bondage:** Prefers entangling trespassers playfully to drain resistance rather than drawing blood; **Yield** or `sensual_grapple` resolves peacefully.
 
-#### 5. Velvet Duelist *(Human · T2 · Lv. 7)*
+#### 5. Velvet Duelist *(Human · Medium · T2 · Lv. 7)*
 - **Attributes:** `MGT 11 (+0)` · `GRC 16 (+3)` · `VIG 12 (+1)` · `WIT 14 (+2)` · `RSV 13 (+1)` · `ALR 16 (+3)`
 - **Derived:** `Eva 16` *(14 + 2 silk-mail)* · `Poise 14` *(12 + 2 regalia)* · `Tempo +5` · `Force 0` · `Mag +4` · `Mastery +3`
-- **Pools:** `HP 62` · `STA 45` · `COMP 62` · `Susceptibility: High Attraction / Wager-Prone`
-- **Loadout & Rewards:** T2 Enchanted Rapier (`+8`, `1d8 + 5`), Velvet Whip (`Snare`), silk cape. Drops **`140 XP`**, `5–8 gp` + `1 favor`.
+- **Pools:** `HP 52` · `STA 35` · `COMP 44` · `Susceptibility: High Attraction / Wager-Prone`
+- **Loadout & Rewards:** T2 Enchanted Rapier (`+8`, `1d8 + 5`), Velvet Whip (`Snare`), silk cape. Drops **`150 XP`**, `5–8 gp` + `1 favor`.
 - **Tri-State Behavior:**
   - **Combat:** Uses **Witty Taunt** (`+6` vs `poise`, `1d6 + 4 comp`), **Expose / Shift Gear** flourishes, and whip snares to humiliate rather than butcher.
   - **Social / Parley:** Loves dramatic wagers—eagerly shifts to `subdual` or `sensual_grapple` stakes (*loser obeys winner / wears winner's favor*).
   - **Intimate / Bondage:** Flirts openly under pressure; high `attraction` edge makes them a recurring rival-turned-lover.
 
-#### 6. Incubus / Succubus Infiltrator *(Monster · T2 · Lv. 8)*
+#### 6. Incubus / Succubus Infiltrator *(Monster · Medium · T2 · Lv. 8)*
 - **Attributes:** `MGT 12 (+1)` · `GRC 16 (+3)` · `VIG 13 (+1)` · `WIT 15 (+2)` · `RSV 14 (+2)` · `ALR 18 (+4)`
 - **Derived:** `Eva 15` *(14 + 1 glamour)* · `Poise 15` *(14 + 1 glamour)* · `Tempo +5` · `Force +1` · `Mag +5` · `Mastery +3`
-- **Pools:** `HP 68` · `STA 49` · `COMP 67` · `Susceptibility: Standard (weak to equal/higher magnetism & reverse pin)`
-- **Loadout & Rewards:** T2 Enchanted Collar / Pulsing Insert (`+2 arousal/min` active). Drops **`175 XP`**, `6–10 gp`.
+- **Pools:** `HP 57` · `STA 38` · `COMP 47` · `Susceptibility: Standard (weak to equal/higher magnetism & reverse pin)`
+- **Loadout & Rewards:** T2 Enchanted Collar / Pulsing Insert (`+2 arousal/min` active). Drops **`180 XP`**, `6–10 gp`.
 - **Tri-State Behavior:**
-  - **Combat:** Defaults to **`sensual_grapple`**. Signature moves: **Siren Kiss** (`+7` vs `poise`, `20 comp → arousal`), **Remote Trigger** (`set_item_mode` on worn enchanted gear).
+  - **Combat:** Defaults to **`sensual_grapple`**. Signature moves: **Siren Kiss** (`+7` vs `poise`, `1d6 + 13 comp → arousal`), **Remote Trigger** (`set_item_mode` on worn enchanted gear).
   - **Social / Parley:** Uses **Covert Touch** in crowded salons (`insight DC 16` to catch before `composure` breaks).
   - **Intimate / Bondage:** Respects boldness; getting reversed into a `Pinned` position or out-teased flips them quickly to **`Hesitant` / `Swayed`**.
 
-#### 7. Iron Warden / Inquisitor Captain *(Human · T3 · Lv. 11)*
+#### 7. Iron Warden / Inquisitor Captain *(Human · Medium · T3 · Lv. 11)*
 - **Attributes:** `MGT 17 (+3)` · `GRC 13 (+1)` · `VIG 16 (+3)` · `WIT 14 (+2)` · `RSV 16 (+3)` · `ALR 13 (+1)`
-- **Derived:** `Eva 18` *(12 + 4 plate + 2 ward)* · `Poise 15` *(13 + 2 ward)* · `Tempo +2` *(-1 heavy armor)* · `Force +4` · `Mag +2` · `Mastery +4`
-- **Pools:** `HP 86` *(Boss: `116`)* · `STA 63` · `COMP 76` · `Susceptibility: Stoic (disadvantage while comp > 50%)`
+- **Derived:** `Eva 18` *(12 + 4 plate + 2 ward)* · `Poise 15` *(13 + 2 ward)* · `Tempo +2` *(-1 heavy armor)* · `Force +4` · `Mag +1` · `Mastery +4`
+- **Pools:** `HP 72` *(Boss: `100`)* · `STA 48` · `COMP 55` · `Susceptibility: Stoic (disadvantage while comp > 50%)`
 - **Loadout & Rewards:** T3 Runic Halberd (`+10`, `2d8 + 7` + heavy `wear`), T3 Cut-Resistant Runic Manacles (`DC 16`, `cutResistant: true`, `unlockAtMinutes: 360`). Drops **`280 XP`**, `20–30 gp` + `2 favor`.
 - **Tri-State Behavior:**
   - **Combat:** Relentless enforcer—focuses on breaking shields/armor `wear` and locking down arms with runic manacles.
   - **Social / Parley:** Only listens to **hard proof, legal authority, or high leverage** (`+2` with faction `favor`); immune to cheap bribes.
   - **Intimate / Bondage:** Cracking their `composure` below `50%` removes the `Stoic` disadvantage, exposing deep repression beneath the armor.
 
-#### 8. Arachne Weaver / Silk Matriarch *(Monster · T3 · Lv. 13)*
+#### 8. Arachne Weaver / Silk Matriarch *(Monster · Large · T3 · Lv. 13)*
 - **Attributes:** `MGT 15 (+2)` · `GRC 18 (+4)` · `VIG 15 (+2)` · `WIT 16 (+3)` · `RSV 15 (+2)` · `ALR 16 (+3)`
-- **Derived:** `Eva 17` *(15 + 2 chitin/silk)* · `Poise 14` *(13 + 1 predator)* · `Tempo +7` · `Force +3` · `Mag +4` · `Mastery +5`
-- **Pools:** `HP 92` *(Lair Boss: `125`)* · `STA 64` · `COMP 80` · `Susceptibility: Standard`
+- **Derived:** `Eva 17` *(15 - 1 Large + 3 chitin/silk)* · `Poise 14` *(13 + 1 predator)* · `Tempo +7` · `Force +3` *(+5 Large grapple)* · `Mag +5` · `Mastery +5`
+- **Pools:** `HP 91` *(×1.15 Large; Lair Boss: `120`)* · `STA 51` · `COMP 59` · `Susceptibility: Standard`
 - **Loadout & Rewards:** T3 Gossamer Bodysuit (`showBeneath: true`, `+2 eva`, `+1 poise`). Drops **`350 XP`**, `25–40 gp`.
 - **Tri-State Behavior:**
   - **Combat:** **Web Snare Volley** (`+11`, `DC 16`, escalating `tightness`), **Aphrodisiac Venom** (`1d8 + 4 hp` + `+2.5 arousal/min`), **Cocoon Wrap** capture finisher.
   - **Social / Parley:** Calculating predator—willing to strike deals in her lair for intruders, secrets, or tribute.
   - **Intimate / Bondage:** Treats captured prey as prized trophies; favors prolonged cocoon restraint and sensory control rather than killing.
 
-#### 9. Grand Court Archmage / Velvet Sovereign *(Human · T4 · Lv. 16)*
+#### 9. Grand Court Archmage / Velvet Sovereign *(Human · Medium · T4 · Lv. 16)*
 - **Attributes:** `MGT 10 (+0)` · `GRC 15 (+2)` · `VIG 14 (+2)` · `WIT 20 (+5)` · `RSV 18 (+4)` · `ALR 18 (+4)`
-- **Derived:** `Eva 17` *(14 + 3 mantle)* · `Poise 18` *(16 + 2 ward)* · `Tempo +7` · `Force +1` · `Mag +6` · `Mastery +5`
-- **Pools:** `HP 102` *(+30 Arcane Shield)* · `STA 64` · `COMP 96` · `Susceptibility: Stoic (seeks intellectual / poise equal)`
+- **Derived:** `Eva 17` *(14 + 3 mantle)* · `Poise 18` *(16 + 2 ward)* · `Tempo +7` · `Force +1` · `Mag +5` · `Mastery +5`
+- **Pools:** `HP 90` *(+30 Arcane Shield)* · `STA 54` · `COMP 70` · `Susceptibility: Stoic (seeks intellectual / poise equal)`
 - **Loadout & Rewards:** T4 Relic Focus, T4 Bonded Collar (`hiddenUntilEquipped`, `removalMode: 'all'`). Drops **`500 XP`**, `60+ gp` + `4 favor`.
 - **Tri-State Behavior:**
   - **Combat:** **Arcane Lance** (`+14`, `2d10 + 9`), **Telekinetic Bind** (`DC 18`), **Command Word** (`set_item_mode` on any active item in scene), **Mind-Bending Glamour** (`+11` vs `poise`, `2d8 + 10 comp` + `10 arousal`).
   - **Social / Parley:** Master manipulator who respects wit, poise, and audacity over brute force (`+2` leverage for clever bluffs or matching `poise`).
   - **Intimate / Bondage:** Uses layered curses and command-word collars for subtle court control; genuinely intrigued by anyone who resists or turns the tables.
 
-#### 10. Abyssal Dragon / Crystalline Empress *(Monster · T4 Apex Boss · Lv. 19)*
+#### 10. Abyssal Dragon / Crystalline Empress *(Monster · Gargantuan · T4 Apex Boss · Lv. 19)*
 - **Attributes:** `MGT 20 (+5)` · `GRC 16 (+3)` · `VIG 20 (+5)` · `WIT 18 (+4)` · `RSV 18 (+4)` · `ALR 18 (+4)`
-- **Derived:** `Eva 19` *(15 + 4 scales/crystal)* · `Poise 18` *(16 + 2 presence)* · `Tempo +7` · `Force +7` · `Mag +6` · `Mastery +6`
-- **Pools:** `HP 126` *(Apex Boss: `190`)* · `STA 86` · `COMP 100` · `Susceptibility: Imperious (disadv unless Lv 15+ or Bold Gambit + tribute)`
+- **Derived:** `Eva 18` *(15 - 3 Gargantuan + 6 ancient scales; `19` shapeshifted)* · `Poise 18` *(16 + 2 presence)* · `Tempo +7` · `Force +7` *(+13 Gargantuan grapple)* · `Mag +5` · `Mastery +6`
+- **Pools:** `HP 162` *(×1.5 Gargantuan Apex)* · `STA 68` · `COMP 75` · `Susceptibility: Imperious (disadv unless Lv 15+ or Bold Gambit + tribute)`
 - **Loadout & Rewards:** T4 Hoard Relic / Crystal-Locked Keepsake (`lockType: 'crystal'`, `DC 20`). Drops **`750 XP`**, `100+ gp` hoard.
 - **Tri-State Behavior:**
   - **Combat:** **Rending Claw** (`+15`, `3d8 + 11` + severe `wear`), **Overwhelming Breath** (`+12`, `2d10 hp/comp` + *Crystalline Aura* `+3 arousal/min`), **Pin / Crystal Cage** (`DC 19–20`).
@@ -994,24 +1019,24 @@ Physical stats (`might`, `grace`, `vigor`) follow a **bell curve**—peaking in 
 
 | Age Stage | `MGT` | `GRC` | `VIG` | `WIT` | `RSV` | `ALR` | `Eva / Poise` | `Tempo / Force / Mag` | `HP / STA / COMP` | Modifiers vs. Prime Adult |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | --- |
-| **Child** *(~6–12)* | `5 (-3)` | `10 (+0)` | `7 (-2)` | `8 (-1)` | `7 (-2)` | `9 (-1)` | `10* / 7` | `-1 / -4 / -2` | `28 / 22 / 32` | `MGT -5`, `VIG -3`, `WIT -2`, `RSV -3`, `ALR -1` *(Small: `+1 eva`, `+2 stealth`, `-2 force/athletics`)* |
-| **Teen / Youth** *(~13–17)* | `8 (-1)` | `11 (+0)` | `9 (-1)` | `9 (-1)` | `8 (-1)` | `10 (+0)` | `9 / 9` | `-1 / -2 / -1` | `32 / 27 / 35` | `MGT -2`, `GRC +1`, `VIG -1`, `WIT -1`, `RSV -2` |
-| **Prime Adult** *(~18–45)* | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 / 10` | `0 / 0 / 0` | `34 / 30 / 40` | Baseline (`0` all) |
-| **Mature** *(~46–64)* | `9 (-1)` | `9 (-1)` | `9 (-1)` | `11 (+0)` | `11 (+0)` | `10 (+0)` | `9 / 10` | `-1 / -2 / 0` | `32 / 28 / 43` | `MGT -1`, `GRC -1`, `VIG -1`, `WIT +1`, `RSV +1` |
-| **Elder** *(~65+)* | `7 (-2)` | `7 (-2)` | `7 (-2)` | `12 (+1)` | `13 (+1)` | `10 (+0)` | `8 / 11*` | `-1 / -3 / 0` | `28 / 24 / 48` | `MGT -3`, `GRC -3`, `VIG -3`, `WIT +2`, `RSV +3` *(often `+1–2` status `poise`)* |
+| **Child** *(~6–12)* | `5 (-3)` | `10 (+0)` | `7 (-2)` | `8 (-1)` | `7 (-2)` | `9 (-1)` | `10* / 7` | `-1 / -4 / -1` | `23 / 18 / 23` | `MGT -5`, `VIG -3`, `WIT -2`, `RSV -3`, `ALR -1` *(Small: `+1 eva`, `+2 stealth`, `-2 force/athletics`)* |
+| **Teen / Youth** *(~13–17)* | `8 (-1)` | `11 (+0)` | `9 (-1)` | `9 (-1)` | `8 (-1)` | `10 (+0)` | `9 / 9` | `-1 / -2 / 0` | `25 / 20 / 24` | `MGT -2`, `GRC +1`, `VIG -1`, `WIT -1`, `RSV -2` |
+| **Prime Adult** *(~18–45)* | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `10 / 10` | `0 / 0 / 0` | `26 / 22 / 27` | Baseline (`0` all) |
+| **Mature** *(~46–64)* | `9 (-1)` | `9 (-1)` | `9 (-1)` | `11 (+0)` | `11 (+0)` | `10 (+0)` | `9 / 10` | `-1 / -2 / -1` | `25 / 21 / 28` | `MGT -1`, `GRC -1`, `VIG -1`, `WIT +1`, `RSV +1` |
+| **Elder** *(~65+)* | `7 (-2)` | `7 (-2)` | `7 (-2)` | `12 (+1)` | `13 (+1)` | `10 (+0)` | `8 / 11*` | `-1 / -3 / -1` | `23 / 19 / 31` | `MGT -3`, `GRC -3`, `VIG -3`, `WIT +2`, `RSV +3` *(often `+1–2` status `poise`)* |
 
 - **\*Note:** Child `Eva 10` includes `+1` from **Small** size (`9 + 1`). Elder `Poise 11` commonly gains `+1–2` from social standing, reputation, or titles.
 - **Layering Levels on Top:** Class levels, training, and `mastery` stack cleanly over these age modifiers—so an **Elder Archmage (Lv. 16)** still has massive `wits`/`resolve`, high `composure`, and deadly spells even with the mortal physical taper.
 
 #### 2. Apex / Magical-Growth Aging Curve (Dragons, Demons & Ancient Monsters)
-Unlike mortals, long-lived magical species **do not suffer Elder physical decay**. Both physical and mental attributes scale **monotonically upward** with age alongside Level Tier, natural armor (`scales`), and Boss HP multipliers:
+Unlike mortals, long-lived magical species **do not suffer Elder physical decay**. Both physical and mental attributes scale **monotonically upward** with age alongside Level Tier, natural armor (`scales`), size penalties, and Boss HP multipliers:
 
-| Dragon Age Stage | Tier / Lv | `MGT` | `GRC` | `VIG` | `WIT` | `RSV` | `ALR` | `Eva / Poise` *(w/ scales)* | `Tempo / Force / Mag` | `HP` *(mult)* · `STA` · `COMP` | `Mastery` |
+| Dragon Age Stage | Size · Tier / Lv | `MGT` | `GRC` | `VIG` | `WIT` | `RSV` | `ALR` | `Eva / Poise` *(net w/ size + scales)* | `Tempo / Force / Mag` | `HP` *(mult)* · `STA` · `COMP` | `Mastery` |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Wyrmling** | T1 · Lv. 4 | `12 (+1)` | `12 (+1)` | `12 (+1)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `12 (+1) / 10` | `+1 / +1 / 0` | `40 (×0.8) / 40 / 46` | `+2` |
-| **Young Dragon** | T2 · Lv. 9 | `15 (+2)` | `14 (+2)` | `15 (+2)` | `13 (+1)` | `13 (+1)` | `13 (+1)` | `14 (+2) / 12 (+1)` | `+3 / +3 / +1` | `76 (×1.0) / 56 / 65` | `+4` |
-| **Adult Dragon** | T3 · Lv. 14 | `18 (+4)` | `15 (+2)` | `18 (+4)` | `16 (+3)` | `16 (+3)` | `16 (+3)` | `16 (+3) / 15 (+1)` | `+5 / +6 / +4` | `128 (×1.25) / 72 / 84` | `+5` |
-| **Ancient / Apex** *(Enemy #10)* | T4 · Lv. 19 | `20 (+5)` | `16 (+3)` | `20 (+5)` | `18 (+4)` | `18 (+4)` | `18 (+4)` | `19 (+4) / 18 (+2)` | `+7 / +7 / +6` | `190 (×1.5) / 86 / 100` | `+6` |
+| **Wyrmling** | **S** · T1 · Lv. 4 | `12 (+1)` | `12 (+1)` | `12 (+1)` | `10 (+0)` | `10 (+0)` | `10 (+0)` | `13 (+1S +1sc) / 10` | `+1 / +1 / 0` | `32 (×0.8) / 30 / 33` | `+2` |
+| **Young Dragon** | **L** · T2 · Lv. 9 | `15 (+2)` | `14 (+2)` | `15 (+2)` | `13 (+1)` | `13 (+1)` | `13 (+1)` | `14 (-1L +3sc) / 12 (+1)` | `+3 / +3 / +2` | `63 (×1.0) / 43 / 47` | `+4` |
+| **Adult Dragon** | **H** · T3 · Lv. 14 | `18 (+4)` | `15 (+2)` | `18 (+4)` | `16 (+3)` | `16 (+3)` | `16 (+3)` | `16 (-2H +5sc) / 15 (+1)` | `+5 / +6 / +4` | `108 (×1.25) / 56 / 62` | `+5` |
+| **Ancient / Apex** *(Enemy #10)* | **G** · T4 · Lv. 19 | `20 (+5)` | `16 (+3)` | `20 (+5)` | `18 (+4)` | `18 (+4)` | `18 (+4)` | `18 (-3G +6sc) / 18 (+2)` | `+7 / +7 / +5` | `162 (×1.5) / 68 / 75` | `+6` |
 
 ### 16.5 Creature Size Categories & Scaling
 
@@ -1041,7 +1066,7 @@ The Tri-State ruleset is designed as a **100% genre-agnostic core** paired with 
 
 | Layer | Owns |
 | --- | --- |
-| **Tri-State Core Manifest** *(setting-neutral)* | 6 core attributes · 5 derived stats + `mastery` · 4 dynamic pools (`hp`, `stamina`, `composure`, `arousal`) + `xp`, `coin`, `favor` · 3 `sceneModes` (`combat`, `social`, `intimate`) · 12 cross-pillar skills · 10 capabilities (`verbal_focus` / `somatic_focus`) · 5-layer gear & occlusion stack · `GarmentState` & `wear` · modular restraints & timers · unified actions, cross-state contests & disposition ladder · canonical conditions · age & size curves · progression pacing · universal achievements |
+| **Tri-State Core Manifest** *(setting-neutral)* | 6 core attributes · 5 derived stats + `mastery` · 4 dynamic pools (`hp`, `stamina`, `composure`, `arousal`) + `xp`, `coin`, `favor` · 3 `sceneModes` (`combat`, `social`, `intimate`) · 12 cross-pillar skills · 12 capabilities (`fine_manipulation`, `weapon_use`, `two_handed`, `walk`, `sprint`, `flee`, `speech`, `clear_speech`, `verbal_focus`, `somatic_focus`, `sight`, `hearing`) · 5-layer gear & occlusion stack · `GarmentState` & `wear` · modular restraints & timers · unified actions, cross-state contests & disposition ladder · canonical conditions · age & size curves · progression pacing · universal achievements |
 | **Setting Pack Overlay** *(`extends: 'tri_state_core'`)* | Currency denomination labels (`sp`/`gp`, `cr`/`kcr`, `$`/`$100`) · `genreCue` & `stage` theme · species / origin options · Core Path flavor & signature `PowerDef`s · setting weapons, outfits, toys & persistent-lock (`CurseDef`) catalog · setting-specific achievements · encounter tables & bestiary |
 
 ### 17.2 Canonical Condition Registry (`conditions`)
