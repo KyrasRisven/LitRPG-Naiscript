@@ -115,7 +115,7 @@ export function applyResourceDelta(
     damageType: txInput.damageType || '',
     causedBy: txInput.causedBy || '',
   };
-  const isDamagePool = rDef?.isDamagePool ?? tx.resource === 'stress';
+  const isDamagePool = Boolean(rDef?.isDamagePool);
   if (tx.causedBy && tx.delta > 0 && isDamagePool) {
     if (!Array.isArray(actor.flags.damagedBy)) actor.flags.damagedBy = [];
     if (!actor.flags.damagedBy.includes(tx.causedBy)) actor.flags.damagedBy.push(tx.causedBy);
@@ -177,7 +177,8 @@ export function applyResourceDelta(
           actor.itemCharges[sp.counterKey] = nextCnt;
           if (typeof sp.promoteAt === 'number' && nextCnt >= sp.promoteAt && !actor.flags[`promoted_${sp.counterKey}`]) {
             actor.flags[`promoted_${sp.counterKey}`] = true;
-            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(sp.promoteName || 'robot').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+            const promoteName = sp.promoteName || 'Promoted Unit';
+            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(promoteName).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
             const pAttr: Record<string, number> = {};
             for (const a of compiled.manifest.attributes || []) pAttr[a.key] = a.defaultValue;
             const pRes: Record<string, number> = {};
@@ -189,16 +190,20 @@ export function applyResourceDelta(
               }
             }
             pRes[tx.resource] = nextCnt;
+            const fallbackPromoteRole =
+              compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+                ? compiled.manifest.companionSync.castDefaultRole
+                : (Object.keys(compiled.manifest.roles || {})[0] || '');
             store.actors[pId] = {
               id: pId,
-              name: sp.promoteName || 'Maid Robot',
-              role: sp.promoteRole || 'maid',
+              name: promoteName,
+              role: sp.promoteRole || fallbackPromoteRole,
               inScene: true,
               level: 1,
               archetypes: [],
               archetypeLevels: {},
               archetypeXp: {},
-              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : ['Robot'],
+              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : [],
               attr: pAttr,
               res: pRes,
               resMax: pResMax,
@@ -515,7 +520,7 @@ export async function executeSpendAction(
     }
   }
 
-  const dieRemap = spendItemMods.spendDieRemap[sa.resource] || (sa.resource === 'favor' ? spendItemMods.favorSpendDieRemap : null);
+  const dieRemap = spendItemMods.spendDieRemap[sa.resource] || null;
   let cost = 0;
   if (dieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
     const parts = sa.costExpr.trim().toLowerCase().split('d');

@@ -112,10 +112,11 @@ export function buildMemoryBlock(
     const profileParts: string[] = [];
     const emittedProfileKeys = new Set<string>();
     const effProfileFields = getEffectiveProfileFields(compiled, actor);
+    const traitsLabel = compiled.manifest.collections?.traits?.label || 'Traits';
+    if (actor.traits?.length) {
+      profileParts.push(`${traitsLabel}: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
+    }
     if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
-      if (actor.traits?.length) {
-        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
-      }
       for (const pf of effProfileFields) {
         const val = f[pf.key];
         if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
@@ -124,16 +125,6 @@ export function buildMemoryBlock(
         profileParts.push(`${pf.label}: ${wrapped}`);
         emittedProfileKeys.add(pf.key);
       }
-    } else {
-      if (f.species) { profileParts.push(`Species: ${f.species}`); emittedProfileKeys.add('species'); }
-      if (f.background) { profileParts.push(`Background: ${f.background}`); emittedProfileKeys.add('background'); }
-      if (f.age !== undefined && f.age !== '') { profileParts.push(`Age: ${f.age}`); emittedProfileKeys.add('age'); }
-      if (actor.traits?.length) {
-        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
-      }
-      if (f.roots) { profileParts.push(`Roots: ${f.roots}`); emittedProfileKeys.add('roots'); }
-      if (Array.isArray(f.colors) && f.colors.length) { profileParts.push(`Colors: ${f.colors.join(', ')}`); emittedProfileKeys.add('colors'); }
-      if (f.stressExplosion) { profileParts.push(`Explosion: ${f.stressExplosion}`); emittedProfileKeys.add('stressExplosion'); }
     }
     if (profileParts.length > 0) {
       lines.push({ text: profileParts.join(' · '), priority: 900 });
@@ -159,7 +150,7 @@ export function buildMemoryBlock(
     }
     const includeImageTags = modeCtx?.includeImageTagsInMemory ?? (ctxCfg?.includeImageTagsInMemory === true);
     if (appearance.imageTags && includeImageTags) {
-      const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
+      const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Image Tags';
       lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
     }
     if (compiled.featureFlags?.achievements) {
@@ -203,7 +194,7 @@ export function buildMemoryBlock(
       const intactSummaries: string[] = [];
       for (const group of getEffectiveSlotGroups(compiled, actor)) {
         if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
-        if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
+        if (actor.flags?.costumeChanged && group.isUniformGroup) {
           for (const s of group.slots) suppressedSlots.add(s.key);
           continue;
         }

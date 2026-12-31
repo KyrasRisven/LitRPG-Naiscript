@@ -401,7 +401,7 @@ const ITEM_MECHANICS = {
   '453': { cursed: true, petTemplate: { name: 'The Gimp', attrs: { Athletics: 1, Affection: 1, Skill: 1, Cunning: 1, Luck: 1, Will: 1 }, spirit: 10 } },
   '454': { combat: { checkIds: ['seduction'], blockDefenderSpend: true } },
   '455': { activeActions: [{ id: 'eat', label: 'Cheese (1d6F: Ignore Loss)', consumable: true, costResource: 'favor', costExpr: '1d6', actions: [{ op: 'prime_cue', textExpr: "'Government Cheese: negated lost combat roll!'" }] }] },
-  '456': { combat: { favorSpendDieRemap: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 12 } } },
+  '456': { combat: { spendDieRemap: { favor: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 12 } } } },
   '461': { activeActions: [{ id: 'summon', label: 'Summon Demon', charges: 3, actions: [{ op: 'spawn_actor', name: 'Hell Demon', role: 'npc', defaultAttr: 3, spirit: 15 }] }] },
   '462': { narrative: { exposeTo: 'an', proseCue: 'Portable Changing Room: Trespass during costume changes.', priority: 30 } },
   '463': { activeActions: [{ id: 'drop', label: 'Drop Pail (1d6S)', targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '1d6', sourceTag: 'golden_pail' }] }] },

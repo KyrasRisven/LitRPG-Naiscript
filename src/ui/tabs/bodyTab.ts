@@ -141,11 +141,19 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   if (compiled.featureFlags?.restraints !== false) {
     const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
+      const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+      const methods = Array.isArray(rDef?.escapeMethods) && rDef!.escapeMethods.length > 0
+        ? rDef!.escapeMethods.slice(0, 3)
+        : [{ method: 'struggle' }];
+      const escBtns = methods.map((em) => {
+        const label = em.method.charAt(0).toUpperCase() + em.method.slice(1).replace(/_/g, ' ');
+        return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
+      });
       return uiBox([
         uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
         uiRow([
-          uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' }),
-          ...(ar.lockState?.locked
+          ...escBtns,
+          ...(ar.lockState?.locked && rDef?.lock?.pickable !== false
             ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '1px 5px' })]
             : []),
         ]),
@@ -161,10 +169,14 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   if (compiled.featureFlags?.anatomy !== false || compiled.featureFlags?.hitLocations !== false) {
     const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
     if (damaged.length > 0) {
+      const hpKey = compiled.manifest.anatomy?.mainHpResourceKey || 'hp';
+      const hpLabel = compiled.manifest.resources?.find((r) => r.key === hpKey)?.label
+        || compiled.manifest.resources?.find((r) => r.key === 'lp')?.label
+        || 'HP';
       out.push(
         uiSection(
           'Body Zones (damaged)',
-          damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.body })),
+          damaged.map(([k, hp]) => uiText(`${compiled.zoneMap.get(k)?.label || k}: ${hp} ${hpLabel}`, { fontSize: UI_FONT.body })),
           'ui.body.zones',
           false
         )
@@ -216,10 +228,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
   const footerBtns: any[] = [];
-  if (
-    compiled.manifest.stage?.defaultItemTableId ||
-    Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))
-  ) {
+  if (compiled.manifest.stage?.defaultItemTableId) {
     footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
   if (getCatalogCostumes(compiled).length > 0) {
@@ -244,7 +253,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         { alignItems: 'center', marginBottom: '2px' }
       )
     );
-    out.push(uiSection('Stage Facilities', facRows, 'ui.body.facilities', true));
+    out.push(uiSection(`${compiled.manifest.stage?.label || 'Stage'} Facilities`, facRows, 'ui.body.facilities', true));
   }
 
   return out;

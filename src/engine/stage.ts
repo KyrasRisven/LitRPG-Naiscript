@@ -63,9 +63,9 @@ export function buildEncounterTable(
   const fillActor = def?.encounterFillRole
     ? actors.find((a) => a.role === def.encounterFillRole)
     : undefined;
-  const fillLabel = fillActor?.name || def?.encounterFillLabel || 'Master';
+  const fillLabel = fillActor?.name || def?.encounterFillLabel || '';
 
-  while (table.length < size) {
+  while (fillLabel && table.length < size) {
     table.push({
       slot: table.length + 1,
       ...(fillActor ? { actorId: fillActor.id } : {}),

@@ -11,7 +11,8 @@ export function handleCompanionMessage(
   if (msg?.channel === 'WTH_STATE_SYNC') {
     if (typeof payload.timeMinutes === 'number') {
       const delta = payload.timeMinutes - store.world.timeMinutes;
-      if (delta > 0) advanceTimeMinutes(compiled, store, delta);
+      const shouldTick = compiled.manifest.companionSync?.timeTickOnWthMinutes !== false;
+      if (delta > 0 && shouldTick) advanceTimeMinutes(compiled, store, delta);
       else store.world.timeMinutes = payload.timeMinutes;
     }
     if (typeof payload.isNight === 'boolean') store.world.isNight = payload.isNight;

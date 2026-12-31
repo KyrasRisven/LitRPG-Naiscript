@@ -69,24 +69,6 @@ const DEFERRED_TEMPLATE_KEYS = new Set([
 
 const PRIMARY_OUTFIT_COLOR_TOKEN_RE = /\{\{\s*(?:outfit_color|outfit_color_prefix|outfit_color_1|outfit_color_1_prefix)\s*\}\}/;
 
-const UNDERLAYER_THROUGH_SLOTS = new Set<AppearanceSlot>([
-  'anatomy_chest',
-  'anatomy_front',
-  'anatomy_rear',
-  'chest_under',
-  'intimate_front',
-  'intimate_rear',
-  'underwear_top',
-  'underwear_bottom',
-  'pelvis_gear',
-]);
-
-function isTransparentColorValue(raw?: string): boolean {
-  if (!raw) return false;
-  const clean = raw.trim().toLowerCase();
-  return clean === 'transparent' || clean === 'translucent' || clean === 'clear' || clean === 'see-through';
-}
-
 function formatOutfitColorForTags(c1: string, c2: string): string {
   const t1 = c1.trim();
   const t2 = c2.trim();
@@ -395,25 +377,18 @@ export function buildCharacterAppearance(
     lookupValues.set(clean.toLowerCase(), clean);
   }
   const appCfg = compiled.manifest.appearanceConfig;
-  const flagLookupKeys =
-    Array.isArray(appCfg?.flagLookupKeys) && appCfg!.flagLookupKeys.length > 0
-      ? appCfg!.flagLookupKeys
-      : ['species', 'background', 'colors', 'weapons', 'rolledWeapon'];
+  const flagLookupKeys = Array.isArray(appCfg?.flagLookupKeys) ? appCfg!.flagLookupKeys : [];
   const transparentColors = new Set(
-    (Array.isArray(appCfg?.transparentColorValues) && appCfg!.transparentColorValues.length > 0
-      ? appCfg!.transparentColorValues
-      : ['transparent', 'translucent', 'clear', 'see-through']
-    ).map((c) => c.trim().toLowerCase())
+    (Array.isArray(appCfg?.transparentColorValues) ? appCfg!.transparentColorValues : [])
+      .map((c) => c.trim().toLowerCase())
   );
   const underlayerThroughSlots = new Set<AppearanceSlot>(
-    Array.isArray(appCfg?.underlayerThroughSlots) && appCfg!.underlayerThroughSlots.length > 0
-      ? appCfg!.underlayerThroughSlots
-      : ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear']
+    Array.isArray(appCfg?.underlayerThroughSlots) ? appCfg!.underlayerThroughSlots : []
   );
-  const throughTagSuffix = appCfg?.throughTagSuffix || 'visible through clothes';
+  const throughTagSuffix = appCfg?.throughTagSuffix || '';
   const uniformLayerIds = new Set<string>();
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
-    if (g.isUniformGroup || g.id === 'uniform') uniformLayerIds.add(g.id);
+    if (g.isUniformGroup) uniformLayerIds.add(g.id);
   }
   const f = actor.flags || {};
   for (const flagKey of flagLookupKeys) {
@@ -635,7 +610,7 @@ export function buildCharacterAppearance(
     const prevThroughSize = seenThrough.size;
     const primaryOutfitColorWinner = winners.get('outfit_color');
     const isTransparentColor = (raw?: string) =>
-      Boolean(raw && (transparentColors.has(raw.trim().toLowerCase()) || isTransparentColorValue(raw)));
+      Boolean(raw && transparentColors.has(raw.trim().toLowerCase()));
     const primaryOutfitIsTransparent = Boolean(
       primaryOutfitColorWinner &&
       !primaryOutfitColorWinner.clear &&
@@ -722,7 +697,13 @@ export function buildCharacterAppearance(
       e.imageTags = renderAppearanceTemplate(e.throughImageTags, stage4TagVars, false);
     } else if (e.imageTags) {
       let resolvedTags = renderAppearanceTemplate(e.imageTags, stage4TagVars, false);
-      if (resolvedTags && isSeenThrough && underlayerThroughSlots.has(e.slot) && !resolvedTags.toLowerCase().includes('visible through')) {
+      if (
+        resolvedTags &&
+        isSeenThrough &&
+        throughTagSuffix &&
+        underlayerThroughSlots.has(e.slot) &&
+        !resolvedTags.toLowerCase().includes(throughTagSuffix.toLowerCase())
+      ) {
         const parts = resolvedTags.split(',');
         const first = parts[0].trim();
         if (first) {

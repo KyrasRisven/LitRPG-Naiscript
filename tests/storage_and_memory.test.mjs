@@ -36,7 +36,7 @@ test('memory: Maid RPG and D&D 5.5 emit complete compact character sheets withou
   const maidMem = buildMemoryBlock(maidLoaded.compiled, maidStore);
   assert.ok(maidMem.includes('Character: Sakuya'));
   assert.ok(maidMem.includes('maid'));
-  assert.ok(maidMem.includes('Traits:'));
+  assert.ok(maidMem.includes('Special Quality:'));
   assert.ok(maidMem.includes('Roots:'));
   assert.ok(maidMem.includes('Explosion:'));
   assert.ok(maidMem.includes('Stats:'));
@@ -59,7 +59,7 @@ test('memory: Maid RPG and D&D 5.5 emit complete compact character sheets withou
   assert.ok(dndMem.includes('Wizard'));
   assert.ok(dndMem.includes('Species:'));
   assert.ok(dndMem.includes('Background: Sage'));
-  assert.ok(dndMem.includes('Traits: Magic Initiate (Wizard)'));
+  assert.ok(dndMem.includes('Trait: Magic Initiate (Wizard)'));
   assert.ok(dndMem.includes('Stats:'));
   assert.ok(dndMem.includes('Spells:'));
   assert.ok(dndMem.includes('Skills:'));

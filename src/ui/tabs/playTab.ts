@@ -52,7 +52,7 @@ export function renderCostumePicker(
     allCostumes.find((c) => c.key === pd.selectedKey) ||
     pageItems[0] ||
     allCostumes[0];
-  const defaultCostResKey = compiled.manifest.equipment?.costumeConfig?.defaultCostResource || selectedDef?.equipCostResource || 'favor';
+  const defaultCostResKey = compiled.manifest.equipment?.costumeConfig?.defaultCostResource || selectedDef?.equipCostResource || compiled.manifest.resources?.[0]?.key || '';
   const costResLabel = compiled.manifest.resources.find((r) => r.key === defaultCostResKey)?.label || defaultCostResKey;
   const costResShort = costResLabel.charAt(0).toUpperCase();
   const freeLabel = pd.freeCost ? 'FREE' : `${costResLabel}: ${actor.res[defaultCostResKey] ?? 0}`;
@@ -168,8 +168,9 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
 
   const renderBadges = (): any[] => {
     const badges = compiled.manifest.ui?.statusBadges || [];
+    const maxBadges = compiled.manifest.ui?.nodeBudget?.maxBadges ?? 6;
     const active: any[] = [];
-    for (const b of badges.slice(0, 6)) {
+    for (const b of badges.slice(0, maxBadges)) {
       if (!evalExpr(b.when, evalCtx).value) continue;
       const label = String(evalExpr(b.labelExpr, evalCtx).value ?? b.id);
       const prefix = b.tone === 'danger' ? '🚨 ' : b.tone === 'warn' ? '⚠ ' : 'ℹ ';
@@ -257,8 +258,9 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       : [];
 
   const renderActionGroups = (): any[] => {
+    const maxGroups = compiled.manifest.ui?.nodeBudget?.maxActionGroups ?? 4;
     const out: any[] = [];
-    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, 4)) {
+    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, maxGroups)) {
       if (ag.when && !evalExpr(ag.when, evalCtx).value) continue;
       let targetRows: any[] = [];
       let selectedTargetId = '';
@@ -287,10 +289,10 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
           ),
         ];
       }
-      const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
+      const safetyCmd = compiled.manifest.safetyOverride?.command?.toLowerCase();
       const btns = (ag.buttons || [])
         .filter((b) => !b.when || Boolean(evalExpr(b.when, evalCtx).value))
-        .filter((b) => compiled.featureFlags?.safetyOverride !== false || !String(b.command || '').toLowerCase().startsWith(safetyCmd))
+        .filter((b) => !safetyCmd || compiled.featureFlags?.safetyOverride !== false || !String(b.command || '').toLowerCase().startsWith(safetyCmd))
         .slice(0, compiled.manifest.ui?.nodeBudget?.maxActionButtons ?? 6)
         .map((b) => {
           const cmdStr = selectedTargetId
@@ -328,9 +330,11 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     for (const tb of timeBtns) {
       ctrlBtns.push(uiBtn(tb.label, () => actions.onAdvanceTime?.(tb.minutes), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
-    ctrlBtns.push(
-      uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
-    );
+    if (compiled.manifest.stage?.worldWeatherTableId) {
+      ctrlBtns.push(
+        uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
+      );
+    }
     stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
     const activeFacs = getActiveStageFacilities(compiled, store).filter((f) => Array.isArray(f.activeActions) && f.activeActions.length > 0).slice(0, 4);
     if (activeFacs.length > 0) {
@@ -343,7 +347,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
         )
       );
     }
-    return [uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false)];
+    return [uiSection(stageDef?.label || 'Stage & World', stageLines, 'ui.play.stageWorld', false)];
   };
 
   const renderTracks = (sec?: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
@@ -418,9 +422,13 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     if (dmgEntries.length === 0 && disabled.length === 0) {
       return sec.onlyWhenNonDefault ? [] : [uiBox([uiText(`${sec.label || 'Body Zones'}: Healthy`, { fontSize: UI_FONT.xs, opacity: '0.8' })])];
     }
+    const hpKey = compiled.manifest.anatomy?.mainHpResourceKey || 'hp';
+    const hpLabel = compiled.manifest.resources?.find((r) => r.key === hpKey)?.label
+      || compiled.manifest.resources?.find((r) => r.key === 'lp')?.label
+      || 'HP';
     const rows: any[] = [uiText(sec.label || 'Body Zones', { fontSize: UI_FONT.sm, fontWeight: '600' })];
     for (const [k, hp] of dmgEntries.slice(0, 6)) {
-      rows.push(uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.xs }));
+      rows.push(uiText(`${compiled.zoneMap.get(k)?.label || k}: ${hp} ${hpLabel}`, { fontSize: UI_FONT.xs }));
     }
     for (const k of disabled.slice(0, 4)) {
       rows.push(uiText(`${k}: disabled`, { fontSize: UI_FONT.xs }));
@@ -537,7 +545,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     return [uiSection(`Inventory${turnTag}`, rows, 'ui.play.inv', false)];
   };
 
-  const renderTurnPowers = (): any[] => {
+  const renderTurnPowers = (sec?: { label?: string }): any[] => {
     const activePowers = getActiveActorPowerDefs(compiled, store, actor).slice(0, 4);
     if (activePowers.length === 0) return [];
     const rows = activePowers.map((p) => {
@@ -552,7 +560,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
         { alignItems: 'center', marginBottom: '2px' }
       );
     });
-    return [uiSection('Powers', rows, 'ui.play.powers', true)];
+    return [uiSection(sec?.label || 'Powers', rows, 'ui.play.powers', true)];
   };
 
   const renderLog = (): any[] => {
@@ -576,7 +584,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
       else if (sec.kind === 'decks') out.push(...renderDecksSection(sec));
       else if (sec.kind === 'relationships') out.push(...renderRelationshipsSection(sec));
       else if (sec.kind === 'conditions') out.push(...renderConditionsSection(sec));
-      else if (sec.kind === 'powers') out.push(...renderTurnPowers());
+      else if (sec.kind === 'powers') out.push(...renderTurnPowers(sec));
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
       else if (sec.kind === 'stage_world') out.push(...renderStageWorld());

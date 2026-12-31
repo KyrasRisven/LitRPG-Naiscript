@@ -49,7 +49,7 @@ const TRI_STATE_CORE_MANIFEST = {
   schemaVersion: 12,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.3',
+  version: '1.0.5',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1022,6 +1022,7 @@ const TRI_STATE_CORE_MANIFEST = {
     pc: {
       key: 'pc',
       label: 'Protagonist',
+      defaultName: 'Protagonist',
       archetypeLabel: 'Core Path',
       allowClasses: true,
       classCount: 1,
@@ -1034,6 +1035,7 @@ const TRI_STATE_CORE_MANIFEST = {
     companion: {
       key: 'companion',
       label: 'Companion',
+      defaultName: 'Companion',
       archetypeLabel: 'Core Path',
       allowClasses: true,
       classCount: 1,
@@ -1046,6 +1048,7 @@ const TRI_STATE_CORE_MANIFEST = {
     npc: {
       key: 'npc',
       label: 'NPC',
+      defaultName: 'Character',
       allowClasses: false,
       resources: ['hp', 'stamina', 'composure', 'arousal', 'climax_count'],
       derivedStats: ['mastery', 'evasion', 'poise', 'tempo', 'force', 'magnetism'],
@@ -1891,9 +1894,10 @@ const TRI_STATE_CORE_MANIFEST = {
     },
     tabs: [
       { id: 'play', label: 'Play' },
+      { id: 'roll', label: 'Roll' },
       { id: 'sheet', label: 'Sheet' },
       { id: 'body', label: 'Body' },
-      { id: 'world', label: 'World' },
+      { id: 'system', label: 'System' },
     ],
     statusBadges: [
       { id: 'b_flustered', labelExpr: "'FLUSTERED'", when: "hasCondition('flustered')", tone: 'warn' },
@@ -1978,6 +1982,22 @@ const TRI_STATE_CORE_MANIFEST = {
       { key: 'sizeLabel', label: 'Size' },
       { key: 'susceptibilityLabel', label: 'Susceptibility' },
       { key: 'gearTier', label: 'Gear Tier' },
+    ],
+  },
+  appearanceConfig: {
+    imageTagsLabel: 'NAI V5',
+    flagLookupKeys: [],
+    underlayerThroughSlots: ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear'],
+    throughTagSuffix: 'visible through clothes',
+    transparentColorValues: ['transparent', 'translucent', 'clear', 'see-through'],
+  },
+  safetyOverride: {
+    command: '/safeword',
+    fadeToBlackOnTrigger: true,
+    actions: [
+      { op: 'remove_restraint', target: 'self', zoneOrKey: '*', force: true },
+      { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '-999', sourceTag: 'safeword' },
+      { op: 'prime_cue', textExpr: "'Safety override activated: immediately fade to black and transition to a safe, calm scene.'" },
     ],
   },
   context: {

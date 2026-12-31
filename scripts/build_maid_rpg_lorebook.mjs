@@ -109,7 +109,7 @@ const MAID_RPG_MANIFEST = {
   schemaVersion: 12,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.49',
+  version: '1.5.50',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -479,10 +479,10 @@ const MAID_RPG_MANIFEST = {
         dieMin: 0,
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
-          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', narrativeHint: 'Attribute is 0; cannot succeed without help or another approach.' },
+          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', isFailure: true, narrativeHint: 'Attribute is 0; cannot succeed without help or another approach.' },
           { id: 'pro_feat', label: 'Masterful Success', when: 'total >= 10 && total >= dc', narrativeHint: 'A dazzling, pro-level maid feat!' },
           { id: 'pass', label: 'Success', when: 'total >= dc' },
-          { id: 'fail', label: 'Failure', when: 'true' },
+          { id: 'fail', label: 'Failure', when: 'true', isFailure: true },
         ],
       },
       combat: {
@@ -532,7 +532,7 @@ const MAID_RPG_MANIFEST = {
         ],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
-          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', narrativeHint: 'Takes full Attack Power as Stress if defeated.' },
+          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', isFailure: true, narrativeHint: 'Takes full Attack Power as Stress if defeated.' },
           { id: 'win', label: 'Win', when: 'total > dc', narrativeHint: 'Winner deals floor(winnerTotal / loserAttr) Stress (full total if loserAttr == 0).' },
           { id: 'tie', label: 'Stalemate', when: 'total == dc', narrativeHint: 'Deadlocked; neither side takes Stress.' },
           { id: 'lose', label: 'Lose', when: 'true', isFailure: true, resultSummaryExpr: "'Take ' + (effectiveAttr <= 0 ? dc : floor(dc / effectiveAttr)) + ' Stress'" },
@@ -583,7 +583,7 @@ const MAID_RPG_MANIFEST = {
         ],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
-          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0' },
+          { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', isFailure: true },
           {
             id: 'seduced',
             label: 'Seduced!',
@@ -649,7 +649,7 @@ const MAID_RPG_MANIFEST = {
             when: 'total >= 6',
             actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'comfort' }],
           },
-          { id: 'awkward', label: 'Awkward Attempt', when: 'true' },
+          { id: 'awkward', label: 'Awkward Attempt', when: 'true', isFailure: true },
         ],
       },
     },
@@ -838,6 +838,7 @@ const MAID_RPG_MANIFEST = {
     maid: {
       key: 'maid',
       label: 'Maid',
+      defaultName: 'Maid',
       archetypeLabel: 'Maid Type',
       classCount: 2,
       allowedClasses: ['lolita', 'sexy', 'pure', 'cool', 'boyish', 'heroine'],
@@ -850,7 +851,7 @@ const MAID_RPG_MANIFEST = {
         { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
-        { key: 'powers', label: 'Powers' },
+        { key: 'powers', label: 'Powers', includeInSummary: true },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
       ],
       statRollExpr: 'floor(2d6 / 3)',
@@ -870,6 +871,7 @@ const MAID_RPG_MANIFEST = {
     head_maid: {
       key: 'head_maid',
       label: 'Head Maid',
+      defaultName: 'Head Maid',
       uniqueInStage: true,
       archetypeLabel: 'Maid Type',
       classCount: 2,
@@ -883,7 +885,7 @@ const MAID_RPG_MANIFEST = {
         { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
-        { key: 'powers', label: 'Powers' },
+        { key: 'powers', label: 'Powers', includeInSummary: true },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
       ],
       statRollExpr: 'floor(2d6 / 3)',
@@ -910,6 +912,7 @@ const MAID_RPG_MANIFEST = {
     butler: {
       key: 'butler',
       label: 'Butler',
+      defaultName: 'Butler',
       uniqueInStage: true,
       archetypeLabel: 'Butler Type',
       classCount: 2,
@@ -922,7 +925,7 @@ const MAID_RPG_MANIFEST = {
         { key: 'age', label: 'Age' },
         { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
-        { key: 'powers', label: 'Powers' },
+        { key: 'powers', label: 'Powers', includeInSummary: true },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
       ],
       statRollExpr: { Athletics: 'floor(2d6 / 2)', Affection: 'floor(2d6 / 2)', Skill: 'floor(2d6 / 2)', Cunning: 'floor(2d6 / 2)', Luck: 'floor(2d6 / 3)', Will: '2d6' },
@@ -955,7 +958,7 @@ const MAID_RPG_MANIFEST = {
         { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'favoriteMaidType', label: 'Favorite Maid Type', includeInSummary: true },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
-        { key: 'powers', label: 'Power Sources' },
+        { key: 'powers', label: 'Power Sources', includeInSummary: true },
       ],
       statRollExpr: { Athletics: 'floor(2d6 / 4)', Affection: 'floor(2d6 / 4)', Skill: 'floor(2d6 / 4)', Cunning: 'floor(2d6 / 4)', Luck: 'floor(2d6 / 4)', Will: '2' },
       resourceOverrides: { powerSources: { startExpr: '2' } },
@@ -995,6 +998,7 @@ const MAID_RPG_MANIFEST = {
     apprentice_maid: {
       key: 'apprentice_maid',
       label: 'Apprentice Maid',
+      defaultName: 'Apprentice Maid',
       archetypeLabel: 'Maid Type',
       classCount: 1,
       allowedClasses: ['lolita', 'pure', 'heroine'],
@@ -1055,6 +1059,7 @@ const MAID_RPG_MANIFEST = {
     npc: {
       key: 'npc',
       label: 'NPC',
+      defaultName: 'Guest',
       allowClasses: false,
       resources: ['stress'],
       derivedStats: ['spirit'],
@@ -2529,6 +2534,7 @@ const MAID_RPG_MANIFEST = {
       dcPresets: [4, 6, 8, 10, 12, 15],
       showBoostToggle: true,
       boostSpendId: 'boost_roll',
+      boostLabel: '+1 Die (1d6)',
     },
     statusBadges: [
       {
@@ -2619,7 +2625,7 @@ const MAID_RPG_MANIFEST = {
       { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
       { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
       { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
-      { key: 'powers', label: 'Powers' },
+      { key: 'powers', label: 'Powers', includeInSummary: true },
       { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
     ],
     sheet: {
@@ -2704,6 +2710,11 @@ const MAID_RPG_MANIFEST = {
         when: 'uniformPenalty < 0',
         expr: "'uniform disheveled (' + uniformPenalty + 'd)'",
       },
+      {
+        label: 'Stress Meltdown',
+        when: 'actor.flags.stressExplosion',
+        expr: "'snaps into ' + actor.flags.stressExplosion",
+      },
     ],
     memoryLines: [
       { label: 'Power Sources', expr: 'res.powerSources', when: "actor.role == 'master'", priority: 80 },
@@ -2734,6 +2745,9 @@ const MAID_RPG_MANIFEST = {
   appearanceConfig: {
     flagLookupKeys: ['colors', 'weapons', 'rolledWeapon'],
     imageTagsLabel: 'NAI V5',
+    underlayerThroughSlots: ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear'],
+    throughTagSuffix: 'visible through clothes',
+    transparentColorValues: ['transparent', 'translucent', 'clear', 'see-through'],
   },
   aiPrompts: {
     storyteller: [

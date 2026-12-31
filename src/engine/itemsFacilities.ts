@@ -50,8 +50,8 @@ function getCostumeCfg(compiled: CompiledRuleset) {
     accessorySlot: c?.accessorySlot || 'accessory_costume',
     layerId: c?.layerId || 'costume',
     conditionKey: c?.conditionKey || 'costume_changed',
-    defaultCostResource: c?.defaultCostResource || 'favor',
-    revertMessage: c?.revertMessage || 'reverted to standard Maid Uniform',
+    defaultCostResource: c?.defaultCostResource || compiled.manifest.resources?.[0]?.key || '',
+    revertMessage: c?.revertMessage || 'reverted outfit',
   };
 }
 
@@ -115,7 +115,7 @@ export function evaluateCostumeEligibility(
       ok: false,
       def,
       cost: 0,
-      costResource: 'favor',
+      costResource: getCostumeCfg(compiled).defaultCostResource,
       canAfford: false,
       meetsRequirements: false,
       requirementsText: '',
@@ -230,9 +230,10 @@ export function equipCostume(
     costumes.find((c) => c.name.toLowerCase().includes(rawQ));
   if (!def) return { ok: false, message: `Unknown costume '${costumeKeyOrNameOrCode}'.` };
 
+  const cCfg = getCostumeCfg(compiled);
   if (def.costumeCategory !== 'accessory') {
     const lockedPrimary = (actor.inventory || []).find((i) => {
-      if (!i?.equipped || i.slot !== 'primary_costume' || i.key === def.key) return false;
+      if (!i?.equipped || i.slot !== cCfg.primarySlot || i.key === def.key) return false;
       const d = getItemDef(compiled, i.key);
       return Boolean(i.locked || d?.locked);
     });
@@ -257,7 +258,7 @@ export function equipCostume(
 
   if (def.revertsToUniform) {
     for (const inv of actor.inventory || []) {
-      if (inv?.equipped && inv.slot === 'primary_costume') inv.equipped = false;
+      if (inv?.equipped && inv.slot === cCfg.primarySlot) inv.equipped = false;
     }
     syncCostumeChangedFlag(compiled, actor);
   } else if (def.costumeCategory === 'accessory') {
@@ -266,20 +267,20 @@ export function equipCostume(
       inv = {
         key: def.key,
         name: def.name,
-        slot: 'accessory_costume',
-        layerId: def.layerId || 'costume',
+        slot: cCfg.accessorySlot,
+        layerId: def.layerId || cCfg.layerId,
         equipped: true,
         locked: Boolean(def.locked),
       };
       actor.inventory.push(inv);
     } else {
-      inv.slot = 'accessory_costume';
-      inv.layerId = def.layerId || 'costume';
+      inv.slot = cCfg.accessorySlot;
+      inv.layerId = def.layerId || cCfg.layerId;
       inv.equipped = true;
     }
   } else {
     for (const inv of actor.inventory || []) {
-      if (inv?.equipped && inv.slot === 'primary_costume' && inv.key !== def.key) {
+      if (inv?.equipped && inv.slot === cCfg.primarySlot && inv.key !== def.key) {
         inv.equipped = false;
       }
     }
@@ -288,15 +289,15 @@ export function equipCostume(
       inv = {
         key: def.key,
         name: def.name,
-        slot: 'primary_costume',
-        layerId: def.layerId || 'costume',
+        slot: cCfg.primarySlot,
+        layerId: def.layerId || cCfg.layerId,
         equipped: true,
         locked: Boolean(def.locked),
       };
       actor.inventory.push(inv);
     } else {
-      inv.slot = 'primary_costume';
-      inv.layerId = def.layerId || 'costume';
+      inv.slot = cCfg.primarySlot;
+      inv.layerId = def.layerId || cCfg.layerId;
       inv.equipped = true;
     }
     syncCostumeChangedFlag(compiled, actor);
@@ -374,8 +375,6 @@ export function startCostumePicker(
   return { ok: true, message: 'Choose a costume to wear.' };
 }
 
-const UNIFORM_SLOT_KEYS = new Set(['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']);
-
 export interface SimpleInventoryEntry {
   inv: Record<string, any>;
   def?: ItemDef;
@@ -397,7 +396,7 @@ export function getSimpleInventory(
   const hiddenSlots = new Set<string>();
   const hiddenGroupIds = new Set<string>();
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
-    if (g.hideFromSimpleInventory || g.isUniformGroup || g.id === 'uniform') {
+    if (g.hideFromSimpleInventory || g.isUniformGroup) {
       hiddenGroupIds.add(g.id);
       for (const s of g.slots || []) hiddenSlots.add(s.key);
     }
@@ -405,8 +404,7 @@ export function getSimpleInventory(
   const out: SimpleInventoryEntry[] = [];
   for (const inv of actor.inventory || []) {
     if (!inv) continue;
-    if (hiddenGroupIds.has(String(inv.layerId || '')) && hiddenSlots.has(String(inv.slot || ''))) continue;
-    if (inv.slot === 'underwear' && inv.key === 'uniform_underwear') continue;
+    if (hiddenSlots.has(String(inv.slot || '')) || (inv.layerId && hiddenGroupIds.has(String(inv.layerId)))) continue;
     const def = getItemDef(compiled, inv.key || inv.name);
     const key = String(inv.key || def?.key || inv.name || 'item');
     const name = String(def?.name || inv.name || key);
@@ -463,7 +461,7 @@ export function removeInventoryItem(
     store.stateRev++;
     return { ok: true, message: `Dropped ${dropCount}x ${def?.name || inv.name} (${inv.qty} left).` };
   }
-  const wasPrimaryCostume = inv.equipped && inv.slot === 'primary_costume';
+  const wasPrimaryCostume = inv.equipped && inv.slot === getCostumeCfg(compiled).primarySlot;
   actor.inventory.splice(idx, 1);
   if (wasPrimaryCostume) syncCostumeChangedFlag(compiled, actor);
   store.stateRev++;
@@ -540,10 +538,11 @@ export function grantCatalogItem(
 
   let inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) {
+    const cCfg = getCostumeCfg(compiled);
     inv = {
       key: def.key,
       name: def.name,
-      slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+      slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cCfg.primarySlot : 'equipped_item'),
       layerId: def.layerId || (def.kind === 'uniform' ? 'uniform' : undefined),
       equipped: shouldEquip,
       ...(def.kind === 'consumable' || addQty > 1 ? { qty: addQty } : {}),
@@ -577,10 +576,24 @@ export function grantCatalogItem(
         pAttr[a.key] = def.petTemplate.attrs?.[a.key] ?? a.defaultValue;
       }
       const sp = def.petTemplate.spirit ?? 10;
+      const defaultRole =
+        compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+          ? compiled.manifest.companionSync.castDefaultRole
+          : (Object.keys(compiled.manifest.roles || {})[0] || '');
+      const petRole = def.petTemplate.role || defaultRole;
+      const pRes: Record<string, number> = {};
+      const pResMax: Record<string, number> = {};
+      for (const r of compiled.manifest.resources || []) {
+        const maxVal = r.maxExpr
+          ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: petRole, attr: pAttr }, attr: pAttr, mod: {}, derived: { spirit: sp }, res: pRes }, { rng }).value ?? 0))
+          : 0;
+        pResMax[r.key] = maxVal || (r.isDamagePool ? sp : 0);
+        pRes[r.key] = r.startExpr === 'max' ? pResMax[r.key] : (r.min ?? 0);
+      }
       store.actors[pId] = {
         id: pId,
         name: petName,
-        role: def.petTemplate.role || 'npc',
+        role: petRole,
         inScene: true,
         level: 1,
         archetypes: [],
@@ -588,8 +601,8 @@ export function grantCatalogItem(
         archetypeXp: {},
         traits: Array.isArray(def.petTemplate.traits) ? [...def.petTemplate.traits] : [],
         attr: pAttr,
-        res: { stress: 0, hp: sp },
-        resMax: { stress: sp, hp: sp },
+        res: pRes,
+        resMax: pResMax,
         bodyPartHp: {},
         disabledZones: [],
         skillState: {},
@@ -667,7 +680,7 @@ export function unequipCatalogItem(
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
   }
   inv.equipped = false;
-  if (inv.slot === 'primary_costume') {
+  if (inv.slot === getCostumeCfg(compiled).primarySlot) {
     syncCostumeChangedFlag(compiled, actor);
   }
   if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
@@ -1004,9 +1017,7 @@ function executeActiveAction(
     return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] };
   }
 
-  const dieRemap = aa.costResource
-    ? (itemMods.spendDieRemap[aa.costResource] || (aa.costResource === 'favor' ? itemMods.favorSpendDieRemap : null))
-    : null;
+  const dieRemap = aa.costResource ? itemMods.spendDieRemap[aa.costResource] || null : null;
   let cost = 0;
   if (aa.costResource && aa.costExpr) {
     if (dieRemap && /^\d*d\d+$/i.test(aa.costExpr.trim())) {

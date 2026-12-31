@@ -527,13 +527,14 @@ export function generateActorFromSpec(
     if (actor.inventory.some((x) => x.key === def.key)) continue;
     const isEq = def.kind === 'equipment' || def.kind === 'costume';
     const slotOccupied = Boolean(def.slot && actor.inventory.some((x) => x.equipped && x.slot === def.slot));
+    const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
     actor.inventory.push({
       key: def.key,
       name: def.name,
       slot: def.slot,
       layerId: def.layerId,
       equipped: isEq && !slotOccupied,
-      wear: 100,
+      wear: defaultMaxWear,
     });
   }
 
@@ -722,12 +723,15 @@ export function buildActorPreview(
     .slice(0, 6)
     .map((a) => `${a.shortLabel || a.label} ${actor.attr[a.key] ?? a.defaultValue}`)
     .join(' · ');
+  const resLabelMap = new Map((compiled.manifest.resources || []).map((r) => [r.key, r.label]));
   const pools = Object.entries(actor.resMax)
     .filter(([, max]) => max > 0)
     .slice(0, 4)
-    .map(([k, max]) => `${k.toUpperCase()} ${actor.res[k] ?? 0}/${max}`);
-  if (actor.shields?.ward) {
-    pools.push(`SHIELD ${actor.shields.ward.cur}/${actor.shields.ward.max}`);
+    .map(([k, max]) => `${resLabelMap.get(k) || k.toUpperCase()} ${actor.res[k] ?? 0}/${max}`);
+  for (const [sKey, shield] of Object.entries(actor.shields || {})) {
+    if (shield && shield.max > 0) {
+      pools.push(`${sKey.toUpperCase()} ${shield.cur}/${shield.max}`);
+    }
   }
   const dMods = actor.profileMods?.derivedMods || {};
   const dModParts = Object.entries(dMods).map(([k, v]) => `${k} ${v >= 0 ? `+${v}` : v}`);

@@ -424,7 +424,7 @@ test('playTab renders all 8 additional hudSections kinds and honors keys and onl
   assert.ok(fullText.includes('My Restraints'));
   assert.ok(fullText.includes('rope'));
   assert.ok(fullText.includes('My Zones'));
-  assert.ok(fullText.includes('legs: 3 HP'));
+  assert.ok(fullText.includes('Legs: 3 HP'));
   assert.ok(fullText.includes('My Skills'));
   assert.ok(fullText.includes('Stealth: 2'));
   assert.ok(!fullText.includes('Arcana:'));

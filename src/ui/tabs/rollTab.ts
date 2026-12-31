@@ -22,7 +22,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
   const attrs = actor ? getEffectiveAttributes(compiled, actor) : (compiled.manifest.attributes || []);
   const draft = store.ui.rollDraft || {};
   const activeAttr = draft.attr || attrs[0]?.key || '';
-  const activeDc = draft.dc ?? compiled.manifest.resolution?.defaultDc ?? 6;
+  const activeDc = draft.dc ?? compiled.manifest.resolution?.defaultDc ?? 10;
   const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
 
   const out: any[] = [];
@@ -48,8 +48,8 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
         )
       );
     }
-    if (rb.showDcPicker !== false) {
-      const presets = rb.dcPresets || [4, 6, 8, 10, 12, 15];
+    if (rb.showDcPicker !== false && Array.isArray(rb.dcPresets) && rb.dcPresets.length > 0) {
+      const presets = rb.dcPresets;
       builderNodes.push(
         uiRow(
           presets.slice(0, 6).map((d) =>
@@ -73,8 +73,8 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     builderNodes.push(
       uiRow([
         uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
-        ...(rb.showBoostToggle
-          ? [uiBtn(rb.boostLabel || '+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+        ...(rb.showBoostToggle && rb.boostSpendId
+          ? [uiBtn(rb.boostLabel || 'Boost Roll', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
           : []),
       ])
     );
@@ -90,7 +90,11 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     uiBox([
       uiText('CHECKS', { fontSize: UI_FONT.base, fontWeight: '600' }),
       uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: UI_FONT.body })]),
-      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
+      uiBtn(
+        compiled.manifest.resolution?.checks?.[compiled.manifest.resolution.defaultCheckId]?.label || 'Roll Check',
+        () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId),
+        { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }
+      ),
     ])
   );
 

@@ -30,10 +30,11 @@ export function createInitialActor(
 ): ActorRuntimeState {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
+  const roleKeys = Object.keys(m.roles || {});
   const defaultRole =
     m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
       ? m.companionSync.castDefaultRole
-      : 'pc';
+      : (roleKeys[0] || '');
   const role = opts.role || defaultRole;
   const roleRef = { role, archetypes: [], level: 1 };
   const effAttrs = getEffectiveAttributes(compiled, roleRef);
@@ -133,8 +134,13 @@ export function createInitialStore(
   opts: { actorName?: string; actorId?: string; seed?: number; emptyActors?: boolean } = {}
 ): StoreState {
   const emptyActors = Boolean(opts.emptyActors);
-  const actorId = emptyActors ? '' : (opts.actorId || 'pc_1');
-  const actorName = opts.actorName || 'Adventurer';
+  const roleKeys = Object.keys(compiled.manifest.roles || {});
+  const defaultRole =
+    compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+      ? compiled.manifest.companionSync.castDefaultRole
+      : (roleKeys[0] || '');
+  const actorId = emptyActors ? '' : (opts.actorId || `${defaultRole || 'actor'}_1`);
+  const actorName = opts.actorName || compiled.manifest.roles?.[defaultRole]?.defaultName || 'Character';
   const tracks: Record<string, number> = {};
   for (const t of compiled.manifest.tracks || []) tracks[t.key] = 0;
 
@@ -156,7 +162,7 @@ export function createInitialStore(
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
     stage: {
       name: '',
-      roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat',
+      roundScale: compiled.manifest.resolution?.defaultRoundScale || Object.keys(compiled.manifest.resolution?.roundScales || {})[0] || '',
       mode: resolveDefaultSceneMode(compiled),
       fields: {},
     },
@@ -174,7 +180,7 @@ export function createInitialStore(
       clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
-        dc: compiled.manifest.resolution?.defaultDc ?? (compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10),
+        dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
         boostDie: 0,
         boostAttr: 0,
       },

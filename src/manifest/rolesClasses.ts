@@ -26,7 +26,7 @@ export function getRoleDef(compiled: CompiledRuleset, roleKey?: string): RoleDef
 
 export function getRoleLabel(compiled: CompiledRuleset, roleKey?: string): string {
   const rd = getRoleDef(compiled, roleKey);
-  return rd?.label || roleKey || 'pc';
+  return rd?.label || roleKey || '';
 }
 
 export function findClassDef(compiled: CompiledRuleset, keyOrLabel?: string): ClassDef | undefined {
@@ -339,12 +339,14 @@ export function applyClassToActor(
 ): { ok: boolean; message: string; cls?: ClassDef } {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
+  const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Archetype';
+  const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
   const cls = findClassDef(compiled, classKeyOrLabel);
-  if (!cls) return { ok: false, message: `Unknown class '${classKeyOrLabel}'.` };
+  if (!cls) return { ok: false, message: `Unknown ${clsLabel.toLowerCase()} '${classKeyOrLabel}'.` };
   if (!isClassAllowedForRole(compiled, cls, actor.role)) {
     return {
       ok: false,
-      message: `Class '${cls.label}' is not allowed for role '${getRoleLabel(compiled, actor.role)}'.`,
+      message: `${clsLabel} '${cls.label}' is not allowed for role '${getRoleLabel(compiled, actor.role)}'.`,
     };
   }
 
@@ -358,10 +360,10 @@ export function applyClassToActor(
     actor.archetypeLevels = { [cls.label]: opts.level ?? actor.level ?? 1 };
   } else {
     if (!allowDup && wasPresent) {
-      return { ok: false, message: `${actor.name} already has class '${cls.label}'.` };
+      return { ok: false, message: `${actor.name} already has ${clsLabel.toLowerCase()} '${cls.label}'.` };
     }
     if (typeof maxCount === 'number' && maxCount > 0 && actor.archetypes.length >= maxCount) {
-      return { ok: false, message: `Role '${getRoleLabel(compiled, actor.role)}' allows at most ${maxCount} class(es).` };
+      return { ok: false, message: `Role '${getRoleLabel(compiled, actor.role)}' allows at most ${maxCount} ${clsLabel.toLowerCase()}(s).` };
     }
     actor.archetypes.push(cls.label);
     actor.archetypeLevels[cls.label] = opts.level ?? 1;
@@ -405,7 +407,7 @@ export function applyClassToActor(
 
   recalcActorResources(compiled, actor, { resetToStart: Boolean(opts.resetResources), rng: opts.rng });
   store.stateRev++;
-  return { ok: true, message: `${actor.name} is now ${cls.label} (Lv.${actor.archetypeLevels[cls.label]}).`, cls };
+  return { ok: true, message: `${actor.name} is now ${cls.label} (${lvlLabel}${actor.archetypeLevels[cls.label]}).`, cls };
 }
 
 export function changeActorRole(

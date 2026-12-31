@@ -25,6 +25,10 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     { key: 'tempHp', label: 'Temp HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '999', startExpr: '0', nonStacking: true },
     { key: 'hp', label: 'HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '20 + mod.CON * actor.level', startExpr: 'max', absorptionChain: ['tempHp', 'hp'] },
   ],
+  progression: {
+    mode: 'xp_levels',
+    levelLabel: 'Lv.',
+  },
   resolution: {
     defaultCheckId: 'check',
     defaultDc: 10,
@@ -40,9 +44,9 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
         totalExpr: 'ch.main.sum + mod(effectiveAttr) + resultMod',
         outcomes: [
           { id: 'crit', label: 'Critical Success', when: 'ch.main.firstRoll >= derived.critThreshold', narrativeHint: 'Deliver a decisive triumph.' },
-          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', narrativeHint: 'Introduce a stinging setback.' },
+          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', isFailure: true, narrativeHint: 'Introduce a stinging setback.' },
           { id: 'pass', label: 'Success', when: 'total >= dc' },
-          { id: 'fail', label: 'Failure', when: 'true' },
+          { id: 'fail', label: 'Failure', when: 'true', isFailure: true },
         ],
       },
     },
@@ -52,6 +56,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     pc: {
       key: 'pc',
       label: 'Player Character',
+      defaultName: 'Adventurer',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -68,6 +73,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     ally: {
       key: 'ally',
       label: 'Companion / Ally',
+      defaultName: 'Companion',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -84,6 +90,7 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     npc: {
       key: 'npc',
       label: 'NPC / Monster',
+      defaultName: 'Creature',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -597,6 +604,15 @@ export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
     panelTitle: 'LitRPG-Naiscript',
     actorSwitcher: true,
     actorCreateRoles: ['pc', 'ally', 'npc'],
+    rollBuilder: {
+      showAttrPicker: true,
+      showDcPicker: true,
+      dcPresets: [5, 10, 12, 15, 18, 20],
+    },
+    profileFields: [
+      { key: 'species', label: 'Species', includeInSummary: true },
+      { key: 'background', label: 'Background', includeInSummary: true },
+    ],
     sheet: {
       nameInput: {
         enabled: true,

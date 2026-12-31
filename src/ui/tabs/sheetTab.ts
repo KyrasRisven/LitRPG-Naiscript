@@ -40,6 +40,10 @@ function renderActorStudioModal(
   const roles = getActorGeneratorRoles(compiled);
   const aiEnabled = compiled.manifest.actorGenerator?.aiDraftEnabled !== false;
 
+  const showStudioLevel = compiled.manifest.progression?.mode === 'xp_levels' || Boolean(compiled.manifest.actorGenerator?.levelScaling);
+  const studioLvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
+  const studioClsLabel = compiled.manifest.roles?.[draft.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
+  const studioImgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Tags';
   if (mode === 'npc_builder') {
     const allowedClasses = getClassesForRole(compiled, draft.role);
     const axes = getApplicableAxes(compiled, draft.role);
@@ -79,17 +83,21 @@ function renderActorStudioModal(
           padding: '2px 6px',
         }),
       ], { marginTop: '2px' }),
-      uiRow([
-        uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
-        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-      ], { marginTop: '2px', alignItems: 'center' }),
+      ...(showStudioLevel
+        ? [
+            uiRow([
+              uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiText(`${studioLvlLabel}${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
+              uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+            ], { marginTop: '2px', alignItems: 'center' }),
+          ]
+        : []),
       ...(allowedClasses.length > 0
         ? [
             uiRow([
-              uiBtn(`Class: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
+              uiBtn(`${studioClsLabel}: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
                 ...UI_THEME.secondaryBtn,
                 fontSize: UI_FONT.xs,
                 padding: '2px 5px',
@@ -117,9 +125,13 @@ function renderActorStudioModal(
           padding: '2px 5px',
           flex: '1',
         }),
-        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
-        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        ...(showStudioLevel
+          ? [
+              uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiText(`${studioLvlLabel}${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
+              uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+            ]
+          : []),
       ], { marginTop: '3px', alignItems: 'center' }),
       uiRow([
         {
@@ -141,7 +153,7 @@ function renderActorStudioModal(
   if (mode === 'preview' && draft.preview) {
     const p = draft.preview;
     return uiBox([
-      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''} · Lv.${p.level})`, {
+      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''}${showStudioLevel ? ` · ${studioLvlLabel}${p.level}` : ''})`, {
         fontSize: UI_FONT.lead,
         fontWeight: '600',
       }),
@@ -152,7 +164,7 @@ function renderActorStudioModal(
       ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
-      ...(p.imageTags ? [uiText(`V5: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
+      ...(p.imageTags ? [uiText(`${studioImgLabel}: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
       ...(p.behaviorHint ? [uiText(`AI: ${p.behaviorHint}`, { fontSize: UI_FONT.xs, opacity: '0.88' })] : []),
       uiRow([
         uiBtn('Create & Switch', () => actions.onActorGenCommit?.(true), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
@@ -284,15 +296,6 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       flagSummary.push(`${pf.label}: ${formatProfileFieldVal(val, pf.itemLabels)}`);
     }
-  } else {
-    if (f.species) flagSummary.push(`Species: ${f.species}`);
-    if (f.background) flagSummary.push(`Background: ${f.background}`);
-    if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
-    if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
-    if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
-    if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
-    if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
-    if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
   }
 
   const nameCfg = compiled.manifest.ui?.sheet?.nameInput;
@@ -344,8 +347,10 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     .filter((d) => d.showInHud && computed.derived[d.key] !== undefined)
     .slice(0, 5)
     .map((d) => `${d.label} ${computed.derived[d.key]}`);
-  const wardShield = actor.shields?.ward;
-  const shieldLine = wardShield && wardShield.max > 0 ? `Shield: ${wardShield.cur}/${wardShield.max}` : '';
+  const shieldLine = Object.entries(actor.shields || {})
+    .filter(([, s]) => s && s.max > 0)
+    .map(([k, s]) => `${k.charAt(0).toUpperCase() + k.slice(1)}: ${s.cur}/${s.max}`)
+    .join(' · ');
   out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: UI_FONT.sub, fontWeight: '600' }),
@@ -639,7 +644,10 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
       const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
       rcNodes.push(uiText(clsLabel, { fontSize: UI_FONT.sm, fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
     }
-    out.push(uiSection('Role & Class', rcNodes, 'ui.sheet.roleClass', true));
+    const rcTitle = allowedClasses.length > 0
+      ? `Role & ${compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class'}`
+      : 'Role';
+    out.push(uiSection(rcTitle, rcNodes, 'ui.sheet.roleClass', true));
   }
 
   const classFeatures = getActorClassFeatures(compiled, actor);
@@ -647,7 +655,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     out.push(
       uiSection(
         'Features',
-        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (Lv.${feat.level})`, { fontSize: UI_FONT.base })),
+        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (${compiled.manifest.progression?.levelLabel || 'Lv.'}${feat.level})`, { fontSize: UI_FONT.base })),
         'ui.sheet.features',
         true
       )
@@ -707,10 +715,12 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
   }
 
   const allActors = Object.values(store.actors);
+  const showRosterLevel = compiled.manifest.progression?.mode === 'xp_levels';
+  const rosterLvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
   if (allActors.length > 0) {
     const rosterRows = allActors.slice(0, 6).map((a) =>
       uiRow([
-        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)} Lv.${a.level})`, {
+        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)}${showRosterLevel ? ` ${rosterLvlLabel}${a.level}` : ''})`, {
           fontSize: UI_FONT.xs,
           flex: '1',
         }),

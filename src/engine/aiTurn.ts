@@ -166,11 +166,7 @@ function aiTurnPickDefender(
     const exact = pool.find((a) => a.id === explicitTargetId);
     if (exact) return exact;
   }
-  const edgePrefs = Array.isArray(def.preferTargetEdgeTypes)
-    ? def.preferTargetEdgeTypes
-    : def.checkId === 'combat'
-      ? ['rival']
-      : [];
+  const edgePrefs = Array.isArray(def.preferTargetEdgeTypes) ? def.preferTargetEdgeTypes : [];
   if (edgePrefs.length > 0) {
     const edgeSet = new Set(edgePrefs);
     const preferredIds = new Set(
@@ -548,7 +544,7 @@ export async function stageAiTurnPlan(
         ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
         : undefined,
     };
-    const defaultDc = checkDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 6;
+    const defaultDc = checkDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10;
     const dc = opposed
       ? opposed.total
       : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : defaultDc));

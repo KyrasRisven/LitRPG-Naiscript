@@ -81,9 +81,7 @@ export function getActorComputed(
     derived[k] = v;
   }
 
-  const baseCaps = m.equipment?.capabilities || [
-    'hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'item_use', 'movement', 'rest_recovery', 'escape_self',
-  ];
+  const baseCaps = m.equipment?.capabilities || [];
   const capabilities = new Set<string>(baseCaps);
   for (const ar of actor.activeRestraints || []) {
     const rDef = m.restraints?.restraints?.[ar.key];

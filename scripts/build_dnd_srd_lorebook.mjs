@@ -28,7 +28,7 @@ const DND55_FULL_MANIFEST = {
   schemaVersion: 12,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.27',
+  version: '1.5.28',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -198,9 +198,9 @@ const DND55_FULL_MANIFEST = {
         totalExpr: 'ch.main.sum + mod(effectiveAttr) + resultMod',
         outcomes: [
           { id: 'crit', label: 'Critical Success', when: 'ch.main.firstRoll >= derived.critThreshold', narrativeHint: 'Deliver a decisive triumph.' },
-          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', narrativeHint: 'Introduce a stinging setback.' },
+          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', isFailure: true, narrativeHint: 'Introduce a stinging setback.' },
           { id: 'pass', label: 'Success', when: 'total >= dc' },
-          { id: 'fail', label: 'Failure', when: 'true' },
+          { id: 'fail', label: 'Failure', when: 'true', isFailure: true },
         ],
       },
       attack: {
@@ -256,6 +256,7 @@ const DND55_FULL_MANIFEST = {
     pc: {
       key: 'pc',
       label: 'Player Character',
+      defaultName: 'Adventurer',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp', 'hitDice', 'coins'],
       derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],
@@ -273,6 +274,7 @@ const DND55_FULL_MANIFEST = {
     ally: {
       key: 'ally',
       label: 'Companion / Ally',
+      defaultName: 'Companion',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp', 'hitDice', 'coins'],
       derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'spellSaveDc', 'spellAttack', 'passivePerception'],
@@ -289,6 +291,7 @@ const DND55_FULL_MANIFEST = {
     npc: {
       key: 'npc',
       label: 'NPC / Monster',
+      defaultName: 'Creature',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold', 'initiative', 'passivePerception'],
@@ -929,6 +932,15 @@ const DND55_FULL_MANIFEST = {
     panelTitle: 'D&D 5.5 SRD',
     actorSwitcher: true,
     actorCreateRoles: ['pc', 'ally', 'npc'],
+    rollBuilder: {
+      showAttrPicker: true,
+      showDcPicker: true,
+      dcPresets: [5, 10, 12, 15, 18, 20],
+    },
+    profileFields: [
+      { key: 'species', label: 'Species', includeInSummary: true },
+      { key: 'background', label: 'Background', includeInSummary: true },
+    ],
     sheet: {
       nameInput: {
         enabled: true,

@@ -240,7 +240,7 @@ export async function registerInterpreterHost(
         allowed = Boolean(
           await hostApi.v1.permissions.request(
             'storyEdit',
-            "Sync LitRPG character sheet, restraints, status effects, and turn cues into NovelAI Memory and Author's Note."
+            "Sync character sheet, status effects, and turn cues into NovelAI Memory and Author's Note."
           )
         );
       }
@@ -928,7 +928,7 @@ export async function registerInterpreterHost(
             allowed = Boolean(
               await hostApi.v1.permissions.request(
                 'clipboardWrite',
-                'Copy character appearance prose or NovelAI Diffusion V5 image tags to your clipboard.'
+                `Copy character appearance prose or ${compiled.manifest.appearanceConfig?.imageTagsLabel || 'image'} tags to your clipboard.`
               )
             );
           }
@@ -1048,11 +1048,12 @@ export async function registerInterpreterHost(
       await commitMutation(true);
     },
     onRollItem: async () => {
+      const tableId = compiled.manifest.stage?.defaultItemTableId;
+      if (!tableId) {
+        toast('No default item table configured for this ruleset.', 'warning');
+        return;
+      }
       pushSnapshot(store);
-      const tableId =
-        compiled.manifest.stage?.defaultItemTableId ||
-        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
-        'items_d666';
       const res = await rollAndGrantItem(compiled, store, store.activeActorId, tableId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -1677,9 +1678,10 @@ export async function registerInterpreterHost(
     onAutoChargen: async () => {
       if (!store.actors[store.activeActorId]) {
         const roles = compiled.manifest.ui?.actorCreateRoles || [];
-        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
-        const id = `pc_${Date.now()}`;
-        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
+        const id = `${role || 'actor'}_${Date.now()}`;
+        const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
+        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
         store.activeActorId = id;
       }
       pushSnapshot(store);
@@ -1692,9 +1694,10 @@ export async function registerInterpreterHost(
     onStartChargen: async () => {
       if (!store.actors[store.activeActorId]) {
         const roles = compiled.manifest.ui?.actorCreateRoles || [];
-        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
-        const id = `pc_${Date.now()}`;
-        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
+        const id = `${role || 'actor'}_${Date.now()}`;
+        const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
+        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
         store.activeActorId = id;
       }
       chargenManualDraft = {};

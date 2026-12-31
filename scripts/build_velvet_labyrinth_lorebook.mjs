@@ -136,7 +136,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   schemaVersion: 12,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.17',
+  version: '1.5.18',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -681,6 +681,7 @@ const VELVET_LABYRINTH_MANIFEST = {
     },
   },
   anatomy: {
+    mainHpResourceKey: 'hp',
     biometrics: [
       { key: 'height_in', label: 'Height (in)', rollOrFormulaExpr: '60 + 2d6', unit: 'in', min: 52, max: 78 },
       { key: 'weight_lb', label: 'Weight (lb)', rollOrFormulaExpr: "trunc(biometric('height_in') * 2.1)", unit: 'lb', min: 90, max: 260 },
@@ -700,6 +701,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   },
   restraints: {
     enforceOuterLayerOcclusion: true,
+    defaultEscapeDc: 12,
     defaultStruggleCheckId: 'opposed_grapple',
     tightnessPenaltyPerStep: 1,
     restraints: {
@@ -1364,6 +1366,7 @@ const VELVET_LABYRINTH_MANIFEST = {
     delver: {
       key: 'delver',
       label: 'Delver',
+      defaultName: 'Delver',
       description: 'Adventurer braving the Velvet Labyrinth while managing escalating status ladders.',
       allowClasses: true,
       classCount: 1,
@@ -1385,6 +1388,7 @@ const VELVET_LABYRINTH_MANIFEST = {
     warden: {
       key: 'warden',
       label: 'Labyrinth Warden',
+      defaultName: 'Warden',
       description: 'Enchanted guardian wielding status-combo traps, restraints, and hypnotic pressure.',
       allowClasses: false,
       aiBehaviorHints: [
@@ -1397,6 +1401,7 @@ const VELVET_LABYRINTH_MANIFEST = {
     captive: {
       key: 'captive',
       label: 'Captive Ally',
+      defaultName: 'Captive',
       description: 'Fellow delver caught in the labyrinth who can assist with rescues or keys.',
       allowClasses: false,
       aiBehaviorHints: [
@@ -1474,6 +1479,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   ],
   resolution: {
     defaultCheckId: 'trap_evade',
+    defaultDc: 12,
     roundScales: {
       crawl: { label: 'Chamber Turn', secondsPerRound: 6 },
       escape: { label: 'Captive Escape', secondsPerRound: 60 },
@@ -1529,6 +1535,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Caught in Trap',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '15', sourceTag: 'trap' },
               { op: 'delta_resource', target: 'self', resource: 'stamina', expr: '-10', sourceTag: 'trap' },
@@ -1561,6 +1568,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Mechanism Sprung',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '12', sourceTag: 'trap_disarm_fail' },
               { op: 'tick_track', trackKey: 'alert_clock', expr: '1' },
@@ -1589,6 +1597,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Composure Slips',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '18', sourceTag: 'composure_fail' },
               { op: 'delta_resource', target: 'self', resource: 'willpower', expr: '-10', sourceTag: 'composure_fail' },
@@ -1637,6 +1646,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'lose',
             label: 'Pinned',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'stamina', expr: '-10', sourceTag: 'grapple' },
               { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '8', sourceTag: 'grapple' },
@@ -1670,6 +1680,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Fever Deepens',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '8', sourceTag: 'purge_fail' },
               { op: 'delta_resource', target: 'self', resource: 'stamina', expr: '-6', sourceTag: 'purge_fail' },
@@ -1715,6 +1726,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Fog Thickens',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'trance', expr: '10', sourceTag: 'purge_fail' },
               { op: 'delta_resource', target: 'self', resource: 'willpower', expr: '-8', sourceTag: 'purge_fail' },
@@ -1752,6 +1764,7 @@ const VELVET_LABYRINTH_MANIFEST = {
             id: 'fail',
             label: 'Slime Spreads',
             when: 'true',
+            isFailure: true,
             actions: [
               { op: 'delta_resource', target: 'self', resource: 'coating', expr: '8', sourceTag: 'purge_fail' },
               { op: 'delta_resource', target: 'self', resource: 'stamina', expr: '-8', sourceTag: 'purge_fail' },
@@ -2417,6 +2430,13 @@ const VELVET_LABYRINTH_MANIFEST = {
       { id: 'qa_safe', label: 'Safe', command: '/safeword', targetKind: 'safety', targetId: 'safetyOverride' },
     ],
     nodeBudget: { maxVisibleListRows: 12, maxLogEntries: 3 },
+  },
+  appearanceConfig: {
+    imageTagsLabel: 'NAI V5',
+    flagLookupKeys: ['colors'],
+    underlayerThroughSlots: ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear'],
+    throughTagSuffix: 'visible through clothes',
+    transparentColorValues: ['transparent', 'translucent', 'clear', 'see-through'],
   },
   context: {
     boxPrefix: '[System:',

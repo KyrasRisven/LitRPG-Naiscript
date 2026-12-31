@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.3` · **Schema:** `v12`
+> **ID:** `tri_state_core` · **Version:** `v1.0.5` · **Schema:** `v12`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -108,6 +108,10 @@
 | `suspicion` | Suspicion | `0..10` | `0` | No |
 | `rival` | Rival | `0..10` | `0` | No |
 
+### Safety Override
+
+- **Command:** `/safeword` *(fadeToBlack: Yes)*
+- **Actions:** clear restraint `*`; -999 arousal; emit cue
 
 ---
 

@@ -196,9 +196,6 @@ export function advanceTimeMinutes(
               if (next === minVal) {
                 if (Array.isArray(rDef.onReachMin) && rDef.onReachMin.length > 0) {
                   executeHookActions(compiled, store, rDef.onReachMin, ctx, { rng, applyResourceDelta });
-                } else if (!rDef.onReachMin && rDef.key === 'stress' && actor.conditions.some((c) => c.key === 'stress_explosion')) {
-                  actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
-                  dispatchHooks(compiled, store, 'onConditionRemoved', { ...ctx, condition: 'stress_explosion' }, { rng, applyResourceDelta });
                 }
               }
             }

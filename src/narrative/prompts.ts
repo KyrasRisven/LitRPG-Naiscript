@@ -47,24 +47,8 @@ export function summarizeActor(
   if (actor.traits?.length) {
     const traitSlice = compact ? actor.traits.slice(0, 2) : actor.traits;
     const traitList = compiled ? traitSlice.map((t) => clarifyNarrativeTerm(compiled, t)) : traitSlice;
-    details.push(`Traits: ${traitList.join(', ')}`);
-  }
-  if (!compact && Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
-    let powersLabel = 'Powers';
-    if (compiled) {
-      const pf = getEffectiveProfileFields(compiled, actor)?.find((x) => x.key === 'powers');
-      if (pf?.label) powersLabel = pf.label;
-    }
-    details.push(`${powersLabel}: ${actor.flags.powers.join(', ')}`);
-  }
-  if (actor.flags?.stressExplosion) {
-    details.push(`Stress Meltdown: snaps into ${actor.flags.stressExplosion}`);
-  }
-  if (actor.flags?.background) {
-    details.push(`Background: ${actor.flags.background}`);
-  }
-  if (actor.flags?.species) {
-    details.push(`Species: ${actor.flags.species}`);
+    const traitsLabel = compiled?.manifest.collections?.traits?.label || 'Traits';
+    details.push(`${traitsLabel}: ${traitList.join(', ')}`);
   }
   if (actor.playerControlled) {
     details.push('Player-Controlled');
@@ -77,7 +61,10 @@ export function summarizeActor(
       if (!pf.includeInSummary) continue;
       const val = actor.flags?.[pf.key];
       if (val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0)) continue;
-      details.push(`${pf.label}: ${formatProfileFieldVal(val, pf.itemLabels)}`);
+      if (compact && Array.isArray(val)) continue;
+      const formatted = formatProfileFieldVal(val, pf.itemLabels);
+      const wrapped = `${pf.memoryPrefix || ''}${formatted}${pf.memorySuffix || ''}`;
+      details.push(`${pf.label}: ${wrapped}`);
     }
     const summaryLines = compiled.manifest.context?.inSceneSummaryLines;
     if (Array.isArray(summaryLines) && summaryLines.length > 0) {

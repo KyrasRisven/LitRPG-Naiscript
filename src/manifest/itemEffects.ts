@@ -36,7 +36,6 @@ export interface AggregatedItemMods {
   sidelined: boolean;
   combatMods: ItemCombatModDef[];
   spendDieRemap: Record<string, Record<string, number>>;
-  favorSpendDieRemap: Record<string, number> | null;
   splitResourceGains: Array<{
     itemKey: string;
     resource: string;
@@ -267,10 +266,6 @@ function applyItemOrFacilityMods(
         agg.spendDieRemap[rk] = map;
       }
     }
-    if (includeActorOnly && def.combat.favorSpendDieRemap) {
-      agg.favorSpendDieRemap = def.combat.favorSpendDieRemap;
-      if (!agg.spendDieRemap.favor) agg.spendDieRemap.favor = def.combat.favorSpendDieRemap;
-    }
     for (const f of def.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
   }
 
@@ -327,7 +322,6 @@ export function aggregateActorItemMods(
     sidelined: false,
     combatMods: [],
     spendDieRemap: {},
-    favorSpendDieRemap: null,
     splitResourceGains: [],
     autoFailFaces: new Set<number>(),
     equipCostMods: [],

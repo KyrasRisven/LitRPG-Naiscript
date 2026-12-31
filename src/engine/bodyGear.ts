@@ -4,6 +4,7 @@ import { evalExpr } from '../expr/evaluator.ts';
 import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
+import { runCheck } from './resolution.ts';
 import { applyResourceDelta } from './transactions.ts';
 
 export const GARMENT_STATES: readonly GarmentState[] = ['intact', 'disheveled', 'shifted', 'removed'];
@@ -268,9 +269,38 @@ export function attemptEscape(
   const tightnessPen = rs?.tightnessPenaltyPerStep
     ? -Math.max(0, (ar.tightness || 1) - 1) * rs.tightnessPenaltyPerStep
     : 0;
-  const rawRoll = typeof opts.fixedRoll === 'number' ? opts.fixedRoll : rng.rollDie(20);
-  const roll = rawRoll + tightnessPen;
-  if (roll >= dc) {
+  const checkId =
+    em.checkId ||
+    (method === 'struggle'
+      ? rs?.defaultStruggleCheckId
+      : method === 'pick'
+        ? rs?.defaultPickCheckId
+        : method === 'cut'
+          ? rs?.defaultCutCheckId
+          : method === 'ally_rescue'
+            ? rs?.defaultAllyRescueCheckId
+            : undefined) ||
+    compiled.manifest.resolution?.defaultCheckId;
+  let roll: number;
+  let succeeded: boolean;
+  if (typeof opts.fixedRoll === 'number') {
+    roll = opts.fixedRoll + tightnessPen;
+    succeeded = roll >= dc;
+  } else if (checkId && compiled.manifest.resolution?.checks?.[checkId]) {
+    const chk = runCheck(
+      compiled,
+      store,
+      checkId,
+      { actorId, dc, resultMod: tightnessPen, silent: true },
+      { rng }
+    );
+    roll = chk.total;
+    succeeded = typeof chk.isFailure === 'boolean' ? !chk.isFailure : roll >= dc;
+  } else {
+    roll = rng.rollDie(20) + tightnessPen;
+    succeeded = roll >= dc;
+  }
+  if (succeeded) {
     const mult = ar.lockState?.locked && rDef.lock?.escapeRateMult ? rDef.lock.escapeRateMult : 1;
     const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
     ar.progress = (ar.progress || 0) + prog;
@@ -520,10 +550,11 @@ export function setSlotDamaged(
 ): { ok: boolean; message: string } {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
   if (slotKey === 'all') {
     for (const item of actor.inventory || []) {
       item.damaged = damaged;
-      item.wear = damaged ? 0 : (item.maxWear ?? 100);
+      item.wear = damaged ? 0 : (item.maxWear ?? defaultMaxWear);
     }
     store.stateRev++;
     return { ok: true, message: damaged ? 'Damaged all gear.' : 'Repaired all gear.' };

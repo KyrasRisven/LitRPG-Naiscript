@@ -72,7 +72,7 @@ function renderHomebrewStudio(
         ...chunkHbRows(typeChips, 3),
         {
           type: 'multilineTextInput',
-          placeholder: 'Describe the item, costume, weapon, feat, facility, or table entry...',
+          placeholder: `Describe the ${types.length > 0 ? types.map((t) => t.label.toLowerCase()).join(', ') : 'custom entry'}...`,
           style: { width: '100%', minHeight: '64px', fontSize: UI_FONT.xs, marginTop: '3px' },
           onChange: (v: string) => actions.onHomebrewField?.('aiPromptText', v),
         },
@@ -159,7 +159,11 @@ function renderHomebrewStudio(
         uiText(`${draft.isEdit ? 'EDIT' : 'NEW'} ${curType?.label || 'Entry'} (1/3)`, { fontSize: UI_FONT.base, fontWeight: '600' }),
         {
           type: 'textInput',
-          placeholder: isTable ? 'Table entry label...' : 'Name (e.g. Idol Dress, Sunblade)',
+          placeholder: isTable
+            ? 'Table entry label...'
+            : curType?.aiExample?.name
+              ? `Name (e.g. ${curType.aiExample.name})`
+              : 'Name...',
           style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
           onChange: (v: string) => actions.onHomebrewField?.(isTable ? 'tableLabel' : 'name', v),
         },
@@ -188,7 +192,7 @@ function renderHomebrewStudio(
         },
         {
           type: 'textInput',
-          placeholder: 'NAI V5 tags (optional)...',
+          placeholder: `${compiled.manifest.appearanceConfig?.imageTagsLabel || 'Image'} tags (optional)...`,
           style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
           onChange: (v: string) => actions.onHomebrewField?.('imageTags', v),
         },
@@ -399,7 +403,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
     out.push(
       uiBox([
         uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: UI_FONT.body }),
-        uiBtn(`Invoke ${compiled.manifest.safetyOverride.command || '/safeword'}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
+        uiBtn(`Invoke ${compiled.manifest.safetyOverride.command}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
       ])
     );
   }

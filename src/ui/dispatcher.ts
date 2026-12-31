@@ -373,8 +373,10 @@ export async function runSlashCommand(
       readShard: deps.readShard,
     });
     store.ui.activeTab = 'sheet';
+    const fallbackRole =
+      compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
     return res.stepsRun.length > 0
-      ? { ok: true, message: `Generated character (${store.actors[store.activeActorId]?.role || 'pc'}).` }
+      ? { ok: true, message: `Generated character (${store.actors[store.activeActorId]?.role || fallbackRole}).` }
       : { ok: false, message: 'No chargen steps defined for this ruleset.' };
   }
 
@@ -387,8 +389,8 @@ export async function runSlashCommand(
     return { ok: false, message: 'Ruleset switching unavailable.' };
   }
 
-  const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
-  if (low === safetyCmd && compiled.featureFlags?.safetyOverride !== false) {
+  const safetyCmd = compiled.manifest.safetyOverride?.command?.toLowerCase();
+  if (safetyCmd && low === safetyCmd && compiled.featureFlags?.safetyOverride !== false) {
     invokeSafetyOverride(compiled, store, store.activeActorId);
     return { ok: true, message: 'Safety override invoked.' };
   }
@@ -506,25 +508,33 @@ export async function runSlashCommand(
     return { ok: false, message: 'Usage: /ach [list|unlock <key>]' };
   }
 
-  if (low === '/struggle') {
+  if (low === '/struggle' || low.startsWith('/struggle ')) {
+    if (compiled.featureFlags?.restraints === false) {
+      return { ok: false, message: 'Restraints are disabled for this ruleset.' };
+    }
     const actor = store.actors[store.activeActorId];
     const first = actor?.activeRestraints?.[0];
     if (!first) return { ok: false, message: 'No active restraint.' };
-    const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
-    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
+    const rDef = compiled.manifest.restraints?.restraints?.[first.key];
+    const methodArg = cmd.slice(9).trim().toLowerCase();
+    const method = methodArg || rDef?.escapeMethods?.[0]?.method || 'struggle';
+    const res = attemptEscape(compiled, store, actor.id, first.key, method);
+    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }
   if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
     const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();
     const app = buildCharacterAppearance(compiled, store);
+    const rawLabel = compiled.manifest.appearanceConfig?.imageTagsLabel;
+    const tagsHeader = rawLabel ? `${rawLabel} Tags` : 'Image Tags';
     if (arg === 'prose') {
       return { ok: true, message: app.prose || 'No appearance defined.' };
     }
     if (arg === 'tags' || arg === 'v5' || arg === 'image') {
-      return { ok: true, message: app.imageTags || 'No NAI V5 image tags defined.' };
+      return { ok: true, message: app.imageTags || `No ${tagsHeader.toLowerCase()} defined.` };
     }
     const parts: string[] = [];
     if (app.prose) parts.push(`Prose: ${app.prose}`);
-    if (app.imageTags) parts.push(`NAI V5 Tags: ${app.imageTags}`);
+    if (app.imageTags) parts.push(`${tagsHeader}: ${app.imageTags}`);
     return { ok: true, message: parts.length > 0 ? parts.join('\n') : 'No appearance defined.' };
   }
 
@@ -633,23 +643,23 @@ export async function runSlashCommand(
   if (low === '/event' || low.startsWith('/event ')) {
     const arg = cmd.slice(6).trim().toLowerCase();
     const spendList = compiled.manifest.spendActions || [];
-    const normalId = compiled.manifest.stage?.eventSpendIds?.normal || 'trigger_normal_event';
-    const randomId = compiled.manifest.stage?.eventSpendIds?.random || 'trigger_random_event';
-    if (arg === 'normal' && spendList.some((s) => s.id === normalId)) {
+    const normalId = compiled.manifest.stage?.eventSpendIds?.normal;
+    const randomId = compiled.manifest.stage?.eventSpendIds?.random;
+    if (arg === 'normal' && normalId && spendList.some((s) => s.id === normalId)) {
       const res = await executeSpendAction(compiled, store, normalId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
       return { ok: res.ok, message: res.message };
     }
-    if (spendList.some((s) => s.id === randomId)) {
+    if (randomId && spendList.some((s) => s.id === randomId)) {
       const res = await executeSpendAction(compiled, store, randomId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
       return { ok: res.ok, message: res.message };
     }
-    const eventTable = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('event'));
+    const eventTable = undefined;
     if (eventTable) {
       const rolled = await rollTable(compiled, store, eventTable, {}, { readShard: deps.readShard, rng: deps.rng });
       store.ui.primedCue = `[${rolled.roll}] ${rolled.label}`;
@@ -703,11 +713,11 @@ export async function runSlashCommand(
 
   if (low === '/boost' || low.startsWith('/boost ')) {
     const mode = (cmd.slice(6).trim().toLowerCase() === 'attr') ? 'attr' : 'die';
-    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId || 'boost_roll';
+    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId;
     const actor = store.actors[store.activeActorId];
     const hadPending = Boolean(actor?.flags?.pendingCheckMod);
-    const hasSpend = (compiled.manifest.spendActions || []).some((s) => s.id === spendId);
-    if (hasSpend) {
+    const hasSpend = Boolean(spendId && (compiled.manifest.spendActions || []).some((s) => s.id === spendId));
+    if (hasSpend && spendId) {
       const sp = await executeSpendAction(compiled, store, spendId, { choice: mode, readShard: deps.readShard, rng: deps.rng });
       if (!sp.ok) return { ok: false, message: sp.message };
     }
@@ -724,20 +734,21 @@ export async function runSlashCommand(
   if (low.startsWith('/raise ')) {
     const targetName = cmd.slice(7).trim().toLowerCase();
     const actor = store.actors[store.activeActorId];
+    const raiseCfg = compiled.manifest.progression?.raiseAttribute;
+    if (!raiseCfg) {
+      return { ok: false, message: 'Raising attributes is not configured for this ruleset.' };
+    }
     const aDef = (compiled.manifest.attributes || []).find(
       (a) => a.key.toLowerCase() === targetName || a.label.toLowerCase() === targetName
     );
     if (!actor || !aDef) return { ok: false, message: `Unknown attribute: ${targetName}` };
     const cur = actor.attr[aDef.key] ?? aDef.defaultValue;
     if (cur >= aDef.max) return { ok: false, message: `${aDef.label} is already at max (${aDef.max}).` };
-    const raiseCfg = compiled.manifest.progression?.raiseAttribute;
-    const favKey = raiseCfg?.resource
-      ? (compiled.manifest.resources.some((r) => r.key === raiseCfg.resource) ? raiseCfg.resource : '')
-      : (compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '');
+    const favKey = raiseCfg.resource && compiled.manifest.resources.some((r) => r.key === raiseCfg.resource) ? raiseCfg.resource : '';
     const favLabel = (compiled.manifest.resources.find((r) => r.key === favKey)?.label) || favKey;
-    const cost = raiseCfg?.costExpr
+    const cost = raiseCfg.costExpr
       ? Math.max(0, Math.round(Number(evalExpr(raiseCfg.costExpr, { actor, self: actor, attr: actor.attr, res: actor.res, curLevel: cur, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0)))
-      : (cur + 1) * 10;
+      : 0;
     if (favKey) {
       if ((actor.res[favKey] ?? 0) < cost) {
         return { ok: false, message: `Need ${cost} ${favLabel} to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
@@ -754,8 +765,11 @@ export async function runSlashCommand(
     if (!actor) return { ok: false, message: 'No active actor.' };
     const sacDef = (compiled.manifest.spendActions || []).find(
       (sa) => typeof sa.payoutExpr === 'string' && sa.payoutExpr.trim()
-    ) || (compiled.manifest.spendActions || []).find((sa) => sa.id === 'sacrifice_attribute_for_favor');
-    if (sacDef?.requiresExpr) {
+    );
+    if (!sacDef) {
+      return { ok: false, message: 'No attribute-sacrifice spend action is configured for this ruleset.' };
+    }
+    if (sacDef.requiresExpr) {
       const allowed = Boolean(
         evalExpr(sacDef.requiresExpr, { actor, self: actor, attr: actor.attr, res: actor.res, world: store.world, stage: store.stage }, { rng: deps.rng }).value
       );
@@ -771,19 +785,12 @@ export async function runSlashCommand(
     if (!chosen) return { ok: false, message: `Unknown attribute: ${reqAttr}` };
     const cur = actor.attr[chosen.key] ?? 0;
     if (cur <= chosen.min) return { ok: false, message: `${chosen.label} cannot go below ${chosen.min}.` };
-    const next = cur - 1;
-    const payoutRes = sacDef?.payoutResource || sacDef?.resource || 'favor';
-    const gain = sacDef?.payoutExpr
-      ? Math.round(Number(evalExpr(sacDef.payoutExpr, { actor, self: actor, attr: actor.attr, res: actor.res, prevLevel: next, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0))
-      : next * 10;
-    actor.attr[chosen.key] = next;
-    if ((actor.res[payoutRes] ?? 0) <= 0) {
-      actor.flags.loweredAttrAtZero = true;
-    }
-    applyResourceDelta(compiled, store, { targetId: actor.id, resource: payoutRes, delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
-    store.stateRev++;
-    const payoutResLabel = compiled.manifest.resources.find((r) => r.key === payoutRes)?.label || payoutRes;
-    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} ${payoutResLabel}).` };
+    const spRes = await executeSpendAction(compiled, store, sacDef.id, {
+      choice: chosen.key,
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
+    return { ok: spRes.ok, message: spRes.message };
   }
 
   if (low === '/rename' || low.startsWith('/rename ')) {
@@ -809,11 +816,10 @@ export async function runSlashCommand(
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
     if (sub === 'roll') {
-      const tableId =
-        parts[1] ||
-        compiled.manifest.stage?.defaultItemTableId ||
-        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
-        'items_d666';
+      const tableId = parts[1] || compiled.manifest.stage?.defaultItemTableId;
+      if (!tableId) {
+        return { ok: false, message: 'No default item table configured for this ruleset.' };
+      }
       const r = await rollAndGrantItem(compiled, store, actor.id, tableId, { rng: deps.rng, readShard: deps.readShard, fixedRoll: deps.fixedRoll });
       return { ok: r.ok, message: r.message };
     }
@@ -866,7 +872,8 @@ export async function runSlashCommand(
       return { ok: true, message: `Costumes (${list.length}): ${preview}${list.length > 12 ? ', ...' : ''}` };
     }
     if (sub === 'remove' || sub === 'off') {
-      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+      const primarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
+      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === primarySlot);
       if (!activePrimary) return { ok: true, message: 'No primary costume equipped.' };
       return unequipCatalogItem(compiled, store, actor.id, activePrimary.key, { rng: deps.rng });
     }
@@ -1130,11 +1137,13 @@ export async function runSlashCommand(
     const restLow = rest.toLowerCase();
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
+    const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Archetype';
+    const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
     if (!rest || restLow === 'list') {
       const avail = getClassesForRole(compiled, actor.role);
       return {
         ok: true,
-        message: avail.length > 0 ? `Classes for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No classes available for role '${actor.role}'.`,
+        message: avail.length > 0 ? `${clsLabel} options for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No ${clsLabel.toLowerCase()} options available for role '${actor.role}'.`,
       };
     }
     if (restLow.startsWith('set ')) {
@@ -1148,7 +1157,7 @@ export async function runSlashCommand(
       const targetName = targetArg
         ? (findClassDef(compiled, targetArg)?.label || targetArg)
         : actor.archetypes[0];
-      if (!targetName) return { ok: false, message: 'No class assigned to level up.' };
+      if (!targetName) return { ok: false, message: `No ${clsLabel.toLowerCase()} assigned to level up.` };
       const beforeFeats = new Set(getActorClassFeatures(compiled, actor).map((f) => f.key));
       actor.level = (actor.level || 1) + 1;
       actor.archetypeLevels[targetName] = (actor.archetypeLevels[targetName] ?? 1) + 1;
@@ -1158,7 +1167,7 @@ export async function runSlashCommand(
         .map((f) => f.label);
       store.stateRev++;
       const unlockedMsg = newFeats.length > 0 ? ` Unlocked: ${newFeats.join(', ')}.` : '';
-      return { ok: true, message: `${actor.name} leveled up to Lv.${actor.level} (${targetName} Lv.${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
+      return { ok: true, message: `${actor.name} leveled up to ${lvlLabel}${actor.level} (${targetName} ${lvlLabel}${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
     }
     return { ok: false, message: 'Usage: /class [list|set <name>|add <name>|levelup [name]]' };
   }
@@ -1201,7 +1210,7 @@ export async function runSlashCommand(
     if (restLow.startsWith('add ')) {
       const args = rest.slice(4).trim().split(/\s+/);
       const name = args[0];
-      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
       if (!name) return { ok: false, message: 'Usage: /actor add <name> [role]' };
       const id = `actor_${Object.keys(store.actors).length + 1}_${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
       store.actors[id] = createInitialActor(compiled, id, name, { role });
@@ -1260,7 +1269,7 @@ export async function runSlashCommand(
     const attrs = compiled.manifest.attributes || [];
     let checkId = compiled.manifest.resolution?.defaultCheckId;
     let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
-    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 6;
+    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 10;
     let dc = store.ui.rollDraft?.dc ?? defaultDc;
 
     const unmatchedTokens: string[] = [];

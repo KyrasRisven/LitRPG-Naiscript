@@ -40,7 +40,7 @@ export function resolveEffectiveObserverConfig(
   const trackedResources = modeObs?.suppressDamagePoolDeltas
     ? baseResources.filter((key) => {
         const rDef = (compiled.manifest.resources || []).find((r) => r.key === key);
-        return !(rDef?.isDamagePool === true || key === 'stress');
+        return !(rDef?.isDamagePool === true);
       })
     : [...baseResources];
 
@@ -790,10 +790,12 @@ export function applyObserverResult(
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
   const configured = compiled.manifest.observer?.autoStopMarkers;
-  const defaults = Array.isArray(configured) && configured.length > 0
-    ? configured
-    : ['\n[System:', '\n[Ding!', '\n[Level Up', '\n[Status:'];
-  const markers = Array.from(new Set([`\n${prefix}`, ...defaults]));
+  const markers = Array.from(
+    new Set([
+      `\n${prefix}`,
+      ...(Array.isArray(configured) && configured.length > 0 ? configured : []),
+    ])
+  );
   return {
     inspect(text: string): boolean {
       const s = String(text || '');

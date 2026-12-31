@@ -291,14 +291,16 @@ export function executeHookActions(
           if (existing) {
             if (shouldEquip) existing.equipped = true;
           } else {
+            const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+            const cPrimarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
             actor.inventory.push({
               key: def.key,
               name: def.name,
-              slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+              slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cPrimarySlot : 'equipped_item'),
               layerId: def.layerId,
               equipped: shouldEquip,
-              wear: 100,
-              maxWear: 100,
+              wear: defaultMaxWear,
+              maxWear: defaultMaxWear,
               ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
               ...(def.locked ? { locked: true } : {}),
             });
@@ -599,7 +601,8 @@ export function executeHookActions(
         break;
       }
       case 'reassign_edge': {
-        const edgeType = String(act.edgeType || 'seduced_by');
+        const edgeType = String(act.edgeType || '');
+        if (!edgeType) break;
         const newTo = resolveTargetActorId(store, act.to, ctx);
         const edge = store.relationships.find((e) => e.edgeType === edgeType);
         if (edge) {
@@ -615,11 +618,25 @@ export function executeHookActions(
         for (const a of compiled.manifest.attributes || []) {
           attr[a.key] = act.attrs?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
         }
+        const defaultRole =
+          compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+            ? compiled.manifest.companionSync.castDefaultRole
+            : (Object.keys(compiled.manifest.roles || {})[0] || '');
+        const spawnRole = String(act.role || defaultRole);
+        const res: Record<string, number> = {};
+        const resMax: Record<string, number> = {};
         const spirit = Number(act.spirit ?? 10);
+        for (const r of compiled.manifest.resources || []) {
+          const maxVal = r.maxExpr
+            ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: spawnRole, attr }, attr, mod: {}, derived: { spirit }, res }, evalOpts).value ?? 0))
+            : 0;
+          resMax[r.key] = act.resMax?.[r.key] ?? (maxVal || (r.isDamagePool ? spirit : 0));
+          res[r.key] = act.resources?.[r.key] ?? (r.startExpr === 'max' ? resMax[r.key] : (r.min ?? 0));
+        }
         store.actors[id] = {
           id,
           name: baseName,
-          role: String(act.role || 'npc'),
+          role: spawnRole,
           inScene: true,
           level: 1,
           archetypes: [],
@@ -627,8 +644,8 @@ export function executeHookActions(
           archetypeXp: {},
           traits: Array.isArray(act.traits) ? [...act.traits] : [],
           attr,
-          res: { stress: 0, hp: spirit },
-          resMax: { stress: spirit, hp: spirit },
+          res,
+          resMax,
           bodyPartHp: {},
           disabledZones: [],
           skillState: {},
@@ -703,11 +720,25 @@ export function executeHookActions(
           for (const a of compiled.manifest.attributes || []) {
             attr[a.key] = ri.values?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
           }
+          const defaultRole =
+            compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+              ? compiled.manifest.companionSync.castDefaultRole
+              : (Object.keys(compiled.manifest.roles || {})[0] || '');
+          const spawnRole = String(act.role || defaultRole);
           const spirit = Number(ri.values?.hp ?? act.spirit ?? 10);
+          const res: Record<string, number> = {};
+          const resMax: Record<string, number> = {};
+          for (const r of compiled.manifest.resources || []) {
+            const maxVal = r.maxExpr
+              ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: spawnRole, attr }, attr, mod: {}, derived: { spirit }, res }, evalOpts).value ?? 0))
+              : 0;
+            resMax[r.key] = maxVal || (r.isDamagePool ? spirit : 0);
+            res[r.key] = r.startExpr === 'max' ? resMax[r.key] : (r.min ?? 0);
+          }
           store.actors[id] = {
             id,
             name: baseName,
-            role: String(act.role || 'ally'),
+            role: spawnRole,
             inScene: true,
             level: 1,
             archetypes: [],
@@ -715,8 +746,8 @@ export function executeHookActions(
             archetypeXp: {},
             traits: [],
             attr,
-            res: { stress: 0, hp: spirit },
-            resMax: { stress: spirit, hp: spirit },
+            res,
+            resMax,
             bodyPartHp: {},
             disabledZones: [],
             skillState: {},
@@ -743,13 +774,14 @@ export function executeHookActions(
         break;
       }
       case 'mirror_resource': {
+        if (!act.resource) break;
         const fromId = resolveTargetActorId(store, act.from || 'self', ctx);
         const toId = resolveTargetActorId(store, act.to || 'target', ctx);
         const fromActor = store.actors[fromId];
         if (fromActor && toId && toId !== fromId) {
           if (!Array.isArray(fromActor.mirrorTargets)) fromActor.mirrorTargets = [];
           fromActor.mirrorTargets.push({
-            resource: String(act.resource || 'stress'),
+            resource: String(act.resource),
             targetId: toId,
             sourceKey: String(act.sourceKey || 'mirror'),
           });
@@ -758,7 +790,8 @@ export function executeHookActions(
         break;
       }
       case 'reset_all_resource': {
-        const rKey = String(act.resource || 'favor');
+        if (!act.resource) break;
+        const rKey = String(act.resource);
         const rDef = compiled.manifest.resources.find((r) => r.key === rKey);
         for (const a of Object.values(store.actors)) {
           if (Array.isArray(act.excludeRoles) && act.excludeRoles.includes(a.role)) continue;
@@ -770,7 +803,8 @@ export function executeHookActions(
         break;
       }
       case 'delta_all_resource': {
-        const rKey = String(act.resource || 'stress');
+        if (!act.resource) break;
+        const rKey = String(act.resource);
         const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         for (const a of Object.values(store.actors)) {
           if (!a.inScene) continue;

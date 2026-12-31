@@ -42,13 +42,24 @@ export const DND55_MANIFEST = {
     },
   },
   spendActions: [],
-  roles: {},
+  roles: {
+    pc: { key: 'pc', label: 'Player Character', defaultName: 'Adventurer', archetypeLabel: 'Class', hooks: [] },
+  },
+  ui: {
+    profileFields: [
+      { key: 'species', label: 'Species', includeInSummary: true },
+      { key: 'background', label: 'Background', includeInSummary: true },
+    ],
+  },
   collections: {
     archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true },
     traits: { label: 'Trait', defaultCount: 2 },
   },
   chargen: [],
-  equipment: { slotGroups: [] },
+  equipment: {
+    capabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'item_use', 'movement', 'rest_recovery', 'escape_self'],
+    slotGroups: [],
+  },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
   companionSync: { castDefaultRole: 'ally', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
@@ -243,6 +254,10 @@ export const ERO_TRAP_OVERLAY_MANIFEST = {
   description: 'Ero-trap dungeon overlay extending D&D 5.5.',
   lorebookModeDefault: 'merge',
   modules: { deathSaves: false },
+  equipment: {
+    capabilities: ['hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'item_use', 'movement', 'rest_recovery', 'escape_self'],
+    slotGroups: [],
+  },
   resources: [
     { key: 'stamina', label: 'Stamina', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '100', startExpr: 'max' },
     {

@@ -14,6 +14,7 @@ export interface CheckResult {
   total: number;
   outcomeId: string;
   outcomeLabel: string;
+  isFailure?: boolean;
   resultSummary?: string;
   secondaryOutcomeIds: string[];
   channels: Record<string, any>;
@@ -241,7 +242,9 @@ export function runCheck(
       if (st.checkId) {
         const sub = runCheck(compiled, store, st.checkId, opts, deps);
         last = { ...sub, stepsRun };
-        const passed = sub.outcomeId !== 'fail' && sub.outcomeId !== 'crit_fail' && sub.outcomeId !== 'fumble';
+        const passed = typeof sub.isFailure === 'boolean'
+          ? !sub.isFailure
+          : (sub.outcomeId !== 'fail' && sub.outcomeId !== 'crit_fail' && sub.outcomeId !== 'fumble');
         if (passed && st.onPass === 'stop') break;
         if (!passed && st.onFail === 'stop') break;
       }
@@ -512,6 +515,7 @@ export function runCheck(
     total,
     outcomeId,
     outcomeLabel,
+    isFailure: isFailOutcome,
     ...(resultSummary ? { resultSummary } : {}),
     secondaryOutcomeIds,
     channels: ch,

@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.59
+version: 0.1.61
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798690829102
+updatedAt: 1798692020709
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798690829102
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.59';
+const INTERPRETER_VERSION = '0.1.61';
 const MANIFEST_SCHEMA_VERSION = 12;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -2807,7 +2807,7 @@ function getRoleDef(compiled                 , roleKey         )                
 }
 function getRoleLabel(compiled                 , roleKey         )         {
   const rd = getRoleDef(compiled, roleKey);
-  return rd?.label || roleKey || 'pc';
+  return rd?.label || roleKey || '';
 }
 function findClassDef(compiled                 , keyOrLabel         )                       {
   if (!keyOrLabel) return undefined;
@@ -3102,12 +3102,14 @@ function applyClassToActor(
 )                                                   {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
+  const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Archetype';
+  const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
   const cls = findClassDef(compiled, classKeyOrLabel);
-  if (!cls) return { ok: false, message: `Unknown class '${classKeyOrLabel}'.` };
+  if (!cls) return { ok: false, message: `Unknown ${clsLabel.toLowerCase()} '${classKeyOrLabel}'.` };
   if (!isClassAllowedForRole(compiled, cls, actor.role)) {
     return {
       ok: false,
-      message: `Class '${cls.label}' is not allowed for role '${getRoleLabel(compiled, actor.role)}'.`,
+      message: `${clsLabel} '${cls.label}' is not allowed for role '${getRoleLabel(compiled, actor.role)}'.`,
     };
   }
 
@@ -3121,10 +3123,10 @@ function applyClassToActor(
     actor.archetypeLevels = { [cls.label]: opts.level ?? actor.level ?? 1 };
   } else {
     if (!allowDup && wasPresent) {
-      return { ok: false, message: `${actor.name} already has class '${cls.label}'.` };
+      return { ok: false, message: `${actor.name} already has ${clsLabel.toLowerCase()} '${cls.label}'.` };
     }
     if (typeof maxCount === 'number' && maxCount > 0 && actor.archetypes.length >= maxCount) {
-      return { ok: false, message: `Role '${getRoleLabel(compiled, actor.role)}' allows at most ${maxCount} class(es).` };
+      return { ok: false, message: `Role '${getRoleLabel(compiled, actor.role)}' allows at most ${maxCount} ${clsLabel.toLowerCase()}(s).` };
     }
     actor.archetypes.push(cls.label);
     actor.archetypeLevels[cls.label] = opts.level ?? 1;
@@ -3168,7 +3170,7 @@ function applyClassToActor(
 
   recalcActorResources(compiled, actor, { resetToStart: Boolean(opts.resetResources), rng: opts.rng });
   store.stateRev++;
-  return { ok: true, message: `${actor.name} is now ${cls.label} (Lv.${actor.archetypeLevels[cls.label]}).`, cls };
+  return { ok: true, message: `${actor.name} is now ${cls.label} (${lvlLabel}${actor.archetypeLevels[cls.label]}).`, cls };
 }
 function changeActorRole(
   compiled                 ,
@@ -3448,10 +3450,6 @@ function applyItemOrFacilityMods(
         agg.spendDieRemap[rk] = map;
       }
     }
-    if (includeActorOnly && def.combat.favorSpendDieRemap) {
-      agg.favorSpendDieRemap = def.combat.favorSpendDieRemap;
-      if (!agg.spendDieRemap.favor) agg.spendDieRemap.favor = def.combat.favorSpendDieRemap;
-    }
     for (const f of def.combat.autoFailFaces || []) agg.autoFailFaces.add(f);
   }
 
@@ -3507,7 +3505,6 @@ function aggregateActorItemMods(
     sidelined: false,
     combatMods: [],
     spendDieRemap: {},
-    favorSpendDieRemap: null,
     splitResourceGains: [],
     autoFailFaces: new Set        (),
     equipCostMods: [],
@@ -3571,10 +3568,11 @@ function createInitialActor(
 )                    {
   const m = compiled.manifest;
   const rng = createRng(opts.seed);
+  const roleKeys = Object.keys(m.roles || {});
   const defaultRole =
     m.companionSync?.castDefaultRole && m.roles?.[m.companionSync.castDefaultRole]
       ? m.companionSync.castDefaultRole
-      : 'pc';
+      : (roleKeys[0] || '');
   const role = opts.role || defaultRole;
   const roleRef = { role, archetypes: [], level: 1 };
   const effAttrs = getEffectiveAttributes(compiled, roleRef);
@@ -3673,8 +3671,13 @@ function createInitialStore(
   opts                                                                                 = {}
 )             {
   const emptyActors = Boolean(opts.emptyActors);
-  const actorId = emptyActors ? '' : (opts.actorId || 'pc_1');
-  const actorName = opts.actorName || 'Adventurer';
+  const roleKeys = Object.keys(compiled.manifest.roles || {});
+  const defaultRole =
+    compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+      ? compiled.manifest.companionSync.castDefaultRole
+      : (roleKeys[0] || '');
+  const actorId = emptyActors ? '' : (opts.actorId || `${defaultRole || 'actor'}_1`);
+  const actorName = opts.actorName || compiled.manifest.roles?.[defaultRole]?.defaultName || 'Character';
   const tracks                         = {};
   for (const t of compiled.manifest.tracks || []) tracks[t.key] = 0;
 
@@ -3696,7 +3699,7 @@ function createInitialStore(
     world: { timeMinutes: 0, period: 'day', day: 1, month: 1, isNight: false, weather: 'clear', vars: {} },
     stage: {
       name: '',
-      roundScale: compiled.manifest.resolution?.defaultRoundScale || 'combat',
+      roundScale: compiled.manifest.resolution?.defaultRoundScale || Object.keys(compiled.manifest.resolution?.roundScales || {})[0] || '',
       mode: resolveDefaultSceneMode(compiled),
       fields: {},
     },
@@ -3714,7 +3717,7 @@ function createInitialStore(
       clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
-        dc: compiled.manifest.resolution?.defaultDc ?? (compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10),
+        dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
         boostDie: 0,
         boostAttr: 0,
       },
@@ -4061,9 +4064,7 @@ function getActorComputed(
     derived[k] = v;
   }
 
-  const baseCaps = m.equipment?.capabilities || [
-    'hands', 'legs', 'speech', 'vision', 'somatic', 'verbal', 'item_use', 'movement', 'rest_recovery', 'escape_self',
-  ];
+  const baseCaps = m.equipment?.capabilities || [];
   const capabilities = new Set        (baseCaps);
   for (const ar of actor.activeRestraints || []) {
     const rDef = m.restraints?.restraints?.[ar.key];
@@ -4702,14 +4703,16 @@ function executeHookActions(
           if (existing) {
             if (shouldEquip) existing.equipped = true;
           } else {
+            const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+            const cPrimarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
             actor.inventory.push({
               key: def.key,
               name: def.name,
-              slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+              slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cPrimarySlot : 'equipped_item'),
               layerId: def.layerId,
               equipped: shouldEquip,
-              wear: 100,
-              maxWear: 100,
+              wear: defaultMaxWear,
+              maxWear: defaultMaxWear,
               ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
               ...(def.locked ? { locked: true } : {}),
             });
@@ -5010,7 +5013,8 @@ function executeHookActions(
         break;
       }
       case 'reassign_edge': {
-        const edgeType = String(act.edgeType || 'seduced_by');
+        const edgeType = String(act.edgeType || '');
+        if (!edgeType) break;
         const newTo = resolveTargetActorId(store, act.to, ctx);
         const edge = store.relationships.find((e) => e.edgeType === edgeType);
         if (edge) {
@@ -5026,11 +5030,25 @@ function executeHookActions(
         for (const a of compiled.manifest.attributes || []) {
           attr[a.key] = act.attrs?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
         }
+        const defaultRole =
+          compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+            ? compiled.manifest.companionSync.castDefaultRole
+            : (Object.keys(compiled.manifest.roles || {})[0] || '');
+        const spawnRole = String(act.role || defaultRole);
+        const res                         = {};
+        const resMax                         = {};
         const spirit = Number(act.spirit ?? 10);
+        for (const r of compiled.manifest.resources || []) {
+          const maxVal = r.maxExpr
+            ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: spawnRole, attr }, attr, mod: {}, derived: { spirit }, res }, evalOpts).value ?? 0))
+            : 0;
+          resMax[r.key] = act.resMax?.[r.key] ?? (maxVal || (r.isDamagePool ? spirit : 0));
+          res[r.key] = act.resources?.[r.key] ?? (r.startExpr === 'max' ? resMax[r.key] : (r.min ?? 0));
+        }
         store.actors[id] = {
           id,
           name: baseName,
-          role: String(act.role || 'npc'),
+          role: spawnRole,
           inScene: true,
           level: 1,
           archetypes: [],
@@ -5038,8 +5056,8 @@ function executeHookActions(
           archetypeXp: {},
           traits: Array.isArray(act.traits) ? [...act.traits] : [],
           attr,
-          res: { stress: 0, hp: spirit },
-          resMax: { stress: spirit, hp: spirit },
+          res,
+          resMax,
           bodyPartHp: {},
           disabledZones: [],
           skillState: {},
@@ -5114,11 +5132,25 @@ function executeHookActions(
           for (const a of compiled.manifest.attributes || []) {
             attr[a.key] = ri.values?.[a.key] ?? act.defaultAttr ?? a.defaultValue;
           }
+          const defaultRole =
+            compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+              ? compiled.manifest.companionSync.castDefaultRole
+              : (Object.keys(compiled.manifest.roles || {})[0] || '');
+          const spawnRole = String(act.role || defaultRole);
           const spirit = Number(ri.values?.hp ?? act.spirit ?? 10);
+          const res                         = {};
+          const resMax                         = {};
+          for (const r of compiled.manifest.resources || []) {
+            const maxVal = r.maxExpr
+              ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: spawnRole, attr }, attr, mod: {}, derived: { spirit }, res }, evalOpts).value ?? 0))
+              : 0;
+            resMax[r.key] = maxVal || (r.isDamagePool ? spirit : 0);
+            res[r.key] = r.startExpr === 'max' ? resMax[r.key] : (r.min ?? 0);
+          }
           store.actors[id] = {
             id,
             name: baseName,
-            role: String(act.role || 'ally'),
+            role: spawnRole,
             inScene: true,
             level: 1,
             archetypes: [],
@@ -5126,8 +5158,8 @@ function executeHookActions(
             archetypeXp: {},
             traits: [],
             attr,
-            res: { stress: 0, hp: spirit },
-            resMax: { stress: spirit, hp: spirit },
+            res,
+            resMax,
             bodyPartHp: {},
             disabledZones: [],
             skillState: {},
@@ -5154,13 +5186,14 @@ function executeHookActions(
         break;
       }
       case 'mirror_resource': {
+        if (!act.resource) break;
         const fromId = resolveTargetActorId(store, act.from || 'self', ctx);
         const toId = resolveTargetActorId(store, act.to || 'target', ctx);
         const fromActor = store.actors[fromId];
         if (fromActor && toId && toId !== fromId) {
           if (!Array.isArray(fromActor.mirrorTargets)) fromActor.mirrorTargets = [];
           fromActor.mirrorTargets.push({
-            resource: String(act.resource || 'stress'),
+            resource: String(act.resource),
             targetId: toId,
             sourceKey: String(act.sourceKey || 'mirror'),
           });
@@ -5169,7 +5202,8 @@ function executeHookActions(
         break;
       }
       case 'reset_all_resource': {
-        const rKey = String(act.resource || 'favor');
+        if (!act.resource) break;
+        const rKey = String(act.resource);
         const rDef = compiled.manifest.resources.find((r) => r.key === rKey);
         for (const a of Object.values(store.actors)) {
           if (Array.isArray(act.excludeRoles) && act.excludeRoles.includes(a.role)) continue;
@@ -5181,7 +5215,8 @@ function executeHookActions(
         break;
       }
       case 'delta_all_resource': {
-        const rKey = String(act.resource || 'stress');
+        if (!act.resource) break;
+        const rKey = String(act.resource);
         const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         for (const a of Object.values(store.actors)) {
           if (!a.inScene) continue;
@@ -5404,7 +5439,7 @@ function applyResourceDelta(
     damageType: txInput.damageType || '',
     causedBy: txInput.causedBy || '',
   };
-  const isDamagePool = rDef?.isDamagePool ?? tx.resource === 'stress';
+  const isDamagePool = Boolean(rDef?.isDamagePool);
   if (tx.causedBy && tx.delta > 0 && isDamagePool) {
     if (!Array.isArray(actor.flags.damagedBy)) actor.flags.damagedBy = [];
     if (!actor.flags.damagedBy.includes(tx.causedBy)) actor.flags.damagedBy.push(tx.causedBy);
@@ -5466,7 +5501,8 @@ function applyResourceDelta(
           actor.itemCharges[sp.counterKey] = nextCnt;
           if (typeof sp.promoteAt === 'number' && nextCnt >= sp.promoteAt && !actor.flags[`promoted_${sp.counterKey}`]) {
             actor.flags[`promoted_${sp.counterKey}`] = true;
-            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(sp.promoteName || 'robot').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+            const promoteName = sp.promoteName || 'Promoted Unit';
+            const pId = `pet_${Object.keys(store.actors).length + 1}_${String(promoteName).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
             const pAttr                         = {};
             for (const a of compiled.manifest.attributes || []) pAttr[a.key] = a.defaultValue;
             const pRes                         = {};
@@ -5478,16 +5514,20 @@ function applyResourceDelta(
               }
             }
             pRes[tx.resource] = nextCnt;
+            const fallbackPromoteRole =
+              compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+                ? compiled.manifest.companionSync.castDefaultRole
+                : (Object.keys(compiled.manifest.roles || {})[0] || '');
             store.actors[pId] = {
               id: pId,
-              name: sp.promoteName || 'Maid Robot',
-              role: sp.promoteRole || 'maid',
+              name: promoteName,
+              role: sp.promoteRole || fallbackPromoteRole,
               inScene: true,
               level: 1,
               archetypes: [],
               archetypeLevels: {},
               archetypeXp: {},
-              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : ['Robot'],
+              traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : [],
               attr: pAttr,
               res: pRes,
               resMax: pResMax,
@@ -5791,7 +5831,7 @@ async function executeSpendAction(
     }
   }
 
-  const dieRemap = spendItemMods.spendDieRemap[sa.resource] || (sa.resource === 'favor' ? spendItemMods.favorSpendDieRemap : null);
+  const dieRemap = spendItemMods.spendDieRemap[sa.resource] || null;
   let cost = 0;
   if (dieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
     const parts = sa.costExpr.trim().toLowerCase().split('d');
@@ -6078,7 +6118,9 @@ function runCheck(
       if (st.checkId) {
         const sub = runCheck(compiled, store, st.checkId, opts, deps);
         last = { ...sub, stepsRun };
-        const passed = sub.outcomeId !== 'fail' && sub.outcomeId !== 'crit_fail' && sub.outcomeId !== 'fumble';
+        const passed = typeof sub.isFailure === 'boolean'
+          ? !sub.isFailure
+          : (sub.outcomeId !== 'fail' && sub.outcomeId !== 'crit_fail' && sub.outcomeId !== 'fumble');
         if (passed && st.onPass === 'stop') break;
         if (!passed && st.onFail === 'stop') break;
       }
@@ -6349,6 +6391,7 @@ function runCheck(
     total,
     outcomeId,
     outcomeLabel,
+    isFailure: isFailOutcome,
     ...(resultSummary ? { resultSummary } : {}),
     secondaryOutcomeIds,
     channels: ch,
@@ -6652,9 +6695,38 @@ function attemptEscape(
   const tightnessPen = rs?.tightnessPenaltyPerStep
     ? -Math.max(0, (ar.tightness || 1) - 1) * rs.tightnessPenaltyPerStep
     : 0;
-  const rawRoll = typeof opts.fixedRoll === 'number' ? opts.fixedRoll : rng.rollDie(20);
-  const roll = rawRoll + tightnessPen;
-  if (roll >= dc) {
+  const checkId =
+    em.checkId ||
+    (method === 'struggle'
+      ? rs?.defaultStruggleCheckId
+      : method === 'pick'
+        ? rs?.defaultPickCheckId
+        : method === 'cut'
+          ? rs?.defaultCutCheckId
+          : method === 'ally_rescue'
+            ? rs?.defaultAllyRescueCheckId
+            : undefined) ||
+    compiled.manifest.resolution?.defaultCheckId;
+  let roll        ;
+  let succeeded         ;
+  if (typeof opts.fixedRoll === 'number') {
+    roll = opts.fixedRoll + tightnessPen;
+    succeeded = roll >= dc;
+  } else if (checkId && compiled.manifest.resolution?.checks?.[checkId]) {
+    const chk = runCheck(
+      compiled,
+      store,
+      checkId,
+      { actorId, dc, resultMod: tightnessPen, silent: true },
+      { rng }
+    );
+    roll = chk.total;
+    succeeded = typeof chk.isFailure === 'boolean' ? !chk.isFailure : roll >= dc;
+  } else {
+    roll = rng.rollDie(20) + tightnessPen;
+    succeeded = roll >= dc;
+  }
+  if (succeeded) {
     const mult = ar.lockState?.locked && rDef.lock?.escapeRateMult ? rDef.lock.escapeRateMult : 1;
     const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
     ar.progress = (ar.progress || 0) + prog;
@@ -6879,10 +6951,11 @@ function setSlotDamaged(
 )                                   {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
   if (slotKey === 'all') {
     for (const item of actor.inventory || []) {
       item.damaged = damaged;
-      item.wear = damaged ? 0 : (item.maxWear ?? 100);
+      item.wear = damaged ? 0 : (item.maxWear ?? defaultMaxWear);
     }
     store.stateRev++;
     return { ok: true, message: damaged ? 'Damaged all gear.' : 'Repaired all gear.' };
@@ -9201,13 +9274,14 @@ function generateActorFromSpec(
     if (actor.inventory.some((x) => x.key === def.key)) continue;
     const isEq = def.kind === 'equipment' || def.kind === 'costume';
     const slotOccupied = Boolean(def.slot && actor.inventory.some((x) => x.equipped && x.slot === def.slot));
+    const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
     actor.inventory.push({
       key: def.key,
       name: def.name,
       slot: def.slot,
       layerId: def.layerId,
       equipped: isEq && !slotOccupied,
-      wear: 100,
+      wear: defaultMaxWear,
     });
   }
 
@@ -9391,12 +9465,15 @@ function buildActorPreview(
     .slice(0, 6)
     .map((a) => `${a.shortLabel || a.label} ${actor.attr[a.key] ?? a.defaultValue}`)
     .join(' · ');
+  const resLabelMap = new Map((compiled.manifest.resources || []).map((r) => [r.key, r.label]));
   const pools = Object.entries(actor.resMax)
     .filter(([, max]) => max > 0)
     .slice(0, 4)
-    .map(([k, max]) => `${k.toUpperCase()} ${actor.res[k] ?? 0}/${max}`);
-  if (actor.shields?.ward) {
-    pools.push(`SHIELD ${actor.shields.ward.cur}/${actor.shields.ward.max}`);
+    .map(([k, max]) => `${resLabelMap.get(k) || k.toUpperCase()} ${actor.res[k] ?? 0}/${max}`);
+  for (const [sKey, shield] of Object.entries(actor.shields || {})) {
+    if (shield && shield.max > 0) {
+      pools.push(`${sKey.toUpperCase()} ${shield.cur}/${shield.max}`);
+    }
   }
   const dMods = actor.profileMods?.derivedMods || {};
   const dModParts = Object.entries(dMods).map(([k, v]) => `${k} ${v >= 0 ? `+${v}` : v}`);
@@ -9767,9 +9844,6 @@ function advanceTimeMinutes(
               if (next === minVal) {
                 if (Array.isArray(rDef.onReachMin) && rDef.onReachMin.length > 0) {
                   executeHookActions(compiled, store, rDef.onReachMin, ctx, { rng, applyResourceDelta });
-                } else if (!rDef.onReachMin && rDef.key === 'stress' && actor.conditions.some((c) => c.key === 'stress_explosion')) {
-                  actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
-                  dispatchHooks(compiled, store, 'onConditionRemoved', { ...ctx, condition: 'stress_explosion' }, { rng, applyResourceDelta });
                 }
               }
             }
@@ -10324,9 +10398,9 @@ function buildEncounterTable(
   const fillActor = def?.encounterFillRole
     ? actors.find((a) => a.role === def.encounterFillRole)
     : undefined;
-  const fillLabel = fillActor?.name || def?.encounterFillLabel || 'Master';
+  const fillLabel = fillActor?.name || def?.encounterFillLabel || '';
 
-  while (table.length < size) {
+  while (fillLabel && table.length < size) {
     table.push({
       slot: table.length + 1,
       ...(fillActor ? { actorId: fillActor.id } : {}),
@@ -11005,8 +11079,8 @@ function getCostumeCfg(compiled                 ) {
     accessorySlot: c?.accessorySlot || 'accessory_costume',
     layerId: c?.layerId || 'costume',
     conditionKey: c?.conditionKey || 'costume_changed',
-    defaultCostResource: c?.defaultCostResource || 'favor',
-    revertMessage: c?.revertMessage || 'reverted to standard Maid Uniform',
+    defaultCostResource: c?.defaultCostResource || compiled.manifest.resources?.[0]?.key || '',
+    revertMessage: c?.revertMessage || 'reverted outfit',
   };
 }
 
@@ -11057,7 +11131,7 @@ function evaluateCostumeEligibility(
       ok: false,
       def,
       cost: 0,
-      costResource: 'favor',
+      costResource: getCostumeCfg(compiled).defaultCostResource,
       canAfford: false,
       meetsRequirements: false,
       requirementsText: '',
@@ -11171,9 +11245,10 @@ function equipCostume(
     costumes.find((c) => c.name.toLowerCase().includes(rawQ));
   if (!def) return { ok: false, message: `Unknown costume '${costumeKeyOrNameOrCode}'.` };
 
+  const cCfg = getCostumeCfg(compiled);
   if (def.costumeCategory !== 'accessory') {
     const lockedPrimary = (actor.inventory || []).find((i) => {
-      if (!i?.equipped || i.slot !== 'primary_costume' || i.key === def.key) return false;
+      if (!i?.equipped || i.slot !== cCfg.primarySlot || i.key === def.key) return false;
       const d = getItemDef(compiled, i.key);
       return Boolean(i.locked || d?.locked);
     });
@@ -11198,7 +11273,7 @@ function equipCostume(
 
   if (def.revertsToUniform) {
     for (const inv of actor.inventory || []) {
-      if (inv?.equipped && inv.slot === 'primary_costume') inv.equipped = false;
+      if (inv?.equipped && inv.slot === cCfg.primarySlot) inv.equipped = false;
     }
     syncCostumeChangedFlag(compiled, actor);
   } else if (def.costumeCategory === 'accessory') {
@@ -11207,20 +11282,20 @@ function equipCostume(
       inv = {
         key: def.key,
         name: def.name,
-        slot: 'accessory_costume',
-        layerId: def.layerId || 'costume',
+        slot: cCfg.accessorySlot,
+        layerId: def.layerId || cCfg.layerId,
         equipped: true,
         locked: Boolean(def.locked),
       };
       actor.inventory.push(inv);
     } else {
-      inv.slot = 'accessory_costume';
-      inv.layerId = def.layerId || 'costume';
+      inv.slot = cCfg.accessorySlot;
+      inv.layerId = def.layerId || cCfg.layerId;
       inv.equipped = true;
     }
   } else {
     for (const inv of actor.inventory || []) {
-      if (inv?.equipped && inv.slot === 'primary_costume' && inv.key !== def.key) {
+      if (inv?.equipped && inv.slot === cCfg.primarySlot && inv.key !== def.key) {
         inv.equipped = false;
       }
     }
@@ -11229,15 +11304,15 @@ function equipCostume(
       inv = {
         key: def.key,
         name: def.name,
-        slot: 'primary_costume',
-        layerId: def.layerId || 'costume',
+        slot: cCfg.primarySlot,
+        layerId: def.layerId || cCfg.layerId,
         equipped: true,
         locked: Boolean(def.locked),
       };
       actor.inventory.push(inv);
     } else {
-      inv.slot = 'primary_costume';
-      inv.layerId = def.layerId || 'costume';
+      inv.slot = cCfg.primarySlot;
+      inv.layerId = def.layerId || cCfg.layerId;
       inv.equipped = true;
     }
     syncCostumeChangedFlag(compiled, actor);
@@ -11308,8 +11383,6 @@ function startCostumePicker(
   store.stateRev++;
   return { ok: true, message: 'Choose a costume to wear.' };
 }
-
-const UNIFORM_SLOT_KEYS = new Set(['headdress', 'apron', 'blouse', 'skirt', 'underwear', 'stockings']);
 function getSimpleInventory(
   compiled                 ,
   actor
@@ -11318,7 +11391,7 @@ function getSimpleInventory(
   const hiddenSlots = new Set        ();
   const hiddenGroupIds = new Set        ();
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
-    if (g.hideFromSimpleInventory || g.isUniformGroup || g.id === 'uniform') {
+    if (g.hideFromSimpleInventory || g.isUniformGroup) {
       hiddenGroupIds.add(g.id);
       for (const s of g.slots || []) hiddenSlots.add(s.key);
     }
@@ -11326,8 +11399,7 @@ function getSimpleInventory(
   const out                         = [];
   for (const inv of actor.inventory || []) {
     if (!inv) continue;
-    if (hiddenGroupIds.has(String(inv.layerId || '')) && hiddenSlots.has(String(inv.slot || ''))) continue;
-    if (inv.slot === 'underwear' && inv.key === 'uniform_underwear') continue;
+    if (hiddenSlots.has(String(inv.slot || '')) || (inv.layerId && hiddenGroupIds.has(String(inv.layerId)))) continue;
     const def = getItemDef(compiled, inv.key || inv.name);
     const key = String(inv.key || def?.key || inv.name || 'item');
     const name = String(def?.name || inv.name || key);
@@ -11383,7 +11455,7 @@ function removeInventoryItem(
     store.stateRev++;
     return { ok: true, message: `Dropped ${dropCount}x ${def?.name || inv.name} (${inv.qty} left).` };
   }
-  const wasPrimaryCostume = inv.equipped && inv.slot === 'primary_costume';
+  const wasPrimaryCostume = inv.equipped && inv.slot === getCostumeCfg(compiled).primarySlot;
   actor.inventory.splice(idx, 1);
   if (wasPrimaryCostume) syncCostumeChangedFlag(compiled, actor);
   store.stateRev++;
@@ -11457,10 +11529,11 @@ function grantCatalogItem(
 
   let inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) {
+    const cCfg = getCostumeCfg(compiled);
     inv = {
       key: def.key,
       name: def.name,
-      slot: def.slot || (def.kind === 'uniform' ? 'primary_costume' : 'equipped_item'),
+      slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cCfg.primarySlot : 'equipped_item'),
       layerId: def.layerId || (def.kind === 'uniform' ? 'uniform' : undefined),
       equipped: shouldEquip,
       ...(def.kind === 'consumable' || addQty > 1 ? { qty: addQty } : {}),
@@ -11494,10 +11567,24 @@ function grantCatalogItem(
         pAttr[a.key] = def.petTemplate.attrs?.[a.key] ?? a.defaultValue;
       }
       const sp = def.petTemplate.spirit ?? 10;
+      const defaultRole =
+        compiled.manifest.companionSync?.castDefaultRole && compiled.manifest.roles?.[compiled.manifest.companionSync.castDefaultRole]
+          ? compiled.manifest.companionSync.castDefaultRole
+          : (Object.keys(compiled.manifest.roles || {})[0] || '');
+      const petRole = def.petTemplate.role || defaultRole;
+      const pRes                         = {};
+      const pResMax                         = {};
+      for (const r of compiled.manifest.resources || []) {
+        const maxVal = r.maxExpr
+          ? Math.max(0, Number(evalExpr(r.maxExpr, { actor: { level: 1, role: petRole, attr: pAttr }, attr: pAttr, mod: {}, derived: { spirit: sp }, res: pRes }, { rng }).value ?? 0))
+          : 0;
+        pResMax[r.key] = maxVal || (r.isDamagePool ? sp : 0);
+        pRes[r.key] = r.startExpr === 'max' ? pResMax[r.key] : (r.min ?? 0);
+      }
       store.actors[pId] = {
         id: pId,
         name: petName,
-        role: def.petTemplate.role || 'npc',
+        role: petRole,
         inScene: true,
         level: 1,
         archetypes: [],
@@ -11505,8 +11592,8 @@ function grantCatalogItem(
         archetypeXp: {},
         traits: Array.isArray(def.petTemplate.traits) ? [...def.petTemplate.traits] : [],
         attr: pAttr,
-        res: { stress: 0, hp: sp },
-        resMax: { stress: sp, hp: sp },
+        res: pRes,
+        resMax: pResMax,
         bodyPartHp: {},
         disabledZones: [],
         skillState: {},
@@ -11582,7 +11669,7 @@ function unequipCatalogItem(
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
   }
   inv.equipped = false;
-  if (inv.slot === 'primary_costume') {
+  if (inv.slot === getCostumeCfg(compiled).primarySlot) {
     syncCostumeChangedFlag(compiled, actor);
   }
   if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
@@ -11915,9 +12002,7 @@ function executeActiveAction(
     return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] };
   }
 
-  const dieRemap = aa.costResource
-    ? (itemMods.spendDieRemap[aa.costResource] || (aa.costResource === 'favor' ? itemMods.favorSpendDieRemap : null))
-    : null;
+  const dieRemap = aa.costResource ? itemMods.spendDieRemap[aa.costResource] || null : null;
   let cost = 0;
   if (aa.costResource && aa.costExpr) {
     if (dieRemap && /^\d*d\d+$/i.test(aa.costExpr.trim())) {
@@ -12263,7 +12348,8 @@ function createHomebrewDraft(
   const defs = td?.defaults || {};
   const ex = existing?.def || {};
   const firstRes = manifest.resources?.[0]?.key || '';
-  const defaultCostRes = defs.equipCostResource || (manifest.resources?.some((r) => r.key === 'favor') ? 'favor' : firstRes);
+  const cCfg = manifest.equipment?.costumeConfig;
+  const defaultCostRes = defs.equipCostResource || cCfg?.defaultCostResource || firstRes;
   const firstCheck = Object.keys(manifest.resolution?.checks || {})[0] || '';
   const firstTable = Object.keys(manifest.tables || {}).find((tid) => manifest.tables [tid]?.kind === 'list_1d') || '';
   const isCostume = defs.kind === 'costume' || ex.kind === 'costume';
@@ -12392,9 +12478,13 @@ function buildDefFromHomebrewDraft(
       zones: Array.isArray(defs.zones) ? [...defs.zones] : ['hands'],
       layerId: String(defs.layerId || 'restraints'),
       tightness: Number(defs.tightness ?? 2),
-      wear: Number(defs.wear ?? 15),
+      wear: Number(defs.wear ?? manifest.equipment?.defaultWearModel?.max ?? 15),
       blocksCapabilities: Array.isArray(defs.blocksCapabilities) ? [...defs.blocksCapabilities] : ['hands'],
-      escapeMethods: [{ method: 'struggle', checkId: draft.checkId || manifest.resolution?.defaultCheckId || 'action', dcExpr: '8' }],
+      escapeMethods: [{
+        method: 'struggle',
+        checkId: draft.checkId || manifest.restraints?.defaultStruggleCheckId || manifest.resolution?.defaultCheckId || '',
+        dcExpr: String(manifest.restraints?.defaultEscapeDc ?? manifest.resolution?.defaultDc ?? 10),
+      }],
       ...(buildAppearance() ? { appearance: buildAppearance() } : {}),
       narrative: { exposeTo: 'an', proseCue: summary, priority: 75 },
     };
@@ -12411,18 +12501,23 @@ function buildDefFromHomebrewDraft(
 
   if (section === 'items') {
     const kind = String(draft.kind || defs.kind || 'equipment');
+    const cCfg = manifest.equipment?.costumeConfig;
+    const primarySlot = cCfg?.primarySlot || 'primary_costume';
+    const accessorySlot = cCfg?.accessorySlot || 'accessory_costume';
+    const costumeLayer = cCfg?.layerId || 'costume';
+    const defaultRes = cCfg?.defaultCostResource || manifest.resources?.[0]?.key || '';
     def.kind = kind;
     if (kind === 'costume') {
       const isAcc = draft.costumeCategory === 'accessory';
       def.costumeCategory = isAcc ? 'accessory' : 'primary';
-      def.slot = isAcc ? 'accessory_costume' : 'primary_costume';
-      def.layerId = def.layerId || 'costume';
+      def.slot = isAcc ? accessorySlot : primarySlot;
+      def.layerId = def.layerId || costumeLayer;
       def.tags = Array.isArray(def.tags) ? (def.tags.includes('costume') ? def.tags : ['costume', ...def.tags]) : ['costume'];
-      def.equipCostResource = draft.costResource || defs.equipCostResource || 'favor';
+      def.equipCostResource = draft.costResource || defs.equipCostResource || defaultRes;
       def.equipCostExpr = String(draft.costExpr || '10');
       def.equipRequiresSummary = def.equipRequiresSummary || 'Custom costume';
     } else if (draft.costExpr && String(draft.costExpr).trim()) {
-      def.equipCostResource = draft.costResource || defs.equipCostResource || manifest.resources?.[0]?.key || 'favor';
+      def.equipCostResource = draft.costResource || defs.equipCostResource || defaultRes;
       def.equipCostExpr = String(draft.costExpr).trim();
     }
   } else if (section === 'facilities') {
@@ -12684,17 +12779,21 @@ function parseAiHomebrewDraftJson(
   // Costume invariants
   const isCostume = section === 'items' && mergedDef.kind === 'costume';
   if (isCostume) {
+    const cCfg = baseManifest.equipment?.costumeConfig;
+    const primarySlot = cCfg?.primarySlot || 'primary_costume';
+    const accessorySlot = cCfg?.accessorySlot || 'accessory_costume';
+    const costumeLayer = cCfg?.layerId || 'costume';
     const isAcc = mergedDef.costumeCategory === 'accessory';
     mergedDef.costumeCategory = isAcc ? 'accessory' : 'primary';
-    const expectedSlot = isAcc ? 'accessory_costume' : 'primary_costume';
-    if (!mergedDef.slot || (mergedDef.slot !== 'primary_costume' && mergedDef.slot !== 'accessory_costume') || mergedDef.slot !== expectedSlot) {
+    const expectedSlot = isAcc ? accessorySlot : primarySlot;
+    if (!mergedDef.slot || (mergedDef.slot !== primarySlot && mergedDef.slot !== accessorySlot) || mergedDef.slot !== expectedSlot) {
       mergedDef.slot = expectedSlot;
     }
-    if (!mergedDef.layerId) mergedDef.layerId = 'costume';
+    if (!mergedDef.layerId) mergedDef.layerId = costumeLayer;
     mergedDef.tags = Array.isArray(mergedDef.tags)
       ? (mergedDef.tags.includes('costume') ? mergedDef.tags : ['costume', ...mergedDef.tags])
       : ['costume'];
-    mergedDef.equipCostResource = mergedDef.equipCostResource || typeDef.defaults?.equipCostResource || 'favor';
+    mergedDef.equipCostResource = mergedDef.equipCostResource || typeDef.defaults?.equipCostResource || cCfg?.defaultCostResource || baseManifest.resources?.[0]?.key || '';
     mergedDef.equipCostExpr = String(mergedDef.equipCostExpr ?? typeDef.defaults?.equipCostExpr ?? '10');
     mergedDef.equipRequiresSummary = mergedDef.equipRequiresSummary || typeDef.defaults?.equipRequiresSummary || 'Custom costume';
   }
@@ -12915,11 +13014,7 @@ function aiTurnPickDefender(
     const exact = pool.find((a) => a.id === explicitTargetId);
     if (exact) return exact;
   }
-  const edgePrefs = Array.isArray(def.preferTargetEdgeTypes)
-    ? def.preferTargetEdgeTypes
-    : def.checkId === 'combat'
-      ? ['rival']
-      : [];
+  const edgePrefs = Array.isArray(def.preferTargetEdgeTypes) ? def.preferTargetEdgeTypes : [];
   if (edgePrefs.length > 0) {
     const edgeSet = new Set(edgePrefs);
     const preferredIds = new Set(
@@ -13282,7 +13377,7 @@ async function stageAiTurnPlan(
         ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
         : undefined,
     };
-    const defaultDc = checkDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 6;
+    const defaultDc = checkDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10;
     const dc = opposed
       ? opposed.total
       : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : defaultDc));
@@ -13802,24 +13897,6 @@ const DEFERRED_TEMPLATE_KEYS = new Set([
 
 const PRIMARY_OUTFIT_COLOR_TOKEN_RE = /\{\{\s*(?:outfit_color|outfit_color_prefix|outfit_color_1|outfit_color_1_prefix)\s*\}\}/;
 
-const UNDERLAYER_THROUGH_SLOTS = new Set                ([
-  'anatomy_chest',
-  'anatomy_front',
-  'anatomy_rear',
-  'chest_under',
-  'intimate_front',
-  'intimate_rear',
-  'underwear_top',
-  'underwear_bottom',
-  'pelvis_gear',
-]);
-
-function isTransparentColorValue(raw         )          {
-  if (!raw) return false;
-  const clean = raw.trim().toLowerCase();
-  return clean === 'transparent' || clean === 'translucent' || clean === 'clear' || clean === 'see-through';
-}
-
 function formatOutfitColorForTags(c1        , c2        )         {
   const t1 = c1.trim();
   const t2 = c2.trim();
@@ -14127,25 +14204,18 @@ function buildCharacterAppearance(
     lookupValues.set(clean.toLowerCase(), clean);
   }
   const appCfg = compiled.manifest.appearanceConfig;
-  const flagLookupKeys =
-    Array.isArray(appCfg?.flagLookupKeys) && appCfg .flagLookupKeys.length > 0
-      ? appCfg .flagLookupKeys
-      : ['species', 'background', 'colors', 'weapons', 'rolledWeapon'];
+  const flagLookupKeys = Array.isArray(appCfg?.flagLookupKeys) ? appCfg .flagLookupKeys : [];
   const transparentColors = new Set(
-    (Array.isArray(appCfg?.transparentColorValues) && appCfg .transparentColorValues.length > 0
-      ? appCfg .transparentColorValues
-      : ['transparent', 'translucent', 'clear', 'see-through']
-    ).map((c) => c.trim().toLowerCase())
+    (Array.isArray(appCfg?.transparentColorValues) ? appCfg .transparentColorValues : [])
+      .map((c) => c.trim().toLowerCase())
   );
   const underlayerThroughSlots = new Set                (
-    Array.isArray(appCfg?.underlayerThroughSlots) && appCfg .underlayerThroughSlots.length > 0
-      ? appCfg .underlayerThroughSlots
-      : ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear']
+    Array.isArray(appCfg?.underlayerThroughSlots) ? appCfg .underlayerThroughSlots : []
   );
-  const throughTagSuffix = appCfg?.throughTagSuffix || 'visible through clothes';
+  const throughTagSuffix = appCfg?.throughTagSuffix || '';
   const uniformLayerIds = new Set        ();
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
-    if (g.isUniformGroup || g.id === 'uniform') uniformLayerIds.add(g.id);
+    if (g.isUniformGroup) uniformLayerIds.add(g.id);
   }
   const f = actor.flags || {};
   for (const flagKey of flagLookupKeys) {
@@ -14367,7 +14437,7 @@ function buildCharacterAppearance(
     const prevThroughSize = seenThrough.size;
     const primaryOutfitColorWinner = winners.get('outfit_color');
     const isTransparentColor = (raw         ) =>
-      Boolean(raw && (transparentColors.has(raw.trim().toLowerCase()) || isTransparentColorValue(raw)));
+      Boolean(raw && transparentColors.has(raw.trim().toLowerCase()));
     const primaryOutfitIsTransparent = Boolean(
       primaryOutfitColorWinner &&
       !primaryOutfitColorWinner.clear &&
@@ -14454,7 +14524,13 @@ function buildCharacterAppearance(
       e.imageTags = renderAppearanceTemplate(e.throughImageTags, stage4TagVars, false);
     } else if (e.imageTags) {
       let resolvedTags = renderAppearanceTemplate(e.imageTags, stage4TagVars, false);
-      if (resolvedTags && isSeenThrough && underlayerThroughSlots.has(e.slot) && !resolvedTags.toLowerCase().includes('visible through')) {
+      if (
+        resolvedTags &&
+        isSeenThrough &&
+        throughTagSuffix &&
+        underlayerThroughSlots.has(e.slot) &&
+        !resolvedTags.toLowerCase().includes(throughTagSuffix.toLowerCase())
+      ) {
         const parts = resolvedTags.split(',');
         const first = parts[0].trim();
         if (first) {
@@ -14550,24 +14626,8 @@ function summarizeActor(
   if (actor.traits?.length) {
     const traitSlice = compact ? actor.traits.slice(0, 2) : actor.traits;
     const traitList = compiled ? traitSlice.map((t) => clarifyNarrativeTerm(compiled, t)) : traitSlice;
-    details.push(`Traits: ${traitList.join(', ')}`);
-  }
-  if (!compact && Array.isArray(actor.flags?.powers) && actor.flags.powers.length) {
-    let powersLabel = 'Powers';
-    if (compiled) {
-      const pf = getEffectiveProfileFields(compiled, actor)?.find((x) => x.key === 'powers');
-      if (pf?.label) powersLabel = pf.label;
-    }
-    details.push(`${powersLabel}: ${actor.flags.powers.join(', ')}`);
-  }
-  if (actor.flags?.stressExplosion) {
-    details.push(`Stress Meltdown: snaps into ${actor.flags.stressExplosion}`);
-  }
-  if (actor.flags?.background) {
-    details.push(`Background: ${actor.flags.background}`);
-  }
-  if (actor.flags?.species) {
-    details.push(`Species: ${actor.flags.species}`);
+    const traitsLabel = compiled?.manifest.collections?.traits?.label || 'Traits';
+    details.push(`${traitsLabel}: ${traitList.join(', ')}`);
   }
   if (actor.playerControlled) {
     details.push('Player-Controlled');
@@ -14580,7 +14640,10 @@ function summarizeActor(
       if (!pf.includeInSummary) continue;
       const val = actor.flags?.[pf.key];
       if (val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0)) continue;
-      details.push(`${pf.label}: ${formatProfileFieldVal(val, pf.itemLabels)}`);
+      if (compact && Array.isArray(val)) continue;
+      const formatted = formatProfileFieldVal(val, pf.itemLabels);
+      const wrapped = `${pf.memoryPrefix || ''}${formatted}${pf.memorySuffix || ''}`;
+      details.push(`${pf.label}: ${wrapped}`);
     }
     const summaryLines = compiled.manifest.context?.inSceneSummaryLines;
     if (Array.isArray(summaryLines) && summaryLines.length > 0) {
@@ -14893,10 +14956,11 @@ function buildMemoryBlock(
     const profileParts           = [];
     const emittedProfileKeys = new Set        ();
     const effProfileFields = getEffectiveProfileFields(compiled, actor);
+    const traitsLabel = compiled.manifest.collections?.traits?.label || 'Traits';
+    if (actor.traits?.length) {
+      profileParts.push(`${traitsLabel}: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
+    }
     if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
-      if (actor.traits?.length) {
-        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
-      }
       for (const pf of effProfileFields) {
         const val = f[pf.key];
         if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
@@ -14905,16 +14969,6 @@ function buildMemoryBlock(
         profileParts.push(`${pf.label}: ${wrapped}`);
         emittedProfileKeys.add(pf.key);
       }
-    } else {
-      if (f.species) { profileParts.push(`Species: ${f.species}`); emittedProfileKeys.add('species'); }
-      if (f.background) { profileParts.push(`Background: ${f.background}`); emittedProfileKeys.add('background'); }
-      if (f.age !== undefined && f.age !== '') { profileParts.push(`Age: ${f.age}`); emittedProfileKeys.add('age'); }
-      if (actor.traits?.length) {
-        profileParts.push(`Traits: ${actor.traits.map((t) => clarifyNarrativeTerm(compiled, t)).join(', ')}`);
-      }
-      if (f.roots) { profileParts.push(`Roots: ${f.roots}`); emittedProfileKeys.add('roots'); }
-      if (Array.isArray(f.colors) && f.colors.length) { profileParts.push(`Colors: ${f.colors.join(', ')}`); emittedProfileKeys.add('colors'); }
-      if (f.stressExplosion) { profileParts.push(`Explosion: ${f.stressExplosion}`); emittedProfileKeys.add('stressExplosion'); }
     }
     if (profileParts.length > 0) {
       lines.push({ text: profileParts.join(' · '), priority: 900 });
@@ -14940,7 +14994,7 @@ function buildMemoryBlock(
     }
     const includeImageTags = modeCtx?.includeImageTagsInMemory ?? (ctxCfg?.includeImageTagsInMemory === true);
     if (appearance.imageTags && includeImageTags) {
-      const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
+      const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Image Tags';
       lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: prioOv?.imageTags ?? 860 });
     }
     if (compiled.featureFlags?.achievements) {
@@ -14984,7 +15038,7 @@ function buildMemoryBlock(
       const intactSummaries           = [];
       for (const group of getEffectiveSlotGroups(compiled, actor)) {
         if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
-        if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
+        if (actor.flags?.costumeChanged && group.isUniformGroup) {
           for (const s of group.slots) suppressedSlots.add(s.key);
           continue;
         }
@@ -15256,7 +15310,7 @@ function resolveEffectiveObserverConfig(
   const trackedResources = modeObs?.suppressDamagePoolDeltas
     ? baseResources.filter((key) => {
         const rDef = (compiled.manifest.resources || []).find((r) => r.key === key);
-        return !(rDef?.isDamagePool === true || key === 'stress');
+        return !(rDef?.isDamagePool === true);
       })
     : [...baseResources];
 
@@ -15958,10 +16012,12 @@ function applyObserverResult(
 function createAutoStopGuard(compiled                 )                                         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
   const configured = compiled.manifest.observer?.autoStopMarkers;
-  const defaults = Array.isArray(configured) && configured.length > 0
-    ? configured
-    : ['\n[System:', '\n[Ding!', '\n[Level Up', '\n[Status:'];
-  const markers = Array.from(new Set([`\n${prefix}`, ...defaults]));
+  const markers = Array.from(
+    new Set([
+      `\n${prefix}`,
+      ...(Array.isArray(configured) && configured.length > 0 ? configured : []),
+    ])
+  );
   return {
     inspect(text        )          {
       const s = String(text || '');
@@ -16074,7 +16130,7 @@ function renderCostumePicker(
     allCostumes.find((c) => c.key === pd.selectedKey) ||
     pageItems[0] ||
     allCostumes[0];
-  const defaultCostResKey = compiled.manifest.equipment?.costumeConfig?.defaultCostResource || selectedDef?.equipCostResource || 'favor';
+  const defaultCostResKey = compiled.manifest.equipment?.costumeConfig?.defaultCostResource || selectedDef?.equipCostResource || compiled.manifest.resources?.[0]?.key || '';
   const costResLabel = compiled.manifest.resources.find((r) => r.key === defaultCostResKey)?.label || defaultCostResKey;
   const costResShort = costResLabel.charAt(0).toUpperCase();
   const freeLabel = pd.freeCost ? 'FREE' : `${costResLabel}: ${actor.res[defaultCostResKey] ?? 0}`;
@@ -16189,8 +16245,9 @@ function renderPlayTab(compiled                 , store            , actions    
 
   const renderBadges = ()        => {
     const badges = compiled.manifest.ui?.statusBadges || [];
+    const maxBadges = compiled.manifest.ui?.nodeBudget?.maxBadges ?? 6;
     const active        = [];
-    for (const b of badges.slice(0, 6)) {
+    for (const b of badges.slice(0, maxBadges)) {
       if (!evalExpr(b.when, evalCtx).value) continue;
       const label = String(evalExpr(b.labelExpr, evalCtx).value ?? b.id);
       const prefix = b.tone === 'danger' ? '🚨 ' : b.tone === 'warn' ? '⚠ ' : 'ℹ ';
@@ -16278,8 +16335,9 @@ function renderPlayTab(compiled                 , store            , actions    
       : [];
 
   const renderActionGroups = ()        => {
+    const maxGroups = compiled.manifest.ui?.nodeBudget?.maxActionGroups ?? 4;
     const out        = [];
-    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, 4)) {
+    for (const ag of (compiled.manifest.ui?.actionGroups || []).slice(0, maxGroups)) {
       if (ag.when && !evalExpr(ag.when, evalCtx).value) continue;
       let targetRows        = [];
       let selectedTargetId = '';
@@ -16308,10 +16366,10 @@ function renderPlayTab(compiled                 , store            , actions    
           ),
         ];
       }
-      const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
+      const safetyCmd = compiled.manifest.safetyOverride?.command?.toLowerCase();
       const btns = (ag.buttons || [])
         .filter((b) => !b.when || Boolean(evalExpr(b.when, evalCtx).value))
-        .filter((b) => compiled.featureFlags?.safetyOverride !== false || !String(b.command || '').toLowerCase().startsWith(safetyCmd))
+        .filter((b) => !safetyCmd || compiled.featureFlags?.safetyOverride !== false || !String(b.command || '').toLowerCase().startsWith(safetyCmd))
         .slice(0, compiled.manifest.ui?.nodeBudget?.maxActionButtons ?? 6)
         .map((b) => {
           const cmdStr = selectedTargetId
@@ -16349,9 +16407,11 @@ function renderPlayTab(compiled                 , store            , actions    
     for (const tb of timeBtns) {
       ctrlBtns.push(uiBtn(tb.label, () => actions.onAdvanceTime?.(tb.minutes), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
-    ctrlBtns.push(
-      uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
-    );
+    if (compiled.manifest.stage?.worldWeatherTableId) {
+      ctrlBtns.push(
+        uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
+      );
+    }
     stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
     const activeFacs = getActiveStageFacilities(compiled, store).filter((f) => Array.isArray(f.activeActions) && f.activeActions.length > 0).slice(0, 4);
     if (activeFacs.length > 0) {
@@ -16364,7 +16424,7 @@ function renderPlayTab(compiled                 , store            , actions    
         )
       );
     }
-    return [uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false)];
+    return [uiSection(stageDef?.label || 'Stage & World', stageLines, 'ui.play.stageWorld', false)];
   };
 
   const renderTracks = (sec                                                                    )        => {
@@ -16439,9 +16499,13 @@ function renderPlayTab(compiled                 , store            , actions    
     if (dmgEntries.length === 0 && disabled.length === 0) {
       return sec.onlyWhenNonDefault ? [] : [uiBox([uiText(`${sec.label || 'Body Zones'}: Healthy`, { fontSize: UI_FONT.xs, opacity: '0.8' })])];
     }
+    const hpKey = compiled.manifest.anatomy?.mainHpResourceKey || 'hp';
+    const hpLabel = compiled.manifest.resources?.find((r) => r.key === hpKey)?.label
+      || compiled.manifest.resources?.find((r) => r.key === 'lp')?.label
+      || 'HP';
     const rows        = [uiText(sec.label || 'Body Zones', { fontSize: UI_FONT.sm, fontWeight: '600' })];
     for (const [k, hp] of dmgEntries.slice(0, 6)) {
-      rows.push(uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.xs }));
+      rows.push(uiText(`${compiled.zoneMap.get(k)?.label || k}: ${hp} ${hpLabel}`, { fontSize: UI_FONT.xs }));
     }
     for (const k of disabled.slice(0, 4)) {
       rows.push(uiText(`${k}: disabled`, { fontSize: UI_FONT.xs }));
@@ -16558,7 +16622,7 @@ function renderPlayTab(compiled                 , store            , actions    
     return [uiSection(`Inventory${turnTag}`, rows, 'ui.play.inv', false)];
   };
 
-  const renderTurnPowers = ()        => {
+  const renderTurnPowers = (sec                     )        => {
     const activePowers = getActiveActorPowerDefs(compiled, store, actor).slice(0, 4);
     if (activePowers.length === 0) return [];
     const rows = activePowers.map((p) => {
@@ -16573,7 +16637,7 @@ function renderPlayTab(compiled                 , store            , actions    
         { alignItems: 'center', marginBottom: '2px' }
       );
     });
-    return [uiSection('Powers', rows, 'ui.play.powers', true)];
+    return [uiSection(sec?.label || 'Powers', rows, 'ui.play.powers', true)];
   };
 
   const renderLog = ()        => {
@@ -16597,7 +16661,7 @@ function renderPlayTab(compiled                 , store            , actions    
       else if (sec.kind === 'decks') out.push(...renderDecksSection(sec));
       else if (sec.kind === 'relationships') out.push(...renderRelationshipsSection(sec));
       else if (sec.kind === 'conditions') out.push(...renderConditionsSection(sec));
-      else if (sec.kind === 'powers') out.push(...renderTurnPowers());
+      else if (sec.kind === 'powers') out.push(...renderTurnPowers(sec));
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
       else if (sec.kind === 'stage_world') out.push(...renderStageWorld());
@@ -16637,7 +16701,7 @@ function renderRollTab(compiled                 , store            , actions    
   const attrs = actor ? getEffectiveAttributes(compiled, actor) : (compiled.manifest.attributes || []);
   const draft = store.ui.rollDraft || {};
   const activeAttr = draft.attr || attrs[0]?.key || '';
-  const activeDc = draft.dc ?? compiled.manifest.resolution?.defaultDc ?? 6;
+  const activeDc = draft.dc ?? compiled.manifest.resolution?.defaultDc ?? 10;
   const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
 
   const out        = [];
@@ -16663,8 +16727,8 @@ function renderRollTab(compiled                 , store            , actions    
         )
       );
     }
-    if (rb.showDcPicker !== false) {
-      const presets = rb.dcPresets || [4, 6, 8, 10, 12, 15];
+    if (rb.showDcPicker !== false && Array.isArray(rb.dcPresets) && rb.dcPresets.length > 0) {
+      const presets = rb.dcPresets;
       builderNodes.push(
         uiRow(
           presets.slice(0, 6).map((d) =>
@@ -16688,8 +16752,8 @@ function renderRollTab(compiled                 , store            , actions    
     builderNodes.push(
       uiRow([
         uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
-        ...(rb.showBoostToggle
-          ? [uiBtn(rb.boostLabel || '+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+        ...(rb.showBoostToggle && rb.boostSpendId
+          ? [uiBtn(rb.boostLabel || 'Boost Roll', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
           : []),
       ])
     );
@@ -16705,7 +16769,11 @@ function renderRollTab(compiled                 , store            , actions    
     uiBox([
       uiText('CHECKS', { fontSize: UI_FONT.base, fontWeight: '600' }),
       uiRow(checkBtns.length ? checkBtns : [uiText('No checks defined.', { fontSize: UI_FONT.body })]),
-      uiBtn('ROLL DEFAULT CHECK', () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId), { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }),
+      uiBtn(
+        compiled.manifest.resolution?.checks?.[compiled.manifest.resolution.defaultCheckId]?.label || 'Roll Check',
+        () => actions.onRunCheck?.(compiled.manifest.resolution.defaultCheckId),
+        { ...UI_THEME.primaryBtn, width: '100%', marginTop: '4px' }
+      ),
     ])
   );
 
@@ -16763,6 +16831,10 @@ function renderActorStudioModal(
   const roles = getActorGeneratorRoles(compiled);
   const aiEnabled = compiled.manifest.actorGenerator?.aiDraftEnabled !== false;
 
+  const showStudioLevel = compiled.manifest.progression?.mode === 'xp_levels' || Boolean(compiled.manifest.actorGenerator?.levelScaling);
+  const studioLvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
+  const studioClsLabel = compiled.manifest.roles?.[draft.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
+  const studioImgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'Tags';
   if (mode === 'npc_builder') {
     const allowedClasses = getClassesForRole(compiled, draft.role);
     const axes = getApplicableAxes(compiled, draft.role);
@@ -16802,17 +16874,21 @@ function renderActorStudioModal(
           padding: '2px 6px',
         }),
       ], { marginTop: '2px' }),
-      uiRow([
-        uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
-        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-      ], { marginTop: '2px', alignItems: 'center' }),
+      ...(showStudioLevel
+        ? [
+            uiRow([
+              uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiText(`${studioLvlLabel}${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
+              uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+            ], { marginTop: '2px', alignItems: 'center' }),
+          ]
+        : []),
       ...(allowedClasses.length > 0
         ? [
             uiRow([
-              uiBtn(`Class: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
+              uiBtn(`${studioClsLabel}: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
                 ...UI_THEME.secondaryBtn,
                 fontSize: UI_FONT.xs,
                 padding: '2px 5px',
@@ -16840,9 +16916,13 @@ function renderActorStudioModal(
           padding: '2px 5px',
           flex: '1',
         }),
-        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
-        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
-        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        ...(showStudioLevel
+          ? [
+              uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+              uiText(`${studioLvlLabel}${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
+              uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+            ]
+          : []),
       ], { marginTop: '3px', alignItems: 'center' }),
       uiRow([
         {
@@ -16864,7 +16944,7 @@ function renderActorStudioModal(
   if (mode === 'preview' && draft.preview) {
     const p = draft.preview;
     return uiBox([
-      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''} · Lv.${p.level})`, {
+      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''}${showStudioLevel ? ` · ${studioLvlLabel}${p.level}` : ''})`, {
         fontSize: UI_FONT.lead,
         fontWeight: '600',
       }),
@@ -16875,7 +16955,7 @@ function renderActorStudioModal(
       ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
       ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
-      ...(p.imageTags ? [uiText(`V5: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
+      ...(p.imageTags ? [uiText(`${studioImgLabel}: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
       ...(p.behaviorHint ? [uiText(`AI: ${p.behaviorHint}`, { fontSize: UI_FONT.xs, opacity: '0.88' })] : []),
       uiRow([
         uiBtn('Create & Switch', () => actions.onActorGenCommit?.(true), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
@@ -17006,15 +17086,6 @@ function renderSheetTab(compiled                 , store            , actions   
       if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
       flagSummary.push(`${pf.label}: ${formatProfileFieldVal(val, pf.itemLabels)}`);
     }
-  } else {
-    if (f.species) flagSummary.push(`Species: ${f.species}`);
-    if (f.background) flagSummary.push(`Background: ${f.background}`);
-    if (Array.isArray(f.colors) && f.colors.length) flagSummary.push(`Colors: ${f.colors.join(', ')}`);
-    if (f.roots) flagSummary.push(`Roots: ${f.roots}`);
-    if (f.stressExplosion) flagSummary.push(`Explosion: ${f.stressExplosion}`);
-    if (Array.isArray(f.powers) && f.powers.length) flagSummary.push(`Powers: ${f.powers.join(', ')}`);
-    if (Array.isArray(f.weapons) && f.weapons.length) flagSummary.push(`Weapons: ${f.weapons.join(', ')}`);
-    if (Array.isArray(f.spells) && f.spells.length) flagSummary.push(`Spells: ${f.spells.join(', ')}`);
   }
 
   const nameCfg = compiled.manifest.ui?.sheet?.nameInput;
@@ -17066,8 +17137,10 @@ function renderSheetTab(compiled                 , store            , actions   
     .filter((d) => d.showInHud && computed.derived[d.key] !== undefined)
     .slice(0, 5)
     .map((d) => `${d.label} ${computed.derived[d.key]}`);
-  const wardShield = actor.shields?.ward;
-  const shieldLine = wardShield && wardShield.max > 0 ? `Shield: ${wardShield.cur}/${wardShield.max}` : '';
+  const shieldLine = Object.entries(actor.shields || {})
+    .filter(([, s]) => s && s.max > 0)
+    .map(([k, s]) => `${k.charAt(0).toUpperCase() + k.slice(1)}: ${s.cur}/${s.max}`)
+    .join(' · ');
   out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: UI_FONT.sub, fontWeight: '600' }),
@@ -17361,7 +17434,10 @@ function renderSheetTab(compiled                 , store            , actions   
       const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
       rcNodes.push(uiText(clsLabel, { fontSize: UI_FONT.sm, fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
     }
-    out.push(uiSection('Role & Class', rcNodes, 'ui.sheet.roleClass', true));
+    const rcTitle = allowedClasses.length > 0
+      ? `Role & ${compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class'}`
+      : 'Role';
+    out.push(uiSection(rcTitle, rcNodes, 'ui.sheet.roleClass', true));
   }
 
   const classFeatures = getActorClassFeatures(compiled, actor);
@@ -17369,7 +17445,7 @@ function renderSheetTab(compiled                 , store            , actions   
     out.push(
       uiSection(
         'Features',
-        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (Lv.${feat.level})`, { fontSize: UI_FONT.base })),
+        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (${compiled.manifest.progression?.levelLabel || 'Lv.'}${feat.level})`, { fontSize: UI_FONT.base })),
         'ui.sheet.features',
         true
       )
@@ -17429,10 +17505,12 @@ function renderSheetTab(compiled                 , store            , actions   
   }
 
   const allActors = Object.values(store.actors);
+  const showRosterLevel = compiled.manifest.progression?.mode === 'xp_levels';
+  const rosterLvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
   if (allActors.length > 0) {
     const rosterRows = allActors.slice(0, 6).map((a) =>
       uiRow([
-        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)} Lv.${a.level})`, {
+        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)}${showRosterLevel ? ` ${rosterLvlLabel}${a.level}` : ''})`, {
           fontSize: UI_FONT.xs,
           flex: '1',
         }),
@@ -17597,11 +17675,19 @@ function renderBodyTab(compiled                 , store            , actions    
   if (compiled.featureFlags?.restraints !== false) {
     const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
+      const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+      const methods = Array.isArray(rDef?.escapeMethods) && rDef .escapeMethods.length > 0
+        ? rDef .escapeMethods.slice(0, 3)
+        : [{ method: 'struggle' }];
+      const escBtns = methods.map((em) => {
+        const label = em.method.charAt(0).toUpperCase() + em.method.slice(1).replace(/_/g, ' ');
+        return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
+      });
       return uiBox([
         uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
         uiRow([
-          uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' }),
-          ...(ar.lockState?.locked
+          ...escBtns,
+          ...(ar.lockState?.locked && rDef?.lock?.pickable !== false
             ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '1px 5px' })]
             : []),
         ]),
@@ -17617,10 +17703,14 @@ function renderBodyTab(compiled                 , store            , actions    
   if (compiled.featureFlags?.anatomy !== false || compiled.featureFlags?.hitLocations !== false) {
     const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
     if (damaged.length > 0) {
+      const hpKey = compiled.manifest.anatomy?.mainHpResourceKey || 'hp';
+      const hpLabel = compiled.manifest.resources?.find((r) => r.key === hpKey)?.label
+        || compiled.manifest.resources?.find((r) => r.key === 'lp')?.label
+        || 'HP';
       out.push(
         uiSection(
           'Body Zones (damaged)',
-          damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.body })),
+          damaged.map(([k, hp]) => uiText(`${compiled.zoneMap.get(k)?.label || k}: ${hp} ${hpLabel}`, { fontSize: UI_FONT.body })),
           'ui.body.zones',
           false
         )
@@ -17672,10 +17762,7 @@ function renderBodyTab(compiled                 , store            , actions    
     invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
   const footerBtns        = [];
-  if (
-    compiled.manifest.stage?.defaultItemTableId ||
-    Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))
-  ) {
+  if (compiled.manifest.stage?.defaultItemTableId) {
     footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
   if (getCatalogCostumes(compiled).length > 0) {
@@ -17700,7 +17787,7 @@ function renderBodyTab(compiled                 , store            , actions    
         { alignItems: 'center', marginBottom: '2px' }
       )
     );
-    out.push(uiSection('Stage Facilities', facRows, 'ui.body.facilities', true));
+    out.push(uiSection(`${compiled.manifest.stage?.label || 'Stage'} Facilities`, facRows, 'ui.body.facilities', true));
   }
 
   return out;
@@ -17772,7 +17859,7 @@ function renderHomebrewStudio(
         ...chunkHbRows(typeChips, 3),
         {
           type: 'multilineTextInput',
-          placeholder: 'Describe the item, costume, weapon, feat, facility, or table entry...',
+          placeholder: `Describe the ${types.length > 0 ? types.map((t) => t.label.toLowerCase()).join(', ') : 'custom entry'}...`,
           style: { width: '100%', minHeight: '64px', fontSize: UI_FONT.xs, marginTop: '3px' },
           onChange: (v        ) => actions.onHomebrewField?.('aiPromptText', v),
         },
@@ -17859,7 +17946,11 @@ function renderHomebrewStudio(
         uiText(`${draft.isEdit ? 'EDIT' : 'NEW'} ${curType?.label || 'Entry'} (1/3)`, { fontSize: UI_FONT.base, fontWeight: '600' }),
         {
           type: 'textInput',
-          placeholder: isTable ? 'Table entry label...' : 'Name (e.g. Idol Dress, Sunblade)',
+          placeholder: isTable
+            ? 'Table entry label...'
+            : curType?.aiExample?.name
+              ? `Name (e.g. ${curType.aiExample.name})`
+              : 'Name...',
           style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
           onChange: (v        ) => actions.onHomebrewField?.(isTable ? 'tableLabel' : 'name', v),
         },
@@ -17888,7 +17979,7 @@ function renderHomebrewStudio(
         },
         {
           type: 'textInput',
-          placeholder: 'NAI V5 tags (optional)...',
+          placeholder: `${compiled.manifest.appearanceConfig?.imageTagsLabel || 'Image'} tags (optional)...`,
           style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
           onChange: (v        ) => actions.onHomebrewField?.('imageTags', v),
         },
@@ -18098,7 +18189,7 @@ function renderSystemTab(compiled                 , store            , actions  
     out.push(
       uiBox([
         uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: UI_FONT.body }),
-        uiBtn(`Invoke ${compiled.manifest.safetyOverride.command || '/safeword'}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
+        uiBtn(`Invoke ${compiled.manifest.safetyOverride.command}`, () => actions.onSafetyOverride?.(), { ...UI_THEME.dangerBtn, width: '100%' }),
       ])
     );
   }
@@ -18693,8 +18784,10 @@ async function runSlashCommand(
       readShard: deps.readShard,
     });
     store.ui.activeTab = 'sheet';
+    const fallbackRole =
+      compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
     return res.stepsRun.length > 0
-      ? { ok: true, message: `Generated character (${store.actors[store.activeActorId]?.role || 'pc'}).` }
+      ? { ok: true, message: `Generated character (${store.actors[store.activeActorId]?.role || fallbackRole}).` }
       : { ok: false, message: 'No chargen steps defined for this ruleset.' };
   }
 
@@ -18707,8 +18800,8 @@ async function runSlashCommand(
     return { ok: false, message: 'Ruleset switching unavailable.' };
   }
 
-  const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
-  if (low === safetyCmd && compiled.featureFlags?.safetyOverride !== false) {
+  const safetyCmd = compiled.manifest.safetyOverride?.command?.toLowerCase();
+  if (safetyCmd && low === safetyCmd && compiled.featureFlags?.safetyOverride !== false) {
     invokeSafetyOverride(compiled, store, store.activeActorId);
     return { ok: true, message: 'Safety override invoked.' };
   }
@@ -18826,25 +18919,33 @@ async function runSlashCommand(
     return { ok: false, message: 'Usage: /ach [list|unlock <key>]' };
   }
 
-  if (low === '/struggle') {
+  if (low === '/struggle' || low.startsWith('/struggle ')) {
+    if (compiled.featureFlags?.restraints === false) {
+      return { ok: false, message: 'Restraints are disabled for this ruleset.' };
+    }
     const actor = store.actors[store.activeActorId];
     const first = actor?.activeRestraints?.[0];
     if (!first) return { ok: false, message: 'No active restraint.' };
-    const res = attemptEscape(compiled, store, actor.id, first.key, 'struggle');
-    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `Struggle failed (${res.roll} vs ${res.dc}).` };
+    const rDef = compiled.manifest.restraints?.restraints?.[first.key];
+    const methodArg = cmd.slice(9).trim().toLowerCase();
+    const method = methodArg || rDef?.escapeMethods?.[0]?.method || 'struggle';
+    const res = attemptEscape(compiled, store, actor.id, first.key, method);
+    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }
   if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
     const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();
     const app = buildCharacterAppearance(compiled, store);
+    const rawLabel = compiled.manifest.appearanceConfig?.imageTagsLabel;
+    const tagsHeader = rawLabel ? `${rawLabel} Tags` : 'Image Tags';
     if (arg === 'prose') {
       return { ok: true, message: app.prose || 'No appearance defined.' };
     }
     if (arg === 'tags' || arg === 'v5' || arg === 'image') {
-      return { ok: true, message: app.imageTags || 'No NAI V5 image tags defined.' };
+      return { ok: true, message: app.imageTags || `No ${tagsHeader.toLowerCase()} defined.` };
     }
     const parts           = [];
     if (app.prose) parts.push(`Prose: ${app.prose}`);
-    if (app.imageTags) parts.push(`NAI V5 Tags: ${app.imageTags}`);
+    if (app.imageTags) parts.push(`${tagsHeader}: ${app.imageTags}`);
     return { ok: true, message: parts.length > 0 ? parts.join('\n') : 'No appearance defined.' };
   }
 
@@ -18953,23 +19054,23 @@ async function runSlashCommand(
   if (low === '/event' || low.startsWith('/event ')) {
     const arg = cmd.slice(6).trim().toLowerCase();
     const spendList = compiled.manifest.spendActions || [];
-    const normalId = compiled.manifest.stage?.eventSpendIds?.normal || 'trigger_normal_event';
-    const randomId = compiled.manifest.stage?.eventSpendIds?.random || 'trigger_random_event';
-    if (arg === 'normal' && spendList.some((s) => s.id === normalId)) {
+    const normalId = compiled.manifest.stage?.eventSpendIds?.normal;
+    const randomId = compiled.manifest.stage?.eventSpendIds?.random;
+    if (arg === 'normal' && normalId && spendList.some((s) => s.id === normalId)) {
       const res = await executeSpendAction(compiled, store, normalId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
       return { ok: res.ok, message: res.message };
     }
-    if (spendList.some((s) => s.id === randomId)) {
+    if (randomId && spendList.some((s) => s.id === randomId)) {
       const res = await executeSpendAction(compiled, store, randomId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
       return { ok: res.ok, message: res.message };
     }
-    const eventTable = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('event'));
+    const eventTable = undefined;
     if (eventTable) {
       const rolled = await rollTable(compiled, store, eventTable, {}, { readShard: deps.readShard, rng: deps.rng });
       store.ui.primedCue = `[${rolled.roll}] ${rolled.label}`;
@@ -19023,11 +19124,11 @@ async function runSlashCommand(
 
   if (low === '/boost' || low.startsWith('/boost ')) {
     const mode = (cmd.slice(6).trim().toLowerCase() === 'attr') ? 'attr' : 'die';
-    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId || 'boost_roll';
+    const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId;
     const actor = store.actors[store.activeActorId];
     const hadPending = Boolean(actor?.flags?.pendingCheckMod);
-    const hasSpend = (compiled.manifest.spendActions || []).some((s) => s.id === spendId);
-    if (hasSpend) {
+    const hasSpend = Boolean(spendId && (compiled.manifest.spendActions || []).some((s) => s.id === spendId));
+    if (hasSpend && spendId) {
       const sp = await executeSpendAction(compiled, store, spendId, { choice: mode, readShard: deps.readShard, rng: deps.rng });
       if (!sp.ok) return { ok: false, message: sp.message };
     }
@@ -19044,20 +19145,21 @@ async function runSlashCommand(
   if (low.startsWith('/raise ')) {
     const targetName = cmd.slice(7).trim().toLowerCase();
     const actor = store.actors[store.activeActorId];
+    const raiseCfg = compiled.manifest.progression?.raiseAttribute;
+    if (!raiseCfg) {
+      return { ok: false, message: 'Raising attributes is not configured for this ruleset.' };
+    }
     const aDef = (compiled.manifest.attributes || []).find(
       (a) => a.key.toLowerCase() === targetName || a.label.toLowerCase() === targetName
     );
     if (!actor || !aDef) return { ok: false, message: `Unknown attribute: ${targetName}` };
     const cur = actor.attr[aDef.key] ?? aDef.defaultValue;
     if (cur >= aDef.max) return { ok: false, message: `${aDef.label} is already at max (${aDef.max}).` };
-    const raiseCfg = compiled.manifest.progression?.raiseAttribute;
-    const favKey = raiseCfg?.resource
-      ? (compiled.manifest.resources.some((r) => r.key === raiseCfg.resource) ? raiseCfg.resource : '')
-      : (compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '');
+    const favKey = raiseCfg.resource && compiled.manifest.resources.some((r) => r.key === raiseCfg.resource) ? raiseCfg.resource : '';
     const favLabel = (compiled.manifest.resources.find((r) => r.key === favKey)?.label) || favKey;
-    const cost = raiseCfg?.costExpr
+    const cost = raiseCfg.costExpr
       ? Math.max(0, Math.round(Number(evalExpr(raiseCfg.costExpr, { actor, self: actor, attr: actor.attr, res: actor.res, curLevel: cur, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0)))
-      : (cur + 1) * 10;
+      : 0;
     if (favKey) {
       if ((actor.res[favKey] ?? 0) < cost) {
         return { ok: false, message: `Need ${cost} ${favLabel} to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
@@ -19074,8 +19176,11 @@ async function runSlashCommand(
     if (!actor) return { ok: false, message: 'No active actor.' };
     const sacDef = (compiled.manifest.spendActions || []).find(
       (sa) => typeof sa.payoutExpr === 'string' && sa.payoutExpr.trim()
-    ) || (compiled.manifest.spendActions || []).find((sa) => sa.id === 'sacrifice_attribute_for_favor');
-    if (sacDef?.requiresExpr) {
+    );
+    if (!sacDef) {
+      return { ok: false, message: 'No attribute-sacrifice spend action is configured for this ruleset.' };
+    }
+    if (sacDef.requiresExpr) {
       const allowed = Boolean(
         evalExpr(sacDef.requiresExpr, { actor, self: actor, attr: actor.attr, res: actor.res, world: store.world, stage: store.stage }, { rng: deps.rng }).value
       );
@@ -19091,19 +19196,12 @@ async function runSlashCommand(
     if (!chosen) return { ok: false, message: `Unknown attribute: ${reqAttr}` };
     const cur = actor.attr[chosen.key] ?? 0;
     if (cur <= chosen.min) return { ok: false, message: `${chosen.label} cannot go below ${chosen.min}.` };
-    const next = cur - 1;
-    const payoutRes = sacDef?.payoutResource || sacDef?.resource || 'favor';
-    const gain = sacDef?.payoutExpr
-      ? Math.round(Number(evalExpr(sacDef.payoutExpr, { actor, self: actor, attr: actor.attr, res: actor.res, prevLevel: next, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0))
-      : next * 10;
-    actor.attr[chosen.key] = next;
-    if ((actor.res[payoutRes] ?? 0) <= 0) {
-      actor.flags.loweredAttrAtZero = true;
-    }
-    applyResourceDelta(compiled, store, { targetId: actor.id, resource: payoutRes, delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
-    store.stateRev++;
-    const payoutResLabel = compiled.manifest.resources.find((r) => r.key === payoutRes)?.label || payoutRes;
-    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} ${payoutResLabel}).` };
+    const spRes = await executeSpendAction(compiled, store, sacDef.id, {
+      choice: chosen.key,
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
+    return { ok: spRes.ok, message: spRes.message };
   }
 
   if (low === '/rename' || low.startsWith('/rename ')) {
@@ -19129,11 +19227,10 @@ async function runSlashCommand(
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
     if (sub === 'roll') {
-      const tableId =
-        parts[1] ||
-        compiled.manifest.stage?.defaultItemTableId ||
-        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
-        'items_d666';
+      const tableId = parts[1] || compiled.manifest.stage?.defaultItemTableId;
+      if (!tableId) {
+        return { ok: false, message: 'No default item table configured for this ruleset.' };
+      }
       const r = await rollAndGrantItem(compiled, store, actor.id, tableId, { rng: deps.rng, readShard: deps.readShard, fixedRoll: deps.fixedRoll });
       return { ok: r.ok, message: r.message };
     }
@@ -19186,7 +19283,8 @@ async function runSlashCommand(
       return { ok: true, message: `Costumes (${list.length}): ${preview}${list.length > 12 ? ', ...' : ''}` };
     }
     if (sub === 'remove' || sub === 'off') {
-      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+      const primarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
+      const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === primarySlot);
       if (!activePrimary) return { ok: true, message: 'No primary costume equipped.' };
       return unequipCatalogItem(compiled, store, actor.id, activePrimary.key, { rng: deps.rng });
     }
@@ -19450,11 +19548,13 @@ async function runSlashCommand(
     const restLow = rest.toLowerCase();
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
+    const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Archetype';
+    const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
     if (!rest || restLow === 'list') {
       const avail = getClassesForRole(compiled, actor.role);
       return {
         ok: true,
-        message: avail.length > 0 ? `Classes for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No classes available for role '${actor.role}'.`,
+        message: avail.length > 0 ? `${clsLabel} options for ${actor.role}: ${avail.map((c) => c.label).join(', ')}` : `No ${clsLabel.toLowerCase()} options available for role '${actor.role}'.`,
       };
     }
     if (restLow.startsWith('set ')) {
@@ -19468,7 +19568,7 @@ async function runSlashCommand(
       const targetName = targetArg
         ? (findClassDef(compiled, targetArg)?.label || targetArg)
         : actor.archetypes[0];
-      if (!targetName) return { ok: false, message: 'No class assigned to level up.' };
+      if (!targetName) return { ok: false, message: `No ${clsLabel.toLowerCase()} assigned to level up.` };
       const beforeFeats = new Set(getActorClassFeatures(compiled, actor).map((f) => f.key));
       actor.level = (actor.level || 1) + 1;
       actor.archetypeLevels[targetName] = (actor.archetypeLevels[targetName] ?? 1) + 1;
@@ -19478,7 +19578,7 @@ async function runSlashCommand(
         .map((f) => f.label);
       store.stateRev++;
       const unlockedMsg = newFeats.length > 0 ? ` Unlocked: ${newFeats.join(', ')}.` : '';
-      return { ok: true, message: `${actor.name} leveled up to Lv.${actor.level} (${targetName} Lv.${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
+      return { ok: true, message: `${actor.name} leveled up to ${lvlLabel}${actor.level} (${targetName} ${lvlLabel}${actor.archetypeLevels[targetName]}).${unlockedMsg}` };
     }
     return { ok: false, message: 'Usage: /class [list|set <name>|add <name>|levelup [name]]' };
   }
@@ -19521,7 +19621,7 @@ async function runSlashCommand(
     if (restLow.startsWith('add ')) {
       const args = rest.slice(4).trim().split(/\s+/);
       const name = args[0];
-      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
+      const role = args[1] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
       if (!name) return { ok: false, message: 'Usage: /actor add <name> [role]' };
       const id = `actor_${Object.keys(store.actors).length + 1}_${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
       store.actors[id] = createInitialActor(compiled, id, name, { role });
@@ -19580,7 +19680,7 @@ async function runSlashCommand(
     const attrs = compiled.manifest.attributes || [];
     let checkId = compiled.manifest.resolution?.defaultCheckId;
     let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
-    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 6;
+    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 10;
     let dc = store.ui.rollDraft?.dc ?? defaultDc;
 
     const unmatchedTokens           = [];
@@ -19668,6 +19768,10 @@ const DEFAULT_DND55_MANIFEST                  = {
     { key: 'tempHp', label: 'Temp HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '999', startExpr: '0', nonStacking: true },
     { key: 'hp', label: 'HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '20 + mod.CON * actor.level', startExpr: 'max', absorptionChain: ['tempHp', 'hp'] },
   ],
+  progression: {
+    mode: 'xp_levels',
+    levelLabel: 'Lv.',
+  },
   resolution: {
     defaultCheckId: 'check',
     defaultDc: 10,
@@ -19683,9 +19787,9 @@ const DEFAULT_DND55_MANIFEST                  = {
         totalExpr: 'ch.main.sum + mod(effectiveAttr) + resultMod',
         outcomes: [
           { id: 'crit', label: 'Critical Success', when: 'ch.main.firstRoll >= derived.critThreshold', narrativeHint: 'Deliver a decisive triumph.' },
-          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', narrativeHint: 'Introduce a stinging setback.' },
+          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', isFailure: true, narrativeHint: 'Introduce a stinging setback.' },
           { id: 'pass', label: 'Success', when: 'total >= dc' },
-          { id: 'fail', label: 'Failure', when: 'true' },
+          { id: 'fail', label: 'Failure', when: 'true', isFailure: true },
         ],
       },
     },
@@ -19695,6 +19799,7 @@ const DEFAULT_DND55_MANIFEST                  = {
     pc: {
       key: 'pc',
       label: 'Player Character',
+      defaultName: 'Adventurer',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -19711,6 +19816,7 @@ const DEFAULT_DND55_MANIFEST                  = {
     ally: {
       key: 'ally',
       label: 'Companion / Ally',
+      defaultName: 'Companion',
       archetypeLabel: 'Class',
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -19727,6 +19833,7 @@ const DEFAULT_DND55_MANIFEST                  = {
     npc: {
       key: 'npc',
       label: 'NPC / Monster',
+      defaultName: 'Creature',
       allowClasses: false,
       resources: ['tempHp', 'hp'],
       derivedStats: ['pb', 'ac', 'critThreshold'],
@@ -20240,6 +20347,15 @@ const DEFAULT_DND55_MANIFEST                  = {
     panelTitle: 'LitRPG-Naiscript',
     actorSwitcher: true,
     actorCreateRoles: ['pc', 'ally', 'npc'],
+    rollBuilder: {
+      showAttrPicker: true,
+      showDcPicker: true,
+      dcPresets: [5, 10, 12, 15, 18, 20],
+    },
+    profileFields: [
+      { key: 'species', label: 'Species', includeInSummary: true },
+      { key: 'background', label: 'Background', includeInSummary: true },
+    ],
     sheet: {
       nameInput: {
         enabled: true,
@@ -20725,7 +20841,8 @@ function handleCompanionMessage(
   if (msg?.channel === 'WTH_STATE_SYNC') {
     if (typeof payload.timeMinutes === 'number') {
       const delta = payload.timeMinutes - store.world.timeMinutes;
-      if (delta > 0) advanceTimeMinutes(compiled, store, delta);
+      const shouldTick = compiled.manifest.companionSync?.timeTickOnWthMinutes !== false;
+      if (delta > 0 && shouldTick) advanceTimeMinutes(compiled, store, delta);
       else store.world.timeMinutes = payload.timeMinutes;
     }
     if (typeof payload.isNight === 'boolean') store.world.isNight = payload.isNight;
@@ -20872,7 +20989,7 @@ async function registerInterpreterHost(
         allowed = Boolean(
           await hostApi.v1.permissions.request(
             'storyEdit',
-            "Sync LitRPG character sheet, restraints, status effects, and turn cues into NovelAI Memory and Author's Note."
+            "Sync character sheet, status effects, and turn cues into NovelAI Memory and Author's Note."
           )
         );
       }
@@ -21556,7 +21673,7 @@ async function registerInterpreterHost(
             allowed = Boolean(
               await hostApi.v1.permissions.request(
                 'clipboardWrite',
-                'Copy character appearance prose or NovelAI Diffusion V5 image tags to your clipboard.'
+                `Copy character appearance prose or ${compiled.manifest.appearanceConfig?.imageTagsLabel || 'image'} tags to your clipboard.`
               )
             );
           }
@@ -21676,11 +21793,12 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onRollItem: async () => {
+      const tableId = compiled.manifest.stage?.defaultItemTableId;
+      if (!tableId) {
+        toast('No default item table configured for this ruleset.', 'warning');
+        return;
+      }
       pushSnapshot(store);
-      const tableId =
-        compiled.manifest.stage?.defaultItemTableId ||
-        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
-        'items_d666';
       const res = await rollAndGrantItem(compiled, store, store.activeActorId, tableId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -22305,9 +22423,10 @@ async function registerInterpreterHost(
     onAutoChargen: async () => {
       if (!store.actors[store.activeActorId]) {
         const roles = compiled.manifest.ui?.actorCreateRoles || [];
-        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
-        const id = `pc_${Date.now()}`;
-        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
+        const id = `${role || 'actor'}_${Date.now()}`;
+        const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
+        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
         store.activeActorId = id;
       }
       pushSnapshot(store);
@@ -22320,9 +22439,10 @@ async function registerInterpreterHost(
     onStartChargen: async () => {
       if (!store.actors[store.activeActorId]) {
         const roles = compiled.manifest.ui?.actorCreateRoles || [];
-        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc';
-        const id = `pc_${Date.now()}`;
-        store.actors[id] = createInitialActor(compiled, id, 'Adventurer', { role });
+        const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
+        const id = `${role || 'actor'}_${Date.now()}`;
+        const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
+        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
         store.activeActorId = id;
       }
       chargenManualDraft = {};

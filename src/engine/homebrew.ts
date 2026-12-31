@@ -258,7 +258,8 @@ export function createHomebrewDraft(
   const defs = td?.defaults || {};
   const ex = existing?.def || {};
   const firstRes = manifest.resources?.[0]?.key || '';
-  const defaultCostRes = defs.equipCostResource || (manifest.resources?.some((r) => r.key === 'favor') ? 'favor' : firstRes);
+  const cCfg = manifest.equipment?.costumeConfig;
+  const defaultCostRes = defs.equipCostResource || cCfg?.defaultCostResource || firstRes;
   const firstCheck = Object.keys(manifest.resolution?.checks || {})[0] || '';
   const firstTable = Object.keys(manifest.tables || {}).find((tid) => manifest.tables![tid]?.kind === 'list_1d') || '';
   const isCostume = defs.kind === 'costume' || ex.kind === 'costume';
@@ -388,9 +389,13 @@ export function buildDefFromHomebrewDraft(
       zones: Array.isArray(defs.zones) ? [...defs.zones] : ['hands'],
       layerId: String(defs.layerId || 'restraints'),
       tightness: Number(defs.tightness ?? 2),
-      wear: Number(defs.wear ?? 15),
+      wear: Number(defs.wear ?? manifest.equipment?.defaultWearModel?.max ?? 15),
       blocksCapabilities: Array.isArray(defs.blocksCapabilities) ? [...defs.blocksCapabilities] : ['hands'],
-      escapeMethods: [{ method: 'struggle', checkId: draft.checkId || manifest.resolution?.defaultCheckId || 'action', dcExpr: '8' }],
+      escapeMethods: [{
+        method: 'struggle',
+        checkId: draft.checkId || manifest.restraints?.defaultStruggleCheckId || manifest.resolution?.defaultCheckId || '',
+        dcExpr: String(manifest.restraints?.defaultEscapeDc ?? manifest.resolution?.defaultDc ?? 10),
+      }],
       ...(buildAppearance() ? { appearance: buildAppearance() } : {}),
       narrative: { exposeTo: 'an', proseCue: summary, priority: 75 },
     };
@@ -407,18 +412,23 @@ export function buildDefFromHomebrewDraft(
 
   if (section === 'items') {
     const kind = String(draft.kind || defs.kind || 'equipment');
+    const cCfg = manifest.equipment?.costumeConfig;
+    const primarySlot = cCfg?.primarySlot || 'primary_costume';
+    const accessorySlot = cCfg?.accessorySlot || 'accessory_costume';
+    const costumeLayer = cCfg?.layerId || 'costume';
+    const defaultRes = cCfg?.defaultCostResource || manifest.resources?.[0]?.key || '';
     def.kind = kind;
     if (kind === 'costume') {
       const isAcc = draft.costumeCategory === 'accessory';
       def.costumeCategory = isAcc ? 'accessory' : 'primary';
-      def.slot = isAcc ? 'accessory_costume' : 'primary_costume';
-      def.layerId = def.layerId || 'costume';
+      def.slot = isAcc ? accessorySlot : primarySlot;
+      def.layerId = def.layerId || costumeLayer;
       def.tags = Array.isArray(def.tags) ? (def.tags.includes('costume') ? def.tags : ['costume', ...def.tags]) : ['costume'];
-      def.equipCostResource = draft.costResource || defs.equipCostResource || 'favor';
+      def.equipCostResource = draft.costResource || defs.equipCostResource || defaultRes;
       def.equipCostExpr = String(draft.costExpr || '10');
       def.equipRequiresSummary = def.equipRequiresSummary || 'Custom costume';
     } else if (draft.costExpr && String(draft.costExpr).trim()) {
-      def.equipCostResource = draft.costResource || defs.equipCostResource || manifest.resources?.[0]?.key || 'favor';
+      def.equipCostResource = draft.costResource || defs.equipCostResource || defaultRes;
       def.equipCostExpr = String(draft.costExpr).trim();
     }
   } else if (section === 'facilities') {
@@ -682,17 +692,21 @@ export function parseAiHomebrewDraftJson(
   // Costume invariants
   const isCostume = section === 'items' && mergedDef.kind === 'costume';
   if (isCostume) {
+    const cCfg = baseManifest.equipment?.costumeConfig;
+    const primarySlot = cCfg?.primarySlot || 'primary_costume';
+    const accessorySlot = cCfg?.accessorySlot || 'accessory_costume';
+    const costumeLayer = cCfg?.layerId || 'costume';
     const isAcc = mergedDef.costumeCategory === 'accessory';
     mergedDef.costumeCategory = isAcc ? 'accessory' : 'primary';
-    const expectedSlot = isAcc ? 'accessory_costume' : 'primary_costume';
-    if (!mergedDef.slot || (mergedDef.slot !== 'primary_costume' && mergedDef.slot !== 'accessory_costume') || mergedDef.slot !== expectedSlot) {
+    const expectedSlot = isAcc ? accessorySlot : primarySlot;
+    if (!mergedDef.slot || (mergedDef.slot !== primarySlot && mergedDef.slot !== accessorySlot) || mergedDef.slot !== expectedSlot) {
       mergedDef.slot = expectedSlot;
     }
-    if (!mergedDef.layerId) mergedDef.layerId = 'costume';
+    if (!mergedDef.layerId) mergedDef.layerId = costumeLayer;
     mergedDef.tags = Array.isArray(mergedDef.tags)
       ? (mergedDef.tags.includes('costume') ? mergedDef.tags : ['costume', ...mergedDef.tags])
       : ['costume'];
-    mergedDef.equipCostResource = mergedDef.equipCostResource || typeDef.defaults?.equipCostResource || 'favor';
+    mergedDef.equipCostResource = mergedDef.equipCostResource || typeDef.defaults?.equipCostResource || cCfg?.defaultCostResource || baseManifest.resources?.[0]?.key || '';
     mergedDef.equipCostExpr = String(mergedDef.equipCostExpr ?? typeDef.defaults?.equipCostExpr ?? '10');
     mergedDef.equipRequiresSummary = mergedDef.equipRequiresSummary || typeDef.defaults?.equipRequiresSummary || 'Custom costume';
   }
