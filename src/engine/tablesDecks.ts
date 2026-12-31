@@ -201,7 +201,7 @@ export async function rollTable(
   tableId: string,
   opts: { fixedRoll?: number; choice?: Record<string, any>; actorId?: string; depth?: number } = {},
   deps: { rng?: Rng; readShard?: (entryName: string) => Promise<any>; shardReadsThisTurn?: { count: number } } = {}
-): Promise<{ roll: number; label: string; effectExpr?: string; tableId: string; subRoll?: number; subTotal?: number }> {
+): Promise<{ roll: number; label: string; effectExpr?: string; values?: Record<string, any>; tableId: string; subRoll?: number; subTotal?: number }> {
   const depth = opts.depth || 0;
   if (depth >= LIMITS.maxTableChainDepth) {
     throw new Error(`Table subtableRef chain exceeded maxTableChainDepth (${LIMITS.maxTableChainDepth}).`);
@@ -260,6 +260,7 @@ export async function rollTable(
       roll: rollVal,
       label: resolved?.label || String(rollVal),
       tableId,
+      ...(resolved?.values ? { values: resolved.values } : {}),
       ...(resolved?.subRoll !== undefined ? { subRoll: resolved.subRoll, subTotal: resolved.subTotal } : {}),
     };
   }

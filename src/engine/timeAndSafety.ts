@@ -61,7 +61,17 @@ export function getEffectiveConditions(
   });
 }
 
-function deriveClockPeriod(minuteOfDay: number): { period: string; isNight: boolean } {
+function deriveClockPeriod(
+  minuteOfDay: number,
+  periods?: Array<{ maxMinute: number; period: string; isNight: boolean }>
+): { period: string; isNight: boolean } {
+  if (Array.isArray(periods) && periods.length > 0) {
+    for (const p of periods) {
+      if (minuteOfDay < p.maxMinute) return { period: p.period, isNight: Boolean(p.isNight) };
+    }
+    const last = periods[periods.length - 1];
+    return { period: last.period, isNight: Boolean(last.isNight) };
+  }
   if (minuteOfDay < 360) return { period: 'late_night', isNight: true };
   if (minuteOfDay < 720) return { period: 'morning', isNight: false };
   if (minuteOfDay < 1020) return { period: 'noon', isNight: false };
@@ -87,7 +97,10 @@ export function advanceTimeMinutes(
   if (!opts.skipClockDerive && dt > 0) {
     const dayOffset = Math.floor(store.world.timeMinutes / 1440);
     store.world.day = Math.max(prevDay, 1 + dayOffset);
-    const derivedClock = deriveClockPeriod(store.world.timeMinutes % 1440);
+    const derivedClock = deriveClockPeriod(
+      store.world.timeMinutes % 1440,
+      compiled.manifest.stage?.worldClockPeriods
+    );
     store.world.period = derivedClock.period;
     store.world.isNight = derivedClock.isNight;
   }
@@ -96,13 +109,26 @@ export function advanceTimeMinutes(
   const rng = opts.rng ?? createRng();
 
   for (const actor of Object.values(store.actors)) {
+    const expiredConditions: string[] = [];
     actor.conditions = actor.conditions.filter((c) => {
       if (c.unit === 'minutes' && typeof c.remaining === 'number') {
         c.remaining -= dt;
-        return c.remaining > 0;
+        if (c.remaining <= 0) {
+          expiredConditions.push(c.key);
+          return false;
+        }
       }
       return true;
     });
+    if (expiredConditions.length > 0) {
+      const expCtx = { actor, self: actor, attr: actor.attr, res: actor.res, resMax: actor.resMax, world: store.world, stage: store.stage };
+      for (const cKey of expiredConditions) {
+        const cDef = compiled.conditionMap.get(cKey);
+        if (Array.isArray(cDef?.onExpire) && cDef.onExpire.length > 0) {
+          executeHookActions(compiled, store, cDef.onExpire, expCtx, { rng, applyResourceDelta });
+        }
+      }
+    }
     for (const ar of actor.activeRestraints || []) {
       if (
         ar.lockState?.locked &&
@@ -140,9 +166,13 @@ export function advanceTimeMinutes(
             if (rate > 0 && cur > minVal) {
               const next = Math.max(minVal, cur - Math.floor(rate * dt));
               actor.res[rDef.key] = next;
-              if (rDef.key === 'stress' && next === 0 && actor.conditions.some((c) => c.key === 'stress_explosion')) {
-                actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
-                dispatchHooks(compiled, store, 'onConditionRemoved', { ...ctx, condition: 'stress_explosion' }, { rng, applyResourceDelta });
+              if (next === minVal) {
+                if (Array.isArray(rDef.onReachMin) && rDef.onReachMin.length > 0) {
+                  executeHookActions(compiled, store, rDef.onReachMin, ctx, { rng, applyResourceDelta });
+                } else if (!rDef.onReachMin && rDef.key === 'stress' && actor.conditions.some((c) => c.key === 'stress_explosion')) {
+                  actor.conditions = actor.conditions.filter((c) => c.key !== 'stress_explosion');
+                  dispatchHooks(compiled, store, 'onConditionRemoved', { ...ctx, condition: 'stress_explosion' }, { rng, applyResourceDelta });
+                }
               }
             }
           }
@@ -203,12 +233,18 @@ export function advanceTimeMinutes(
 export async function rollWorldWeather(
   compiled: CompiledRuleset,
   store: StoreState,
-  deps: { rng?: Rng; readShard?: (entryName: string) => Promise<any> } = {}
+  deps: { mode?: 'normal' | 'severe'; rng?: Rng; readShard?: (entryName: string) => Promise<any> } = {}
 ): Promise<{ ok: boolean; weather: string; roll?: number }> {
-  const tableId =
-    compiled.manifest.stage?.worldWeatherTableId ||
-    Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('weather'));
-  if (!tableId || !compiled.manifest.tables?.[tableId]) {
+  const tables = compiled.manifest.tables || {};
+  let tableId: string | undefined;
+  if (deps.mode === 'normal' && tables.weather_normal_d66) tableId = 'weather_normal_d66';
+  else if (deps.mode === 'severe' && tables.weather_severe_d66) tableId = 'weather_severe_d66';
+  else {
+    tableId =
+      compiled.manifest.stage?.worldWeatherTableId ||
+      Object.keys(tables).find((k) => k.toLowerCase().includes('weather'));
+  }
+  if (!tableId || !tables[tableId]) {
     return { ok: false, weather: store.world.weather };
   }
   const rolled = await rollTable(compiled, store, tableId, {}, deps);

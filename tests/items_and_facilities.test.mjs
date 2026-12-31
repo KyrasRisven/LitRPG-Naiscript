@@ -20,8 +20,11 @@ test('Maid RPG registers all 215 in-tabletop d666 items/facilities with real mec
   const items = loaded.compiled.manifest.items || {};
   const facs = loaded.compiled.manifest.facilities || {};
   const d666Items = Object.values(items).filter((def) => def.key.startsWith('item_'));
-  const totalCount = d666Items.length + Object.keys(facs).length;
+  const d666Facs = Object.values(facs).filter((def) => def.key.startsWith('fac_'));
+  const mfacs = Object.values(facs).filter((def) => def.key.startsWith('mfac_'));
+  const totalCount = d666Items.length + d666Facs.length;
   assert.equal(totalCount, 215, `Expected 215 in-tabletop items+facilities, got ${totalCount}`);
+  assert.equal(mfacs.length, 36, `Expected 36 Mansion Creation Special Facilities, got ${mfacs.length}`);
   assert.equal(items.item_366, undefined, '#366 Master Screen must remain excluded');
   assert.equal(facs.fac_366, undefined, '#366 Master Screen must remain excluded');
 
@@ -419,7 +422,7 @@ test('Maid RPG costumes: all 69 have favor cost, requirements, effects, simple i
   const compiled = loaded.compiled;
 
   const costumes = getCatalogCostumes(compiled);
-  assert.equal(costumes.length, 69, `Expected 69 in-tabletop Maid RPG costumes, got ${costumes.length}`);
+  assert.equal(costumes.length, 70, `Expected 70 in-tabletop Maid RPG costumes (incl. XX Ultimate Boss), got ${costumes.length}`);
   for (const c of costumes) {
     assert.equal(c.equipCostResource, 'favor', `${c.key} must use favor cost`);
     assert.ok(typeof c.equipCostExpr === 'string' && c.equipCostExpr.length > 0, `${c.key} missing equipCostExpr`);

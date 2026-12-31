@@ -1,6 +1,30 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import { evalExpr } from '../expr/evaluator.ts';
+import { getFacilityDef } from '../manifest/itemEffects.ts';
 import { resolveMatrixCellSubOption, rollTable } from './tablesDecks.ts';
+
+function syncStageFacilitiesFromLabels(compiled: CompiledRuleset, store: StoreState, labels: any): void {
+  const list = Array.isArray(labels) ? labels : (typeof labels === 'string' && labels.trim() ? [labels] : []);
+  const prevSynced: string[] = Array.isArray(store.stage.fields._syncedFacilityKeys)
+    ? store.stage.fields._syncedFacilityKeys
+    : [];
+  const prevSet = new Set(prevSynced);
+  const retained = (store.stage.facilities || []).filter((k) => !prevSet.has(k));
+  const nextSynced: string[] = [];
+  for (const lbl of list) {
+    const def = getFacilityDef(compiled, String(lbl || '').trim());
+    if (def && !nextSynced.includes(def.key)) {
+      nextSynced.push(def.key);
+    }
+  }
+  const merged = [...retained];
+  for (const k of nextSynced) {
+    if (!merged.includes(k)) merged.push(k);
+  }
+  store.stage.facilities = merged;
+  store.stage.fields._syncedFacilityKeys = nextSynced;
+}
 
 export function initStageDefaults(compiled: CompiledRuleset, store: StoreState): void {
   const def = compiled.manifest.stage;
@@ -142,7 +166,14 @@ export async function generateStage(
         if (label) rolledVals.push(label);
       }
       store.stage.fields[f.key] = count > 1 || f.kind === 'list' ? rolledVals : rolledVals[0] || '';
+      if (f.syncToFacilities) {
+        syncStageFacilitiesFromLabels(compiled, store, store.stage.fields[f.key]);
+      }
       summary.push(`${f.label}: ${rolledVals.join(', ')}`);
+    } else if (f.rollExpr) {
+      const val = evalExpr(f.rollExpr, { stage: store.stage, world: store.world }, { rng }).value;
+      store.stage.fields[f.key] = val;
+      summary.push(`${f.label}: ${String(val)}`);
     } else if (opts.useDefaults && f.defaultValue !== undefined) {
       store.stage.fields[f.key] = f.defaultValue;
       summary.push(`${f.label}: ${String(f.defaultValue)}`);
@@ -189,6 +220,9 @@ export function setStageField(
   }
 
   store.stage.fields[targetKey] = value;
+  if (fDef?.syncToFacilities) {
+    syncStageFacilitiesFromLabels(compiled, store, value);
+  }
   store.stateRev++;
   const display = Array.isArray(value) ? value.join(', ') : String(value);
   return { ok: true, key: targetKey, value, message: `${fDef?.label || targetKey}: ${display}` };

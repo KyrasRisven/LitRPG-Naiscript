@@ -39,12 +39,67 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       out[k] = mergeKeyedArray(out[k] || [], v as any[], k === 'hooks' || k === 'spendActions' || k === 'chargen' || k === 'aiTurnActions' ? 'id' : 'key');
       continue;
     }
-    if (k === 'disabledModules') {
-      out[k] = Array.from(new Set([...(out[k] || []), ...(v as string[])]));
+    if (k === 'modules') {
+      out[k] = { ...(out[k] || {}), ...cloneValue(v) };
       continue;
     }
-    if (k === 'conditions' || k === 'roles' || k === 'tables' || k === 'decks' || k === 'compositeUnits' || k === 'aiPrompts') {
+    if (
+      k === 'conditions' ||
+      k === 'roles' ||
+      k === 'classes' ||
+      k === 'items' ||
+      k === 'facilities' ||
+      k === 'powers' ||
+      k === 'tables' ||
+      k === 'decks' ||
+      k === 'compositeUnits' ||
+      k === 'aiPrompts'
+    ) {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
+      continue;
+    }
+    if (k === 'skills') {
+      const bs = out.skills || { skills: {} };
+      const os = v as any;
+      out.skills = {
+        ...bs,
+        ...cloneValue(os),
+        skills: { ...(bs.skills || {}), ...cloneValue(os.skills || {}) },
+      };
+      continue;
+    }
+    if (k === 'stage') {
+      const bst = out.stage || { label: 'Stage', fields: [] };
+      const ost = v as any;
+      out.stage = {
+        ...bst,
+        ...cloneValue(ost),
+        fields: ost.fields ? mergeKeyedArray(bst.fields || [], ost.fields, 'key') : bst.fields,
+      };
+      continue;
+    }
+    if (k === 'aiTurnPlanner') {
+      const bp = out.aiTurnPlanner || {};
+      const op = v as any;
+      out.aiTurnPlanner = {
+        ...bp,
+        ...cloneValue(op),
+        actionLocks: op.actionLocks ? mergeKeyedArray(bp.actionLocks || [], op.actionLocks, 'id') : bp.actionLocks,
+      };
+      continue;
+    }
+    if (k === 'observer') {
+      const bo = out.observer || { trackedResources: [], extraJsonFields: {}, promptRules: [], doIntentCategories: [] };
+      const oo = v as any;
+      out.observer = {
+        ...bo,
+        ...cloneValue(oo),
+        extraJsonFields: { ...(bo.extraJsonFields || {}), ...cloneValue(oo.extraJsonFields || {}) },
+      };
+      continue;
+    }
+    if (k === 'ui') {
+      out.ui = { ...(out.ui || {}), ...cloneValue(v) };
       continue;
     }
     if (k === 'resolution') {
@@ -138,12 +193,9 @@ export function resolveManifestExtends(
 }
 
 /**
- * Infers active features from populated manifest sections, respecting `disabledModules`.
+ * Infers active features from populated manifest sections, respecting `modules`.
  */
 export function isFeatureEnabled(manifest: RulesetManifest, featureKey: string): boolean {
-  if (Array.isArray(manifest.disabledModules) && manifest.disabledModules.includes(featureKey)) {
-    return false;
-  }
   if (manifest.modules && typeof manifest.modules[featureKey] === 'boolean') {
     return Boolean(manifest.modules[featureKey]);
   }
@@ -176,6 +228,8 @@ export function isFeatureEnabled(manifest: RulesetManifest, featureKey: string):
       return Boolean(manifest.safetyOverride);
     case 'hitLocations':
       return Boolean(manifest.resolution?.hitLocations?.length || manifest.anatomy?.zones);
+    case 'deathSaves':
+      return Boolean(manifest.resolution?.checks?.death_save);
     default:
       return true;
   }

@@ -1,4 +1,5 @@
 import type { RulesetManifest, ValidationReport } from '../core/types.ts';
+import { MANIFEST_SCHEMA_VERSION } from '../core/limits.ts';
 import { parseExpr } from '../expr/parser.ts';
 import { topoSortFormulas } from '../expr/deps.ts';
 import { resolveManifestExtends } from './merge.ts';
@@ -26,7 +27,11 @@ export function validateManifest(
     return { ok: false, errors: [e?.message || String(e)], warnings };
   }
 
-  if (m.schemaVersion !== 1) errors.push(`Unsupported schemaVersion: ${String(m.schemaVersion)}`);
+  if (!Number.isInteger(m.schemaVersion) || m.schemaVersion < 1 || m.schemaVersion > MANIFEST_SCHEMA_VERSION) {
+    errors.push(`Unsupported schemaVersion: ${String(m.schemaVersion)} (supported: 1..${MANIFEST_SCHEMA_VERSION})`);
+  } else if (m.schemaVersion < MANIFEST_SCHEMA_VERSION) {
+    warnings.push(`Manifest uses older schemaVersion ${m.schemaVersion} (current is ${MANIFEST_SCHEMA_VERSION}); loading in compatibility mode.`);
+  }
   if (!m.id || typeof m.id !== 'string') errors.push('Manifest id is required.');
 
   const checkAst = (label: string, expr?: string | null) => {
@@ -53,6 +58,16 @@ export function validateManifest(
   }
   for (const h of m.hooks || []) {
     checkAst(`hook.${h.id}.when`, h.when);
+  }
+  if (m.progression?.raiseAttribute?.costExpr) {
+    checkAst('progression.raiseAttribute.costExpr', m.progression.raiseAttribute.costExpr);
+  }
+  if (m.appearanceConfig?.underlayerThroughSlots) {
+    for (const s of m.appearanceConfig.underlayerThroughSlots) {
+      if (!isValidAppearanceSlot(s)) {
+        errors.push(`appearanceConfig.underlayerThroughSlots contains unknown slot '${String(s)}'.`);
+      }
+    }
   }
   const classKeys = new Set(Object.keys(m.classes || {}));
   const roleKeys = new Set(Object.keys(m.roles || {}));
@@ -151,40 +166,41 @@ export function validateManifest(
       }
     }
   };
+  const validateItemOrFacilityDef = (owner: string, def: any) => {
+    checkAst(`${owner}.dieModWhen`, def.dieModWhen);
+    checkAst(`${owner}.stressCapExpr`, def.stressCapExpr);
+    checkAst(`${owner}.equipCostExpr`, def.equipCostExpr);
+    checkAst(`${owner}.equipRequiresExpr`, def.equipRequiresExpr);
+    for (const [dk, ov] of Object.entries(def.derivedStatOverrides || {})) {
+      checkAst(`${owner}.derivedStatOverrides.${dk}.formulaExpr`, (ov as any)?.formulaExpr);
+    }
+    if (def.combat) {
+      checkAst(`${owner}.combat.when`, def.combat.when);
+      checkAst(`${owner}.combat.dieModExpr`, def.combat.dieModExpr);
+      checkAst(`${owner}.combat.resultModExpr`, def.combat.resultModExpr);
+      checkAst(`${owner}.combat.autoWinWhen`, def.combat.autoWinWhen);
+      checkAst(`${owner}.combat.autoFailWhen`, def.combat.autoFailWhen);
+      checkAst(`${owner}.combat.overrideTotalExpr`, def.combat.overrideTotalExpr);
+      checkAst(`${owner}.combat.bonusResultExpr`, def.combat.bonusResultExpr);
+    }
+    for (const aa of def.activeActions || []) {
+      checkAst(`${owner}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
+      checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateChoices(`${owner}.action.${aa.id}`, aa.choices);
+    }
+    for (const h of def.hooks || []) {
+      checkAst(`${owner}.hook.${h.id}.when`, h.when);
+    }
+  };
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
-    checkAst(`item.${iKey}.dieModWhen`, iDef.dieModWhen);
-    checkAst(`item.${iKey}.stressCapExpr`, iDef.stressCapExpr);
-    checkAst(`item.${iKey}.equipCostExpr`, iDef.equipCostExpr);
-    checkAst(`item.${iKey}.equipRequiresExpr`, iDef.equipRequiresExpr);
-    for (const [dk, ov] of Object.entries(iDef.derivedStatOverrides || {})) {
-      checkAst(`item.${iKey}.derivedStatOverrides.${dk}.formulaExpr`, ov?.formulaExpr);
-    }
-    if (iDef.combat) {
-      checkAst(`item.${iKey}.combat.when`, iDef.combat.when);
-      checkAst(`item.${iKey}.combat.autoWinWhen`, iDef.combat.autoWinWhen);
-      checkAst(`item.${iKey}.combat.autoFailWhen`, iDef.combat.autoFailWhen);
-      checkAst(`item.${iKey}.combat.overrideTotalExpr`, iDef.combat.overrideTotalExpr);
-      checkAst(`item.${iKey}.combat.bonusResultExpr`, iDef.combat.bonusResultExpr);
-    }
-    for (const aa of iDef.activeActions || []) {
-      checkAst(`item.${iKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
-      checkAst(`item.${iKey}.action.${aa.id}.costExpr`, aa.costExpr);
-      validateChoices(`item.${iKey}.action.${aa.id}`, aa.choices);
-    }
-    for (const h of iDef.hooks || []) {
-      checkAst(`item.${iKey}.hook.${h.id}.when`, h.when);
-    }
+    validateItemOrFacilityDef(`item.${iKey}`, iDef);
   }
   for (const [fKey, fDef] of Object.entries(m.facilities || {})) {
-    checkAst(`facility.${fKey}.dieModWhen`, fDef.dieModWhen);
-    for (const aa of fDef.activeActions || []) {
-      checkAst(`facility.${fKey}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
-      checkAst(`facility.${fKey}.action.${aa.id}.costExpr`, aa.costExpr);
-      validateChoices(`facility.${fKey}.action.${aa.id}`, aa.choices);
-    }
-    for (const h of fDef.hooks || []) {
-      checkAst(`facility.${fKey}.hook.${h.id}.when`, h.when);
-    }
+    validateItemOrFacilityDef(`facility.${fKey}`, fDef);
+  }
+  for (const [pKey, pDef] of Object.entries(m.powers || {})) {
+    validateItemOrFacilityDef(`power.${pKey}`, pDef);
+    checkAst(`power.${pKey}.disabledWhen`, pDef.disabledWhen);
   }
   const validImageRatings = new Set(['general', 'sensitive', 'questionable', 'explicit']);
   const validSlotList = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
@@ -194,6 +210,15 @@ export function validateManifest(
       return;
     }
     checkAst(`${owner}.when`, part.when);
+    if (part.colorValue !== undefined && typeof part.colorValue !== 'string') {
+      errors.push(`${owner}.colorValue must be a string.`);
+    }
+    if (part.throughProse !== undefined && typeof part.throughProse !== 'string') {
+      errors.push(`${owner}.throughProse must be a string.`);
+    }
+    if (part.throughImageTags !== undefined && typeof part.throughImageTags !== 'string') {
+      errors.push(`${owner}.throughImageTags must be a string.`);
+    }
     if (part.imageRating !== undefined) {
       const norm = String(part.imageRating ?? '').trim().toLowerCase().replace(/^rating:/, '');
       if (!validImageRatings.has(norm)) {
@@ -274,6 +299,19 @@ export function validateManifest(
   }
   for (const [k, restDef] of Object.entries(m.restraints?.restraints || {})) {
     validateAppearanceDef(`restraint.${k}.appearance`, restDef.appearance);
+  }
+  for (const [pKey, pDef] of Object.entries(m.powers || {})) {
+    validateAppearanceDef(`power.${pKey}.appearance`, pDef.appearance);
+  }
+  for (const [ck, cDef] of Object.entries(m.resolution?.checks || {})) {
+    for (const cm of cDef.modifiers || []) {
+      checkAst(`check.${ck}.modifier.${cm.id}.when`, cm.when);
+      checkAst(`check.${ck}.modifier.${cm.id}.dieModExpr`, cm.dieModExpr);
+      checkAst(`check.${ck}.modifier.${cm.id}.resultModExpr`, cm.resultModExpr);
+    }
+  }
+  for (const sf of m.stage?.fields || []) {
+    checkAst(`stage.field.${sf.key}.rollExpr`, sf.rollExpr);
   }
   const validateSubOptions = (owner: string, subOptions: any) => {
     if (subOptions === undefined) return;

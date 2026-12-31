@@ -2,10 +2,15 @@ import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
 import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
+import { getActiveActorPowerDefs, getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
 import { getCurrentTurnInfo } from '../../engine/turns.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
-import { getEffectiveResources } from '../../manifest/rolesClasses.ts';
+import {
+  getEffectiveAttributes,
+  getEffectiveDerivedStats,
+  getEffectiveResources,
+} from '../../manifest/rolesClasses.ts';
 import { projectStorytellerView } from '../../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../../state/cache.ts';
 import { uiBar, uiBox, uiBtn, uiClockPips, uiCol, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
@@ -38,7 +43,7 @@ export function renderCostumePicker(
   const catFilter: 'all' | 'primary' | 'accessory' = pd.categoryFilter || 'all';
   const tagFilter: string[] | undefined = Array.isArray(pd.tagFilter) ? pd.tagFilter : undefined;
   const allCostumes = getCatalogCostumes(compiled, { category: catFilter, tags: tagFilter });
-  const pageSize = 4;
+  const pageSize = compiled.manifest.ui?.nodeBudget?.costumePageSize ?? 4;
   const totalPages = Math.max(1, Math.ceil(allCostumes.length / pageSize));
   const curPage = Math.max(0, Math.min(Number(pd.page) || 0, totalPages - 1));
   const pageItems = allCostumes.slice(curPage * pageSize, (curPage + 1) * pageSize);
@@ -47,7 +52,10 @@ export function renderCostumePicker(
     allCostumes.find((c) => c.key === pd.selectedKey) ||
     pageItems[0] ||
     allCostumes[0];
-  const freeLabel = pd.freeCost ? 'FREE' : `Favor: ${actor.res.favor ?? 0}`;
+  const defaultCostResKey = compiled.manifest.equipment?.costumeConfig?.defaultCostResource || selectedDef?.equipCostResource || 'favor';
+  const costResLabel = compiled.manifest.resources.find((r) => r.key === defaultCostResKey)?.label || defaultCostResKey;
+  const costResShort = costResLabel.charAt(0).toUpperCase();
+  const freeLabel = pd.freeCost ? 'FREE' : `${costResLabel}: ${actor.res[defaultCostResKey] ?? 0}`;
 
   const filterRow = uiRow(
     (['all', 'primary', 'accessory'] as const).map((cat) =>
@@ -63,7 +71,7 @@ export function renderCostumePicker(
   const itemBtns = pageItems.map((c) => {
     const elig = evaluateCostumeEligibility(compiled, store, actor.id, c, { freeCost: pd.freeCost });
     const isSel = selectedDef?.key === c.key;
-    const costBit = pd.freeCost ? '0F' : `${elig.cost}F`;
+    const costBit = pd.freeCost ? `0${costResShort}` : `${elig.cost}${costResShort}`;
     const prefix = elig.ok ? '' : '🔒';
     return uiBtn(
       `${prefix}${c.name.slice(0, 13)} (${costBit})`,
@@ -88,7 +96,7 @@ export function renderCostumePicker(
   const detailNodes: any[] = [];
   if (selectedDef) {
     const elig = evaluateCostumeEligibility(compiled, store, actor.id, selectedDef, { freeCost: pd.freeCost });
-    const costStr = pd.freeCost ? 'Free (0 Favor)' : `${elig.cost} ${elig.costResource}`;
+    const costStr = pd.freeCost ? `Free (0 ${costResLabel})` : `${elig.cost} ${elig.costResource}`;
     detailNodes.push(
       uiText(`${selectedDef.name} [${selectedDef.costumeCategory || 'primary'}] · Cost: ${costStr}`, { fontSize: UI_FONT.xs, fontWeight: '600', marginTop: '2px' }),
       uiText(`Req: ${elig.requirementsText}${elig.ok ? ' ✓' : ` (${elig.reason})`}`, { fontSize: UI_FONT.xxs, opacity: '0.9' }),
@@ -217,9 +225,21 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     return [];
   };
 
-  const renderResources = (): any[] => {
+  const renderResources = (sec?: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    const filterKeys = Array.isArray(sec?.keys) && sec!.keys.length > 0 ? new Set(sec!.keys) : null;
+    const resDefs = getEffectiveResources(compiled, actor)
+      .filter((r) => !filterKeys || filterKeys.has(r.key))
+      .filter((r) => {
+        if (!sec?.onlyWhenNonDefault) return true;
+        const val = actor.res[r.key] ?? 0;
+        const max = actor.resMax[r.key] ?? 0;
+        if (max > 0) return val !== max;
+        return val !== 0;
+      })
+      .slice(0, 6);
+    if (resDefs.length === 0 && sec?.onlyWhenNonDefault) return [];
     const resNodes: any[] = [];
-    for (const rDef of getEffectiveResources(compiled, actor).slice(0, 6)) {
+    for (const rDef of resDefs) {
       const val = actor.res[rDef.key] ?? 0;
       const max = actor.resMax[rDef.key] ?? 0;
       const color = compiled.manifest.ui?.barColors?.[rDef.key] || 'textHeadings';
@@ -228,7 +248,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     for (const sc of view.stateCues.slice(0, 2)) {
       resNodes.push(uiText(`⚠ ${sc.text}`, { fontSize: UI_FONT.base }));
     }
-    return [uiBox(resNodes)];
+    return resNodes.length > 0 ? [uiBox(resNodes)] : [];
   };
 
   const renderConstraints = (): any[] =>
@@ -267,9 +287,11 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
           ),
         ];
       }
+      const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
       const btns = (ag.buttons || [])
         .filter((b) => !b.when || Boolean(evalExpr(b.when, evalCtx).value))
-        .slice(0, 6)
+        .filter((b) => compiled.featureFlags?.safetyOverride !== false || !String(b.command || '').toLowerCase().startsWith(safetyCmd))
+        .slice(0, compiled.manifest.ui?.nodeBudget?.maxActionButtons ?? 6)
         .map((b) => {
           const cmdStr = selectedTargetId
             ? b.command.replace(/\{\{targetId\}\}/g, selectedTargetId)
@@ -299,23 +321,194 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     if (stageDef?.encounterTableSize) {
       ctrlBtns.push(uiBtn('Encounter', () => actions.onRollEncounter?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
     }
+    const timeBtns = compiled.manifest.ui?.timeAdvanceButtons || [
+      { label: '+10m', minutes: 10 },
+      { label: '+1h', minutes: 60 },
+    ];
+    for (const tb of timeBtns) {
+      ctrlBtns.push(uiBtn(tb.label, () => actions.onAdvanceTime?.(tb.minutes), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }));
+    }
     ctrlBtns.push(
-      uiBtn('+10m', () => actions.onAdvanceTime?.(10), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }),
-      uiBtn('+1h', () => actions.onAdvanceTime?.(60), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' }),
       uiBtn('Weather', () => actions.onRollWeather?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 4px' })
     );
     stageLines.push(uiRow(ctrlBtns.slice(0, 5), { marginTop: '2px' }));
+    const activeFacs = getActiveStageFacilities(compiled, store).filter((f) => Array.isArray(f.activeActions) && f.activeActions.length > 0).slice(0, 4);
+    if (activeFacs.length > 0) {
+      stageLines.push(
+        ...chunkRows(
+          activeFacs.map((f) =>
+            uiBtn(f.name.slice(0, 14), () => actions.onUseFacility?.(f.key), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '1px 3px' })
+          ),
+          2
+        )
+      );
+    }
     return [uiSection('Stage & World', stageLines, 'ui.play.stageWorld', false)];
   };
 
-  const renderTracks = (): any[] => {
-    const tracks = compiled.manifest.tracks || [];
+  const renderTracks = (sec?: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.tracks === false) return [];
+    const filterKeys = Array.isArray(sec?.keys) && sec!.keys.length > 0 ? new Set(sec!.keys) : null;
+    const tracks = (compiled.manifest.tracks || [])
+      .filter((t) => !filterKeys || filterKeys.has(t.key))
+      .filter((t) => !sec?.onlyWhenNonDefault || (store.tracks[t.key] ?? 0) !== 0);
     if (tracks.length === 0) return [];
     return [
       uiBox(
         tracks.slice(0, 4).map((t) =>
           uiClockPips(t.label, store.tracks[t.key] ?? 0, t.segments ?? t.boxes ?? 6, (d) => actions.onTickTrack?.(t.key, d))
         )
+      ),
+    ];
+  };
+
+  const renderAttributes = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const attrs = getEffectiveAttributes(compiled, actor)
+      .filter((a) => !filterKeys || filterKeys.has(a.key))
+      .filter((a) => !sec.onlyWhenNonDefault || (computed.attr[a.key] ?? a.defaultValue) !== a.defaultValue)
+      .slice(0, 8);
+    if (attrs.length === 0) return [];
+    const chips = attrs.map((a) =>
+      uiText(`${a.shortLabel || a.label}: ${computed.attr[a.key] ?? a.defaultValue}`, { fontSize: UI_FONT.xs, flex: '1' })
+    );
+    return [uiBox([uiText(sec.label || 'Attributes', { fontSize: UI_FONT.sm, fontWeight: '600' }), ...chunkRows(chips, 3)])];
+  };
+
+  const renderDerived = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const stats = getEffectiveDerivedStats(compiled, actor)
+      .filter((d) => !filterKeys || filterKeys.has(d.key))
+      .filter((d) => !sec.onlyWhenNonDefault || (computed.derived[d.key] ?? 0) !== 0)
+      .slice(0, 8);
+    if (stats.length === 0) return [];
+    const chips = stats.map((d) =>
+      uiText(`${d.label}: ${computed.derived[d.key] ?? 0}`, { fontSize: UI_FONT.xs, flex: '1' })
+    );
+    return [uiBox([uiText(sec.label || 'Derived', { fontSize: UI_FONT.sm, fontWeight: '600' }), ...chunkRows(chips, 2)])];
+  };
+
+  const renderRestraintsSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.restraints === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const items = (actor.activeRestraints || [])
+      .filter((r) => !filterKeys || filterKeys.has(r.key))
+      .slice(0, 6);
+    if (items.length === 0) {
+      return sec.onlyWhenNonDefault ? [] : [uiBox([uiText(`${sec.label || 'Restraints'}: None`, { fontSize: UI_FONT.xs, opacity: '0.8' })])];
+    }
+    return [
+      uiBox(
+        [
+          uiText(sec.label || 'Restraints', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+          ...items.map((r) =>
+            uiText(`${r.key}${r.lockState?.locked ? ' 🔒' : ''} (wear ${r.durability})`, { fontSize: UI_FONT.xs })
+          ),
+        ],
+        UI_THEME.warnBox
+      ),
+    ];
+  };
+
+  const renderBodyZonesSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.anatomy === false && compiled.featureFlags?.hitLocations === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const dmgEntries = Object.entries(actor.bodyPartHp || {}).filter(([k]) => !filterKeys || filterKeys.has(k));
+    const disabled = (actor.disabledZones || []).filter((k) => !filterKeys || filterKeys.has(k));
+    if (dmgEntries.length === 0 && disabled.length === 0) {
+      return sec.onlyWhenNonDefault ? [] : [uiBox([uiText(`${sec.label || 'Body Zones'}: Healthy`, { fontSize: UI_FONT.xs, opacity: '0.8' })])];
+    }
+    const rows: any[] = [uiText(sec.label || 'Body Zones', { fontSize: UI_FONT.sm, fontWeight: '600' })];
+    for (const [k, hp] of dmgEntries.slice(0, 6)) {
+      rows.push(uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.xs }));
+    }
+    for (const k of disabled.slice(0, 4)) {
+      rows.push(uiText(`${k}: disabled`, { fontSize: UI_FONT.xs }));
+    }
+    return [uiBox(rows, UI_THEME.warnBox)];
+  };
+
+  const renderSkillsSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.skills === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const skills = Object.values(compiled.manifest.skills?.skills || {})
+      .filter((s) => !filterKeys || filterKeys.has(s.key))
+      .filter((s) => {
+        if (!sec.onlyWhenNonDefault) return true;
+        const st = actor.skillState?.[s.key];
+        return Boolean(st && ((st.level ?? 0) !== 0 || (st.marks ?? 0) !== 0 || st.trained));
+      })
+      .slice(0, 8);
+    if (skills.length === 0) return [];
+    const lines = skills.map((s) => {
+      const st = actor.skillState?.[s.key];
+      const rank = st?.level ?? (st?.trained ? 'T' : 0);
+      return uiText(`${s.label}: ${rank}`, { fontSize: UI_FONT.xs, flex: '1' });
+    });
+    return [uiBox([uiText(sec.label || 'Skills', { fontSize: UI_FONT.sm, fontWeight: '600' }), ...chunkRows(lines, 2)])];
+  };
+
+  const renderDecksSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.decks === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const decks = Object.values(compiled.manifest.decks || {})
+      .filter((d) => !filterKeys || filterKeys.has(d.id))
+      .slice(0, 4);
+    if (decks.length === 0) return [];
+    return [
+      uiBox([
+        uiText(sec.label || 'Decks', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+        ...decks.map((d) => {
+          const left = store.decks?.[d.id]?.drawPile?.length ?? 0;
+          return uiRow(
+            [
+              uiText(`${d.label} (${left})`, { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Draw', () => actions.onDrawCard?.(d.id), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }),
+            ],
+            { alignItems: 'center', marginBottom: '2px' }
+          );
+        }),
+      ]),
+    ];
+  };
+
+  const renderRelationshipsSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.relationships === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const edges = (store.relationships || [])
+      .filter((e) => e.from === actor.id || e.to === actor.id)
+      .filter((e) => !filterKeys || filterKeys.has(e.edgeType))
+      .filter((e) => !sec.onlyWhenNonDefault || e.value !== 0)
+      .slice(0, 6);
+    if (edges.length === 0) return [];
+    return [
+      uiBox([
+        uiText(sec.label || 'Relationships', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+        ...edges.map((e) => {
+          const otherId = e.from === actor.id ? e.to : e.from;
+          const otherName = store.actors[otherId]?.name || otherId;
+          return uiText(`${otherName} · ${e.edgeType}: ${e.value}`, { fontSize: UI_FONT.xs });
+        }),
+      ]),
+    ];
+  };
+
+  const renderConditionsSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
+    if (compiled.featureFlags?.conditions === false) return [];
+    const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
+    const conds = (actor.conditions || [])
+      .filter((c) => !filterKeys || filterKeys.has(c.key))
+      .slice(0, 8);
+    if (conds.length === 0) {
+      return sec.onlyWhenNonDefault ? [] : [uiBox([uiText(`${sec.label || 'Conditions'}: None`, { fontSize: UI_FONT.xs, opacity: '0.8' })])];
+    }
+    return [
+      uiBox(
+        [
+          uiText(sec.label || 'Conditions', { fontSize: UI_FONT.sm, fontWeight: '600' }),
+          uiText(conds.map((c) => (c.remaining !== undefined ? `${c.key} (${c.remaining})` : c.key)).join(' · '), { fontSize: UI_FONT.xs }),
+        ],
+        UI_THEME.warnBox
       ),
     ];
   };
@@ -344,6 +537,24 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     return [uiSection(`Inventory${turnTag}`, rows, 'ui.play.inv', false)];
   };
 
+  const renderTurnPowers = (): any[] => {
+    const activePowers = getActiveActorPowerDefs(compiled, store, actor).slice(0, 4);
+    if (activePowers.length === 0) return [];
+    const rows = activePowers.map((p) => {
+      const hasAct = Array.isArray(p.activeActions) && p.activeActions.length > 0;
+      return uiRow(
+        [
+          uiText(`${hasAct ? '⚡' : '◆'} ${p.name}`, { fontSize: UI_FONT.xs, flex: '1' }),
+          ...(hasAct
+            ? [uiBtn('Use', () => actions.onUsePower?.(p.key), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+            : []),
+        ],
+        { alignItems: 'center', marginBottom: '2px' }
+      );
+    });
+    return [uiSection('Powers', rows, 'ui.play.powers', true)];
+  };
+
   const renderLog = (): any[] => {
     const maxLog = compiled.manifest.ui?.nodeBudget?.maxLogEntries ?? LIMITS.maxLogEntriesDefault;
     const recent = (store.log || []).slice(-maxLog);
@@ -356,13 +567,23 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
       else if (sec.kind === 'turns') out.push(...renderTurnTracker());
-      else if (sec.kind === 'resources') out.push(...renderResources());
+      else if (sec.kind === 'resources') out.push(...renderResources(sec));
+      else if (sec.kind === 'attributes') out.push(...renderAttributes(sec));
+      else if (sec.kind === 'derived') out.push(...renderDerived(sec));
+      else if (sec.kind === 'restraints') out.push(...renderRestraintsSection(sec));
+      else if (sec.kind === 'body_zones') out.push(...renderBodyZonesSection(sec));
+      else if (sec.kind === 'skills') out.push(...renderSkillsSection(sec));
+      else if (sec.kind === 'decks') out.push(...renderDecksSection(sec));
+      else if (sec.kind === 'relationships') out.push(...renderRelationshipsSection(sec));
+      else if (sec.kind === 'conditions') out.push(...renderConditionsSection(sec));
+      else if (sec.kind === 'powers') out.push(...renderTurnPowers());
       else if (sec.kind === 'constraints') out.push(...renderConstraints());
       else if (sec.kind === 'action_groups') out.push(...renderActionGroups());
       else if (sec.kind === 'stage_world') out.push(...renderStageWorld());
-      else if (sec.kind === 'tracks') out.push(...renderTracks());
+      else if (sec.kind === 'tracks') out.push(...renderTracks(sec));
       else if (sec.kind === 'log') out.push(...renderLog());
     }
+    if (!sectionOrder.some((s) => s.kind === 'powers')) out.push(...renderTurnPowers());
     out.push(...renderTurnInventory());
     return out;
   }
@@ -372,6 +593,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   out.push(...renderResources());
   out.push(...renderConstraints());
   out.push(...renderActionGroups());
+  out.push(...renderTurnPowers());
   out.push(...renderTurnInventory());
   out.push(...renderStageWorld());
   out.push(...renderTracks());

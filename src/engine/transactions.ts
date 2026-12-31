@@ -3,9 +3,9 @@ import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, ResourceDef, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorComputed } from '../state/cache.ts';
-import { getEffectiveSpendActions, getRoleLabel } from '../manifest/rolesClasses.ts';
+import { getEffectiveSpendActions, getRoleLabel, recalcActorResources } from '../manifest/rolesClasses.ts';
 import { aggregateActorItemMods, getItemDef } from '../manifest/itemEffects.ts';
-import { dispatchHooks, executeHookActions } from './hooks.ts';
+import { dispatchHooks, executeHookActions, resolveRollTableId } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
 
 export interface ResourceTxInput {
@@ -88,7 +88,8 @@ export function applyResourceDelta(
     damageType: txInput.damageType || '',
     causedBy: txInput.causedBy || '',
   };
-  if (tx.causedBy && tx.delta > 0 && tx.resource === 'stress') {
+  const isDamagePool = rDef?.isDamagePool ?? tx.resource === 'stress';
+  if (tx.causedBy && tx.delta > 0 && isDamagePool) {
     if (!Array.isArray(actor.flags.damagedBy)) actor.flags.damagedBy = [];
     if (!actor.flags.damagedBy.includes(tx.causedBy)) actor.flags.damagedBy.push(tx.causedBy);
   }
@@ -96,7 +97,7 @@ export function applyResourceDelta(
     compiled,
     store,
     'onResourceDelta',
-    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, capabilities: computedBefore.capabilities, tx },
+    { self: actor, actor, target: actor, res: actor.res, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, flags: actor.flags || {}, world: store.world, stage: store.stage, capabilities: computedBefore.capabilities, tx },
     { rng, depth, seenHookIds: seen, applyResourceDelta }
   );
   if (hRes.txDelta !== null) tx.delta = hRes.txDelta;
@@ -108,14 +109,14 @@ export function applyResourceDelta(
   if (remaining > 0) {
     if (itemMods.blockResourceGain.has(tx.resource)) {
       remaining = 0;
-    } else if (tx.resource === 'stress' && tx.damageType && itemMods.damageTypeImmunities.has(tx.damageType)) {
+    } else if (isDamagePool && tx.damageType && itemMods.damageTypeImmunities.has(tx.damageType)) {
       remaining = 0;
     } else {
-      const mult = (itemMods.resourceGainMult[tx.resource] ?? 1) * (tx.resource === 'stress' ? itemMods.stressTakenMult : 1);
-      const add = (itemMods.resourceGainMod[tx.resource] ?? 0) + (tx.resource === 'stress' ? itemMods.stressTakenMod : 0);
+      const mult = (itemMods.resourceGainMult[tx.resource] ?? 1) * (isDamagePool ? itemMods.stressTakenMult : 1);
+      const add = (itemMods.resourceGainMod[tx.resource] ?? 0) + (isDamagePool ? itemMods.stressTakenMod : 0);
       if (mult !== 1) remaining = Math.floor(remaining * mult);
       if (add !== 0) remaining = Math.max(0, remaining + add);
-      if (tx.resource === 'stress' && remaining > 0 && actor.shields) {
+      if (isDamagePool && remaining > 0 && actor.shields) {
         for (const [sKey, shield] of Object.entries(actor.shields)) {
           if (remaining <= 0) break;
           if (!shield || shield.cur <= 0) continue;
@@ -133,11 +134,11 @@ export function applyResourceDelta(
           }
         }
       }
-      if (tx.resource === 'stress' && itemMods.stressCapExpr && remaining > 0) {
+      if (isDamagePool && itemMods.stressCapExpr && remaining > 0) {
         const capVal = Number(evalExpr(itemMods.stressCapExpr, { actor, attr: computedBefore.attr, mod: computedBefore.mod, derived: computedBefore.derived, res: actor.res }, { rng }).value ?? Infinity);
-        const curStress = actor.res.stress ?? 0;
-        if (Number.isFinite(capVal) && curStress + remaining > capVal) {
-          remaining = Math.max(0, capVal - curStress);
+        const curPool = actor.res[tx.resource] ?? 0;
+        if (Number.isFinite(capVal) && curPool + remaining > capVal) {
+          remaining = Math.max(0, capVal - curPool);
         }
       }
       for (const sp of itemMods.splitResourceGains) {
@@ -152,6 +153,15 @@ export function applyResourceDelta(
             const pId = `pet_${Object.keys(store.actors).length + 1}_${String(sp.promoteName || 'robot').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
             const pAttr: Record<string, number> = {};
             for (const a of compiled.manifest.attributes || []) pAttr[a.key] = a.defaultValue;
+            const pRes: Record<string, number> = {};
+            const pResMax: Record<string, number> = {};
+            for (const pr of compiled.manifest.resources || []) {
+              pRes[pr.key] = pr.min ?? 0;
+              if (pr.maxExpr) {
+                pResMax[pr.key] = Math.max(0, Number(evalExpr(pr.maxExpr, { actor: { attr: pAttr }, attr: pAttr, mod: {}, derived: {}, res: pRes }, { rng }).value ?? 0));
+              }
+            }
+            pRes[tx.resource] = nextCnt;
             store.actors[pId] = {
               id: pId,
               name: sp.promoteName || 'Maid Robot',
@@ -163,8 +173,8 @@ export function applyResourceDelta(
               archetypeXp: {},
               traits: Array.isArray(sp.promoteTraits) ? [...sp.promoteTraits] : ['Robot'],
               attr: pAttr,
-              res: { stress: 0, favor: nextCnt },
-              resMax: { stress: 20 },
+              res: pRes,
+              resMax: pResMax,
               bodyPartHp: {},
               disabledZones: [],
               skillState: {},
@@ -245,8 +255,17 @@ export function applyResourceDelta(
   // Step 4: thresholds[] sorted by descending priority
   if (Array.isArray(rDef?.thresholds) && rDef!.thresholds.length > 0) {
     const sorted = [...rDef!.thresholds].sort((a, b) => b.priority - a.priority);
+    const thHelpers = {
+      hasCondition: (k: string) => (actor.conditions || []).some((c) => c.key === k),
+      hasPower: (n: string) => {
+        const q = String(n || '').toLowerCase();
+        const ps = actor.flags?.powers;
+        return (Array.isArray(ps) && ps.some((p: any) => String(p || '').toLowerCase() === q)) || (actor.traits || []).some((t) => String(t || '').toLowerCase() === q);
+      },
+      hasArchetype: (obj: any, n: string) => Array.isArray(obj?.archetypes) && obj.archetypes.some((a: any) => String(a || '').toLowerCase() === String(n || '').toLowerCase()),
+    };
     for (const th of sorted) {
-      const ok = Boolean(evalExpr(compiled.astCache.get(th.when) ?? th.when, evalCtx, { rng }).value);
+      const ok = Boolean(evalExpr(compiled.astCache.get(th.when) ?? th.when, evalCtx, { rng, helpers: thHelpers }).value);
       if (ok) {
         out.triggeredThresholds.push(th.id);
         const thRes = executeHookActions(compiled, store, th.actions, evalCtx, { rng, depth: depth + 1, seenHookIds: seen, applyResourceDelta });
@@ -332,6 +351,8 @@ export async function executeSpendAction(
   actionId: string,
   opts: {
     actorId?: string;
+    targetId?: string;
+    choice?: string | Record<string, string>;
     rng?: Rng;
     readShard?: (entryName: string) => Promise<any>;
   } = {}
@@ -369,9 +390,60 @@ export async function executeSpendAction(
   }
 
   const computed = getActorComputed(compiled, store, actor.id);
+  const targetActor = (opts.targetId && store.actors[opts.targetId]) ? store.actors[opts.targetId] : actor;
+  const choiceMap: Record<string, string> = {};
+  let chosenAttrKey = '';
+  if (Array.isArray(sa.choices) && sa.choices.length > 0) {
+    for (const cDef of sa.choices) {
+      let supplied: string | undefined;
+      if (typeof opts.choice === 'string' && sa.choices.length === 1) supplied = opts.choice;
+      else if (opts.choice && typeof opts.choice === 'object' && cDef.key in opts.choice) supplied = String(opts.choice[cDef.key]);
+      if (cDef.kind === 'attribute') {
+        const attrs = compiled.manifest.attributes || [];
+        let picked = supplied
+          ? attrs.find((a) => a.key.toLowerCase() === supplied!.trim().toLowerCase() || a.label.toLowerCase() === supplied!.trim().toLowerCase())
+          : (sa.payoutExpr
+              ? [...attrs].sort((a, b) => (actor.attr[b.key] ?? 0) - (actor.attr[a.key] ?? 0))[0]
+              : attrs.find((a) => (actor.attr[a.key] ?? a.defaultValue) < a.max) || attrs[0]);
+        if (supplied && !picked) {
+          return { ok: false, cost: 0, resource: sa.resource, message: `Unknown attribute '${supplied}'.`, cues: [] };
+        }
+        if (picked) {
+          if (sa.payoutExpr && (actor.attr[picked.key] ?? 0) <= picked.min) {
+            return { ok: false, cost: 0, resource: sa.resource, message: `${picked.label} cannot go below ${picked.min}.`, cues: [] };
+          }
+          if (!sa.payoutExpr && sa.id === 'raise_attribute' && (actor.attr[picked.key] ?? 0) >= picked.max) {
+            return { ok: false, cost: 0, resource: sa.resource, message: `${picked.label} is already at max (${picked.max}).`, cues: [] };
+          }
+          choiceMap[cDef.key] = picked.key;
+          chosenAttrKey = picked.key;
+        }
+      } else if (cDef.kind === 'enum') {
+        const optsList = cDef.options || [];
+        if (supplied) {
+          const hit = optsList.find((o) => o.toLowerCase() === supplied!.trim().toLowerCase());
+          if (!hit) {
+            return { ok: false, cost: 0, resource: sa.resource, message: `Invalid option '${supplied}' for ${cDef.label}.`, cues: [] };
+          }
+          choiceMap[cDef.key] = hit;
+        } else if (optsList.length > 0) {
+          choiceMap[cDef.key] = optsList[0];
+        }
+      } else if (supplied !== undefined) {
+        choiceMap[cDef.key] = supplied;
+      }
+    }
+  }
+  const curLevel = chosenAttrKey ? (actor.attr[chosenAttrKey] ?? 0) : 0;
   const evalCtx: Record<string, any> = {
     actor,
     self: actor,
+    target: targetActor,
+    choice: choiceMap,
+    chosenAttr: chosenAttrKey,
+    curLevel,
+    nextLevel: curLevel + 1,
+    prevLevel: Math.max(0, curLevel - 1),
     attr: computed.attr,
     mod: computed.mod,
     derived: computed.derived,
@@ -380,9 +452,18 @@ export async function executeSpendAction(
     stage: store.stage,
     capabilities: computed.capabilities,
   };
+  const evalHelpers = {
+    hasCondition: (k: string) => (actor.conditions || []).some((c) => c.key === k),
+    hasPower: (n: string) => {
+      const q = String(n || '').toLowerCase();
+      const ps = actor.flags?.powers;
+      return (Array.isArray(ps) && ps.some((p: any) => String(p || '').toLowerCase() === q)) || (actor.traits || []).some((t) => String(t || '').toLowerCase() === q);
+    },
+    hasArchetype: (obj: any, n: string) => Array.isArray(obj?.archetypes) && obj.archetypes.some((a: any) => String(a || '').toLowerCase() === String(n || '').toLowerCase()),
+  };
 
   if (sa.requiresExpr) {
-    const allowed = Boolean(evalExpr(sa.requiresExpr, evalCtx, { rng }).value);
+    const allowed = Boolean(evalExpr(sa.requiresExpr, evalCtx, { rng, helpers: evalHelpers }).value);
     if (!allowed) {
       return {
         ok: false,
@@ -394,14 +475,15 @@ export async function executeSpendAction(
     }
   }
 
+  const dieRemap = spendItemMods.spendDieRemap[sa.resource] || (sa.resource === 'favor' ? spendItemMods.favorSpendDieRemap : null);
   let cost = 0;
-  if (sa.resource === 'favor' && spendItemMods.favorSpendDieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
+  if (dieRemap && sa.costExpr && /^\d*d\d+$/i.test(sa.costExpr.trim())) {
     const parts = sa.costExpr.trim().toLowerCase().split('d');
     const count = Math.max(1, Number(parts[0] || 1));
     const sides = Math.max(2, Number(parts[1] || 6));
     for (let i = 0; i < count; i++) {
       const r = rng.rollDie(sides);
-      cost += spendItemMods.favorSpendDieRemap[String(r)] ?? r;
+      cost += dieRemap[String(r)] ?? r;
     }
   } else {
     cost = Math.max(0, Math.floor(Number(evalExpr(sa.costExpr || '0', evalCtx, { rng }).value ?? 0)));
@@ -431,29 +513,44 @@ export async function executeSpendAction(
 
   let lastRolled: { tableId: string; roll: number; label: string } | undefined;
   let lastPrefix = '';
+  let attrChanged = false;
   for (const act of sa.actions || []) {
+    if (act.op === 'set_attr') attrChanged = true;
     if (act.op === 'roll_table') {
-      let tableId: string | undefined;
-      if (act.stageFieldTableMap) {
-        const val = store.stage?.fields?.[act.stageFieldTableMap.field];
-        tableId = act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
-      } else {
-        tableId = act.tableId;
-      }
+      const tableId = resolveRollTableId(store, act);
       if (!tableId || !compiled.manifest.tables?.[tableId]) {
         cues.push(`Table '${tableId || 'unknown'}' not found.`);
         continue;
       }
       const rolled = await rollTable(compiled, store, tableId, { actorId: actor.id }, { rng, readShard: opts.readShard });
       lastRolled = { tableId: rolled.tableId, roll: rolled.roll, label: rolled.label };
-      lastPrefix = String(act.primePrefix || '');
+      lastPrefix = String(act.prefix ?? act.primePrefix ?? '');
       const cue = `${lastPrefix}[${rolled.roll}] ${rolled.label}`;
       store.ui.primedCue = cue;
       cues.push(cue);
+      if (act.stressExprFromValues && rolled.values?.stressExpr) {
+        const sDelta = Math.round(Number(evalExpr(String(rolled.values.stressExpr), evalCtx, { rng, helpers: evalHelpers }).value ?? 0));
+        if (sDelta !== 0) {
+          const sTx = applyResourceDelta(compiled, store, { targetId: actor.id, resource: 'stress', delta: sDelta, sourceTag: String(act.sourceTag || 'romantic_activity') }, { rng });
+          cues.push(...sTx.cues);
+        }
+      }
     } else {
-      const hRes = executeHookActions(compiled, store, [act], evalCtx, { rng, applyResourceDelta });
+      const hRes = executeHookActions(compiled, store, [act], evalCtx, { rng, applyResourceDelta, helpers: evalHelpers });
       cues.push(...hRes.cues);
     }
+  }
+
+  if (sa.payoutResource && sa.payoutExpr) {
+    const gain = Math.round(Number(evalExpr(sa.payoutExpr, evalCtx, { rng, helpers: evalHelpers }).value ?? 0));
+    if (gain !== 0) {
+      const pTx = applyResourceDelta(compiled, store, { targetId: actor.id, resource: sa.payoutResource, delta: gain, sourceTag: sa.id }, { rng });
+      cues.push(...pTx.cues);
+    }
+  }
+
+  if (attrChanged) {
+    recalcActorResources(compiled, actor, { resetToStart: false, rng });
   }
 
   store.stateRev++;

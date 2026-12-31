@@ -25,10 +25,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const DND55_FULL_MANIFEST = {
-  schemaVersion: 1,
+  schemaVersion: 3,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.15',
+  version: '1.5.18',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -179,6 +179,8 @@ const DND55_FULL_MANIFEST = {
   },
   resolution: {
     defaultCheckId: 'check',
+    defaultDc: 10,
+    opposedProfBonusDerivedKey: 'pb',
     defaultRoundScale: 'combat',
     roundScales: {
       combat: { label: 'Combat (6s)', secondsPerRound: 6 },
@@ -897,6 +899,10 @@ const DND55_FULL_MANIFEST = {
       { key: 'save', description: 'Saving throw against hazard', routeToCheckId: 'save' },
       { key: 'check', description: 'Ability or skill check', routeToCheckId: 'check' },
     ],
+  },
+  appearanceConfig: {
+    flagLookupKeys: ['species', 'background'],
+    imageTagsLabel: 'NAI V5',
   },
   aiPrompts: {
     storyteller: [

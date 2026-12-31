@@ -7,6 +7,7 @@ function clonePayload(store: StoreState): Record<string, any> {
     JSON.stringify({
       activeActorId: store.activeActorId,
       actors: store.actors,
+      ...(store.turns ? { turns: store.turns } : {}),
       tracks: store.tracks,
       relationships: store.relationships,
       decks: store.decks,
@@ -39,6 +40,7 @@ export function undoSnapshot(store: StoreState): boolean {
   const snap = store.snapshots.pop();
   store.activeActorId = snap.activeActorId;
   store.actors = snap.actors;
+  if (snap.turns) store.turns = snap.turns;
   store.tracks = snap.tracks;
   store.relationships = snap.relationships;
   store.decks = snap.decks;

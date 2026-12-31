@@ -248,8 +248,13 @@ export function attemptEscape(
     applyResourceDelta(compiled, store, { targetId: actorId, resource: em.costResource, delta: -cost, sourceTag: method }, { rng });
   }
 
-  const dc = Number(em.dcExpr ? evalExpr(em.dcExpr, ctx, { rng }).value : 12);
-  const roll = typeof opts.fixedRoll === 'number' ? opts.fixedRoll : rng.rollDie(20);
+  const rs = compiled.manifest.restraints;
+  const dc = Number(em.dcExpr ? evalExpr(em.dcExpr, ctx, { rng }).value : (rs?.defaultEscapeDc ?? 12));
+  const tightnessPen = rs?.tightnessPenaltyPerStep
+    ? -Math.max(0, (ar.tightness || 1) - 1) * rs.tightnessPenaltyPerStep
+    : 0;
+  const rawRoll = typeof opts.fixedRoll === 'number' ? opts.fixedRoll : rng.rollDie(20);
+  const roll = rawRoll + tightnessPen;
   if (roll >= dc) {
     const mult = ar.lockState?.locked && rDef.lock?.escapeRateMult ? rDef.lock.escapeRateMult : 1;
     const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
@@ -300,7 +305,7 @@ export function applyZoneDamage(
   if (!actor || !zDef) return { zoneHpAfter: 0, mainLoss: 0, vitalKill: false, disabledDistal: [] };
 
   const computed = getActorComputed(compiled, store, actorId);
-  const mainKey = actor.res.lp !== undefined ? 'lp' : 'hp';
+  const mainKey = compiled.manifest.anatomy?.mainHpResourceKey || (actor.res.lp !== undefined ? 'lp' : 'hp');
   const maxZoneHp = zDef.hpExpr
     ? Math.max(1, Number(evalExpr(zDef.hpExpr, { actor, res: actor.res, resMax: actor.resMax, attr: computed.attr, mod: computed.mod, derived: computed.derived, biometrics: computed.biometrics }).value ?? 10))
     : 10;
@@ -427,7 +432,7 @@ export function computeSlotGroupPenalties(
     const hasPenaltySlots = (group.slots || []).some((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
     if (!hasPenaltySlots && applyTo === 'none') continue;
 
-    if (group.id === 'uniform' && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform)) {
+    if ((group.isUniformGroup ?? group.id === 'uniform') && (itemMods.immuneUniformPenalty || itemMods.actsAsUniform)) {
       out.activeGroups.push({ id: group.id, label: group.label, active: false, penalty: 0, applyTo });
       continue;
     }

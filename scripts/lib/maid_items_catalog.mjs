@@ -86,13 +86,13 @@ const ITEM_MECHANICS = {
   },
   '133': {
     actsAsUniform: true,
-    appearance: { prose: 'wearing a delicate translucent water-soluble maid uniform', imageTags: 'maid dress, sheer maid uniform, frilled apron', slot: 'full_outfit', priority: 80 },
+    appearance: { prose: 'wearing a delicate translucent water-soluble maid uniform', imageTags: '{{outfit_color_prefix}}maid dress, sheer maid uniform, frilled apron', slot: 'full_outfit', priority: 80 },
     narrative: { exposeTo: 'an', proseCue: 'Water-Soluble Uniform: getting wet requires ATH 10+ or melts.', priority: 45 },
   },
   '134': {
     actsAsUniform: true,
     locked: true,
-    appearance: { prose: 'locked inside a buckled Non-Removable Maid Uniform', imageTags: 'maid dress, buckles, locked uniform, frilled apron', slot: 'full_outfit', priority: 81 },
+    appearance: { prose: 'locked inside a buckled Non-Removable Maid Uniform', imageTags: '{{outfit_color_prefix}}maid dress, buckles, locked uniform, frilled apron', slot: 'full_outfit', priority: 81 },
     hooks: [{ id: 'item_134_daily', trigger: 'onDayChange', actions: [{ op: 'delta_resource', target: 'self', resource: 'favor', expr: '2d6', sourceTag: 'item_134' }, { op: 'delta_resource', target: 'self', resource: 'stress', expr: '1d6', sourceTag: 'item_134' }] }],
   },
   '135': { onEquip: [{ op: 'swap_class', target: 'self', toClass: 'Cool', statMods: { Affection: -1, Skill: 1, Will: 1 } }] },
@@ -103,10 +103,10 @@ const ITEM_MECHANICS = {
   '144': { combat: { checkIds: ['combat'], attrSubstitute: { to: 'Skill' } } },
   '145': {
     cursed: true,
-    appearance: { prose: 'dressed in an over-the-top flashy anime cosplayer suit', imageTags: 'cosplay, flashy costume, colorful outfit', slot: 'full_outfit', priority: 80 },
+    appearance: { prose: 'dressed in an over-the-top flashy anime cosplayer suit', imageTags: 'cosplay, flashy costume, colorful outfit', slot: 'full_outfit', priority: 80, occludesSlots: ['outfit_color', 'outfit_color_2'] },
     narrative: { exposeTo: 'memory', proseCue: 'Can only seduce/be seduced by geeky qualities.', priority: 40 },
   },
-  '146': { activeActions: [{ id: 'set_10', label: 'Set Result to 10', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Role-playing Handbook: substituted roll result with 10!'" }] }] },
+  '146': { activeActions: [{ id: 'set_10', label: 'Set Result to 10', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Role-playing Handbook: substituted roll result with 10!'" }] }] },
   '151': { statMods: { Cunning: 1 } },
   '152': { activeActions: [{ id: 'invert', label: 'Invert NPC Attrs', targetRequired: true, actions: [{ op: 'prime_cue', textExpr: "'Reverse Bat: target NPC attributes inverted to (6 - current).'" }] }] },
   '153': { cursed: true, onEquip: [{ op: 'set_explosion', target: 'self', value: 'Montezuma Curse' }] },
@@ -137,9 +137,9 @@ const ITEM_MECHANICS = {
   '164': { statMods: { Skill: 1 } },
   '165': { combat: { checkIds: ['combat'], noDivideStress: true } },
   '166': { combat: { checkIds: ['combat'], attrSubstitute: { from: 'Athletics', to: 'Cunning' } } },
-  '211': { activeActions: [{ id: 'negate', label: 'Negate 1 Attack', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Chivalrous Stand: completely ignored 1 attack!'" }] }] },
+  '211': { activeActions: [{ id: 'negate', label: 'Negate 1 Attack', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Chivalrous Stand: completely ignored 1 attack!'" }] }] },
   '212': { statMods: { Will: 1 }, combat: { checkIds: ['combat'], bonusResultExpr: '0' }, dieMod: 1, dieModWhen: "stage.fields.inCombat == true" },
-  '213': { cursed: true, combat: { checkIds: ['combat'], attrSubstitute: { from: 'Athletics', to: 'Affection' } }, activeActions: [{ id: 'soothe', label: 'Heal Seduced Stress', usesPerSession: 1, targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'item_213' }] }] },
+  '213': { cursed: true, combat: { checkIds: ['combat'], attrSubstitute: { from: 'Athletics', to: 'Affection' } }, activeActions: [{ id: 'soothe', label: 'Heal Seduced Stress', charges: 1, targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'item_213' }] }] },
   '214': { activeActions: [{ id: 'transform', label: 'Free Costume Change', turnOnly: true, opensCostumePicker: { freeCost: true }, actions: [{ op: 'set_flag', target: 'self', key: 'costumeChanged', value: true }, { op: 'prime_cue', textExpr: "'Magical Baton: shout transformation incantation for free costume change!'" }] }] },
   '215': {
     actsAsUniform: true,
@@ -152,7 +152,7 @@ const ITEM_MECHANICS = {
     activeActions: [{
       id: 'vent',
       label: 'Remove 2d6 Stress & Trait',
-      usesPerSession: 1,
+      charges: 1,
       choices: [{ key: 'trait', label: 'Choose Quality', kind: 'options', options: ['Alien', 'Robot'] }],
       actions: [
         { op: 'add_trait', target: 'self', trait: '$choice.trait' },
@@ -170,7 +170,7 @@ const ITEM_MECHANICS = {
   '233': {
     actsAsUniform: true,
     appearance: { prose: 'wearing a radiant crimson-and-gold Phoenix Maid Uniform', imageTags: 'maid dress, red dress, gold trim, phoenix motif', slot: 'full_outfit', priority: 82, occludesSlots: ['outfit_color', 'outfit_color_2'] },
-    activeActions: [{ id: 'rebirth', label: 'Zero Stress (1/sess)', usesPerSession: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-res.stress', sourceTag: 'item_233' }, { op: 'remove_condition', target: 'self', key: 'stress_explosion' }] }],
+    activeActions: [{ id: 'rebirth', label: 'Zero Stress (1/sess)', charges: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-res.stress', sourceTag: 'item_233' }, { op: 'remove_condition', target: 'self', key: 'stress_explosion' }] }],
   },
   '234': { combat: { checkIds: ['combat'], targetExplosion: 'Reform' } },
   '235': {
@@ -181,7 +181,7 @@ const ITEM_MECHANICS = {
     appearance: { prose: 'wearing a colorful luchador wrestling mask', imageTags: 'luchador mask, wrestling mask', slot: 'face_cover', priority: 80, coversSlots: ['headwear', 'hair_style'] },
   },
   '236': { combat: { checkIds: ['combat'], zeroStressOnFail: true } },
-  '241': { activeActions: [{ id: 'auto_hit', label: 'Surprise Auto-Hit', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Artificial Arm: first combat attack automatically succeeds!'" }] }] },
+  '241': { activeActions: [{ id: 'auto_hit', label: 'Surprise Auto-Hit', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Artificial Arm: first combat attack automatically succeeds!'" }] }] },
   '242': { combat: { checkIds: ['combat'], when: 'defender && defender.flags.isEvil == true', bonusResultExpr: '0' } },
   '243': { combat: { checkIds: ['combat'], rollMode: 'advantage' } },
   '244': {
@@ -191,7 +191,7 @@ const ITEM_MECHANICS = {
   },
   '245': { combat: { checkIds: ['combat'], allowedAttrs: ['Affection', 'Will', 'Cunning'] } },
   '246': { cursed: true, stressTakenMult: 2, petTemplate: { name: 'Demonic War Elephant', attrs: { Athletics: 4, Will: 4 }, spirit: 15 } },
-  '251': { activeActions: [{ id: 'first_hit', label: 'Unopposed First Attack', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Annelids: first attack auto-hits unopposed.'" }] }] },
+  '251': { activeActions: [{ id: 'first_hit', label: 'Unopposed First Attack', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Annelids: first attack auto-hits unopposed.'" }] }] },
   '252': { cursed: true, combat: { dieRemap: { '6': 0 } } },
   '253': { petTemplate: { name: 'Pioneer Robot', attrs: { Athletics: 4, Affection: 4, Skill: 4, Cunning: 4, Luck: 4, Will: 4 }, spirit: 40 } },
   '254': {
@@ -208,7 +208,7 @@ const ITEM_MECHANICS = {
     actsAsUniform: true,
     appearance: {
       prose: 'wearing a frilled lace maid swimsuit with a waterproof headdress',
-      imageTags: 'maid bikini, frilled swimsuit, lace trim',
+      imageTags: '{{outfit_color_prefix}}maid bikini, frilled swimsuit, lace trim',
       slot: 'full_outfit',
       priority: 82,
       parts: [{ slot: 'headwear', priority: 82, showBeneath: true, imageTags: 'waterproof headdress' }],
@@ -225,7 +225,7 @@ const ITEM_MECHANICS = {
       occludesSlots: ['outfit_color', 'outfit_color_2'],
       parts: [{ slot: 'aura', priority: 80, imageTags: 'dark aura' }],
     },
-    activeActions: [{ id: 'dark_strike', label: '2d6 Dark Attack', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Dark Battle Dress: call attack name and roll 2d6!'" }] }],
+    activeActions: [{ id: 'dark_strike', label: '2d6 Dark Attack', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Dark Battle Dress: call attack name and roll 2d6!'" }] }],
   },
   '311': {
     appearance: { prose: 'wearing a twin-thruster Rocket Pack strapped to her back', imageTags: 'jetpack, rocket pack, thrusters', slot: 'back', priority: 78 },
@@ -283,7 +283,7 @@ const ITEM_MECHANICS = {
   },
   '334': {
     actsAsUniform: true,
-    appearance: { prose: 'clad in an armored third-stage transforming maid uniform', imageTags: 'battle maid, armored dress, sci-fi armor, mecha musume', slot: 'full_outfit', priority: 82, coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'] },
+    appearance: { prose: 'clad in an armored third-stage transforming maid uniform', imageTags: 'battle maid, {{outfit_color_prefix}}armored dress, sci-fi armor, mecha musume', slot: 'full_outfit', priority: 82, coversSlots: ['shoulders', 'arms', 'forearms', 'legs_armor'] },
     modes: [
       { id: 'operations', label: 'Operations', statMods: { Athletics: 1, Affection: -1 } },
       { id: 'flight', label: 'Flight', statMods: { Luck: 1, Will: -1 } },
@@ -323,7 +323,7 @@ const ITEM_MECHANICS = {
     activeActions: [{
       id: 'release',
       label: 'Sealed Power (5m -> Exp)',
-      usesPerSession: 1,
+      charges: 1,
       choices: [{ key: 'attr', label: 'Choose Attribute', kind: 'attribute' }],
       actions: [{
         op: 'add_timed_effect',
@@ -338,7 +338,7 @@ const ITEM_MECHANICS = {
   },
   '411': { activeActions: [{ id: 'summon', label: 'Summon Horror', actions: [{ op: 'spawn_actor', name: 'Horror From Beyond', role: 'npc', defaultAttr: 6, spirit: 15 }] }] },
   '412': { narrative: { exposeTo: 'memory', proseCue: 'DekaBen: instant meal for everyone.', priority: 20 } },
-  '413': { activeActions: [{ id: 'play', label: 'Music Box (-3d6S)', usesPerSession: 2, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-3d6', sourceTag: 'item_413' }] }] },
+  '413': { activeActions: [{ id: 'play', label: 'Music Box (-3d6S)', charges: 2, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-3d6', sourceTag: 'item_413' }] }] },
   '414': { narrative: { exposeTo: 'an', proseCue: '+1 die when calling out a new unique attack name.', priority: 35 } },
   '415': { activeActions: [{ id: 'gong', label: 'Challenge Gong', actions: [{ op: 'prime_cue', textExpr: "'Challenge Gong: Athletics-only match! Caller acts as referee.'" }] }] },
   '416': {
@@ -352,8 +352,8 @@ const ITEM_MECHANICS = {
   },
   '421': { activeActions: [{ id: 'read', label: 'Letter Home (Save)', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '(derived.spirit - 1) - res.stress', sourceTag: 'item_421' }] }] },
   '422': { activeActions: [{ id: 'link', label: 'Mirror Stress (-1d6F)', targetRequired: true, costResource: 'favor', costExpr: '1d6', actions: [{ op: 'mirror_resource', from: 'self', to: 'target', resource: 'stress', sourceKey: 'straw_doll' }] }] },
-  '423': { activeActions: [{ id: 'copy', label: 'Copy Power/Item', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Copycat: copy any visible Maid Power or Item once.'" }] }] },
-  '424': { activeActions: [{ id: 'write', label: 'Juicy Diary (-20S)', usesPerSession: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-20', sourceTag: 'item_424' }] }] },
+  '423': { activeActions: [{ id: 'copy', label: 'Copy Power/Item', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Copycat: copy any visible Maid Power or Item once.'" }] }] },
+  '424': { activeActions: [{ id: 'write', label: 'Juicy Diary (-20S)', charges: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-20', sourceTag: 'item_424' }] }] },
   '425': { activeActions: [{ id: 'flip', label: 'Decisive Coin', actions: [{ op: 'prime_cue', textExpr: "'Decisive Coin: 50/50 coin flip settles combat with 0 Stress.'" }] }] },
   '426': { cursed: true, activeActions: [{ id: 'write_name', label: 'Shinigami Notebook', actions: [{ op: 'prime_cue', textExpr: "'Shinigami Notebook: roll Luck 8+ or suffer fatal backlash!'" }] }] },
   '431': {
@@ -370,7 +370,7 @@ const ITEM_MECHANICS = {
   '433': {
     cursed: true,
     locked: true,
-    appearance: { prose: 'locked in an impervious Adamantium Chastity Belt', imageTags: 'chastity belt, metal belt, padlock', slot: 'pelvis_gear', priority: 88 },
+    appearance: { prose: 'locked in an impervious Adamantium Chastity Belt', imageTags: 'chastity belt, metal belt, padlock', throughImageTags: 'chastity belt visible through clothes', slot: 'pelvis_gear', priority: 88 },
     narrative: { exposeTo: 'an', proseCue: 'Adamantium Chastity Belt: blocks/resists all seduction; DC 12 to remove.', priority: 55 },
   },
   '434': {
@@ -386,7 +386,7 @@ const ITEM_MECHANICS = {
   '441': { petTemplate: { name: 'Trained Cockroaches', attrs: { Athletics: 1, Affection: 1, Skill: 1, Cunning: 1, Luck: 1, Will: 1 }, spirit: 5 } },
   '442': { petTemplate: { name: 'Mecha Beast', attrs: { Athletics: 4, Affection: 4, Skill: 4, Cunning: 4, Luck: 4, Will: 4 }, spirit: 10 } },
   '443': { petTemplate: { name: 'Protein Brothers', attrs: { Athletics: 2, Affection: 2, Skill: 2, Cunning: 2, Luck: 2, Will: 2 }, spirit: 15 } },
-  '444': { activeActions: [{ id: 'plush', label: 'Damaged Plushie', usesPerSession: 1, actions: [{ op: 'prime_cue', textExpr: "'Damaged Plushie: choose target resistance attribute for Seduction.'" }] }] },
+  '444': { activeActions: [{ id: 'plush', label: 'Damaged Plushie', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Damaged Plushie: choose target resistance attribute for Seduction.'" }] }] },
   '445': { narrative: { exposeTo: 'memory', proseCue: 'The Holy Grail: purely symbolic cup (no bonus).', priority: 10 } },
   '446': {
     activeActions: [{
@@ -437,7 +437,7 @@ const ITEM_MECHANICS = {
         label: 'Giant (20x height)',
         durationMinutes: 30,
         statMods: { Athletics: 3, Will: 3 },
-        disabledAttrs: ['Skill', 'Luck'],
+        attributeOverrides: { Skill: { disable: true }, Luck: { disable: true } },
         appearance: { prose: 'towering at twenty times her normal height', imageTags: 'giantess, huge, towering', slot: 'size', priority: 88 },
       }],
     }],
@@ -454,7 +454,7 @@ const ITEM_MECHANICS = {
         label: 'Shrunk (1/10 height)',
         durationMinutes: 30,
         statMods: { Skill: 3, Luck: 3 },
-        disabledAttrs: ['Athletics', 'Will'],
+        attributeOverrides: { Athletics: { disable: true }, Will: { disable: true } },
         appearance: {
           prose: 'shrunk down to a tiny tenth of her height',
           imageTags: 'shrunken, tiny, miniature',
@@ -498,7 +498,7 @@ const ITEM_MECHANICS = {
     },
     onEquip: [{ op: 'add_trait', target: 'self', trait: 'Puppy Girl' }, { op: 'set_explosion', target: 'self', value: 'Get Teased by Others' }],
   },
-  '535': { activeActions: [{ id: 'call', label: 'Friend (-1d6S)', usesPerSession: 2, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-1d6', sourceTag: 'item_535' }] }] },
+  '535': { activeActions: [{ id: 'call', label: 'Friend (-1d6S)', charges: 2, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-1d6', sourceTag: 'item_535' }] }] },
   '536': { petTemplate: { name: 'Grecian Snake', attrs: { Athletics: 3 }, spirit: 10 } },
   '541': { activeActions: [{ id: 'frame', label: 'Frame Rival (-4d6F)', targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'favor', expr: '-4d6', sourceTag: 'item_541' }] }] },
   '542': {
@@ -531,7 +531,7 @@ const ITEM_MECHANICS = {
       actions: [{ op: 'swap_class', target: 'self', fromClasses: ['Lolita'], toClass: '$choice.type' }],
     }],
   },
-  '555': { activeActions: [{ id: 'comfort', label: 'Violet Rose (-20S)', usesPerSession: 1, targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-20', sourceTag: 'item_555' }] }] },
+  '555': { activeActions: [{ id: 'comfort', label: 'Violet Rose (-20S)', charges: 1, targetRequired: true, actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-20', sourceTag: 'item_555' }] }] },
   '556': { activeActions: [{ id: 'win', label: 'Fan Survey (+3d6F, 0S)', consumable: true, actions: [{ op: 'delta_resource', target: 'self', resource: 'favor', expr: '3d6', sourceTag: 'item_556' }, { op: 'delta_resource', target: 'self', resource: 'stress', expr: '-res.stress', sourceTag: 'item_556' }] }] },
   '561': {
     activeActions: [{
@@ -594,7 +594,7 @@ const ITEM_MECHANICS = {
   '636': { activeActions: [{ id: 'play', label: 'Pipe Organ (-2d6S all)', actions: [{ op: 'delta_all_resource', resource: 'stress', expr: '-2d6', sourceTag: 'item_636' }] }] },
   '641': { petTemplate: { name: 'Doberman', attrs: { Athletics: 3, Affection: 3, Skill: 3, Cunning: 3, Luck: 3, Will: 3 }, spirit: 10 } },
   '642': { petTemplate: { name: 'Crocodile Plushie', attrs: { Athletics: 3, Affection: 3, Skill: 3, Cunning: 3, Luck: 3, Will: 3 }, spirit: 10 } },
-  '643': { allowedRoles: ['master'], activeActions: [{ id: 'nuke', label: 'Military Might (+1 PS)', usesPerSession: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'powerSources', expr: '1', sourceTag: 'item_643' }] }] },
+  '643': { allowedRoles: ['master'], activeActions: [{ id: 'nuke', label: 'Military Might (+1 PS)', charges: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'powerSources', expr: '1', sourceTag: 'item_643' }] }] },
   '654': { cursed: true, stressCapExpr: 'derived.spirit - 1', blockResourceGain: ['favor'] },
   '662': {
     activeActions: [{

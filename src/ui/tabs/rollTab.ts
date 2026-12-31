@@ -22,7 +22,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
   const attrs = actor ? getEffectiveAttributes(compiled, actor) : (compiled.manifest.attributes || []);
   const draft = store.ui.rollDraft || {};
   const activeAttr = draft.attr || attrs[0]?.key || '';
-  const activeDc = draft.dc ?? 6;
+  const activeDc = draft.dc ?? compiled.manifest.resolution?.defaultDc ?? 6;
   const slotPen = actor ? computeSlotGroupPenalties(compiled, store, actor.id) : { dieMod: 0, resultMod: 0 };
 
   const out: any[] = [];
@@ -74,7 +74,7 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
       uiRow([
         uiText(`${activeAttr} (${actor?.attr[activeAttr] ?? 0}) · DC ${activeDc}${penBit}${boostBit}`, { fontSize: UI_FONT.md, flex: '1' }),
         ...(rb.showBoostToggle
-          ? [uiBtn('+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
+          ? [uiBtn(rb.boostLabel || '+1 Die (1d6)', () => actions.onRunCommandString?.('/boost die'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' })]
           : []),
       ])
     );
@@ -108,10 +108,14 @@ export function renderRollTab(compiled: CompiledRuleset, store: StoreState, acti
     );
   }
 
-  const tables = Object.values(compiled.manifest.tables || {})
-    .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
-    .slice(0, 6);
-  const decks = Object.values(compiled.manifest.decks || {});
+  const tables = compiled.featureFlags?.tables === false
+    ? []
+    : Object.values(compiled.manifest.tables || {})
+        .sort((a, b) => tablePriority(a.id) - tablePriority(b.id))
+        .slice(0, 6);
+  const decks = compiled.featureFlags?.decks === false
+    ? []
+    : Object.values(compiled.manifest.decks || {});
   const drawerItems: any[] = [];
   for (const t of tables) {
     drawerItems.push(uiBtn(`Roll ${t.label}`, () => actions.onRollTable?.(t.id), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }));

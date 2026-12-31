@@ -14,6 +14,7 @@ export interface CheckResult {
   total: number;
   outcomeId: string;
   outcomeLabel: string;
+  resultSummary?: string;
   secondaryOutcomeIds: string[];
   channels: Record<string, any>;
   axes: Record<string, number>;
@@ -162,6 +163,29 @@ export function runCheck(
         (e) => e.edgeType === edgeType && e.from === fromId && e.to === toId && e.value > 0
       );
     },
+    edgeValue: (edgeType: string, fromRef: string, toRef: string) => {
+      const resolveRef = (ref: string) =>
+        ref === 'self' ? actorId : ref === 'target' ? (defender?.id || '') : ref;
+      const fromId = resolveRef(fromRef);
+      const toId = resolveRef(toRef);
+      if (!fromId || !toId) return 0;
+      const found = store.relationships.find(
+        (e) => e.edgeType === edgeType && e.from === fromId && e.to === toId
+      );
+      return found ? Number(found.value || 0) : 0;
+    },
+    hasCondition: (key: string) => (actor.conditions || []).some((c) => c.key === key),
+    hasPower: (name: string) => {
+      const q = String(name || '').toLowerCase();
+      const ps = actor.flags?.powers;
+      return (Array.isArray(ps) && ps.some((p: any) => String(p || '').toLowerCase() === q)) || (actor.traits || []).some((t) => String(t || '').toLowerCase() === q);
+    },
+    hasItem: (keyOrCode: string) => {
+      const q = String(keyOrCode || '').trim().toLowerCase();
+      return (actor.inventory || []).some((i: any) => String(i?.key || '').toLowerCase() === q || String(i?.key || '').toLowerCase() === `item_${q}` || String(i?.name || '').toLowerCase() === q);
+    },
+    includesText: (str: any, substr: string) =>
+      String(str ?? '').toLowerCase().includes(String(substr ?? '').toLowerCase()),
     hasArchetype: (targetObj: any, name: string) => {
       const low = String(name || '').trim().toLowerCase();
       if (!low || !Array.isArray(targetObj?.archetypes)) return false;
@@ -169,23 +193,38 @@ export function runCheck(
     },
   };
 
+  const pendingCheckMod = actor?.flags?.pendingCheckMod;
+  const pDieMod = pendingCheckMod ? (Number(pendingCheckMod.dieMod) || 0) : 0;
+  const pAttrMod = pendingCheckMod ? (Number(pendingCheckMod.attrMod) || 0) : 0;
+  const pResMod = pendingCheckMod ? (Number(pendingCheckMod.resultMod) || 0) : 0;
+  if (pendingCheckMod) {
+    delete actor.flags.pendingCheckMod;
+    if (actorId === store.activeActorId && store.ui.rollDraft) {
+      store.ui.rollDraft.boostDie = 0;
+      store.ui.rollDraft.boostAttr = 0;
+    }
+  }
   const slotPen = computeSlotGroupPenalties(compiled, store, actorId);
   const baseCtx: Record<string, any> = {
     actor,
     self: actor,
     defender: defender ? { ...defender, derived: defenderComputed?.derived, attr: defenderComputed?.attr, mod: defenderComputed?.mod } : undefined,
     attr: computed.attr,
+    attrDieSizes: computed.attrDieSizes,
     mod: computed.mod,
     derived: computed.derived,
     biometrics: computed.biometrics,
     res: actor.res,
+    flags: actor.flags || {},
+    world: store.world,
+    stage: store.stage,
     capabilities: computed.capabilities,
     choice,
-    effectiveAttr,
+    effectiveAttr: effectiveAttr + pAttrMod,
     defenderAttr: opts.defenderAttr ?? (defenderComputed && effectiveAttrKey ? (defenderComputed.attr[effectiveAttrKey] ?? 0) : 0),
-    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0),
-    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0),
-    dc: opts.dc ?? 10,
+    dieMod: (opts.dieMod ?? 0) + slotPen.dieMod + (itemMods?.dieMod ?? 0) + pDieMod,
+    resultMod: (opts.resultMod ?? 0) + slotPen.resultMod + (itemMods?.resultMod ?? 0) + pResMod,
+    dc: opts.dc ?? cDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 10,
     bp: opts.bp ?? 0,
     sim: {},
   };
@@ -227,10 +266,15 @@ export function runCheck(
   };
   for (const cm of activeCombatMods) {
     if (typeof cm.dieMod === 'number') baseCtx.dieMod += cm.dieMod;
+    if (cm.dieModExpr) baseCtx.dieMod += Number(evalExpr(cm.dieModExpr, baseCtx, { rng, helpers }).value ?? 0);
+    if (typeof cm.resultMod === 'number') baseCtx.resultMod += cm.resultMod;
+    if (cm.resultModExpr) baseCtx.resultMod += Number(evalExpr(cm.resultModExpr, baseCtx, { rng, helpers }).value ?? 0);
   }
   for (const m of matchedMods) {
     if (typeof m.dieMod === 'number') baseCtx.dieMod += m.dieMod;
+    if (m.dieModExpr) baseCtx.dieMod += Number(evalExpr(m.dieModExpr, baseCtx, { rng, helpers }).value ?? 0);
     if (typeof m.resultMod === 'number') baseCtx.resultMod += m.resultMod;
+    if (m.resultModExpr) baseCtx.resultMod += Number(evalExpr(m.resultModExpr, baseCtx, { rng, helpers }).value ?? 0);
     if (Array.isArray(m.onStartActions) && m.onStartActions.length > 0) {
       runOrDefer(m.onStartActions, baseCtx);
     }
@@ -376,9 +420,11 @@ export function runCheck(
     }
   }
 
+  const DEFAULT_FAIL_IDS = ['fail', 'lose', 'rejected', 'auto_fail', 'fumble', 'crit_fail'];
   // Outcomes
   let outcomeId = 'ok';
   let outcomeLabel = 'OK';
+  let matchedOutcomeDef: any;
   const outputs: Record<string, any> = {};
   const itemMutations: Array<{ prop: string; value: any }> = [];
   if (Array.isArray(cDef.outcomes) && cDef.outcomes.length > 0) {
@@ -386,6 +432,7 @@ export function runCheck(
       if (evalExpr(compiled.astCache.get(o.when) ?? o.when, baseCtx, { rng, helpers }).value) {
         outcomeId = o.id;
         outcomeLabel = o.label;
+        matchedOutcomeDef = o;
         if (o.outputs) {
           for (const [ok, oExpr] of Object.entries(o.outputs)) {
             outputs[ok] = evalExpr(oExpr, baseCtx, { rng, helpers }).value;
@@ -411,19 +458,30 @@ export function runCheck(
   if (autoFailHit) {
     outcomeId = 'auto_fail';
     outcomeLabel = autoFailedFace ? 'Auto-Fail (Fumble)' : 'Auto-Fail';
+    matchedOutcomeDef = undefined;
   } else if (autoWinHit) {
     outcomeId = 'auto_win';
     outcomeLabel = 'Auto-Win';
+    matchedOutcomeDef = undefined;
   }
 
+  const isFailOutcome =
+    typeof matchedOutcomeDef?.isFailure === 'boolean'
+      ? matchedOutcomeDef.isFailure
+      : DEFAULT_FAIL_IDS.includes(outcomeId);
+
   // Execute modifier onFailActions when check fails/loses/is rejected
-  if (['fail', 'lose', 'rejected', 'auto_fail', 'fumble', 'crit_fail'].includes(outcomeId)) {
+  if (isFailOutcome) {
     for (const m of matchedMods) {
       if (Array.isArray(m.onFailActions) && m.onFailActions.length > 0) {
         runOrDefer(m.onFailActions, baseCtx);
       }
     }
   }
+
+  const resultSummary = matchedOutcomeDef?.resultSummaryExpr
+    ? String(evalExpr(matchedOutcomeDef.resultSummaryExpr, baseCtx, { rng, helpers }).value ?? '').trim() || undefined
+    : undefined;
 
   // Secondary outcomes
   const secondaryOutcomeIds: string[] = [];
@@ -454,6 +512,7 @@ export function runCheck(
     total,
     outcomeId,
     outcomeLabel,
+    ...(resultSummary ? { resultSummary } : {}),
     secondaryOutcomeIds,
     channels: ch,
     axes,

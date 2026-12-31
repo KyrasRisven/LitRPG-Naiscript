@@ -150,7 +150,8 @@ export function buildMemoryBlock(
       lines.push({ text: `Appearance: ${appearance.prose}`, priority: 885 });
     }
     if (appearance.imageTags && ctxCfg?.includeImageTagsInMemory === true) {
-      lines.push({ text: `Image Tags (NAI V5): ${appearance.imageTags}`, priority: 860 });
+      const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
+      lines.push({ text: `Image Tags (${imgLabel}): ${appearance.imageTags}`, priority: 860 });
     }
     if (!actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()) {
       lines.push({ text: `AI Behavior: ${f.aiBehaviorHint.trim()}`, priority: 878 });
@@ -180,7 +181,7 @@ export function buildMemoryBlock(
     const intactSummaries: string[] = [];
     for (const group of getEffectiveSlotGroups(compiled, actor)) {
       if (!group.memorySummaryWhenIntact || !Array.isArray(group.slots) || group.slots.length === 0) continue;
-      if (actor.flags?.costumeChanged && group.id === 'uniform') {
+      if (actor.flags?.costumeChanged && (group.isUniformGroup ?? group.id === 'uniform')) {
         for (const s of group.slots) suppressedSlots.add(s.key);
         continue;
       }
@@ -293,8 +294,10 @@ export function buildMemoryBlock(
       priority: 840,
     });
   }
-  for (const rel of view.inSceneRelations) {
-    lines.push({ text: rel.text, priority: rel.priority });
+  if (compiled.featureFlags?.relationships !== false) {
+    for (const rel of view.inSceneRelations) {
+      lines.push({ text: rel.text, priority: rel.priority });
+    }
   }
   if (actor && computed) {
     const evalCtx = {

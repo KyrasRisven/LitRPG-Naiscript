@@ -126,7 +126,7 @@ test('M1: deps extracts identifiers and topo-sorts formulas, rejecting cycles', 
   );
 });
 
-test('M1: merge resolves extends inheritance by key and infers disabledModules', async () => {
+test('M1: merge resolves extends inheritance by key and infers modules', async () => {
   const { resolveManifestExtends, isFeatureEnabled } = await loadSrc('manifest/merge.ts');
   const merged = resolveManifestExtends(ERO_TRAP_OVERLAY_MANIFEST, { dnd55_srd: DND55_MANIFEST });
   assert.equal(merged.attributes.length, 6);
@@ -134,6 +134,88 @@ test('M1: merge resolves extends inheritance by key and infers disabledModules',
   assert.ok(merged.resources.some((r) => r.key === 'arousal'));
   assert.equal(isFeatureEnabled(merged, 'deathSaves'), false);
   assert.equal(isFeatureEnabled(merged, 'restraints'), true);
+});
+
+test('M1: merge preserves base classes, items, facilities, modules, and aiTurnPlanner actionLocks on extends', async () => {
+  const { resolveManifestExtends } = await loadSrc('manifest/merge.ts');
+  const base = {
+    ...DND55_MANIFEST,
+    modules: { a: true, b: true },
+    classes: { fighter: { key: 'fighter', label: 'Fighter' } },
+    items: { sword: { key: 'sword', name: 'Sword', summary: 'Sharp' } },
+    facilities: { inn: { key: 'inn', name: 'Inn', summary: 'Rest' } },
+    aiTurnPlanner: { actionLocks: [{ id: 'l1', when: 'false', cueTemplate: 'L1' }] },
+  };
+  const overlay = {
+    schemaVersion: 1,
+    extends: 'dnd55_srd',
+    id: 'ext_test',
+    name: 'Ext',
+    version: '1.0.0',
+    description: 'Ext',
+    lorebookModeDefault: 'merge',
+    modules: { b: false, c: true },
+    classes: { wizard: { key: 'wizard', label: 'Wizard' } },
+    items: { wand: { key: 'wand', name: 'Wand', summary: 'Magic' } },
+    facilities: { forge: { key: 'forge', name: 'Forge', summary: 'Smith' } },
+    aiTurnPlanner: { actionLocks: [{ id: 'l2', when: 'false', cueTemplate: 'L2' }] },
+  };
+  const merged = resolveManifestExtends(overlay, { dnd55_srd: base });
+  assert.deepEqual(merged.modules, { a: true, b: false, c: true });
+  assert.ok(merged.classes.fighter && merged.classes.wizard);
+  assert.ok(merged.items.sword && merged.items.wand);
+  assert.ok(merged.facilities.inn && merged.facilities.forge);
+  assert.equal(merged.aiTurnPlanner.actionLocks.length, 2);
+});
+
+test('M1: ConditionDef statMods, statMults, opposing suspension, and onExpire run cleanly', async () => {
+  const { compileRuleset } = await loadSrc('manifest/compiler.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { applyCondition, advanceTimeMinutes } = await loadSrc('engine/timeAndSafety.ts');
+
+  const manifest = structuredClone(DND55_MANIFEST);
+  manifest.conditions = {
+    weakened: {
+      key: 'weakened',
+      label: 'Weakened',
+      opposes: ['empowered'],
+      statMods: { STR: -2 },
+      statMults: { DEX: 0.5 },
+      onExpire: [{ op: 'prime_cue', textExpr: "'Weakened faded!'" }],
+    },
+    empowered: { key: 'empowered', label: 'Empowered', opposes: ['weakened'] },
+  };
+  const compiled = compileRuleset(manifest);
+  const store = createInitialStore(compiled, { actorName: 'Hero' });
+  const id = store.activeActorId;
+  store.actors[id].attr.STR = 14;
+  store.actors[id].attr.DEX = 12;
+  store.stateRev++;
+
+  applyCondition(compiled, store, id, 'weakened', { duration: 10, unit: 'minutes' });
+  let c = getActorComputed(compiled, store, id);
+  assert.equal(c.attr.STR, 12);
+  assert.equal(c.attr.DEX, 6);
+
+  // Opposing condition suspends weakened statMods/statMults
+  applyCondition(compiled, store, id, 'empowered', { duration: 5, unit: 'minutes' });
+  c = getActorComputed(compiled, store, id);
+  assert.equal(c.attr.STR, 14);
+  assert.equal(c.attr.DEX, 12);
+
+  // Advancing 5m expires empowered -> weakened resumes
+  advanceTimeMinutes(compiled, store, 5);
+  c = getActorComputed(compiled, store, id);
+  assert.equal(c.attr.STR, 12);
+  assert.equal(c.attr.DEX, 6);
+
+  // Advancing another 5m expires weakened -> restores stats and fires onExpire
+  advanceTimeMinutes(compiled, store, 5);
+  c = getActorComputed(compiled, store, id);
+  assert.equal(c.attr.STR, 14);
+  assert.equal(c.attr.DEX, 12);
+  assert.equal(store.ui.primedCue, 'Weakened faded!');
 });
 
 test('M1: validator passes valid manifests and catches bad ASTs, missing checkIds, and cycles', async () => {

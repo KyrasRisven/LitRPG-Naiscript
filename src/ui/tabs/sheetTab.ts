@@ -383,10 +383,11 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         })
       );
     }
+    const imgLabel = compiled.manifest.appearanceConfig?.imageTagsLabel || 'NAI V5';
     if (appearance.imageTags) {
-      appLines.push(uiText(`NAI V5: ${appearance.imageTags}`, { fontSize: UI_FONT.sm, opacity: '0.9' }));
+      appLines.push(uiText(`${imgLabel}: ${appearance.imageTags}`, { fontSize: UI_FONT.sm, opacity: '0.9' }));
       copyBtns.push(
-        uiBtn('Copy NAI V5', () => actions.onCopyText?.(appearance.imageTags, 'NAI V5 tags'), {
+        uiBtn(`Copy ${imgLabel}`, () => actions.onCopyText?.(appearance.imageTags, `${imgLabel} tags`), {
           ...UI_THEME.accentBtn,
           fontSize: UI_FONT.xs,
           padding: '2px 5px',
@@ -397,7 +398,7 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     if (copyBtns.length > 0) {
       appLines.push(uiRow(copyBtns, { marginTop: '3px' }));
     }
-    out.push(uiSection('Appearance & NAI V5', appLines, 'ui.sheet.appearance', true));
+    out.push(uiSection(`Appearance & ${imgLabel}`, appLines, 'ui.sheet.appearance', true));
   }
 
   const roleKeys = Object.keys(compiled.manifest.roles || {});

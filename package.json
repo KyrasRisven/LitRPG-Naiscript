@@ -1,6 +1,6 @@
 {
   "name": "litrpg-naiscript",
-  "version": "0.1.40",
+  "version": "0.1.50",
   "private": true,
   "type": "module",
   "description": "Dynamic Lorebook-loadable tabletop RPG interpreter for NovelAI (naiscript-1.0).",
@@ -13,6 +13,7 @@
     "bump:minor": "node scripts/build.mjs --bump=minor",
     "bump:major": "node scripts/build.mjs --bump=major",
     "check:version": "node scripts/check_version.mjs",
+    "check:manifest-ref": "node scripts/check_manifest_reference.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "node scripts/build.mjs && node --test tests/*.test.mjs"
   },

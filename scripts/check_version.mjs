@@ -13,6 +13,7 @@ import {
   normalizeNaiscriptBody,
   sha256,
 } from './lib/versioning.mjs';
+import { checkManifestReference } from './check_manifest_reference.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG_FILE = path.join(ROOT, 'package.json');
@@ -158,6 +159,11 @@ if (CHECK_STAGED) {
       }
     }
   }
+}
+
+const refCheck = checkManifestReference({ root: ROOT, staged: CHECK_STAGED });
+if (!refCheck.ok) {
+  fail(`docs/rules_manifest_reference.md is out of sync:\n  - ${refCheck.errors.join('\n  - ')}`);
 }
 
 console.log(`[check_version] OK — interpreter v${pkg.version} in sync${CHECK_STAGED ? ' (staged check passed)' : ''}.`);

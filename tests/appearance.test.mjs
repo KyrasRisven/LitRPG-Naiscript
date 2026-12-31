@@ -45,7 +45,9 @@ test('Maid RPG appearance aggregates prose and NovelAI Diffusion V5 tags across 
   assert.ok(base.imageTags.includes('maid headdress'));
   assert.ok(base.imageTags.includes('cat ears'));
   assert.ok(base.imageTags.includes('glasses'));
-  assert.ok(base.imageTags.includes('navy theme'));
+  assert.ok(base.imageTags.includes('navy and gold maid dress'), `Expected prepended outfit color on maid dress: ${base.imageTags}`);
+  assert.ok(base.imageTags.includes('navy and gold pleated skirt'), `Expected prepended outfit color on pleated skirt: ${base.imageTags}`);
+  assert.ok(!base.imageTags.includes('navy theme') && !base.imageTags.includes('navy accents') && !base.imageTags.includes('gold trim') && !base.imageTags.includes('gold accents'), `Standalone color tags should not leak: ${base.imageTags}`);
   assert.ok(base.imageTags.includes('holding mop/broom'));
 
   // Unequipping headdress removes headdress tags live
@@ -347,7 +349,7 @@ test('Birthday Suit emits explicit nude tags and suppresses uniform, underwear, 
   assert.ok(!tags.includes('maid'), `Stray maid tag leaked: ${app.imageTags}`);
   assert.ok(!tags.includes('maid headdress'), `Headdress tag leaked: ${app.imageTags}`);
   assert.ok(!tags.includes('alternate costume'), `Alternate costume tag leaked: ${app.imageTags}`);
-  assert.ok(!tags.includes('navy theme') && !tags.includes('white trim') && !app.imageTags.includes('accents'), `Outfit color tags leaked: ${app.imageTags}`);
+  assert.ok(!tags.includes('navy theme') && !tags.includes('white trim') && !tags.includes('navy and white') && !app.imageTags.includes('accents'), `Outfit color tags leaked: ${app.imageTags}`);
 
   // Stacking multiple sensitive costumes emits only ONE rating:sensitive tag
   equipCostume(compiled, store, maid.id, 'c2_22');
@@ -560,7 +562,7 @@ test('Canonical appearance slots validate strictly, enforce single winner per ex
   equipCostume(compiled, nStore, nId, 'c1_31');
   const nurseTags = buildCharacterAppearance(compiled, nStore).imageTags;
   assert.ok(nurseTags.includes('nurse') && !nurseTags.includes('holding katana'));
-  assert.ok(!nurseTags.includes('purple theme') && !nurseTags.includes('pink trim'));
+  assert.ok(!nurseTags.includes('purple theme') && !nurseTags.includes('pink trim') && !nurseTags.includes('purple and pink'));
 
   const rStore = createInitialStore(compiled, { actorName: 'Saki' });
   const rId = rStore.activeActorId;
@@ -802,7 +804,7 @@ test('Recategorized Maid RPG & D&D 5.5 wearables, restraints, species, and class
   grantCatalogItem(mCompiled, tStore, tId, '163');
   const towelApp = buildCharacterAppearance(mCompiled, tStore);
   assert.equal(towelApp.imageRating, 'sensitive');
-  assert.ok(towelApp.imageTags.includes('bath towel') && !towelApp.imageTags.includes('purple theme'));
+  assert.ok(towelApp.imageTags.includes('bath towel') && !towelApp.imageTags.includes('purple theme') && !towelApp.imageTags.includes('purple and pink'));
 
   // #215 Food Mascot Suit uses full_enclosure
   const fmStore = createInitialStore(mCompiled, { actorName: 'Saki' });
@@ -897,4 +899,279 @@ test('Recategorized Maid RPG & D&D 5.5 wearables, restraints, species, and class
   drStore.stateRev++;
   drt = buildCharacterAppearance(dCompiled, drStore).imageTags;
   assert.ok(drt.includes('unconscious') && !drt.includes('bound pose'));
+});
+
+test('Maid RPG outfit colors directly prepend main clothing tags instead of emitting floating theme/accent/trim tags', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { equipCostume, grantCatalogItem } = await loadSrc('engine/itemsFacilities.ts');
+  const { setSlotDamaged } = await loadSrc('engine/bodyGear.ts');
+
+  const loaded = await loadManifestFromLorebook(createMockApi({ categories: maidLb.categories, entries: maidLb.entries }).api, {});
+  assert.equal(loaded.ok, true, `Validation errors: ${loaded.errors.join('; ')}`);
+  const compiled = loaded.compiled;
+
+  // Validator rejects non-string colorValue
+  const badColor = structuredClone(compiled.manifest);
+  badColor.tables.maid_colors.appearanceTemplate.colorValue = 123;
+  assert.equal(validateManifest(badColor).ok, false);
+
+  const makeMaid = () => {
+    const store = createInitialStore(compiled, { actorName: 'Koharu' });
+    const id = store.activeActorId;
+    const actor = store.actors[id];
+    actor.res.favor = 100;
+    actor.attr.Skill = 4;
+    actor.attr.Athletics = 4;
+    actor.archetypes = ['Cool'];
+    return { store, id, actor };
+  };
+
+  // 1. Two distinct primary colors prepend cleanly while keeping eye/hair colors and omitting floating tags
+  const { store, id, actor } = makeMaid();
+  actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  store.stateRev++;
+  const twoColor = buildCharacterAppearance(compiled, store);
+  assert.ok(twoColor.imageTags.includes('blue eyes') && twoColor.imageTags.includes('silver hair'));
+  assert.ok(twoColor.imageTags.includes('navy and gold maid dress'), twoColor.imageTags);
+  assert.ok(twoColor.imageTags.includes('navy and gold pleated skirt'), twoColor.imageTags);
+  for (const forbidden of ['navy theme', 'navy accents', 'gold trim', 'gold accents', '{{']) {
+    assert.ok(!twoColor.imageTags.includes(forbidden), `Forbidden token '${forbidden}' in: ${twoColor.imageTags}`);
+  }
+  assert.ok(twoColor.prose.includes('gold secondary outfit trim'), `Prose should retain color info: ${twoColor.prose}`);
+
+  // 2. Single primary color (3-element array) and duplicate primary colors emit only one color word
+  actor.flags.colors = ['Blue', 'Silver', 'Navy'];
+  store.stateRev++;
+  const threeEl = buildCharacterAppearance(compiled, store);
+  assert.ok(threeEl.imageTags.includes('navy maid dress'), threeEl.imageTags);
+  assert.ok(!threeEl.imageTags.includes('navy and navy'), threeEl.imageTags);
+
+  actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Navy'];
+  store.stateRev++;
+  const dupColor = buildCharacterAppearance(compiled, store);
+  assert.ok(dupColor.imageTags.includes('navy maid dress'), dupColor.imageTags);
+  assert.ok(!dupColor.imageTags.includes('navy and navy'), dupColor.imageTags);
+
+  // 3. No colors set -> clean base tags with no double spaces or unresolved tokens
+  delete actor.flags.colors;
+  store.stateRev++;
+  const noColor = buildCharacterAppearance(compiled, store);
+  assert.ok(noColor.imageTags.includes('maid dress') && noColor.imageTags.includes('pleated skirt'), noColor.imageTags);
+  assert.ok(!noColor.imageTags.includes('  ') && !noColor.imageTags.includes('{{'), noColor.imageTags);
+
+  // 4. Damaged blouse/skirt with and without colors
+  setSlotDamaged(compiled, store, id, 'blouse', true);
+  setSlotDamaged(compiled, store, id, 'skirt', true);
+  const dmgNoColor = buildCharacterAppearance(compiled, store);
+  assert.ok(dmgNoColor.imageTags.includes('torn maid dress') && dmgNoColor.imageTags.includes('torn skirt'), dmgNoColor.imageTags);
+  assert.ok(!dmgNoColor.imageTags.includes('  ') && !dmgNoColor.imageTags.includes('{{'), dmgNoColor.imageTags);
+
+  actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  store.stateRev++;
+  const dmgColored = buildCharacterAppearance(compiled, store);
+  assert.ok(dmgColored.imageTags.includes('torn navy and gold maid dress'), dmgColored.imageTags);
+  assert.ok(dmgColored.imageTags.includes('torn navy and gold skirt'), dmgColored.imageTags);
+  setSlotDamaged(compiled, store, id, 'blouse', false);
+  setSlotDamaged(compiled, store, id, 'skirt', false);
+
+  // 5. sq_uniform overrides receive outfit color prefix
+  for (const [trait, expectedTag] of [
+    ['Uniform: China Dress', 'navy and gold china dress'],
+    ['Uniform: Miniskirt', 'navy and gold miniskirt'],
+    ['Uniform: Armor', 'navy and gold armored dress'],
+    ['Uniform: Bondage', 'navy and gold leather maid dress'],
+  ]) {
+    actor.traits = [trait];
+    store.stateRev++;
+    const sqApp = buildCharacterAppearance(compiled, store);
+    assert.ok(sqApp.imageTags.includes(expectedTag), `${trait} missing '${expectedTag}': ${sqApp.imageTags}`);
+  }
+  actor.traits = [];
+
+  // 6. Colorable primary costumes prepend clothing tag (NOT role/archetype tags)
+  const k = makeMaid();
+  k.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  equipCostume(compiled, k.store, k.id, 'c1_63'); // Kimono
+  assert.ok(buildCharacterAppearance(compiled, k.store).imageTags.includes('navy and gold kimono'));
+
+  const b = makeMaid();
+  b.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  equipCostume(compiled, b.store, b.id, 'c1_51'); // Bunny
+  const bTags = buildCharacterAppearance(compiled, b.store).imageTags;
+  assert.ok(bTags.includes('playboy bunny') && bTags.includes('navy and gold leotard') && !bTags.includes('navy and gold playboy bunny'), bTags);
+
+  const s = makeMaid();
+  s.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  equipCostume(compiled, s.store, s.id, 'c1_53'); // Secretary
+  const sTags = buildCharacterAppearance(compiled, s.store).imageTags;
+  assert.ok(sTags.includes('office lady') && sTags.includes('navy and gold blazer') && !sTags.includes('navy and gold office lady'), sTags);
+
+  const sw = makeMaid();
+  sw.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  grantCatalogItem(compiled, sw.store, sw.id, '264'); // Maid Swimsuit
+  assert.ok(buildCharacterAppearance(compiled, sw.store).imageTags.includes('navy and gold maid bikini'));
+
+  // 7. Fixed-color and enclosed costumes emit zero outfit color tags or prefixes
+  for (const costumeId of ['c1_15', 'c1_31', 'c1_34']) {
+    const f = makeMaid();
+    f.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+    equipCostume(compiled, f.store, f.id, costumeId);
+    const ft = buildCharacterAppearance(compiled, f.store).imageTags;
+    assert.ok(!ft.includes('navy and gold') && !ft.includes('navy theme') && !ft.includes('gold trim'), `${costumeId} leaked outfit colors: ${ft}`);
+  }
+  const mech = makeMaid();
+  mech.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  grantCatalogItem(compiled, mech.store, mech.id, '116'); // Mecha Suit
+  const mt = buildCharacterAppearance(compiled, mech.store).imageTags;
+  assert.ok(!mt.includes('navy and gold') && !mt.includes('navy theme') && !mt.includes('gold trim'), `Mecha leaked outfit colors: ${mt}`);
+});
+
+test('Transparent primary color explicitly skips occluding layers beneath (outfit_color & direct colorValue)', async () => {
+  const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { equipCostume, grantCatalogItem } = await loadSrc('engine/itemsFacilities.ts');
+  const { setSlotDamaged } = await loadSrc('engine/bodyGear.ts');
+
+  const compiled = (await loadManifestFromLorebook(createMockApi({ categories: maidLb.categories, entries: maidLb.entries }).api, {})).compiled;
+  const tagSetOf = (s) => new Set(s.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean));
+  const makeMaid = () => {
+    const store = createInitialStore(compiled, { actorName: 'Suzu' });
+    const id = store.activeActorId;
+    const actor = store.actors[id];
+    actor.res.favor = 100;
+    actor.attr.Skill = 4;
+    actor.attr.Athletics = 4;
+    actor.archetypes = ['Cool'];
+    return { store, id, actor };
+  };
+
+  // 0. Validator rejects non-string throughImageTags / throughProse
+  const badThroughTags = structuredClone(compiled.manifest);
+  badThroughTags.items.c2_26.appearance.throughImageTags = 42;
+  assert.equal(validateManifest(badThroughTags).ok, false);
+  const badThroughProse = structuredClone(compiled.manifest);
+  badThroughProse.items.c2_26.appearance.throughProse = true;
+  assert.equal(validateManifest(badThroughProse).ok, false);
+
+  // 1. Primary Color 1 = Transparent emits see-through garment tags and visible-through-clothes underlayers
+  // (never bare 'panties' / 'bra' / 'underwear'), while opaque underwear_bottom still occludes intimate_front.
+  const { store, id, actor } = makeMaid();
+  actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+  actor.inventory.push({
+    key: 'test_intimate', name: 'Intimate', slot: 'if', equipped: true,
+    appearance: { prose: 'intimate', imageTags: 'intimate_front_tag', slot: 'intimate_front', priority: 50 },
+  });
+  store.stateRev++;
+  let app = buildCharacterAppearance(compiled, store);
+  let ts = tagSetOf(app.imageTags);
+  assert.ok(ts.has('see-through gold maid dress'), app.imageTags);
+  assert.ok(ts.has('see-through gold pleated skirt'), app.imageTags);
+  assert.ok(ts.has('bra visible through clothes') && ts.has('panties visible through clothes'), app.imageTags);
+  assert.ok(!ts.has('panties') && !ts.has('underwear') && !ts.has('bra'), `Bare underwear tags leaked: ${app.imageTags}`);
+  assert.ok(app.prose.includes('undergarments faintly visible through her sheer outfit'), app.prose);
+  assert.ok(!ts.has('intimate_front_tag'), `Opaque panties should still occlude intimate_front: ${app.imageTags}`);
+
+  grantCatalogItem(compiled, store, id, '433'); // Adamantium Chastity Belt (pelvis_gear)
+  app = buildCharacterAppearance(compiled, store);
+  ts = tagSetOf(app.imageTags);
+  assert.ok(ts.has('chastity belt visible through clothes'), `Expected chastity belt visible through clothes: ${app.imageTags}`);
+  assert.ok(!ts.has('chastity belt'), `Bare chastity belt leaked: ${app.imageTags}`);
+  assert.ok(!ts.has('panties visible through clothes') && !ts.has('panties'), `Opaque chastity belt should still occlude panties: ${app.imageTags}`);
+  assert.ok(ts.has('bra visible through clothes'), app.imageTags);
+
+  // 1b. Single/duplicate Transparent primary color emits bare 'see-through <garment>'
+  const stOnly = makeMaid();
+  stOnly.actor.flags.colors = ['Blue', 'Silver', 'Transparent'];
+  stOnly.store.stateRev++;
+  const stTags = tagSetOf(buildCharacterAppearance(compiled, stOnly.store).imageTags);
+  assert.ok(stTags.has('see-through maid dress') && stTags.has('see-through pleated skirt'), [...stTags].join(', '));
+
+  // 1c. Torn/damaged skirt (showBeneath: true) exposes bare panties/underwear, while intact sheer blouse keeps bra visible through clothes
+  const dmg = makeMaid();
+  dmg.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+  setSlotDamaged(compiled, dmg.store, dmg.id, 'skirt', true);
+  const dmgTags = tagSetOf(buildCharacterAppearance(compiled, dmg.store).imageTags);
+  assert.ok(dmgTags.has('panties') && dmgTags.has('underwear') && !dmgTags.has('panties visible through clothes'), [...dmgTags].join(', '));
+  assert.ok(dmgTags.has('bra visible through clothes') && !dmgTags.has('bra'), [...dmgTags].join(', '));
+
+  // 2. Opaque Primary Color 1 + Transparent Secondary Color 2 still occludes undergarments
+  const s2 = makeMaid();
+  s2.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Transparent'];
+  s2.store.stateRev++;
+  const s2App = buildCharacterAppearance(compiled, s2.store);
+  assert.ok(!s2App.imageTags.includes('bra') && !s2App.imageTags.includes('panties') && !s2App.prose.includes('undergarments'), s2App.imageTags);
+
+  // 3. Transparent sq_uniform full-body replacements reveal undergarments as visible-through-clothes without leaking blouse/skirt
+  for (const [trait, expected] of [
+    ['Uniform: China Dress', 'see-through gold china dress'],
+    ['Uniform: Armor', 'see-through gold armored dress'],
+    ['Uniform: Bondage', 'see-through gold leather maid dress'],
+  ]) {
+    const u = makeMaid();
+    u.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+    u.actor.traits = [trait];
+    u.store.stateRev++;
+    const uApp = buildCharacterAppearance(compiled, u.store);
+    const ut = tagSetOf(uApp.imageTags);
+    assert.ok(ut.has(expected), `${trait} missing ${expected}: ${uApp.imageTags}`);
+    assert.ok(ut.has('bra visible through clothes') && ut.has('panties visible through clothes'), `${trait} should reveal through tags: ${uApp.imageTags}`);
+    assert.ok(!ut.has('bra') && !ut.has('panties'), `${trait} leaked bare underwear tags: ${uApp.imageTags}`);
+    assert.ok(!ut.has('white shirt') && !ut.has('pleated skirt'), `${trait} leaked replaced blouse/skirt: ${uApp.imageTags}`);
+  }
+
+  // 4. Transparent colorable primary costumes (Kimono, Riding Suit) reveal underlayers via through tags, non-underlayers normally
+  const kim = makeMaid();
+  kim.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+  equipCostume(compiled, kim.store, kim.id, 'c1_63');
+  const kimTags = tagSetOf(buildCharacterAppearance(compiled, kim.store).imageTags);
+  assert.ok(kimTags.has('see-through gold kimono') && kimTags.has('bra visible through clothes') && kimTags.has('panties visible through clothes'), [...kimTags].join(', '));
+
+  const rs = makeMaid();
+  rs.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+  rs.actor.inventory.push(
+    { key: 'test_legs', name: 'Legs', slot: 'lg', equipped: true, appearance: { prose: 'stockings', imageTags: 'striped_thighhighs_tag', slot: 'legwear', priority: 60 } },
+    { key: 'test_fa', name: 'Forearms', slot: 'fa', equipped: true, appearance: { prose: 'bracers', imageTags: 'bracers_tag', slot: 'forearms', priority: 60 } }
+  );
+  equipCostume(compiled, rs.store, rs.id, 'c2_42');
+  const rsTags = tagSetOf(buildCharacterAppearance(compiled, rs.store).imageTags);
+  assert.ok(rsTags.has('see-through gold racing suit'), [...rsTags].join(', '));
+  assert.ok(rsTags.has('bra visible through clothes') && rsTags.has('panties visible through clothes'), [...rsTags].join(', '));
+  assert.ok(rsTags.has('striped_thighhighs_tag') && rsTags.has('bracers_tag'), [...rsTags].join(', '));
+
+  // 5. Fixed-color / enclosed costumes still occlude beneath even when character primary color is Transparent
+  for (const costumeId of ['c2_35', 'c1_31']) {
+    const fc = makeMaid();
+    fc.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+    equipCostume(compiled, fc.store, fc.id, costumeId);
+    const fcApp = buildCharacterAppearance(compiled, fc.store);
+    assert.ok(!fcApp.imageTags.includes('bra') && !fcApp.imageTags.includes('panties') && !fcApp.prose.includes('undergarments'), `${costumeId} should still occlude: ${fcApp.imageTags}`);
+  }
+  const mech = makeMaid();
+  mech.actor.flags.colors = ['Blue', 'Silver', 'Transparent', 'Gold'];
+  grantCatalogItem(compiled, mech.store, mech.id, '116');
+  const mechApp = buildCharacterAppearance(compiled, mech.store);
+  assert.ok(!mechApp.imageTags.includes('bra') && !mechApp.imageTags.includes('panties') && !mechApp.prose.includes('undergarments'), mechApp.imageTags);
+
+  // 6. Direct colorValue: 'transparent' fallback appends 'visible through clothes' for underlayers & preserves inner imageRating
+  const dir = makeMaid();
+  dir.actor.flags.colors = ['Blue', 'Silver', 'Navy', 'Gold'];
+  dir.actor.inventory = [
+    { key: 'under_if', name: 'Intimate', slot: 'if', equipped: true, appearance: { prose: 'intimate', imageTags: 'intimate_tag', imageRating: 'sensitive', slot: 'intimate_front', priority: 60 } },
+    { key: 'clear_panties', name: 'Clear Panties', slot: 'ub', equipped: true, appearance: { prose: 'clear panties', imageTags: 'clear panties', colorValue: 'transparent', slot: 'underwear_bottom', priority: 70 } },
+    { key: 'inner_top', name: 'Top', slot: 'tp', equipped: true, appearance: { prose: 'camisole', imageTags: 'camisole_tag', slot: 'top', priority: 60 } },
+    { key: 'clear_coat', name: 'Clear Coat', slot: 'ow', equipped: true, appearance: { prose: 'raincoat', imageTags: 'clear raincoat', colorValue: 'transparent', slot: 'outerwear', priority: 75 } },
+  ];
+  dir.store.stateRev++;
+  const dirApp = buildCharacterAppearance(compiled, dir.store);
+  const dirTags = tagSetOf(dirApp.imageTags);
+  assert.ok(dirTags.has('clear raincoat') && dirTags.has('camisole_tag'), dirApp.imageTags);
+  assert.ok(dirTags.has('clear panties visible through clothes') && dirTags.has('intimate_tag visible through clothes'), dirApp.imageTags);
+  assert.equal(dirApp.imageRating, 'sensitive');
 });

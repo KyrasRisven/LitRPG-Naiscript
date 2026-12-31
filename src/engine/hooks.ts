@@ -21,6 +21,7 @@ export interface HookDeps {
   seenHookIds?: Set<string>;
   onLog?: (msg: string) => void;
   applyResourceDelta?: (compiled: CompiledRuleset, store: StoreState, tx: any, deps: any) => any;
+  helpers?: Record<string, (...args: any[]) => any>;
 }
 
 function resolveChoiceToken(val: any, ctx: Record<string, any>): any {
@@ -87,6 +88,73 @@ function resolveTargetActorId(store: StoreState, ref: string | undefined, ctx: R
   return store.actors[ref] ? ref : store.activeActorId;
 }
 
+export function resolveRollTableId(store: StoreState, act: Record<string, any>): string | undefined {
+  if (act?.stageFieldTableMap) {
+    const val = store.stage?.fields?.[act.stageFieldTableMap.field];
+    return act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
+  }
+  return act?.tableId;
+}
+
+function buildDefaultEngineHelpers(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  ctx: Record<string, any> = {}
+): Record<string, (...args: any[]) => any> {
+  const selfActor = ctx.self || ctx.actor || store.actors[store.activeActorId];
+  const defActor = ctx.defender || ctx.target;
+  const resolveRef = (ref: string) =>
+    ref === 'self' ? (selfActor?.id || '') : ref === 'target' ? (defActor?.id || '') : ref;
+  return {
+    hasCondition: (key: string, targetRef?: string) => {
+      const a = targetRef ? store.actors[resolveRef(targetRef)] : selfActor;
+      return Boolean(a && Array.isArray(a.conditions) && a.conditions.some((c: any) => c.key === key));
+    },
+    hasPower: (name: string, targetRef?: string) => {
+      const a = targetRef ? store.actors[resolveRef(targetRef)] : selfActor;
+      if (!a) return false;
+      const q = String(name || '').trim().toLowerCase();
+      const ps = a.flags?.powers;
+      if (Array.isArray(ps) && ps.some((p: any) => String(p || '').toLowerCase() === q)) return true;
+      if (typeof ps === 'string' && ps.toLowerCase() === q) return true;
+      return Array.isArray(a.traits) && a.traits.some((t: any) => String(t || '').toLowerCase() === q);
+    },
+    hasArchetype: (targetObj: any, name: string) => {
+      const low = String(name || '').trim().toLowerCase();
+      if (!low || !Array.isArray(targetObj?.archetypes)) return false;
+      return targetObj.archetypes.some((a: any) => String(a || '').trim().toLowerCase() === low);
+    },
+    hasItem: (targetObj: any, keyOrCode: string) => {
+      const q = String(keyOrCode || '').trim().toLowerCase();
+      if (!q || !Array.isArray(targetObj?.inventory)) return false;
+      return targetObj.inventory.some((i: any) => {
+        const k = String(i?.key || '').toLowerCase();
+        const n = String(i?.name || '').toLowerCase();
+        return k === q || k === `item_${q}` || n === q;
+      });
+    },
+    hasEdge: (edgeType: string, fromRef: string, toRef: string) => {
+      const fromId = resolveRef(fromRef);
+      const toId = resolveRef(toRef);
+      if (!fromId || !toId) return false;
+      return (store.relationships || []).some(
+        (e) => e.edgeType === edgeType && e.from === fromId && e.to === toId && e.value > 0
+      );
+    },
+    edgeValue: (edgeType: string, fromRef: string, toRef: string) => {
+      const fromId = resolveRef(fromRef);
+      const toId = resolveRef(toRef);
+      if (!fromId || !toId) return 0;
+      const found = (store.relationships || []).find(
+        (e) => e.edgeType === edgeType && e.from === fromId && e.to === toId
+      );
+      return found ? Number(found.value || 0) : 0;
+    },
+    includesText: (str: any, substr: string) =>
+      String(str ?? '').toLowerCase().includes(String(substr ?? '').toLowerCase()),
+  };
+}
+
 export function executeHookActions(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -95,6 +163,7 @@ export function executeHookActions(
   deps: HookDeps = {}
 ): HookDispatchResult {
   const rng = deps.rng ?? createRng();
+  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, ctx), ...(deps.helpers || {}) } };
   const depth = deps.depth ?? 0;
   const maxDepth = compiled.manifest.hookGuardrails?.maxDepth ?? LIMITS.maxHookDepth;
   const out: HookDispatchResult = { cancelledPartnerHooks: false, cues: [], txDelta: null, interrupted: false, log: [] };
@@ -103,7 +172,7 @@ export function executeHookActions(
   for (const act of actions) {
     switch (act.op) {
       case 'prime_cue': {
-        const text = String(evalExpr(act.textExpr, ctx, { rng }).value ?? '');
+        const text = String(evalExpr(act.textExpr, ctx, evalOpts).value ?? '');
         if (text) {
           out.cues.push(text);
           store.ui.primedCue = text;
@@ -113,14 +182,14 @@ export function executeHookActions(
         break;
       }
       case 'modify_tx': {
-        const val = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const val = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         out.txDelta = val;
         if (ctx.tx) ctx.tx.delta = val;
         break;
       }
       case 'delta_resource': {
         const targetId = resolveTargetActorId(store, act.target, ctx);
-        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         if (deps.applyResourceDelta) {
           const sub = deps.applyResourceDelta(
             compiled,
@@ -140,7 +209,7 @@ export function executeHookActions(
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
         if (actor && !actor.conditions.some((c) => c.key === act.key)) {
-          const dur = act.durationExpr ? Number(evalExpr(act.durationExpr, ctx, { rng }).value ?? 1) : undefined;
+          const dur = act.durationExpr ? Number(evalExpr(act.durationExpr, ctx, evalOpts).value ?? 1) : undefined;
           actor.conditions.push({ key: act.key, remaining: dur, unit: act.unit || 'turns', data: act.data });
           store.stateRev++;
         }
@@ -150,8 +219,18 @@ export function executeHookActions(
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
         if (actor) {
+          const had = actor.conditions.some((c) => c.key === act.key);
           actor.conditions = actor.conditions.filter((c) => c.key !== act.key);
-          store.stateRev++;
+          if (had) {
+            store.stateRev++;
+            dispatchHooks(
+              compiled,
+              store,
+              'onConditionRemoved',
+              { ...ctx, actor, self: actor, condition: act.key },
+              { rng, depth: depth + 1, seenHookIds: deps.seenHookIds, applyResourceDelta: deps.applyResourceDelta, helpers: deps.helpers }
+            );
+          }
         }
         break;
       }
@@ -252,7 +331,12 @@ export function executeHookActions(
           actor.activeRestraints =
             act.zoneOrKey === '*'
               ? []
-              : actor.activeRestraints.filter((r) => r.key !== act.zoneOrKey);
+              : actor.activeRestraints.filter((r) => {
+                  if (r.key === act.zoneOrKey) return false;
+                  const rDef = compiled.manifest.restraints?.restraints?.[r.key];
+                  if (Array.isArray(rDef?.zones) && rDef.zones.includes(act.zoneOrKey)) return false;
+                  return true;
+                });
           store.stateRev++;
         }
         break;
@@ -261,7 +345,7 @@ export function executeHookActions(
         const fromId = resolveTargetActorId(store, act.from, ctx);
         const toId = resolveTargetActorId(store, act.to, ctx);
         if (fromId === toId && act.from !== act.to) break;
-        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         const ex = store.relationships.find((e) => e.edgeType === act.edgeType && e.from === fromId && e.to === toId);
         if (ex) ex.value += delta;
         else store.relationships.push({ edgeType: act.edgeType, from: fromId, to: toId, value: delta });
@@ -273,7 +357,7 @@ export function executeHookActions(
         break;
       }
       case 'tick_track': {
-        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         store.tracks[act.trackKey] = (store.tracks[act.trackKey] ?? 0) + delta;
         store.stateRev++;
         break;
@@ -287,7 +371,7 @@ export function executeHookActions(
         break;
       }
       case 'set_world_var': {
-        store.world.vars[act.key] = evalExpr(act.expr, ctx, { rng }).value;
+        store.world.vars[act.key] = evalExpr(act.expr, ctx, evalOpts).value;
         store.stateRev++;
         break;
       }
@@ -298,7 +382,7 @@ export function executeHookActions(
       case 'damage_item': {
         const targetId = resolveTargetActorId(store, act.target, ctx);
         const actor = store.actors[targetId];
-        const amt = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const amt = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         const itm = actor?.inventory.find((i) => i.key === act.slotOrItem || i.slot === act.slotOrItem);
         if (itm && typeof itm.wear === 'number') {
           itm.wear = Math.max(0, itm.wear - amt);
@@ -312,11 +396,11 @@ export function executeHookActions(
         const attrKey = String(resolveChoiceToken(act.attr, ctx) || '');
         if (actor && attrKey) {
           const cur = actor.attr[attrKey] ?? 0;
-          const v = Number(evalExpr(act.expr, { ...ctx, val: cur }, { rng }).value ?? cur);
+          const v = Number(evalExpr(act.expr, { ...ctx, val: cur }, evalOpts).value ?? cur);
           if (act.mode === 'add') actor.attr[attrKey] = cur + v;
           else if (act.mode === 'mult') actor.attr[attrKey] = cur * v;
           else if (act.mode === 'shift_toward') {
-            const tgt = Number(evalExpr(act.targetExpr || '0', ctx, { rng }).value ?? 0);
+            const tgt = Number(evalExpr(act.targetExpr || '0', ctx, evalOpts).value ?? 0);
             actor.attr[attrKey] = cur < tgt ? Math.min(tgt, cur + Math.abs(v)) : Math.max(tgt, cur - Math.abs(v));
           } else {
             actor.attr[attrKey] = v;
@@ -330,7 +414,7 @@ export function executeHookActions(
         const actor = store.actors[targetId];
         if (actor) {
           if (!Array.isArray(actor.timedEffects)) actor.timedEffects = [];
-          const mins = Math.max(1, Number(act.durationMinutes ?? (act.durationExpr ? evalExpr(act.durationExpr, ctx, { rng }).value : 10)));
+          const mins = Math.max(1, Number(act.durationMinutes ?? (act.durationExpr ? evalExpr(act.durationExpr, ctx, evalOpts).value : 10)));
           const id = String(resolveChoiceToken(act.id || act.label || 'effect', ctx));
           const ex = actor.timedEffects.find((t) => t.id === id);
           const statMods: Record<string, number> | undefined = act.statMods ? { ...act.statMods } : undefined;
@@ -342,7 +426,12 @@ export function executeHookActions(
             }
           }
           const attrOverrides: Record<string, any> | undefined = act.attributeOverrides ? { ...act.attributeOverrides } : undefined;
-          const finalAttrOv = attrOverrides || (act.attrOverrideChoice ? {} : undefined);
+          const finalAttrOv = attrOverrides || (act.attrOverrideChoice || Array.isArray(act.disabledAttrs) ? {} : undefined);
+          if (Array.isArray(act.disabledAttrs) && finalAttrOv) {
+            for (const da of act.disabledAttrs) {
+              finalAttrOv[da] = { ...(finalAttrOv[da] || {}), disable: true };
+            }
+          }
           if (act.attrOverrideChoice && finalAttrOv) {
             const chosenAttr = String(resolveChoiceToken(`$choice.${act.attrOverrideChoice.choiceKey}`, ctx) || '');
             if (chosenAttr && chosenAttr !== `$choice.${act.attrOverrideChoice.choiceKey}`) {
@@ -368,11 +457,15 @@ export function executeHookActions(
                 ...act.appearance,
                 prose: act.appearance.prose ? String(resolveChoiceToken(act.appearance.prose, ctx)) : undefined,
                 imageTags: act.appearance.imageTags ? String(resolveChoiceToken(act.appearance.imageTags, ctx)) : undefined,
+                throughProse: act.appearance.throughProse ? String(resolveChoiceToken(act.appearance.throughProse, ctx)) : undefined,
+                throughImageTags: act.appearance.throughImageTags ? String(resolveChoiceToken(act.appearance.throughImageTags, ctx)) : undefined,
                 parts: Array.isArray(act.appearance.parts)
                   ? act.appearance.parts.map((p: any) => ({
                       ...p,
                       prose: p.prose ? String(resolveChoiceToken(p.prose, ctx)) : undefined,
                       imageTags: p.imageTags ? String(resolveChoiceToken(p.imageTags, ctx)) : undefined,
+                      throughProse: p.throughProse ? String(resolveChoiceToken(p.throughProse, ctx)) : undefined,
+                      throughImageTags: p.throughImageTags ? String(resolveChoiceToken(p.throughImageTags, ctx)) : undefined,
                     }))
                   : undefined,
               }
@@ -384,7 +477,6 @@ export function executeHookActions(
             remainingMinutes: mins,
             statMods: finalStatMods,
             attributeOverrides: finalAttrOv,
-            disabledAttrs: Array.isArray(act.disabledAttrs) ? [...act.disabledAttrs] : undefined,
             sidelined: Boolean(act.sidelined),
             dotResource: act.dotResource ? { ...act.dotResource } : undefined,
             tempClassSwap,
@@ -422,7 +514,7 @@ export function executeHookActions(
         const actor = store.actors[targetId];
         const flagKey = String(resolveChoiceToken(act.key, ctx) || '');
         if (actor && flagKey) {
-          actor.flags[flagKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          actor.flags[flagKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, evalOpts).value : resolveChoiceToken(act.value, ctx);
           store.stateRev++;
         }
         break;
@@ -454,7 +546,7 @@ export function executeHookActions(
       case 'set_stage_field': {
         const fieldKey = String(resolveChoiceToken(act.field, ctx) || '');
         if (fieldKey) {
-          store.stage.fields[fieldKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, { rng }).value : resolveChoiceToken(act.value, ctx);
+          store.stage.fields[fieldKey] = act.expr !== undefined ? evalExpr(act.expr, ctx, evalOpts).value : resolveChoiceToken(act.value, ctx);
           store.stateRev++;
         }
         break;
@@ -572,11 +664,7 @@ export function executeHookActions(
           }
           break;
         }
-        let tableId: string | undefined = act.tableId;
-        if (act.stageFieldTableMap) {
-          const fieldVal = store.stage?.fields?.[act.stageFieldTableMap.field];
-          tableId = act.stageFieldTableMap.map?.[fieldVal] || act.stageFieldTableMap.defaultTableId;
-        }
+        const tableId = resolveRollTableId(store, act);
         if (!tableId) break;
         const count = Math.max(1, Number(act.count ?? 1));
         const rolledItems: Array<{ roll: number; label: string; values?: Record<string, any> }> = [];
@@ -648,7 +736,7 @@ export function executeHookActions(
           store.stateRev++;
         } else {
           const ri = rolledItems[0];
-          const cue = `${act.prefix || ''}[${ri.roll}] ${ri.label}`;
+          const cue = `${act.prefix ?? act.primePrefix ?? ''}[${ri.roll}] ${ri.label}`;
           store.ui.primedCue = cue;
           out.cues.push(cue);
         }
@@ -675,7 +763,7 @@ export function executeHookActions(
         for (const a of Object.values(store.actors)) {
           if (Array.isArray(act.excludeRoles) && act.excludeRoles.includes(a.role)) continue;
           if (rDef?.startExpr === 'max') a.res[rKey] = a.resMax[rKey] ?? 0;
-          else if (rDef?.startExpr) a.res[rKey] = Number(evalExpr(rDef.startExpr, { actor: a, attr: a.attr, res: a.res }, { rng }).value ?? 0);
+          else if (rDef?.startExpr) a.res[rKey] = Number(evalExpr(rDef.startExpr, { actor: a, attr: a.attr, res: a.res }, evalOpts).value ?? 0);
           else a.res[rKey] = 0;
         }
         store.stateRev++;
@@ -683,7 +771,7 @@ export function executeHookActions(
       }
       case 'delta_all_resource': {
         const rKey = String(act.resource || 'stress');
-        const delta = Number(evalExpr(act.expr, ctx, { rng }).value ?? 0);
+        const delta = Number(evalExpr(act.expr, ctx, evalOpts).value ?? 0);
         for (const a of Object.values(store.actors)) {
           if (!a.inScene) continue;
           if (deps.applyResourceDelta) {
@@ -693,6 +781,30 @@ export function executeHookActions(
           }
         }
         store.stateRev++;
+        break;
+      }
+      case 'arm_check_mod': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        if (actor) {
+          const prev = (actor.flags.pendingCheckMod && typeof actor.flags.pendingCheckMod === 'object')
+            ? actor.flags.pendingCheckMod
+            : { dieMod: 0, attrMod: 0, resultMod: 0 };
+          const dMod = act.dieModExpr !== undefined ? Number(evalExpr(act.dieModExpr, ctx, evalOpts).value ?? 0) : Number(act.dieMod ?? 0);
+          const aMod = act.attrModExpr !== undefined ? Number(evalExpr(act.attrModExpr, ctx, evalOpts).value ?? 0) : Number(act.attrMod ?? 0);
+          const rMod = act.resultModExpr !== undefined ? Number(evalExpr(act.resultModExpr, ctx, evalOpts).value ?? 0) : Number(act.resultMod ?? 0);
+          actor.flags.pendingCheckMod = {
+            dieMod: (Number(prev.dieMod) || 0) + (Number.isFinite(dMod) ? dMod : 0),
+            attrMod: (Number(prev.attrMod) || 0) + (Number.isFinite(aMod) ? aMod : 0),
+            resultMod: (Number(prev.resultMod) || 0) + (Number.isFinite(rMod) ? rMod : 0),
+          };
+          if (targetId === store.activeActorId) {
+            if (!store.ui.rollDraft) store.ui.rollDraft = {};
+            if (dMod !== 0) store.ui.rollDraft.boostDie = (store.ui.rollDraft.boostDie ?? 0) + dMod;
+            if (aMod !== 0) store.ui.rollDraft.boostAttr = (store.ui.rollDraft.boostAttr ?? 0) + aMod;
+          }
+          store.stateRev++;
+        }
         break;
       }
       case 'swap_bodies': {
@@ -723,6 +835,7 @@ export function dispatchHooks(
   deps: HookDeps = {}
 ): HookDispatchResult {
   const rng = deps.rng ?? createRng();
+  const evalOpts = { rng, helpers: { ...buildDefaultEngineHelpers(compiled, store, ctx), ...(deps.helpers || {}) } };
   const depth = deps.depth ?? 0;
   const maxDepth = compiled.manifest.hookGuardrails?.maxDepth ?? LIMITS.maxHookDepth;
   const seen = deps.seenHookIds ?? new Set<string>();
@@ -750,7 +863,7 @@ export function dispatchHooks(
     const once = h.oncePerTx ?? compiled.manifest.hookGuardrails?.defaultOncePerTx ?? false;
     if (once && seen.has(h.id)) continue;
     if (h.when) {
-      const ok = Boolean(evalExpr(compiled.astCache.get(h.when) ?? h.when, ctx, { rng }).value);
+      const ok = Boolean(evalExpr(compiled.astCache.get(h.when) ?? h.when, ctx, evalOpts).value);
       if (!ok) continue;
     }
     if (once) seen.add(h.id);

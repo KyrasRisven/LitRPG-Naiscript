@@ -63,7 +63,15 @@ export function buildObserverPrompt(
 ): { systemPrompt: string; userPrompt: string } {
   const obs = compiled.manifest.observer;
   const maxExtras = obs?.maxExtraJsonFields ?? 8;
-  const extraKeys = Object.keys(obs?.extraJsonFields || {}).slice(0, maxExtras);
+  const extraEntries = Object.entries(obs?.extraJsonFields || {}).slice(0, maxExtras);
+  const extraPromptBlock = extraEntries.length
+    ? `Optional extra fields (return inside "extras"):\n${extraEntries
+        .map(([k, def]) => {
+          const defStr = def.default !== undefined ? `, default ${JSON.stringify(def.default)}` : '';
+          return `- ${k} (${def.type}${defStr}): ${def.instruction}`;
+        })
+        .join('\n')}`
+    : '';
   const rules = (obs?.promptRules || []).map((r) => `- ${r}`).join('\n');
   const intents = (obs?.doIntentCategories || [])
     .map((c) => `- ${c.key}: ${c.description}`)
@@ -76,7 +84,7 @@ export function buildObserverPrompt(
     `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
     condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
     slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
-    extraKeys.length ? `Optional extra fields: ${extraKeys.join(', ')}.` : '',
+    extraPromptBlock,
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
     'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }, "deltas": { ... }, "intent": null, "extras": {} }.',
@@ -222,10 +230,33 @@ export function parseAndClampObserverJson(
   }
 
   const maxExtras = obs?.maxExtraJsonFields ?? 8;
-  const allowedExtras = Object.keys(obs?.extraJsonFields || {}).slice(0, maxExtras);
-  if (parsed.extras && typeof parsed.extras === 'object') {
-    for (const k of allowedExtras) {
-      if (k in parsed.extras) extras[k] = parsed.extras[k];
+  const extraDefs = Object.entries(obs?.extraJsonFields || {}).slice(0, maxExtras);
+  const rawExtras = parsed.extras && typeof parsed.extras === 'object' ? parsed.extras : null;
+  for (const [k, def] of extraDefs) {
+    const hasKey = Boolean(rawExtras && k in rawExtras);
+    const rawVal = hasKey ? rawExtras![k] : undefined;
+    let coerced: any = def.default;
+    if (hasKey) {
+      if (def.type === 'number') {
+        const n = Number(rawVal);
+        coerced = Number.isFinite(n) ? n : def.default;
+      } else if (def.type === 'string') {
+        coerced = typeof rawVal === 'string' ? rawVal : rawVal != null ? String(rawVal) : def.default;
+      } else if (def.type === 'boolean') {
+        if (typeof rawVal === 'boolean') coerced = rawVal;
+        else if (rawVal === 'true') coerced = true;
+        else if (rawVal === 'false') coerced = false;
+        else coerced = def.default;
+      } else if (def.type === 'string[]') {
+        coerced = Array.isArray(rawVal) ? rawVal.map((x) => String(x)) : def.default;
+      } else if (def.type === 'object[]') {
+        coerced = Array.isArray(rawVal) ? rawVal.filter((x) => x && typeof x === 'object') : def.default;
+      } else {
+        coerced = rawVal;
+      }
+    }
+    if (coerced !== undefined) {
+      extras[k] = coerced;
     }
   }
 
@@ -314,6 +345,24 @@ export function applyObserverResult(
     }
   }
 
+  const extraKeys = Object.keys(parsed.extras || {});
+  if (extraKeys.length > 0) {
+    if (!store.world.vars || typeof store.world.vars !== 'object') store.world.vars = {};
+    const prevExtras =
+      store.world.vars.observerExtras && typeof store.world.vars.observerExtras === 'object'
+        ? store.world.vars.observerExtras
+        : {};
+    store.world.vars.observerExtras = { ...prevExtras, ...parsed.extras };
+    const extraDefs = compiled.manifest.observer?.extraJsonFields || {};
+    for (const k of extraKeys) {
+      const val = parsed.extras[k];
+      const defVal = extraDefs[k]?.default;
+      if (JSON.stringify(val) !== JSON.stringify(defVal)) {
+        changes.push(`extra ${k}=${typeof val === 'object' ? JSON.stringify(val) : String(val)}`);
+      }
+    }
+  }
+
   const suggestedCheckId = parsed.intentCheckId || null;
   if (suggestedCheckId) {
     cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
@@ -332,15 +381,11 @@ export function applyObserverResult(
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
-  const markers = Array.from(
-    new Set([
-      `\n${prefix}`,
-      '\n[System:',
-      '\n[Ding!',
-      '\n[Level Up',
-      '\n[Status:',
-    ])
-  );
+  const configured = compiled.manifest.observer?.autoStopMarkers;
+  const defaults = Array.isArray(configured) && configured.length > 0
+    ? configured
+    : ['\n[System:', '\n[Ding!', '\n[Level Up', '\n[Status:'];
+  const markers = Array.from(new Set([`\n${prefix}`, ...defaults]));
   return {
     inspect(text: string): boolean {
       const s = String(text || '');

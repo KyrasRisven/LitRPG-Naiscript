@@ -156,7 +156,7 @@ export function createInitialStore(
       clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
-        dc: compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10,
+        dc: compiled.manifest.resolution?.defaultDc ?? (compiled.manifest.resolution?.defaultCheckId === 'action' ? 6 : 10),
         boostDie: 0,
         boostAttr: 0,
       },
@@ -268,6 +268,10 @@ export function deserializeStoreFromStorage(
       hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
       ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
       ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
+      ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
+      ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
+      ...(Array.isArray(ra.shields) ? { shields: ra.shields.map((s: any) => (s && typeof s === 'object' ? { ...s } : s)) } : {}),
+      ...(Array.isArray(ra.mirrorTargets) ? { mirrorTargets: ra.mirrorTargets.map((m: any) => (m && typeof m === 'object' ? { ...m } : m)) } : {}),
     };
   }
 

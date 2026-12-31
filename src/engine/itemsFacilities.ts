@@ -1,7 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { ActorRuntimeState, CompiledRuleset, HookAction, ItemChoiceDef, ItemChoiceOptionDef, ItemDef, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
-import { aggregateActorItemMods, getFacilityDef, getItemDef } from '../manifest/itemEffects.ts';
+import { aggregateActorItemMods, getActiveActorPowerDefs, getFacilityDef, getItemDef, getPowerDef } from '../manifest/itemEffects.ts';
 import { getClassesForRole, getEffectiveAttributes, recalcActorResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
@@ -43,20 +43,33 @@ function isActorTurnBlocked(store: StoreState, actorId: string): { blocked: bool
   return { blocked: true, currentName: curActor?.name || curEntry.actorId };
 }
 
-function syncCostumeChangedFlag(actor: ActorRuntimeState): void {
-  const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === 'primary_costume');
+function getCostumeCfg(compiled: CompiledRuleset) {
+  const c = compiled.manifest.equipment?.costumeConfig;
+  return {
+    primarySlot: c?.primarySlot || 'primary_costume',
+    accessorySlot: c?.accessorySlot || 'accessory_costume',
+    layerId: c?.layerId || 'costume',
+    conditionKey: c?.conditionKey || 'costume_changed',
+    defaultCostResource: c?.defaultCostResource || 'favor',
+    revertMessage: c?.revertMessage || 'reverted to standard Maid Uniform',
+  };
+}
+
+function syncCostumeChangedFlag(compiled: CompiledRuleset, actor: ActorRuntimeState): void {
+  const cfg = getCostumeCfg(compiled);
+  const activePrimary = (actor.inventory || []).find((i) => i?.equipped && i.slot === cfg.primarySlot);
   if (activePrimary) {
     actor.flags.costumeChanged = true;
     actor.flags.activeCostume = activePrimary.key;
     actor.flags.activeCostumeName = activePrimary.name || activePrimary.key;
-    if (!actor.conditions.some((c) => c.key === 'costume_changed')) {
-      actor.conditions.push({ key: 'costume_changed', unit: 'permanent' });
+    if (!actor.conditions.some((c) => c.key === cfg.conditionKey)) {
+      actor.conditions.push({ key: cfg.conditionKey, unit: 'permanent' });
     }
   } else {
     actor.flags.costumeChanged = false;
     delete actor.flags.activeCostume;
     delete actor.flags.activeCostumeName;
-    actor.conditions = (actor.conditions || []).filter((c) => c.key !== 'costume_changed');
+    actor.conditions = (actor.conditions || []).filter((c) => c.key !== cfg.conditionKey);
   }
 }
 
@@ -153,10 +166,22 @@ export function evaluateCostumeEligibility(
     }
   }
 
-  const costResource = def.equipCostResource || 'favor';
-  const rawCost = opts.freeCost || !def.equipCostExpr
+  const costResource = def.equipCostResource || getCostumeCfg(compiled).defaultCostResource;
+  let rawCost = opts.freeCost || !def.equipCostExpr
     ? 0
     : Math.max(0, Math.floor(Number(evalExpr(def.equipCostExpr, evalCtx, { helpers }).value ?? 0)));
+  if (!opts.freeCost && rawCost > 0) {
+    const aggMods = aggregateActorItemMods(compiled, store, actor);
+    const defTags = (def.tags || []).map((t) => String(t).toLowerCase());
+    for (const cm of aggMods.equipCostMods) {
+      const keyHit = Array.isArray(cm.matchKeys) && cm.matchKeys.some((k) => k === def.key || (def.rollCode && k === def.rollCode));
+      const tagHit = Array.isArray(cm.matchTags) && cm.matchTags.some((t) => defTags.includes(String(t).toLowerCase()));
+      if (!keyHit && !tagHit) continue;
+      if (typeof cm.set === 'number') rawCost = Math.min(rawCost, Math.max(0, Math.floor(cm.set)));
+      if (typeof cm.mult === 'number') rawCost = Math.max(0, Math.floor(rawCost * cm.mult));
+      if (typeof cm.add === 'number') rawCost = Math.max(0, rawCost + Math.floor(cm.add));
+    }
+  }
   const available = actor.res[costResource] ?? 0;
   const canAfford = rawCost <= 0 || available >= rawCost;
   const ok = meetsRequirements && canAfford;
@@ -234,7 +259,7 @@ export function equipCostume(
     for (const inv of actor.inventory || []) {
       if (inv?.equipped && inv.slot === 'primary_costume') inv.equipped = false;
     }
-    syncCostumeChangedFlag(actor);
+    syncCostumeChangedFlag(compiled, actor);
   } else if (def.costumeCategory === 'accessory') {
     let inv = actor.inventory.find((i) => i.key === def.key);
     if (!inv) {
@@ -274,7 +299,7 @@ export function equipCostume(
       inv.layerId = def.layerId || 'costume';
       inv.equipped = true;
     }
-    syncCostumeChangedFlag(actor);
+    syncCostumeChangedFlag(compiled, actor);
   }
 
   if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
@@ -300,8 +325,9 @@ export function equipCostume(
 
   recalcActorResources(compiled, actor, { resetToStart: false, rng });
   const costText = elig.cost > 0 ? ` (-${elig.cost} ${elig.costResource})` : ' (Free)';
+  const cfg = getCostumeCfg(compiled);
   const msg = def.revertsToUniform
-    ? `${actor.name} reverted to standard Maid Uniform${costText}.`
+    ? `${actor.name} ${cfg.revertMessage}${costText}.`
     : `${actor.name} changed into ${def.name}${costText}!`;
   store.ui.primedCue = `${msg} ${def.summary}`;
   store.stateRev++;
@@ -368,10 +394,18 @@ export function getSimpleInventory(
   actor: ActorRuntimeState | undefined
 ): SimpleInventoryEntry[] {
   if (!actor) return [];
+  const hiddenSlots = new Set<string>();
+  const hiddenGroupIds = new Set<string>();
+  for (const g of compiled.manifest.equipment?.slotGroups || []) {
+    if (g.hideFromSimpleInventory || g.isUniformGroup || g.id === 'uniform') {
+      hiddenGroupIds.add(g.id);
+      for (const s of g.slots || []) hiddenSlots.add(s.key);
+    }
+  }
   const out: SimpleInventoryEntry[] = [];
   for (const inv of actor.inventory || []) {
     if (!inv) continue;
-    if (inv.layerId === 'uniform' && UNIFORM_SLOT_KEYS.has(String(inv.slot || ''))) continue;
+    if (hiddenGroupIds.has(String(inv.layerId || '')) && hiddenSlots.has(String(inv.slot || ''))) continue;
     if (inv.slot === 'underwear' && inv.key === 'uniform_underwear') continue;
     const def = getItemDef(compiled, inv.key || inv.name);
     const key = String(inv.key || def?.key || inv.name || 'item');
@@ -431,7 +465,7 @@ export function removeInventoryItem(
   }
   const wasPrimaryCostume = inv.equipped && inv.slot === 'primary_costume';
   actor.inventory.splice(idx, 1);
-  if (wasPrimaryCostume) syncCostumeChangedFlag(actor);
+  if (wasPrimaryCostume) syncCostumeChangedFlag(compiled, actor);
   store.stateRev++;
   return { ok: true, message: `Dropped ${def?.name || inv.name}.` };
 }
@@ -634,7 +668,7 @@ export function unequipCatalogItem(
   }
   inv.equipped = false;
   if (inv.slot === 'primary_costume') {
-    syncCostumeChangedFlag(actor);
+    syncCostumeChangedFlag(compiled, actor);
   }
   if (def && Array.isArray(def.onUnequip) && def.onUnequip.length > 0) {
     const computed = getActorComputed(compiled, store, actor.id);
@@ -785,11 +819,13 @@ export function startItemChoicePicker(
   store: StoreState,
   actorId: string,
   keyOrNameOrRoll: string | number,
-  opts: { isFacility?: boolean; actionId?: string; rng?: Rng } = {}
+  opts: { isFacility?: boolean; isPower?: boolean; actionId?: string; rng?: Rng } = {}
 ): { needsChoice: boolean; result?: { ok: boolean; message: string; cues: string[] } } {
-  const def = opts.isFacility
-    ? getFacilityDef(compiled, keyOrNameOrRoll)
-    : getItemDef(compiled, keyOrNameOrRoll);
+  const def = opts.isPower
+    ? getPowerDef(compiled, String(keyOrNameOrRoll))
+    : opts.isFacility
+      ? getFacilityDef(compiled, keyOrNameOrRoll)
+      : getItemDef(compiled, keyOrNameOrRoll);
   const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
   if (!opts.isFacility && def && aa?.opensCostumePicker) {
     const actor = store.actors[actorId];
@@ -804,7 +840,7 @@ export function startItemChoicePicker(
       }
     }
     const chargeKey = `${def.key}:${aa.id}`;
-    const maxCharges = aa.charges ?? aa.usesPerSession;
+    const maxCharges = aa.charges ?? (aa as any).usesPerSession;
     if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
       return {
         needsChoice: false,
@@ -856,32 +892,36 @@ export function startItemChoicePicker(
       return { needsChoice: true };
     }
   }
-  const result = opts.isFacility
-    ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { rng: opts.rng })
-    : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { rng: opts.rng });
+  const result = opts.isPower
+    ? usePowerAction(compiled, store, actorId, String(keyOrNameOrRoll), opts.actionId, { rng: opts.rng })
+    : opts.isFacility
+      ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { rng: opts.rng })
+      : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { rng: opts.rng });
   return { needsChoice: false, result };
 }
 
-export function useItemAction(
+function executeActiveAction(
   compiled: CompiledRuleset,
   store: StoreState,
   actorId: string,
-  keyOrNameOrRoll: string | number,
-  actionId?: string,
+  def: any,
+  sourceKind: 'item' | 'facility' | 'power',
+  actionId: string | undefined,
   opts: { targetId?: string; choice?: string | Record<string, string>; rng?: Rng } = {}
 ): { ok: boolean; message: string; cues: string[]; chosen?: Record<string, string> } {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.', cues: [] };
   const rng = opts.rng ?? createRng();
   const itemMods = aggregateActorItemMods(compiled, store, actor);
-  if (itemMods.sidelined) return { ok: false, message: `${actor.name} is sidelined.`, cues: [] };
+  if (sourceKind === 'item' && itemMods.sidelined) {
+    return { ok: false, message: `${actor.name} is sidelined.`, cues: [] };
+  }
 
-  const def = getItemDef(compiled, keyOrNameOrRoll);
   if (!def || !def.activeActions?.length) {
-    return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no active uses.`, cues: [] };
+    return { ok: false, message: `${def?.name || 'Target'} has no active uses.`, cues: [] };
   }
   const aa = actionId
-    ? def.activeActions.find((a) => a.id.toLowerCase() === actionId.toLowerCase())
+    ? def.activeActions.find((a: any) => a.id.toLowerCase() === actionId.toLowerCase())
     : def.activeActions[0];
   if (!aa) return { ok: false, message: `Unknown action '${actionId}' on ${def.name}.`, cues: [] };
 
@@ -894,7 +934,7 @@ export function useItemAction(
 
   const chargeKey = `${def.key}:${aa.id}`;
   if (!actor.itemCharges) actor.itemCharges = {};
-  const maxCharges = aa.charges ?? aa.usesPerSession;
+  const maxCharges = aa.charges ?? (aa as any).usesPerSession;
   if (typeof maxCharges === 'number') {
     const used = actor.itemCharges[chargeKey] ?? 0;
     if (used >= maxCharges) {
@@ -932,21 +972,24 @@ export function useItemAction(
     return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.`, cues: [] };
   }
 
+  const dieRemap = aa.costResource
+    ? (itemMods.spendDieRemap[aa.costResource] || (aa.costResource === 'favor' ? itemMods.favorSpendDieRemap : null))
+    : null;
   let cost = 0;
   if (aa.costResource && aa.costExpr) {
-    if (aa.costResource === 'favor' && itemMods.favorSpendDieRemap && /^\d*d\d+$/i.test(aa.costExpr.trim())) {
+    if (dieRemap && /^\d*d\d+$/i.test(aa.costExpr.trim())) {
       const parts = aa.costExpr.trim().toLowerCase().split('d');
       const cnt = Math.max(1, Number(parts[0] || 1));
       const sides = Math.max(2, Number(parts[1] || 6));
       for (let i = 0; i < cnt; i++) {
         const r = rng.rollDie(sides);
-        cost += itemMods.favorSpendDieRemap[String(r)] ?? r;
+        cost += dieRemap[String(r)] ?? r;
       }
     } else {
       cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, ctx, { rng }).value ?? 0)));
     }
     if (cost > 0) {
-      applyResourceDelta(compiled, store, { targetId: actor.id, resource: aa.costResource, delta: -cost, sourceTag: `item:${def.key}` }, { rng });
+      applyResourceDelta(compiled, store, { targetId: actor.id, resource: aa.costResource, delta: -cost, sourceTag: `${sourceKind}:${def.key}` }, { rng });
     }
   }
 
@@ -959,7 +1002,7 @@ export function useItemAction(
 
   const allActions = [...aa.actions, ...choiceRes.branchActions];
   const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
-  if (aa.consumable) {
+  if (sourceKind === 'item' && aa.consumable) {
     const curInv = actor.inventory.find((i) => i.key === def.key);
     if (curInv && typeof curInv.qty === 'number' && curInv.qty > 1) {
       curInv.qty--;
@@ -968,12 +1011,31 @@ export function useItemAction(
     }
   }
   store.stateRev++;
+  const defaultMsg =
+    sourceKind === 'facility'
+      ? `Activated ${def.name}: ${aa.label}.`
+      : `Used ${def.name}: ${aa.label}${cost > 0 ? ` (-${cost} ${aa.costResource})` : ''}.`;
   return {
     ok: true,
-    message: hRes.cues[0] || `Used ${def.name}: ${aa.label}${cost > 0 ? ` (-${cost} ${aa.costResource})` : ''}.`,
+    message: hRes.cues[0] || defaultMsg,
     cues: hRes.cues,
     chosen: choiceRes.choiceMap,
   };
+}
+
+export function useItemAction(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  keyOrNameOrRoll: string | number,
+  actionId?: string,
+  opts: { targetId?: string; choice?: string | Record<string, string>; rng?: Rng } = {}
+): { ok: boolean; message: string; cues: string[]; chosen?: Record<string, string> } {
+  const def = getItemDef(compiled, keyOrNameOrRoll);
+  if (!def || !def.activeActions?.length) {
+    return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no active uses.`, cues: [] };
+  }
+  return executeActiveAction(compiled, store, actorId, def, 'item', actionId, opts);
 }
 
 export function useFacilityAction(
@@ -983,47 +1045,35 @@ export function useFacilityAction(
   keyOrNameOrRoll: string | number,
   opts: { targetId?: string; choice?: string | Record<string, string>; rng?: Rng } = {}
 ): { ok: boolean; message: string; cues: string[]; chosen?: Record<string, string> } {
-  const actor = store.actors[actorId];
-  if (!actor) return { ok: false, message: 'No active actor.', cues: [] };
   const def = getFacilityDef(compiled, keyOrNameOrRoll);
   if (!def || !def.activeActions?.length) {
     return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no active uses.`, cues: [] };
   }
-  const aa = def.activeActions[0];
-  const rng = opts.rng ?? createRng();
-  const choiceRes = buildChoiceMapAndBranchActions(compiled, store, actor.id, aa.choices, opts.choice, rng);
-  if (!choiceRes.ok) {
-    return { ok: false, message: choiceRes.message, cues: [] };
+  return executeActiveAction(compiled, store, actorId, def, 'facility', undefined, opts);
+}
+
+export function usePowerAction(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  keyOrName: string,
+  actionId?: string,
+  opts: { targetId?: string; choice?: string | Record<string, string>; rng?: Rng } = {}
+): { ok: boolean; message: string; cues: string[]; chosen?: Record<string, string> } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.', cues: [] };
+  const def = getPowerDef(compiled, keyOrName);
+  if (!def) {
+    return { ok: false, message: `Unknown power '${keyOrName}'.`, cues: [] };
   }
-  const target = opts.targetId && store.actors[opts.targetId] ? store.actors[opts.targetId] : actor;
-  const computed = getActorComputed(compiled, store, actor.id);
-  const ctx = {
-    self: actor,
-    actor,
-    target,
-    choice: choiceRes.choiceMap,
-    attr: computed.attr,
-    mod: computed.mod,
-    derived: computed.derived,
-    res: actor.res,
-    world: store.world,
-    stage: store.stage,
-  };
-  if (aa.costResource && aa.costExpr) {
-    const cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, ctx, { rng }).value ?? 0)));
-    if (cost > 0) {
-      applyResourceDelta(compiled, store, { targetId: actor.id, resource: aa.costResource, delta: -cost, sourceTag: `facility:${def.key}` }, { rng });
-    }
+  const active = getActiveActorPowerDefs(compiled, store, actor);
+  if (!active.some((p) => p.key === def.key)) {
+    return { ok: false, message: `Power '${def.name}' is not currently active for ${actor.name}.`, cues: [] };
   }
-  const allActions = [...aa.actions, ...choiceRes.branchActions];
-  const hRes = executeHookActions(compiled, store, allActions, ctx, { rng, applyResourceDelta });
-  store.stateRev++;
-  return {
-    ok: true,
-    message: hRes.cues[0] || `Activated ${def.name}: ${aa.label}.`,
-    cues: hRes.cues,
-    chosen: choiceRes.choiceMap,
-  };
+  if (!def.activeActions?.length) {
+    return { ok: false, message: `${def.name} is a passive power (${def.summary}).`, cues: [] };
+  }
+  return executeActiveAction(compiled, store, actorId, def, 'power', actionId, opts);
 }
 
 export async function rollAndGrantItem(

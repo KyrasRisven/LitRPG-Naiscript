@@ -96,34 +96,38 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     out.push(uiSection(`${group.label} · ${totalLabel}`, rows, `ui.body.group.${group.id}`, false));
   }
 
-  const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
-    const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
-    return uiBox([
-      uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
-      uiRow([
-        uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' }),
-        ...(ar.lockState?.locked
-          ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '1px 5px' })]
-          : []),
-      ]),
-    ]);
-  });
-  out.push(
-    restraintRows.length > 0
-      ? uiBox([uiText('RESTRAINTS', { fontSize: UI_FONT.base, fontWeight: '600' }), ...restraintRows])
-      : uiBox([uiText('No active restraints.', { fontSize: UI_FONT.body })])
-  );
-
-  const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
-  if (damaged.length > 0) {
+  if (compiled.featureFlags?.restraints !== false) {
+    const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
+      const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
+      return uiBox([
+        uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        uiRow([
+          uiBtn('Struggle', () => actions.onEscape?.(ar.key, 'struggle'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' }),
+          ...(ar.lockState?.locked
+            ? [uiBtn('Pick', () => actions.onUnlock?.(ar.key, 'pick'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '1px 5px' })]
+            : []),
+        ]),
+      ]);
+    });
     out.push(
-      uiSection(
-        'Body Zones (damaged)',
-        damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.body })),
-        'ui.body.zones',
-        false
-      )
+      restraintRows.length > 0
+        ? uiBox([uiText('RESTRAINTS', { fontSize: UI_FONT.base, fontWeight: '600' }), ...restraintRows])
+        : uiBox([uiText('No active restraints.', { fontSize: UI_FONT.body })])
     );
+  }
+
+  if (compiled.featureFlags?.anatomy !== false || compiled.featureFlags?.hitLocations !== false) {
+    const damaged = Object.entries(actor.bodyPartHp || {}).slice(0, maxRows);
+    if (damaged.length > 0) {
+      out.push(
+        uiSection(
+          'Body Zones (damaged)',
+          damaged.map(([k, hp]) => uiText(`${k}: ${hp} HP`, { fontSize: UI_FONT.body })),
+          'ui.body.zones',
+          false
+        )
+      );
+    }
   }
 
   // Timed Effects (game-minute buffs, DoTs, sidelined status)
@@ -170,7 +174,10 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
   const footerBtns: any[] = [];
-  if (Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))) {
+  if (
+    compiled.manifest.stage?.defaultItemTableId ||
+    Object.keys(compiled.manifest.tables || {}).some((k) => k.toLowerCase().includes('item'))
+  ) {
     footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
   if (getCatalogCostumes(compiled).length > 0) {

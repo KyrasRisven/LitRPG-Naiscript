@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildMaidItemsAndFacilitiesFromTsv } from './lib/maid_items_catalog.mjs';
 import { buildMaidCostumesCatalog } from './lib/maid_costumes_catalog.mjs';
+import { buildMaidExtraTables } from './lib/maid_events_catalog.mjs';
+import { buildMaidMansionFacilitiesCatalog } from './lib/maid_mansion_facilities_catalog.mjs';
+import { buildButlerPowerTables, buildMaidPowersCatalog } from './lib/maid_powers_catalog.mjs';
 import {
   extractLorebookManifestVersion,
   normalizeLorebookForHash,
@@ -39,18 +42,34 @@ const BASIC_MAID_UNIFORM = [
   },
   {
     key: 'uniform_blouse', name: 'Blouse', slot: 'blouse', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
-    appearance: { prose: 'in a collared maid blouse', imageTags: 'maid, maid dress, white shirt, collared shirt, puffy sleeves', slot: 'top', priority: 65 },
-    damagedAppearance: { prose: 'in a torn, undone maid blouse', imageTags: 'torn clothes, torn shirt, disheveled', slot: 'top', priority: 65 },
+    appearance: { prose: 'in a collared maid blouse', imageTags: 'maid, {{outfit_color_prefix}}maid dress, white shirt, collared shirt, puffy sleeves', slot: 'top', priority: 65 },
+    damagedAppearance: { prose: 'in a torn, undone maid blouse', imageTags: 'torn clothes, torn {{outfit_color_prefix}}maid dress, torn shirt, disheveled', slot: 'top', priority: 65 },
   },
   {
     key: 'uniform_skirt', name: 'Skirt', slot: 'skirt', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
-    appearance: { prose: 'with a pleated maid skirt', imageTags: 'pleated skirt, frilled skirt', slot: 'bottom', priority: 65 },
-    damagedAppearance: { prose: 'with a shredded, tattered maid skirt', imageTags: 'torn skirt, torn clothes', slot: 'bottom', priority: 65, showBeneath: true },
+    appearance: { prose: 'with a pleated maid skirt', imageTags: '{{outfit_color_prefix}}pleated skirt, frilled skirt', slot: 'bottom', priority: 65 },
+    damagedAppearance: { prose: 'with a shredded, tattered maid skirt', imageTags: 'torn {{outfit_color_prefix}}skirt, torn clothes', slot: 'bottom', priority: 65, showBeneath: true },
   },
   {
     key: 'uniform_underwear', name: 'Underwear', slot: 'underwear', layerId: 'underwear', equipped: true, damaged: false, wear: 100, maxWear: 100,
-    appearance: { prose: 'wearing neat undergarments', imageTags: '', slot: 'underwear_bottom', priority: 20 },
-    damagedAppearance: { prose: 'with damaged undergarments', imageTags: 'torn clothes', slot: 'underwear_bottom', priority: 20 },
+    appearance: {
+      prose: 'wearing neat undergarments',
+      throughProse: 'with neat undergarments faintly visible through her sheer outfit',
+      imageTags: 'panties, underwear',
+      throughImageTags: 'panties visible through clothes',
+      slot: 'underwear_bottom',
+      priority: 20,
+      parts: [{ slot: 'underwear_top', priority: 20, imageTags: 'bra', throughImageTags: 'bra visible through clothes' }],
+    },
+    damagedAppearance: {
+      prose: 'with damaged undergarments',
+      throughProse: 'with damaged undergarments faintly visible through her sheer outfit',
+      imageTags: 'torn panties, torn clothes',
+      throughImageTags: 'torn panties visible through clothes',
+      slot: 'underwear_bottom',
+      priority: 20,
+      parts: [{ slot: 'underwear_top', priority: 20, imageTags: 'torn bra', throughImageTags: 'torn bra visible through clothes' }],
+    },
   },
   {
     key: 'uniform_stockings', name: 'Stockings', slot: 'stockings', layerId: 'uniform', equipped: true, damaged: false, wear: 100, maxWear: 100,
@@ -87,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 1,
+  schemaVersion: 3,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.32',
+  version: '1.5.40',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -212,6 +231,12 @@ const MAID_RPG_MANIFEST = {
     {
       key: 'stress',
       label: 'Stress',
+      isDamagePool: true,
+      onReachMin: [
+        { op: 'remove_condition', target: 'self', key: 'stress_explosion' },
+        { op: 'remove_condition', target: 'self', key: 'fainted' },
+        { op: 'remove_condition', target: 'self', key: 'head_maid_overworked' },
+      ],
       kind: 'pool',
       direction: 'accumulate',
       min: 0,
@@ -257,9 +282,21 @@ const MAID_RPG_MANIFEST = {
           ],
         },
         {
+          id: 'costume_fainting',
+          priority: 50,
+          when: "res.stress > derived.spirit && tx.sourceTag != 'romantic_activity' && actor.flags.costumeChanged && actor.role != 'butler' && actor.role != 'npc'",
+          actions: [
+            { op: 'apply_condition', target: 'self', key: 'fainted' },
+            {
+              op: 'prime_cue',
+              textExpr: "'FAINTED! While wearing a costume, Stress Explosion becomes Fainting until Stress reaches 0.'",
+            },
+          ],
+        },
+        {
           id: 'explosion',
           priority: 40,
-          when: "res.stress > derived.spirit && tx.sourceTag != 'romantic_activity' && actor.role != 'butler' && actor.role != 'npc'",
+          when: "res.stress > derived.spirit && tx.sourceTag != 'romantic_activity' && !actor.flags.costumeChanged && actor.role != 'butler' && actor.role != 'npc'",
           actions: [
             { op: 'apply_condition', target: 'self', key: 'stress_explosion' },
             {
@@ -421,8 +458,13 @@ const MAID_RPG_MANIFEST = {
       narrative: { exposeTo: 'an', proseCue: 'Suffering lingering poison (1 Stress per in-game minute until Skill 9+ medical treatment).', priority: 70 },
     },
   },
+  progression: {
+    mode: 'metacurrency',
+    raiseAttribute: { resource: 'favor', costExpr: 'nextLevel * 10' },
+  },
   resolution: {
     defaultCheckId: 'action',
+    defaultDc: 6,
     initiativeSource: {
       mode: 'role_order',
       roleOrder: ['maid', 'apprentice_maid', 'head_maid', 'butler', 'apprentice_butler', 'npc', 'master'],
@@ -480,7 +522,7 @@ const MAID_RPG_MANIFEST = {
           },
           {
             id: 'butler_auto_lose',
-            when: "actor.role == 'butler' && !actor.flags.orderedToFight && defender && (defender.role == 'master' || defender.role == 'maid' || defender.role == 'head_maid' || defender.role == 'apprentice_maid')",
+            when: "actor.role == 'butler' && !actor.flags.orderedToFight && defender && !defender.flags.costumeChanged && (defender.role == 'master' || defender.role == 'maid' || defender.role == 'head_maid' || defender.role == 'apprentice_maid')",
             autoOutcome: {
               id: 'lose',
               label: 'Auto-Lose (Butler Code)',
@@ -493,7 +535,7 @@ const MAID_RPG_MANIFEST = {
           { id: 'auto_fail', label: 'Auto-Fail (Attribute 0)', when: 'effectiveAttr <= 0', narrativeHint: 'Takes full Attack Power as Stress if defeated.' },
           { id: 'win', label: 'Win', when: 'total > dc', narrativeHint: 'Winner deals floor(winnerTotal / loserAttr) Stress (full total if loserAttr == 0).' },
           { id: 'tie', label: 'Stalemate', when: 'total == dc', narrativeHint: 'Deadlocked; neither side takes Stress.' },
-          { id: 'lose', label: 'Lose', when: 'true' },
+          { id: 'lose', label: 'Lose', when: 'true', isFailure: true, resultSummaryExpr: "'Take ' + (effectiveAttr <= 0 ? dc : floor(dc / effectiveAttr)) + ' Stress'" },
         ],
       },
       seduction: {
@@ -512,6 +554,11 @@ const MAID_RPG_MANIFEST = {
             id: 'head_maid_vs_maid_seduce',
             when: "actor.role == 'head_maid' && defender && (defender.role == 'maid' || defender.role == 'apprentice_maid')",
             dieMod: 1,
+          },
+          {
+            id: 'cumulative_seduce_pen',
+            when: "defender && edgeValue('seduction_fails', 'self', 'target') > 0",
+            dieModExpr: "-edgeValue('seduction_fails', 'self', 'target')",
           },
           {
             id: 'master_fav_type_adv',
@@ -547,7 +594,17 @@ const MAID_RPG_MANIFEST = {
               { op: 'delta_edge', edgeType: 'seduced_by', from: 'target', to: 'self', expr: '1' },
             ],
           },
-          { id: 'rejected', label: 'Rejected', when: 'true', narrativeHint: 'Seducer takes Stress (plus 2d6 Favor loss if targeting the Master); next attempt suffers -1.' },
+          {
+            id: 'rejected',
+            label: 'Rejected',
+            when: 'true',
+            isFailure: true,
+            narrativeHint: 'Seducer takes Stress (plus 2d6 Favor loss if targeting the Master); next attempt suffers -1.',
+            actions: [
+              { op: 'delta_edge', edgeType: 'seduction_fails', from: 'self', to: 'target', expr: '1' },
+              { op: 'delta_resource', target: 'self', resource: 'stress', expr: 'effectiveAttr <= 0 ? dc : floor(dc / effectiveAttr)', sourceTag: 'seduction_fail' },
+            ],
+          },
         ],
       },
       tragedy_resist: {
@@ -556,11 +613,19 @@ const MAID_RPG_MANIFEST = {
         mode: 'target_number',
         channels: { main: { diceExpr: '1d6' } },
         dieMin: 0,
+        attackerCanSpend: false,
         allowedAttrs: ['Affection', 'Will'],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr',
         outcomes: [
           { id: 'avoided', label: 'Normal Stress Explosion', when: 'total >= 8', narrativeHint: 'Holds back the worst heartbreak; suffers a regular Stress Explosion.' },
-          { id: 'tragedy', label: 'Tragedy Event!', when: 'true', narrativeHint: 'Roll 1d6 on the Tragedy Table!' },
+          {
+            id: 'tragedy',
+            label: 'Tragedy Event!',
+            when: 'true',
+            isFailure: true,
+            narrativeHint: 'Roll 1d6 on the Tragedy Table!',
+            actions: [{ op: 'roll_table', tableId: 'tragedy_table', prefix: 'TRAGEDY: ' }],
+          },
         ],
       },
       comforting: {
@@ -572,8 +637,18 @@ const MAID_RPG_MANIFEST = {
         allowedAttrs: ['Affection', 'Skill', 'Will'],
         totalExpr: 'effectiveAttr <= 0 ? 0 : max(0, ch.main.sum + dieMod) * effectiveAttr + resultMod',
         outcomes: [
-          { id: 'deep_comfort', label: 'Heartfelt Comfort (-2d6 to -3d6 Stress)', when: 'total >= 10' },
-          { id: 'comfort', label: 'Comforting (-1d6 Stress)', when: 'total >= 6' },
+          {
+            id: 'deep_comfort',
+            label: 'Heartfelt Comfort (-2d6 to -3d6 Stress)',
+            when: 'total >= 10',
+            actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-2d6', sourceTag: 'comfort' }],
+          },
+          {
+            id: 'comfort',
+            label: 'Comforting (-1d6 Stress)',
+            when: 'total >= 6',
+            actions: [{ op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'comfort' }],
+          },
           { id: 'awkward', label: 'Awkward Attempt', when: 'true' },
         ],
       },
@@ -610,16 +685,23 @@ const MAID_RPG_MANIFEST = {
       timing: 'pre_roll',
       resource: 'favor',
       costExpr: '1d6',
-      actions: [{ op: 'prime_cue', textExpr: "'Spent 1d6 Favor for +1 to the die roll OR +1 to the attribute for this action.'" }],
+      choices: [{ key: 'mode', label: 'Boost Type', kind: 'enum', options: ['die', 'attr'] }],
+      actions: [
+        { op: 'arm_check_mod', target: 'self', dieModExpr: "choice.mode == 'attr' ? 0 : 1", attrModExpr: "choice.mode == 'attr' ? 1 : 0" },
+        { op: 'prime_cue', textExpr: "'Spent 1d6 Favor to arm +1 ' + (choice.mode == 'attr' ? 'attribute' : 'die') + ' boost for the next roll.'" },
+      ],
     },
     {
       id: 'raise_attribute',
       label: 'Raise Attribute (New Level x 10 Favor)',
       timing: 'anytime',
       resource: 'favor',
-      costExpr: '10',
+      costExpr: 'nextLevel * 10',
       choices: [{ key: 'attr', label: 'Attribute', kind: 'attribute' }],
-      actions: [{ op: 'prime_cue', textExpr: "'Spend (newLevel * 10) Favor to permanently raise an attribute by +1.'" }],
+      actions: [
+        { op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '1' },
+        { op: 'prime_cue', textExpr: "'Permanently raised ' + chosenAttr + ' to ' + (curLevel + 1) + '!'" },
+      ],
     },
     {
       id: 'trigger_random_event',
@@ -635,14 +717,18 @@ const MAID_RPG_MANIFEST = {
             field: 'world',
             map: {
               Fantasy: 'random_events_fantasy',
+              'Early Modern': 'random_events_early_modern',
+              Contemporary: 'random_events_contemporary',
               Space: 'random_events_space',
-              Contemporary: 'random_events_modern',
-              'Early Modern': 'random_events_modern',
-              Cyber: 'random_events_space',
+              Cyber: 'random_events_cyber',
+              'Post-Apocalyptic': 'random_events_post_apocalyptic',
+              'Wild Kingdom': 'random_events_wild_kingdom',
+              'Old West': 'random_events_old_west',
+              'Old Edo': 'random_events_old_edo',
             },
             defaultTableId: 'random_events_modern',
           },
-          primePrefix: 'RANDOM EVENT: ',
+          prefix: 'RANDOM EVENT: ',
         },
       ],
     },
@@ -660,12 +746,14 @@ const MAID_RPG_MANIFEST = {
             map: {
               Romance: 'normal_events_romance',
               Action: 'normal_events_action',
+              Hard: 'normal_events_hard',
+              Dark: 'normal_events_dark',
               Horror: 'normal_events_horror',
               Light: 'normal_events_light',
             },
             defaultTableId: 'normal_events_light',
           },
-          primePrefix: 'NORMAL EVENT: ',
+          prefix: 'NORMAL EVENT: ',
         },
       ],
     },
@@ -677,6 +765,7 @@ const MAID_RPG_MANIFEST = {
       costExpr: '10',
       requiresExpr: "actor.role == 'maid' || actor.role == 'head_maid'",
       actions: [
+        { op: 'set_flag', target: 'self', key: 'costumeChanged', value: true },
         { op: 'apply_condition', target: 'self', key: 'costume_changed' },
         { op: 'prime_cue', textExpr: "'Changed costume! Uniform penalties and Maid Powers are replaced by the costume benefits until changed back.'" },
       ],
@@ -688,13 +777,51 @@ const MAID_RPG_MANIFEST = {
       resource: 'favor',
       costExpr: '0',
       requiresExpr: "actor.role != 'master' && actor.role != 'apprentice_maid' && actor.role != 'apprentice_butler'",
+      choices: [{ key: 'attr', label: 'Attribute', kind: 'attribute' }],
       payoutResource: 'favor',
-      payoutExpr: "actor.role == 'butler' ? nextLevel * 5 : nextLevel * 10",
+      payoutExpr: "actor.role == 'butler' ? prevLevel * 5 : prevLevel * 10",
       actions: [
+        { op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '-1' },
+        { op: 'set_flag', target: 'self', key: 'loweredAttrAtZero', value: true },
         {
           op: 'prime_cue',
-          textExpr: "'Lower one attribute by 1 to gain (newLevel * 10) Favor (or newLevel * 5 for Butlers) to stave off dismissal.'",
+          textExpr: "'Lowered ' + chosenAttr + ' to ' + prevLevel + ' for Favor (ineligible for Head Maid if at 0 Favor).'",
         },
+      ],
+    },
+    {
+      id: 'head_maid_suppress_explosion',
+      label: 'Suppress Explosion (-1 All Attrs)',
+      timing: 'anytime',
+      resource: 'favor',
+      costExpr: '0',
+      requiresExpr: "actor.role == 'head_maid' && res.stress > derived.spirit",
+      actions: [
+        { op: 'remove_condition', target: 'self', key: 'stress_explosion' },
+        { op: 'apply_condition', target: 'self', key: 'head_maid_overworked' },
+        { op: 'prime_cue', textExpr: "'Head Maid suppressed Stress Explosion (-1 to all attributes until Stress reaches 0).'" },
+      ],
+    },
+    {
+      id: 'romantic_activity_good',
+      label: 'Romantic Activity (Good)',
+      timing: 'anytime',
+      resource: 'favor',
+      costExpr: '0',
+      requiresExpr: "actor.role != 'npc'",
+      actions: [
+        { op: 'roll_table', tableId: 'romantic_activities_good', prefix: 'ROMANCE (+): ', stressExprFromValues: true, sourceTag: 'romantic_activity' },
+      ],
+    },
+    {
+      id: 'romantic_activity_bad',
+      label: 'Romantic Activity (Bad)',
+      timing: 'anytime',
+      resource: 'favor',
+      costExpr: '0',
+      requiresExpr: "actor.role != 'npc'",
+      actions: [
+        { op: 'roll_table', tableId: 'romantic_activities_bad', prefix: 'ROMANCE (-): ', stressExprFromValues: true, sourceTag: 'romantic_activity' },
       ],
     },
     {
@@ -728,7 +855,7 @@ const MAID_RPG_MANIFEST = {
       ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_MAID_UNIFORM,
-      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
+      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor', 'romantic_activity_good', 'romantic_activity_bad'],
       narrative: { exposeTo: 'memory', proseCue: 'Serves the Master and mansion; subject to Maid Uniform penalties and Stress Explosions.', priority: 50 },
       appearance: { prose: 'a young female anime mansion maid', imageTags: '1girl', slot: 'subject', priority: 20, parts: [{ slot: 'style', priority: 10, imageTags: 'anime style' }] },
       aiBehaviorHints: [
@@ -761,7 +888,7 @@ const MAID_RPG_MANIFEST = {
       ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_MAID_UNIFORM,
-      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor'],
+      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'costume_change', 'sacrifice_attribute_for_favor', 'head_maid_suppress_explosion', 'romantic_activity_good', 'romantic_activity_bad'],
       narrative: { exposeTo: 'memory', proseCue: 'Unique Head Maid: +1 die vs other maids in combat/seduction, gains half of ordered maids Favor gains (and loses half their penalties), cannot trigger Random Events, demoted at 0 Favor.', priority: 70 },
       appearance: { prose: 'a poised, commanding female head maid', imageTags: '1girl, mature female', slot: 'subject', priority: 20, parts: [{ slot: 'style', priority: 10, imageTags: 'anime style' }, { slot: 'expression', priority: 20, imageTags: 'stern' }] },
       aiBehaviorHints: [
@@ -814,6 +941,7 @@ const MAID_RPG_MANIFEST = {
     master: {
       key: 'master',
       label: 'Master',
+      defaultName: 'Master',
       uniqueInStage: true,
       archetypeLabel: 'Master Type',
       classCount: 1,
@@ -831,7 +959,7 @@ const MAID_RPG_MANIFEST = {
       ],
       statRollExpr: { Athletics: 'floor(2d6 / 4)', Affection: 'floor(2d6 / 4)', Skill: 'floor(2d6 / 4)', Cunning: 'floor(2d6 / 4)', Luck: 'floor(2d6 / 4)', Will: '2' },
       resourceOverrides: { powerSources: { startExpr: '2' } },
-      canSpendActions: ['session_order'],
+      canSpendActions: ['session_order', 'romantic_activity_good', 'romantic_activity_bad'],
       narrative: { exposeTo: 'memory', proseCue: 'Absolute authority in the mansion. No Favor or uniform penalties. Uses Power Sources for Session Orders. While Master is in a Stress Explosion, maids cannot remove Stress by time.', priority: 80 },
       appearance: { prose: 'the eccentric Master of the mansion', imageTags: 'aristocrat', slot: 'subject', priority: 20, parts: [{ slot: 'style', priority: 10, imageTags: 'anime style' }, { slot: 'expression', priority: 20, imageTags: 'smirk' }] },
       aiBehaviorHints: [
@@ -879,11 +1007,12 @@ const MAID_RPG_MANIFEST = {
         { key: 'colors', label: 'Colors', itemLabels: ['Eyes', 'Hair', 'Primary 1', 'Primary 2'] },
         { key: 'roots', label: 'Roots', memoryPrefix: 'serves due to ' },
         { key: 'stressExplosion', label: 'Explosion', memoryPrefix: 'under extreme stress, snaps into ' },
+        { key: 'complexes', label: 'Complexes' },
         { key: 'weapons', label: 'Weapons', memoryPrefix: 'favors ', memorySuffix: ' in a fight' },
       ],
       statRollExpr: 'max(0, floor(2d6 / 3) - 1)',
       defaultInventory: BASIC_MAID_UNIFORM,
-      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event'],
+      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_random_event', 'trigger_normal_event', 'romantic_activity_good', 'romantic_activity_bad'],
       narrative: { exposeTo: 'memory', proseCue: 'Apprentice Maid: 1 Maid Type (Lolita/Pure/Heroine), no Maid Powers, 1 Physical + 1 Mental Complex, immediately dismissed at Favor < 0, maids cannot spend Favor in combat against them.', priority: 55 },
       appearance: { prose: 'a young female apprentice maid', imageTags: '1girl, young', slot: 'subject', priority: 20, parts: [{ slot: 'style', priority: 10, imageTags: 'anime style' }] },
       aiBehaviorHints: [
@@ -912,7 +1041,7 @@ const MAID_RPG_MANIFEST = {
       ],
       statRollExpr: 'floor(2d6 / 3)',
       defaultInventory: BASIC_BUTLER_SUIT,
-      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event'],
+      canSpendActions: ['remove_stress', 'boost_roll', 'raise_attribute', 'trigger_normal_event', 'romantic_activity_good', 'romantic_activity_bad'],
       narrative: { exposeTo: 'memory', proseCue: 'Apprentice Butler: 1 Butler Type (Shadow/Elite/Partner), no Butler Powers, 1 weapon, immediately dismissed at Favor < 0.', priority: 55 },
       appearance: { prose: 'a young male apprentice butler', imageTags: '1boy, butler, young', slot: 'subject', priority: 20, parts: [{ slot: 'style', priority: 10, imageTags: 'anime style' }] },
       aiBehaviorHints: [
@@ -953,13 +1082,13 @@ const MAID_RPG_MANIFEST = {
     monster: { key: 'monster', label: 'Monster', allowedRoles: ['butler'], statMods: { Athletics: 1 }, description: 'Supernaturally powerful butler.', appearance: { prose: 'imposing with supernatural presence', imageTags: 'imposing, supernatural', slot: 'aura', priority: 45, parts: [{ slot: 'eyes_state', priority: 45, showBeneath: true, imageTags: 'glowing eyes' }] } },
     partner: { key: 'partner', label: 'Partner', allowedRoles: ['butler', 'apprentice_butler'], statMods: { Affection: 1 }, description: 'Devoted confidant butler.', appearance: { prose: 'warm and approachable with gentle eyes', imageTags: 'gentle smile, reliable, warm expression', slot: 'expression', priority: 45 } },
     gothic: { key: 'gothic', label: 'Gothic', allowedRoles: ['butler'], statMods: { Skill: 1 }, description: 'Darkly stylish butler.', appearance: { prose: 'dressed in gothic aristocratic style', imageTags: 'pale skin', slot: 'skin', priority: 45, parts: [{ slot: 'other', priority: 45, imageTags: 'gothic' }] } },
-    veteran: { key: 'veteran', label: 'Veteran', allowedRoles: ['butler'], statMods: { Will: 1 }, description: 'Seasoned old-hand butler.', appearance: { prose: 'seasoned and dignified with calm authority', imageTags: 'dignified, calm', slot: 'expression', priority: 45 } },
+    veteran: { key: 'veteran', label: 'Veteran', allowedRoles: ['butler'], description: 'Seasoned old-hand butler (+1 to any one attribute).', appearance: { prose: 'seasoned and dignified with calm authority', imageTags: 'dignified, calm', slot: 'expression', priority: 45 } },
     small_child: { key: 'small_child', label: 'Small Child', allowedRoles: ['master'], flagRolls: { age: '2d6' }, description: 'Young heir master (Age 2d6).', features: [{ level: 1, key: 'heir_charm', label: 'Heir Charm' }], appearance: { prose: 'a young, precocious noble heir', imageTags: 'young noble', slot: 'size', priority: 45 } },
-    legitimate_child: { key: 'legitimate_child', label: 'Legitimate Child', allowedRoles: ['master'], flagRolls: { age: '5 + 2d6' }, description: 'Formal household heir (Age 5+2d6).', features: [{ level: 1, key: 'noble_poise', label: 'Noble Poise' }], appearance: { prose: 'a dignified formal heir', imageTags: 'formal clothes, noble', slot: 'full_outfit', priority: 45 } },
-    layman: { key: 'layman', label: 'Layman', allowedRoles: ['master'], flagRolls: { age: '8 + 2d6' }, description: 'Ordinary person thrust into command (Age 8+2d6).', features: [{ level: 1, key: 'grounded_view', label: 'Grounded View' }], appearance: { prose: 'an ordinary-looking person in casual noblewear', imageTags: 'casual clothes, approachable', slot: 'full_outfit', priority: 45 } },
+    legitimate_child: { key: 'legitimate_child', label: 'Legitimate Child', allowedRoles: ['master'], flagRolls: { age: '5 + 2d6' }, description: 'Formal household heir (Age 5+2d6).', features: [{ level: 1, key: 'noble_poise', label: 'Noble Poise' }], appearance: { prose: 'a dignified formal heir', imageTags: '{{outfit_color_prefix}}formal clothes, noble', slot: 'full_outfit', priority: 45 } },
+    layman: { key: 'layman', label: 'Layman', allowedRoles: ['master'], flagRolls: { age: '8 + 2d6' }, description: 'Ordinary person thrust into command (Age 8+2d6).', features: [{ level: 1, key: 'grounded_view', label: 'Grounded View' }], appearance: { prose: 'an ordinary-looking person in casual noblewear', imageTags: '{{outfit_color_prefix}}casual clothes, approachable', slot: 'full_outfit', priority: 45 } },
     natural_born: { key: 'natural_born', label: 'Natural Born', allowedRoles: ['master'], flagRolls: { age: '12 + 2d6' }, description: 'Eccentric innate master (Age 12+2d6).', features: [{ level: 1, key: 'innate_aura', label: 'Innate Aura' }], appearance: { prose: 'radiating eccentric natural charisma', imageTags: 'charismatic, confident', slot: 'expression', priority: 45, parts: [{ slot: 'eyes_state', priority: 45, showBeneath: true, imageTags: 'bright eyes' }] } },
-    aristocrat: { key: 'aristocrat', label: 'Aristocrat', allowedRoles: ['master'], flagRolls: { age: 'd66' }, description: 'High-born eccentric noble (Age d66).', features: [{ level: 1, key: 'high_command', label: 'High Command' }], appearance: { prose: 'clad in opulent aristocratic finery', imageTags: 'opulent coat, gold trim, noble, regal', slot: 'full_outfit', priority: 45 } },
-    recluse: { key: 'recluse', label: 'Recluse', allowedRoles: ['master'], flagRolls: { age: 'd66 + 10' }, description: 'Shut-in veteran master (Age d66+10).', features: [{ level: 1, key: 'absolute_authority', label: 'Absolute Authority' }], appearance: { prose: 'secluded and mysterious in draped noblewear', imageTags: 'regal coat, mysterious, shadowed', slot: 'full_outfit', priority: 45 } },
+    aristocrat: { key: 'aristocrat', label: 'Aristocrat', allowedRoles: ['master'], flagRolls: { age: 'd66' }, description: 'High-born eccentric noble (Age d66).', features: [{ level: 1, key: 'high_command', label: 'High Command' }], appearance: { prose: 'clad in opulent aristocratic finery', imageTags: '{{outfit_color_prefix}}opulent coat, gold trim, noble, regal', slot: 'full_outfit', priority: 45 } },
+    recluse: { key: 'recluse', label: 'Recluse', allowedRoles: ['master'], flagRolls: { age: 'd66 + 10' }, description: 'Shut-in veteran master (Age d66+10).', features: [{ level: 1, key: 'absolute_authority', label: 'Absolute Authority' }], appearance: { prose: 'secluded and mysterious in draped noblewear', imageTags: '{{outfit_color_prefix}}regal coat, mysterious, shadowed', slot: 'full_outfit', priority: 45 } },
   },
   collections: {
     archetypes: { label: 'Maid Type', count: 2, allowDuplicates: true, recalcStatsOnChange: true },
@@ -1030,8 +1159,49 @@ const MAID_RPG_MANIFEST = {
       config: {
         tableId: 'maid_colors',
         count: 4,
+        roleMultiTableMap: {
+          butler: [
+            { tableId: 'maid_colors', label: 'Eye Color' },
+            { tableId: 'butler_hair_colors', label: 'Hair Color' },
+            { tableId: 'butler_suit_colors', label: 'Suit Color' },
+          ],
+          apprentice_butler: [
+            { tableId: 'maid_colors', label: 'Eye Color' },
+            { tableId: 'butler_hair_colors', label: 'Hair Color' },
+            { tableId: 'butler_suit_colors', label: 'Suit Color' },
+          ],
+        },
         pickLabels: ['Eye Color', 'Hair Color', 'Primary Color 1', 'Primary Color 2'],
         flagKey: 'colors',
+        asArray: true,
+      },
+    },
+    {
+      id: 'veteran_attr_bonus',
+      label: 'Veteran Bonus (+1 Any Attr)',
+      kind: 'roll_table',
+      config: {
+        onlyRoles: ['butler'],
+        when: "actor.role == 'butler' && hasArchetype(actor, 'Veteran')",
+        tableId: 'any_attribute_bonus',
+        applyAttrMods: true,
+        count: 1,
+        flagKey: 'veteranBonus',
+      },
+    },
+    {
+      id: 'complexes',
+      label: 'Roll Complexes (Physical & Mental)',
+      kind: 'roll_table',
+      config: {
+        onlyRoles: ['apprentice_maid'],
+        roleMultiTableMap: {
+          apprentice_maid: [
+            { tableId: 'physical_complexes', label: 'Physical Complex' },
+            { tableId: 'mental_complexes', label: 'Mental Complex' },
+          ],
+        },
+        flagKey: 'complexes',
         asArray: true,
       },
     },
@@ -1088,6 +1258,16 @@ const MAID_RPG_MANIFEST = {
       config: {
         skipRoles: ['apprentice_maid', 'apprentice_butler'],
         roleTableMap: { butler: 'butler_powers', master: 'master_power_sources' },
+        perArchetype: true,
+        dedupe: true,
+        archetypeTableMap: {
+          Shadow: 'butler_powers_Shadow',
+          Elite: 'butler_powers_Elite',
+          Monster: 'butler_powers_Monster',
+          Partner: 'butler_powers_Partner',
+          Gothic: 'butler_powers_Gothic',
+          Veteran: 'butler_powers_Veteran',
+        },
         highestAttrTableMap: {
           Athletics: 'maid_powers_Athletics',
           Affection: 'maid_powers_Affection',
@@ -1168,6 +1348,8 @@ const MAID_RPG_MANIFEST = {
       {
         id: 'uniform',
         label: 'Maid Uniform',
+        isUniformGroup: true,
+        hideFromSimpleInventory: true,
         penaltiesApplyTo: 'dieMod',
         penaltiesActiveWhen: "(actor.role == 'maid' || actor.role == 'head_maid' || actor.role == 'apprentice_maid') && !actor.flags.costumeChanged && !actor.flags.absoluteMaid",
         memorySummaryWhenIntact: 'standard maid uniform',
@@ -1191,6 +1373,14 @@ const MAID_RPG_MANIFEST = {
         ],
       },
     ],
+    costumeConfig: {
+      primarySlot: 'primary_costume',
+      accessorySlot: 'accessory_costume',
+      layerId: 'costume',
+      conditionKey: 'costume_changed',
+      defaultCostResource: 'favor',
+      revertMessage: 'reverted to standard Maid Uniform',
+    },
     layers: [
       { id: 'underwear', order: 1, occludesLower: false },
       { id: 'uniform', order: 2, occludesLower: false },
@@ -1246,7 +1436,7 @@ const MAID_RPG_MANIFEST = {
         wear: 100,
         cutResistant: true,
         blocksCapabilities: [],
-        appearance: { prose: 'locked inside an impervious adamantium chastity belt', imageTags: 'chastity belt, metal belt, padlock', slot: 'pelvis_gear', priority: 88 },
+        appearance: { prose: 'locked inside an impervious adamantium chastity belt', imageTags: 'chastity belt, metal belt, padlock', throughImageTags: 'chastity belt visible through clothes', slot: 'pelvis_gear', priority: 88 },
         lock: { lockType: 'ancient', pickable: true, pickCheckId: 'action', pickDcExpr: '12' },
         narrative: { exposeTo: 'memory', proseCue: 'Locked in Adamantium Chastity Belt (#433): auto-resists and blocks seduction; requires magic/Skill/weapon 12+ to remove.' },
         escapeMethods: [{ method: 'pick', checkId: 'action', dcExpr: '12' }],
@@ -1283,11 +1473,25 @@ const MAID_RPG_MANIFEST = {
         proseTemplate: '{{from}} rivals {{to}}',
         hooks: [],
       },
+      {
+        key: 'seduction_fails',
+        label: 'Failed Seductions',
+        directed: true,
+        allowMutual: true,
+        allowMultipleSources: true,
+        weighted: true,
+        minValue: 0,
+        maxValue: 20,
+        defaultValue: 0,
+        hooks: [],
+      },
     ],
   },
   stage: {
     label: 'Mansion',
     defaultName: 'The Mansion',
+    defaultItemTableId: 'items_d666',
+    eventSpendIds: { random: 'trigger_random_event', normal: 'trigger_normal_event' },
     memoryTemplate:
       '{{stage.head}}: {{stage.fields.appearance | grand estate}} ({{stage.fields.world | Contemporary}} world, {{stage.fields.mood | Light}} mood), decorated in {{stage.fields.colors | classic}} colors, featuring {{stage.fields.facilities | standard mansion rooms}}.',
     encounterTableSize: 6,
@@ -1316,7 +1520,8 @@ const MAID_RPG_MANIFEST = {
         narrative: { exposeTo: 'memory', priority: 80 },
       },
       { key: 'colors', label: 'Colors', kind: 'list', rollTableId: 'maid_colors', rollCount: 2, narrative: { exposeTo: 'memory', priority: 60 } },
-      { key: 'facilities', label: 'Special Facilities', kind: 'list', rollTableId: 'mansion_facilities', rollCount: 2, narrative: { exposeTo: 'memory', priority: 75 } },
+      { key: 'facilities', label: 'Special Facilities', kind: 'list', rollTableId: 'mansion_facilities', rollCount: 2, syncToFacilities: true, narrative: { exposeTo: 'memory', priority: 75 } },
+      { key: 'age', label: 'Mansion Age (Years)', kind: 'number', rollExpr: 'd66 + 10', narrative: { exposeTo: 'memory', priority: 50 } },
       { key: 'playStyle', label: 'Play Style', kind: 'enum', options: ['Completely Random', 'Favor Race', 'Scenario-Based'], defaultValue: 'Favor Race', narrative: { exposeTo: 'none' } },
     ],
   },
@@ -1446,12 +1651,14 @@ const MAID_RPG_MANIFEST = {
           label: 'China Dress',
           appearance: {
             prose: 'in a slit-sided china-dress style maid uniform',
-            imageTags: 'china dress, cheongsam, maid dress, side slit',
+            imageTags: '{{outfit_color_prefix}}china dress, cheongsam, maid dress, side slit',
             slot: 'full_outfit',
             priority: 74,
             when: "!actor.flags.costumeChanged && hasEquippedSlot('blouse') && hasEquippedSlot('skirt')",
             parts: [
-              { slot: 'full_outfit', priority: 75, when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in a torn, battle-damaged china-dress style maid uniform', imageTags: 'china dress, cheongsam, torn clothes, torn dress, disheveled' },
+              { slot: 'top', priority: 74, clear: true },
+              { slot: 'bottom', priority: 74, clear: true },
+              { slot: 'full_outfit', priority: 75, when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in a torn, battle-damaged china-dress style maid uniform', imageTags: 'torn {{outfit_color_prefix}}china dress, cheongsam, torn clothes, torn dress, disheveled' },
             ],
           },
         },
@@ -1460,14 +1667,16 @@ const MAID_RPG_MANIFEST = {
           label: 'Armor',
           appearance: {
             prose: 'in an armored battle-maid uniform with steel plates',
-            imageTags: 'armored dress, battle maid, breastplate, maid armor',
+            imageTags: '{{outfit_color_prefix}}armored dress, battle maid, breastplate, maid armor',
             slot: 'torso_armor',
             priority: 74,
             coversSlots: ['top', 'bottom'],
             when: "!actor.flags.costumeChanged && hasEquippedSlot('blouse') && hasEquippedSlot('skirt')",
             parts: [
+              { slot: 'top', priority: 74, clear: true },
+              { slot: 'bottom', priority: 74, clear: true },
               { slot: 'shoulders', priority: 74, imageTags: 'pauldrons' },
-              { slot: 'torso_armor', priority: 75, coversSlots: ['top', 'bottom'], when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in battered, dented battle-maid armor', imageTags: 'damaged armor, battle maid, cracked breastplate, torn clothes, battle damage' },
+              { slot: 'torso_armor', priority: 75, coversSlots: ['top', 'bottom'], when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in battered, dented battle-maid armor', imageTags: 'damaged {{outfit_color_prefix}}armor, battle maid, cracked breastplate, torn clothes, battle damage' },
             ],
           },
         },
@@ -1476,12 +1685,14 @@ const MAID_RPG_MANIFEST = {
           label: 'Bondage',
           appearance: {
             prose: 'in a strapped leather bondage-style maid uniform',
-            imageTags: 'leather maid dress, straps, buckles, corset, bondage outfit',
+            imageTags: '{{outfit_color_prefix}}leather maid dress, straps, buckles, corset, bondage outfit',
             slot: 'full_outfit',
             priority: 74,
             when: "!actor.flags.costumeChanged && hasEquippedSlot('blouse') && hasEquippedSlot('skirt')",
             parts: [
-              { slot: 'full_outfit', priority: 75, when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in a frayed, undone leather bondage-style maid uniform', imageTags: 'leather maid dress, torn clothes, loose straps, disheveled, bondage outfit' },
+              { slot: 'top', priority: 74, clear: true },
+              { slot: 'bottom', priority: 74, clear: true },
+              { slot: 'full_outfit', priority: 75, when: "isSlotDamaged('blouse') || isSlotDamaged('skirt')", prose: 'in a frayed, undone leather bondage-style maid uniform', imageTags: 'torn {{outfit_color_prefix}}leather maid dress, torn clothes, loose straps, disheveled, bondage outfit' },
             ],
           },
         },
@@ -1490,12 +1701,12 @@ const MAID_RPG_MANIFEST = {
           label: 'Miniskirt',
           appearance: {
             prose: 'with a short frilled maid miniskirt',
-            imageTags: 'miniskirt, frilled miniskirt, short skirt',
+            imageTags: '{{outfit_color_prefix}}miniskirt, frilled miniskirt, short skirt',
             slot: 'bottom',
             priority: 74,
             when: "!actor.flags.costumeChanged && hasEquippedSlot('skirt')",
             parts: [
-              { slot: 'bottom', priority: 75, showBeneath: true, when: "isSlotDamaged('skirt')", prose: 'with a shredded, tattered maid miniskirt', imageTags: 'torn miniskirt, torn skirt, torn clothes' },
+              { slot: 'bottom', priority: 75, showBeneath: true, when: "isSlotDamaged('skirt')", prose: 'with a shredded, tattered maid miniskirt', imageTags: 'torn {{outfit_color_prefix}}miniskirt, torn skirt, torn clothes' },
             ],
           },
         },
@@ -1845,13 +2056,13 @@ const MAID_RPG_MANIFEST = {
       id: 'maid_colors',
       label: 'Maid Color Table (d66)',
       kind: 'matrix_2d',
-      appearanceTemplate: { prose: '{{value}} color accents', imageTags: '{{value_lower}} theme, {{value_lower}} accents', slot: 'outfit_color', priority: 75 },
+      appearanceTemplate: { prose: '{{value}} color accents', colorValue: '{{value_lower}}', slot: 'outfit_color', priority: 75 },
       positionalMinCount: 3,
       positionalAppearanceTemplates: [
         { prose: '{{value_lower}} eyes', imageTags: '{{value_lower}} eyes', slot: 'eye_color', priority: 77 },
         { prose: '{{value_lower}} hair', imageTags: '{{value_lower}} hair', slot: 'hair_color', priority: 76 },
-        { prose: '{{value_lower}}-accented outfit', imageTags: '{{value_lower}} theme, {{value_lower}} accents', slot: 'outfit_color', priority: 75 },
-        { prose: '{{value_lower}} secondary outfit trim', imageTags: '{{value_lower}} trim, {{value_lower}} accents', slot: 'outfit_color_2', priority: 74 },
+        { prose: '{{value_lower}}-accented outfit', colorValue: '{{value_lower}}', slot: 'outfit_color', priority: 75 },
+        { prose: '{{value_lower}} secondary outfit trim', colorValue: '{{value_lower}}', slot: 'outfit_color_2', priority: 74 },
       ],
       rows: [1, 2, 3, 4, 5, 6],
       cols: [1, 2, 3, 4, 5, 6],
@@ -1918,7 +2129,7 @@ const MAID_RPG_MANIFEST = {
         { range: '3', label: 'Monster', values: { Athletics: 1 } },
         { range: '4', label: 'Partner', values: { Affection: 1 } },
         { range: '5', label: 'Gothic', values: { Skill: 1 } },
-        { range: '6', label: 'Veteran', values: { Will: 1 } },
+        { range: '6', label: 'Veteran' },
       ],
     },
     master_types: {
@@ -2292,13 +2503,6 @@ const MAID_RPG_MANIFEST = {
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [
     {
-      id: 'persistence_stress_reduction',
-      trigger: 'onResourceDelta',
-      priority: 80,
-      when: "tx.resource == 'stress' && tx.delta > 0 && tx.sourceTag == 'combat'",
-      actions: [{ op: 'prime_cue', textExpr: "'Check Persistence (-1 Stress) or Parents Locket (-2 Stress) if owned.'" }],
-    },
-    {
       id: 'head_maid_combat_bonus',
       trigger: 'onCheck',
       priority: 60,
@@ -2392,8 +2596,8 @@ const MAID_RPG_MANIFEST = {
           { label: '+2d6 Fav', command: '/res favor +2d6', style: 'accent' },
           { label: '-1d6 Fav', command: '/res favor -1d6', style: 'danger' },
           { label: '+1d6 Str', command: '/res stress +1d6 combat', style: 'secondary' },
-          { label: '+2d6 Rom', command: '/res stress +2d6 romantic_activity', style: 'danger' },
-          { label: '-1d6 Comf', command: '/res stress -1d6 comfort', style: 'secondary' },
+          { label: 'Rom Good', command: '/spend romantic_activity_good', style: 'accent' },
+          { label: 'Rom Bad', command: '/spend romantic_activity_bad', style: 'danger' },
         ],
       },
       {
@@ -2404,8 +2608,9 @@ const MAID_RPG_MANIFEST = {
           { label: 'Tragedy DC8', command: '/roll tragedy_resist Will 8', style: 'danger' },
           { label: 'Tragedy Tbl', command: '/table tragedy_table', style: 'danger' },
           { label: '-1 Str (1F)', command: '/spend remove_stress', style: 'accent' },
+          { label: 'Suppress Exp', command: '/spend head_maid_suppress_explosion', style: 'secondary', when: "actor.role == 'head_maid' && res.stress > derived.spirit" },
           { label: 'Lower Attr', command: '/sacrifice', style: 'secondary' },
-          { label: 'Master Exp', command: '/world set masterInExplosion true', style: 'secondary' },
+          { label: 'Order Sed(-1d6)', command: '/res favor -1d6 butler_seduce_order', style: 'danger', when: "actor.role == 'butler'" },
         ],
       },
     ],
@@ -2526,6 +2731,10 @@ const MAID_RPG_MANIFEST = {
       { key: 'comforting', description: 'Comforting a stressed or exploding character', routeToCheckId: 'comforting' },
     ],
   },
+  appearanceConfig: {
+    flagLookupKeys: ['colors', 'weapons', 'rolledWeapon'],
+    imageTagsLabel: 'NAI V5',
+  },
   aiPrompts: {
     storyteller: [
       {
@@ -2619,9 +2828,14 @@ const MAID_RPG_MANIFEST = {
     model: 'glm-4-6',
     temperature: 0.3,
     maxTokens: 180,
-    explosionLockCondition: 'stress_explosion',
-    explosionCueTemplate:
-      "AI Turn ({{actor.name}}): Currently in a Stress Explosion ({{actor.flags.stressExplosion | active crisis}}) — must act out this meltdown instead of normal chores or combat until Stress reaches 0.",
+    actionLocks: [
+      {
+        id: 'stress_explosion',
+        when: 'cond.stress_explosion == true',
+        cueTemplate:
+          'AI Turn ({{actor.name}}): Currently in a Stress Explosion ({{actor.flags.stressExplosion | active crisis}}) — must act out this meltdown instead of normal chores or combat until Stress reaches 0.',
+      },
+    ],
     promptRules: [
       'Pick the actionId and target that best fit the recent story passage and the character behavior hint.',
       'Respect Master orders when recently given, or pursue rivalries/seduction/stress recovery when fitting.',
@@ -2660,6 +2874,7 @@ const MAID_RPG_MANIFEST = {
       checkId: 'combat',
       attrMode: 'highest',
       targetRoles: ['maid', 'head_maid', 'apprentice_maid', 'butler'],
+      preferTargetEdgeTypes: ['rival'],
       onOutcomeActions: {
         win: [
           {
@@ -2942,7 +3157,7 @@ const COSTUMES_MD = `##<!-- LITRPG_LB_COSTUMES -->
 # Maid RPG: Costumes (Tables 1 & 2, In-Tabletop Only)
 
 Costume Changes replace Maid Uniform penalties and Maid Powers (Stress Explosion becomes **Fainting**). Accessory costumes (\`+\`) stack and take precedence.
-**Excluded off-the-board costumes:** Table 1 #24 Pajamas (IRL sleeping), #65 Master (GM-swap), #66 Hero Suit (IRL heroic pose & shout). Adapted to in-game time/weather: #15, #21, #61, #62.
+**Excluded off-the-board costumes:** Table 1 #65 Master (GM-swap), Table 2 #24 Pajamas (IRL sleeping), Table 2 #66 Hero Suit (IRL heroic pose & shout). Adapted to in-game time/weather: #15, #21, #61, #62.
 
 ## Table 1 (d66, In-Tabletop)
 - **11 Maid (10):** Standard maid uniform rules and Maid Powers.
@@ -3351,8 +3566,14 @@ function makeEntry(id, displayName, text, comment) {
 
 const { items: MAID_CATALOG_ITEMS, facilities: MAID_CATALOG_FACILITIES } = buildMaidItemsAndFacilitiesFromTsv(ITEMS_SHARD_TSV);
 const MAID_COSTUMES_CATALOG = buildMaidCostumesCatalog();
+const MAID_MANSION_FACILITIES = buildMaidMansionFacilitiesCatalog();
+const MAID_EXTRA_TABLES = buildMaidExtraTables();
+const BUTLER_POWER_TABLES = buildButlerPowerTables();
+const MAID_POWERS_CATALOG = buildMaidPowersCatalog();
+MAID_RPG_MANIFEST.tables = { ...MAID_RPG_MANIFEST.tables, ...MAID_EXTRA_TABLES, ...BUTLER_POWER_TABLES };
 MAID_RPG_MANIFEST.items = { ...MAID_CATALOG_ITEMS, ...MAID_COSTUMES_CATALOG };
-MAID_RPG_MANIFEST.facilities = MAID_CATALOG_FACILITIES;
+MAID_RPG_MANIFEST.facilities = { ...MAID_MANSION_FACILITIES, ...MAID_CATALOG_FACILITIES };
+MAID_RPG_MANIFEST.powers = MAID_POWERS_CATALOG;
 
 const manifestEntry = makeEntry(
   'entry-maid-rpg-ruleset-manifest',

@@ -285,6 +285,22 @@ export function evalExpr(
         return rollStandardDice(count, sides, node.keepMode, node.keepCount, node.explode, node.explodeThreshold, rng, warnings).sum;
       }
       case 'explode_wrap': {
+        if (
+          node.expr?.type === 'call' &&
+          node.expr.callee?.type === 'id' &&
+          node.expr.callee.name === 'attrDie' &&
+          node.expr.args?.length >= 1
+        ) {
+          const key = String(run(node.expr.args[0]) ?? '');
+          const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
+          const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));
+          return rollStandardDice(1, sides, undefined, undefined, true, node.threshold, rng, warnings).sum;
+        }
+        if (node.expr?.type === 'dice') {
+          const count = safeNum(run(node.expr.count), 'dice count');
+          const sides = safeNum(run(node.expr.sides), 'dice sides');
+          return rollStandardDice(count, sides, node.expr.keepMode, node.expr.keepCount, true, node.threshold ?? node.expr.explodeThreshold, rng, warnings).sum;
+        }
         const base = safeNum(run(node.expr), 'explode');
         return base;
       }
@@ -334,6 +350,34 @@ export function rollDiceChannel(
       rng,
       []
     );
+  }
+  if (ast.type === 'explode_wrap') {
+    if (
+      ast.expr?.type === 'call' &&
+      ast.expr.callee?.type === 'id' &&
+      ast.expr.callee.name === 'attrDie' &&
+      ast.expr.args?.length >= 1
+    ) {
+      const kRes = evalExpr(ast.expr.args[0], ctx, { rng });
+      const key = String(kRes.value ?? '');
+      const raw = ctx.attrDieSizes?.[key] ?? ctx.attr?.[key] ?? 6;
+      const sides = Math.max(2, Math.min(LIMITS.maxDiceSides, Math.floor(Number(raw))));
+      return rollStandardDice(1, sides, undefined, undefined, true, ast.threshold, rng, []);
+    }
+    if (ast.expr?.type === 'dice') {
+      const cRes = evalExpr(ast.expr.count, ctx, { rng });
+      const sRes = evalExpr(ast.expr.sides, ctx, { rng });
+      return rollStandardDice(
+        Number(cRes.value),
+        Number(sRes.value),
+        ast.expr.keepMode,
+        ast.expr.keepCount,
+        true,
+        ast.threshold ?? ast.expr.explodeThreshold,
+        rng,
+        []
+      );
+    }
   }
   const v = Number(evalExpr(ast, ctx, { rng }).value ?? 0);
   return { sum: v, rolls: [v], rawRolls: [v] };
@@ -414,7 +458,7 @@ export function evalExprBounds(
         return { min: 1, max: 100, hasDice: true };
       case 'explode_wrap': {
         const inner = walk(node.expr);
-        return normRange(inner.min, inner.max, true);
+        return normRange(inner.min, inner.max * (LIMITS.maxExplosions + 1), true);
       }
       case 'dice': {
         const cb = walk(node.count);

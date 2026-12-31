@@ -10,6 +10,7 @@ import {
   sha256,
   syncSourceVersionFile,
 } from './lib/versioning.mjs';
+import { syncManifestSchemaVersion } from './check_manifest_reference.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'src');
@@ -117,6 +118,13 @@ function transpileTs(tsSource, fileLabel) {
   throw new Error(
     `Node ${process.version} lacks module.stripTypeScriptTypes (requires Node >=22.6.0).`
   );
+}
+
+const schemaSync = syncManifestSchemaVersion({ root: ROOT, noBump });
+if (schemaSync.bumped) {
+  console.log(`Manifest schema version bumped: ${schemaSync.from} -> ${schemaSync.version} (fingerprint ${schemaSync.prevFingerprint || 'none'} -> ${schemaSync.fingerprint})`);
+} else if (schemaSync.prevFingerprint !== schemaSync.fingerprint) {
+  console.log(`Manifest schema fingerprint synced: ${schemaSync.fingerprint} (schema v${schemaSync.version})`);
 }
 
 const chunks = [];

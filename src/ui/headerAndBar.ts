@@ -29,7 +29,7 @@ export function renderSidebarHeader(
       : defaultTabs;
 
   const tabRow = uiRow(
-    tabs.slice(0, 5).map((t) =>
+    tabs.slice(0, compiled.manifest.ui?.nodeBudget?.maxTabs ?? 5).map((t) =>
       uiBtn(
         t.label,
         () => actions.onSwitchTab?.(t.id),
@@ -45,7 +45,7 @@ export function renderSidebarHeader(
   ];
 
   if (compiled.manifest.ui?.actorSwitcher) {
-    const actors = Object.values(store.actors).slice(0, 4);
+    const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
     if (actors.length === 0) {
       const emptyBtns: any[] = [
         uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
@@ -157,6 +157,7 @@ export function renderBottomBar(
   const qaBtns: any[] = [];
   if (actor && computed) {
     for (const qa of (compiled.manifest.ui?.quickActions || []).slice(0, maxQa)) {
+      if (qa.targetKind === 'safety' && compiled.featureFlags?.safetyOverride === false) continue;
       if (qa.when && !evalExpr(qa.when, evalCtx).value) continue;
       qaBtns.push(
         uiBtn(qa.label, () => actions.onQuickAction?.(qa), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 6px' })

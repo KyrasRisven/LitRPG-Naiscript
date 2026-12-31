@@ -133,10 +133,10 @@ const DEFAULT_DELVER_OUTFIT = [
 ];
 
 const VELVET_LABYRINTH_MANIFEST = {
-  schemaVersion: 1,
+  schemaVersion: 3,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.5',
+  version: '1.5.8',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -876,7 +876,7 @@ const VELVET_LABYRINTH_MANIFEST = {
     },
   },
   items: {
-    // ---- Cursed Costumes (forced outfit swap via replacesSlot: true) ----
+    // ---- Cursed Costumes (forced outfit swap via slot: 'full_outfit') ----
     cursed_dancer_silks: {
       key: 'cursed_dancer_silks',
       name: 'Cursed Dancer Silks',
@@ -2516,7 +2516,7 @@ const RULES_OVERVIEW_MD = `# The Velvet Labyrinth — Rules Overview
 
 ## Special Modules
 - **Edging / Denial Lock:** Pins \`arousal\` strictly at 95%, blocking climax relief while draining Willpower and raising Trance.
-- **Forced Cursed Costumes:** Overwrites outfit prose & NAI V5 image tags via \`replacesSlot: true\` until cleansed.
+- **Forced Cursed Costumes:** Overwrites outfit prose & NAI V5 image tags via \`slot: 'full_outfit'\` until cleansed.
 - **Paralysis & Jelly-Legs:** \`paralyzed\` auto-fails evasion; post-climax \`jelly_legs\` lowers STR/DEX by 3 for 5 minutes.
 - **Lewd Crest (Inmon):** Escalates through I → II → III as \`corruptionPts\` climbs (10 / 20 / 32), with arousal-reactive appearance cues.
 - **Gag & Blindfold:** Blocks \`speech\`/\`verbal\` and \`vision\`; blindfolds add +15% arousal sensitivity; combining both triggers Sensory Deprivation ticks.

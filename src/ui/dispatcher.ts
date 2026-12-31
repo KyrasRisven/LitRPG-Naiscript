@@ -15,6 +15,7 @@ import {
   unequipCatalogItem,
   useFacilityAction,
   useItemAction,
+  usePowerAction,
 } from '../engine/itemsFacilities.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
@@ -44,6 +45,7 @@ import {
 } from '../engine/turns.ts';
 import { applyResourceDelta, executeSpendAction } from '../engine/transactions.ts';
 import { evalExpr } from '../expr/evaluator.ts';
+import { getActiveActorPowerDefs } from '../manifest/itemEffects.ts';
 import {
   applyClassToActor,
   changeActorRole,
@@ -267,6 +269,7 @@ export async function runSlashCommand(
     const roleArg = arg && arg.toLowerCase() !== 'auto' ? arg : undefined;
     const res = await runChargen(compiled, store, store.activeActorId, {
       role: roleArg,
+      rng: deps.rng,
       readShard: deps.readShard,
     });
     store.ui.activeTab = 'sheet';
@@ -285,7 +288,7 @@ export async function runSlashCommand(
   }
 
   const safetyCmd = (compiled.manifest.safetyOverride?.command || '/safeword').toLowerCase();
-  if (low === safetyCmd) {
+  if (low === safetyCmd && compiled.featureFlags?.safetyOverride !== false) {
     invokeSafetyOverride(compiled, store, store.activeActorId);
     return { ok: true, message: 'Safety override invoked.' };
   }
@@ -423,8 +426,13 @@ export async function runSlashCommand(
     return { ok: true, message: `Advanced +${mins}m (Day ${store.world.day}, ${store.world.period}).` };
   }
 
-  if (low === '/weather') {
-    const res = await rollWorldWeather(compiled, store, { readShard: deps.readShard, rng: deps.rng });
+  if (low === '/weather' || low.startsWith('/weather ')) {
+    const mode = cmd.slice(8).trim().toLowerCase();
+    const res = await rollWorldWeather(compiled, store, {
+      mode: mode === 'normal' || mode === 'severe' ? mode : undefined,
+      readShard: deps.readShard,
+      rng: deps.rng,
+    });
     return res.ok
       ? { ok: true, message: `Weather [${res.roll}]: ${res.weather}` }
       : { ok: false, message: 'No weather table defined.' };
@@ -445,8 +453,16 @@ export async function runSlashCommand(
   }
 
   if (low.startsWith('/spend ')) {
-    const actionId = cmd.slice(7).trim();
+    const parts = cmd.slice(7).trim().split(/\s+/).filter(Boolean);
+    const actionId = parts[0] || '';
+    const a1 = parts[1];
+    const a2 = parts[2];
+    const isA1Actor = Boolean(a1 && store.actors[a1]);
+    const choice = isA1Actor ? undefined : a1;
+    const targetId = isA1Actor ? a1 : (a2 && store.actors[a2] ? a2 : undefined);
     const res = await executeSpendAction(compiled, store, actionId, {
+      choice,
+      targetId,
       readShard: deps.readShard,
       rng: deps.rng,
     });
@@ -456,15 +472,17 @@ export async function runSlashCommand(
   if (low === '/event' || low.startsWith('/event ')) {
     const arg = cmd.slice(6).trim().toLowerCase();
     const spendList = compiled.manifest.spendActions || [];
-    if (arg === 'normal' && spendList.some((s) => s.id === 'trigger_normal_event')) {
-      const res = await executeSpendAction(compiled, store, 'trigger_normal_event', {
+    const normalId = compiled.manifest.stage?.eventSpendIds?.normal || 'trigger_normal_event';
+    const randomId = compiled.manifest.stage?.eventSpendIds?.random || 'trigger_random_event';
+    if (arg === 'normal' && spendList.some((s) => s.id === normalId)) {
+      const res = await executeSpendAction(compiled, store, normalId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
       return { ok: res.ok, message: res.message };
     }
-    if (spendList.some((s) => s.id === 'trigger_random_event')) {
-      const res = await executeSpendAction(compiled, store, 'trigger_random_event', {
+    if (spendList.some((s) => s.id === randomId)) {
+      const res = await executeSpendAction(compiled, store, randomId, {
         readShard: deps.readShard,
         rng: deps.rng,
       });
@@ -525,15 +543,20 @@ export async function runSlashCommand(
   if (low === '/boost' || low.startsWith('/boost ')) {
     const mode = (cmd.slice(6).trim().toLowerCase() === 'attr') ? 'attr' : 'die';
     const spendId = compiled.manifest.ui?.rollBuilder?.boostSpendId || 'boost_roll';
+    const actor = store.actors[store.activeActorId];
+    const hadPending = Boolean(actor?.flags?.pendingCheckMod);
     const hasSpend = (compiled.manifest.spendActions || []).some((s) => s.id === spendId);
     if (hasSpend) {
-      const sp = await executeSpendAction(compiled, store, spendId, { readShard: deps.readShard, rng: deps.rng });
+      const sp = await executeSpendAction(compiled, store, spendId, { choice: mode, readShard: deps.readShard, rng: deps.rng });
       if (!sp.ok) return { ok: false, message: sp.message };
     }
-    if (!store.ui.rollDraft) store.ui.rollDraft = {};
-    if (mode === 'attr') store.ui.rollDraft.boostAttr = (store.ui.rollDraft.boostAttr ?? 0) + 1;
-    else store.ui.rollDraft.boostDie = (store.ui.rollDraft.boostDie ?? 0) + 1;
-    store.stateRev++;
+    const armedBySpend = Boolean(!hadPending && actor?.flags?.pendingCheckMod);
+    if (!armedBySpend) {
+      if (!store.ui.rollDraft) store.ui.rollDraft = {};
+      if (mode === 'attr') store.ui.rollDraft.boostAttr = (store.ui.rollDraft.boostAttr ?? 0) + 1;
+      else store.ui.rollDraft.boostDie = (store.ui.rollDraft.boostDie ?? 0) + 1;
+      store.stateRev++;
+    }
     return { ok: true, message: `Armed +1 ${mode} boost for next roll.` };
   }
 
@@ -546,17 +569,23 @@ export async function runSlashCommand(
     if (!actor || !aDef) return { ok: false, message: `Unknown attribute: ${targetName}` };
     const cur = actor.attr[aDef.key] ?? aDef.defaultValue;
     if (cur >= aDef.max) return { ok: false, message: `${aDef.label} is already at max (${aDef.max}).` };
-    const cost = (cur + 1) * 10;
-    const favKey = compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '';
+    const raiseCfg = compiled.manifest.progression?.raiseAttribute;
+    const favKey = raiseCfg?.resource
+      ? (compiled.manifest.resources.some((r) => r.key === raiseCfg.resource) ? raiseCfg.resource : '')
+      : (compiled.manifest.resources.some((r) => r.key === 'favor') ? 'favor' : '');
+    const favLabel = (compiled.manifest.resources.find((r) => r.key === favKey)?.label) || favKey;
+    const cost = raiseCfg?.costExpr
+      ? Math.max(0, Math.round(Number(evalExpr(raiseCfg.costExpr, { actor, self: actor, attr: actor.attr, res: actor.res, curLevel: cur, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0)))
+      : (cur + 1) * 10;
     if (favKey) {
       if ((actor.res[favKey] ?? 0) < cost) {
-        return { ok: false, message: `Need ${cost} Favor to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
+        return { ok: false, message: `Need ${cost} ${favLabel} to raise ${aDef.label} (have ${actor.res[favKey] ?? 0}).` };
       }
       applyResourceDelta(compiled, store, { targetId: actor.id, resource: favKey, delta: -cost, sourceTag: 'raise_attribute' }, { rng: deps.rng });
     }
     actor.attr[aDef.key] = cur + 1;
     store.stateRev++;
-    return { ok: true, message: `Raised ${aDef.label} to ${cur + 1}${favKey ? ` (-${cost} Favor)` : ''}.` };
+    return { ok: true, message: `Raised ${aDef.label} to ${cur + 1}${favKey ? ` (-${cost} ${favLabel})` : ''}.` };
   }
 
   if (low === '/sacrifice' || low.startsWith('/sacrifice ')) {
@@ -584,12 +613,16 @@ export async function runSlashCommand(
     const next = cur - 1;
     const payoutRes = sacDef?.payoutResource || sacDef?.resource || 'favor';
     const gain = sacDef?.payoutExpr
-      ? Math.round(Number(evalExpr(sacDef.payoutExpr, { actor, self: actor, attr: actor.attr, res: actor.res, prevLevel: cur, nextLevel: next }, { rng: deps.rng }).value ?? 0))
+      ? Math.round(Number(evalExpr(sacDef.payoutExpr, { actor, self: actor, attr: actor.attr, res: actor.res, prevLevel: next, nextLevel: cur + 1 }, { rng: deps.rng }).value ?? 0))
       : next * 10;
     actor.attr[chosen.key] = next;
+    if ((actor.res[payoutRes] ?? 0) <= 0) {
+      actor.flags.loweredAttrAtZero = true;
+    }
     applyResourceDelta(compiled, store, { targetId: actor.id, resource: payoutRes, delta: gain, sourceTag: 'sacrifice_attribute' }, { rng: deps.rng });
     store.stateRev++;
-    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} Favor).` };
+    const payoutResLabel = compiled.manifest.resources.find((r) => r.key === payoutRes)?.label || payoutRes;
+    return { ok: true, message: `Lowered ${chosen.label} to ${next} (+${gain} ${payoutResLabel}).` };
   }
 
   if (low === '/rename' || low.startsWith('/rename ')) {
@@ -615,7 +648,11 @@ export async function runSlashCommand(
     const actor = store.actors[store.activeActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
     if (sub === 'roll') {
-      const tableId = parts[1] || Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const tableId =
+        parts[1] ||
+        compiled.manifest.stage?.defaultItemTableId ||
+        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
+        'items_d666';
       const r = await rollAndGrantItem(compiled, store, actor.id, tableId, { rng: deps.rng, readShard: deps.readShard, fixedRoll: deps.fixedRoll });
       return { ok: r.ok, message: r.message };
     }
@@ -675,6 +712,29 @@ export async function runSlashCommand(
     const query = sub === 'wear' ? parts.slice(1).join(' ') : rest;
     if (!query) return { ok: false, message: 'Usage: /costume [list [primary|accessory]|wear <name/code>|remove]' };
     return equipCostume(compiled, store, actor.id, query, { enforceTurn: true, rng: deps.rng });
+  }
+
+  if (low === '/power' || low.startsWith('/power ')) {
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    const rest = cmd.slice(6).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    if (!sub || sub === 'list') {
+      const active = getActiveActorPowerDefs(compiled, store, actor);
+      if (active.length === 0) return { ok: true, message: 'No active powers.' };
+      return { ok: true, message: `Powers: ${active.map((p) => p.name).join(', ')}` };
+    }
+    if (sub === 'use' && parts[1]) {
+      const pName = parts[1];
+      const a2 = parts[2];
+      const a3 = parts[3];
+      const isA2Actor = Boolean(a2 && store.actors[a2]);
+      const choice = isA2Actor ? undefined : a2;
+      const targetId = isA2Actor ? a2 : (a3 && store.actors[a3] ? a3 : undefined);
+      return usePowerAction(compiled, store, actor.id, pName, undefined, { choice, targetId, rng: deps.rng });
+    }
+    return { ok: false, message: 'Usage: /power [list|use <name/key> [choice|targetId]]' };
   }
 
   if (low === '/facility' || low.startsWith('/facility ')) {
@@ -957,7 +1017,8 @@ export async function runSlashCommand(
     const attrs = compiled.manifest.attributes || [];
     let checkId = compiled.manifest.resolution?.defaultCheckId;
     let attrKey = store.ui.rollDraft?.attr || attrs[0]?.key || '';
-    let dc = store.ui.rollDraft?.dc ?? 6;
+    const defaultDc = (checkId && checks[checkId]?.defaultDc) ?? compiled.manifest.resolution?.defaultDc ?? 6;
+    let dc = store.ui.rollDraft?.dc ?? defaultDc;
 
     const unmatchedTokens: string[] = [];
     for (const tok of parts) {
@@ -984,9 +1045,10 @@ export async function runSlashCommand(
 
     const cDef = checks[checkId];
     const canSpend = cDef?.attackerCanSpend !== false;
-    const boostDie = canSpend ? (store.ui.rollDraft?.boostDie ?? 0) : 0;
-    const boostAttr = canSpend ? (store.ui.rollDraft?.boostAttr ?? 0) : 0;
     const actor = store.actors[store.activeActorId];
+    const hasPendingMod = Boolean(actor?.flags?.pendingCheckMod);
+    const boostDie = canSpend && !hasPendingMod ? (store.ui.rollDraft?.boostDie ?? 0) : 0;
+    const boostAttr = canSpend && !hasPendingMod ? (store.ui.rollDraft?.boostAttr ?? 0) : 0;
     const prevAttrVal = actor && attrKey ? (actor.attr[attrKey] ?? 0) : 0;
     if (actor && boostAttr > 0 && attrKey) {
       actor.attr[attrKey] = prevAttrVal + boostAttr;
@@ -1008,11 +1070,7 @@ export async function runSlashCommand(
       store.ui.rollDraft.boostAttr = 0;
     }
 
-    let extra = '';
-    if (cDef?.mode === 'opposed' && res.outcomeId === 'lose' && compiled.id === 'maid_rpg') {
-      const dmg = prevAttrVal <= 0 ? dc : Math.floor(dc / prevAttrVal);
-      extra = ` · Take ${dmg} Stress`;
-    }
+    const extra = res.resultSummary ? ` · ${res.resultSummary}` : '';
     return {
       ok: true,
       message: `${checkId}${attrKey ? ` (${attrKey})` : ''}: ${res.outcomeLabel} (${res.total} vs ${dc})${extra}`,

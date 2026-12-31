@@ -41,6 +41,7 @@ test('Maid RPG complete single-turn loop runs end-to-end via manifest GUI rules 
   hizumi.attr.Will = 2;
   hizumi.res.favor = 20;
   hizumi.res.stress = 0;
+  hizumi.flags.powers = [];
   store.stateRev++;
 
   const memWithMaster = buildMemoryBlock(loaded.compiled, store);

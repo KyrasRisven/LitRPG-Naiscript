@@ -75,7 +75,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
     ]),
   ];
 
-  if (compiled.manifest.safetyOverride) {
+  if (compiled.manifest.safetyOverride && compiled.featureFlags?.safetyOverride !== false) {
     out.push(
       uiBox([
         uiText(`Safety: ${(compiled.manifest.safetyOverride.lines || []).length} lines · ${(compiled.manifest.safetyOverride.veils || []).length} veils`, { fontSize: UI_FONT.body }),

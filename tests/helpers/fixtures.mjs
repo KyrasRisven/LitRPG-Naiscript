@@ -242,7 +242,7 @@ export const ERO_TRAP_OVERLAY_MANIFEST = {
   version: '1.5.0',
   description: 'Ero-trap dungeon overlay extending D&D 5.5.',
   lorebookModeDefault: 'merge',
-  disabledModules: ['deathSaves'],
+  modules: { deathSaves: false },
   resources: [
     { key: 'stamina', label: 'Stamina', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '100', startExpr: 'max' },
     {

@@ -533,10 +533,11 @@ test('Maid RPG chargen wizard: picks Eye Color, Hair Color, Primary Color 1, and
   const r3 = await advanceChargenStep(compiled, store, 'Navy', { rng: createRng(13) });
   assert.equal(r3.nextPrompt.pickLabel, 'Primary Color 2');
 
-  // Slot 4: Roll Slot for Primary Color 2 -> completes step and advances
+  // Slot 4: Roll Slot for Primary Color 2 -> completes step and advances to next eligible step (skips role-locked steps)
   const r4 = await rollSingleChargenPick(compiled, store, { rng: createRng(14) });
   assert.equal(r4.done, false);
-  assert.equal(store.ui.pendingDecision.stepIndex, colorsIdx + 1);
+  const nextStep = compiled.manifest.chargen[store.ui.pendingDecision.stepIndex];
+  assert.equal(nextStep.id, 'special_qualities');
   assert.equal(maid.flags.colors.length, 4);
   assert.equal(maid.flags.colors[0], 'Blue');
   assert.equal(maid.flags.colors[1], 'White');

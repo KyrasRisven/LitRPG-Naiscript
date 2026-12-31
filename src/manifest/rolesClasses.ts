@@ -7,6 +7,7 @@ import type {
   ClassFeatureDef,
   CompiledRuleset,
   DerivedStatDef,
+  ProfileFieldDef,
   ResourceDef,
   Rng,
   RoleDef,
@@ -146,7 +147,8 @@ export function getEffectiveResources(compiled: CompiledRuleset, actorOrRole: Ac
 }
 
 export function getEffectiveChecks(compiled: CompiledRuleset, actor: ActorOrRoleRef): CheckDef[] {
-  const all = Object.values(compiled.manifest.resolution?.checks || {});
+  const all = Object.values(compiled.manifest.resolution?.checks || {})
+    .filter((c) => compiled.featureFlags?.deathSaves !== false || c.id !== 'death_save');
   const roleDef = getRoleDef(compiled, actor.role);
   if (!Array.isArray(roleDef?.checks) || roleDef!.checks.length === 0) return all;
   const allowed = new Set(roleDef!.checks);
@@ -178,7 +180,7 @@ export function getEffectiveSlotGroups(
 export function getEffectiveProfileFields(
   compiled: CompiledRuleset,
   actor: ActorOrRoleRef
-): Array<{ key: string; label: string; itemLabels?: string[]; memoryPrefix?: string; memorySuffix?: string; includeInSummary?: boolean }> | undefined {
+): ProfileFieldDef[] | undefined {
   const roleDef = getRoleDef(compiled, actor.role);
   if (Array.isArray(roleDef?.profileFields)) return roleDef!.profileFields;
   return compiled.manifest.ui?.profileFields;

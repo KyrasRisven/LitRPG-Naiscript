@@ -14,7 +14,7 @@ import { getEffectiveAttributes } from '../manifest/rolesClasses.ts';
 import { renderPromptTemplate, resolveAiPrompt } from '../narrative/prompts.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { computeSlotGroupPenalties } from './bodyGear.ts';
-import { executeHookActions } from './hooks.ts';
+import { executeHookActions, resolveRollTableId } from './hooks.ts';
 import { useItemAction } from './itemsFacilities.ts';
 import { runCheck } from './resolution.ts';
 import { rollTable } from './tablesDecks.ts';
@@ -166,14 +166,20 @@ function aiTurnPickDefender(
     const exact = pool.find((a) => a.id === explicitTargetId);
     if (exact) return exact;
   }
-  if (def.checkId === 'combat') {
-    const rivalIds = new Set(
+  const edgePrefs = Array.isArray(def.preferTargetEdgeTypes)
+    ? def.preferTargetEdgeTypes
+    : def.checkId === 'combat'
+      ? ['rival']
+      : [];
+  if (edgePrefs.length > 0) {
+    const edgeSet = new Set(edgePrefs);
+    const preferredIds = new Set(
       (store.relationships || [])
-        .filter((e) => e.edgeType === 'rival' && e.value > 0 && (e.from === actor.id || e.to === actor.id))
+        .filter((e) => edgeSet.has(e.edgeType) && e.value > 0 && (e.from === actor.id || e.to === actor.id))
         .map((e) => (e.from === actor.id ? e.to : e.from))
     );
-    const rivals = pool.filter((a) => rivalIds.has(a.id));
-    if (rivals.length > 0) pool = rivals;
+    const preferred = pool.filter((a) => preferredIds.has(a.id));
+    if (preferred.length > 0) pool = preferred;
   }
   if (def.preferOppositeControl) {
     const opp = pool.filter((a) => Boolean(a.playerControlled) !== Boolean(actor.playerControlled));
@@ -210,7 +216,7 @@ function aiTurnRollOpposedTotal(
     resultMod: defPen.resultMod,
     totalMod: defPen.resultMod,
     modVal: attrKey ? (defComputed.mod[attrKey] ?? 0) : 0,
-    profBonus: defComputed.derived?.pb ?? 0,
+    profBonus: defComputed.derived?.[compiled.manifest.resolution?.opposedProfBonusDerivedKey || 'pb'] ?? 0,
   };
   const total = checkDef.totalExpr
     ? Math.round(Number(evalExpr(checkDef.totalExpr, baseCtx, { rng }).value ?? 0))
@@ -426,10 +432,6 @@ export function getMatchingAiTurnLock(
       };
     }
   }
-  const lockCond = plannerCfg?.explosionLockCondition;
-  if (lockCond && (actor.conditions || []).some((c) => c.key === lockCond)) {
-    return { locked: true, id: lockCond };
-  }
   return { locked: false };
 }
 
@@ -478,31 +480,6 @@ export async function stageAiTurnPlan(
       round,
       actionId: `locked_${lk.id}`,
       label: lk.id,
-      kind: 'narrative',
-      stagedActions: [],
-      cue,
-      plannedBy,
-    };
-    store.ui.pendingTurnPlan = plan;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, plan, message: cue };
-  }
-
-  // Backward-compatible explosionLockCondition (used by Maid RPG)
-  const lockCond = plannerCfg?.explosionLockCondition;
-  if (lockCond && (actor.conditions || []).some((c) => c.key === lockCond)) {
-    const cue = plannerCfg?.explosionCueTemplate
-      ? renderPromptTemplate(plannerCfg.explosionCueTemplate, {
-          actor: { name: actor.name, role: actor.role, flags: actor.flags || {} },
-        }).trim()
-      : `AI Turn (${actor.name}): Locked in ${lockCond} — must act out this crisis instead of normal actions.`;
-    const plan: PendingTurnPlan = {
-      actorId: actor.id,
-      actorName: actor.name,
-      round,
-      actionId: `locked_${lockCond}`,
-      label: lockCond,
       kind: 'narrative',
       stagedActions: [],
       cue,
@@ -571,9 +548,10 @@ export async function stageAiTurnPlan(
         ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
         : undefined,
     };
+    const defaultDc = checkDef.defaultDc ?? compiled.manifest.resolution?.defaultDc ?? 6;
     const dc = opposed
       ? opposed.total
-      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : 6));
+      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : defaultDc));
     const defenderAttr = opposed ? opposed.defenderAttr : (defComputed && attrKey ? (defComputed.attr[attrKey] ?? 0) : 0);
     const modVal = attrKey ? (computed.mod[attrKey] ?? 0) : 0;
 
@@ -596,7 +574,14 @@ export async function stageAiTurnPlan(
       ...(chosen.onOutcomeActions?.[res.outcomeId] || []),
       ...(chosen.onOutcomeActions?.['*'] || []),
     ];
-    const core = `${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
+    const core = chosen.cueTemplate
+      ? renderPromptTemplate(chosen.cueTemplate, {
+          actor: { name: actor.name, role: actor.role },
+          defender: defender ? { name: defender.name, role: defender.role } : { name: '' },
+          action: { id: chosen.id, label: chosen.label },
+          check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
+        }).trim()
+      : `${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
     const cue = cleanIntent
       ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact attempt and outcome.`
       : `AI Turn (${actor.name}): ${core}. Narrate this exact attempt and outcome.`;
@@ -701,16 +686,10 @@ export async function stageAiTurnPlan(
     let rolledText = '';
     for (const act of spDef.actions || []) {
       if (act.op === 'roll_table') {
-        let tableId: string | undefined;
-        if (act.stageFieldTableMap) {
-          const val = store.stage?.fields?.[act.stageFieldTableMap.field];
-          tableId = act.stageFieldTableMap.map?.[val] || act.stageFieldTableMap.defaultTableId;
-        } else {
-          tableId = act.tableId;
-        }
+        const tableId = resolveRollTableId(store, act);
         if (tableId && compiled.manifest.tables?.[tableId]) {
           const rolled = await rollTable(compiled, store, tableId, { actorId: actor.id }, { rng, readShard: opts.readShard });
-          rolledText = `${String(act.primePrefix || '')}[${rolled.roll}] ${rolled.label}`;
+          rolledText = `${String(act.prefix ?? act.primePrefix ?? '')}[${rolled.roll}] ${rolled.label}`;
         }
       } else {
         stagedActions.push(act);
@@ -839,145 +818,42 @@ export function commitPendingTurnPlan(
 export async function runAiTurnAction(
   compiled: CompiledRuleset,
   store: StoreState,
-  opts: { actorId?: string; actionId?: string; force?: boolean; readShard?: any; rng?: Rng } = {}
+  opts: { actorId?: string; actionId?: string; targetId?: string; force?: boolean; readShard?: any; rng?: Rng } = {}
 ): Promise<{ ok: boolean; actionId?: string; label?: string; message: string; cue?: string }> {
-  const rng = opts.rng ?? createRng();
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
   if (actor.playerControlled && !opts.force) {
     return { ok: false, message: `${actor.name} is Player-Controlled; AI turn action skipped.` };
   }
-
   const defs = compiled.manifest.aiTurnActions || [];
   if (defs.length === 0) {
     return { ok: false, message: 'No aiTurnActions defined in this ruleset.' };
   }
 
-  const eligible = getEligibleAiTurnActions(compiled, store, actor, rng, opts.actionId);
-  let chosen: AiTurnActionDef | undefined;
-  if (opts.actionId) {
-    const q = opts.actionId.trim().toLowerCase();
-    chosen = eligible.find(
-      (e) =>
-        e.def.id.toLowerCase() === q ||
-        (e.def.checkId || '').toLowerCase() === q ||
-        (e.def.spendId || '').toLowerCase() === q
-    )?.def;
-    if (!chosen) {
-      return { ok: false, message: `AI action '${opts.actionId}' is not eligible for ${actor.name}.` };
-    }
-  } else {
-    if (eligible.length === 0) {
-      return { ok: false, message: `No eligible AI turn actions for ${actor.name}.` };
-    }
-    const totalW = eligible.reduce((sum, e) => sum + e.weight, 0);
-    let pick = rng.nextFloat() * totalW;
-    chosen = eligible[eligible.length - 1].def;
-    for (const e of eligible) {
-      pick -= e.weight;
-      if (pick <= 0) {
-        chosen = e.def;
-        break;
-      }
-    }
+  const prevPending = store.ui.pendingTurnPlan;
+  const staged = await stageAiTurnPlan(compiled, store, {
+    actorId: actor.id,
+    actionId: opts.actionId,
+    targetId: opts.targetId,
+    plannedBy: 'fallback',
+    force: opts.force,
+    readShard: opts.readShard,
+    rng: opts.rng,
+  });
+  if (!staged.ok || !staged.plan) {
+    store.ui.pendingTurnPlan = prevPending;
+    return { ok: false, message: staged.message };
   }
-
-  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
-  if (chosen.kind === 'check' && chosen.checkId) {
-    const checkDef = compiled.manifest.resolution.checks[chosen.checkId];
-    const computed = getActorComputed(compiled, store, actor.id);
-    const attrKey = aiTurnPickAttrKey(compiled, actor, checkDef.allowedAttrs, chosen.attrMode, chosen.attr, computed.attr, rng);
-    const defender = aiTurnActionIsTargeted(chosen, checkDef)
-      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
-      : undefined;
-    const defComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
-    const opposed = checkDef.mode === 'opposed' && defender
-      ? aiTurnRollOpposedTotal(compiled, store, defender, checkDef, rng)
-      : null;
-    const dcCtx = {
-      ...evalCtx,
-      defender: defender
-        ? { ...defender, attr: defComputed?.attr || {}, mod: defComputed?.mod || {}, derived: defComputed?.derived || {}, res: defender.res }
-        : undefined,
-    };
-    const dc = opposed
-      ? opposed.total
-      : Math.round(Number(chosen.dcExpr ? evalExpr(chosen.dcExpr, dcCtx, { rng }).value : 6));
-    const res = runCheck(
-      compiled,
-      store,
-      chosen.checkId,
-      { actorId: actor.id, defenderId: defender?.id, attr: attrKey, dc, defenderAttr: opposed?.defenderAttr },
-      { rng }
-    );
-    const cue = chosen.cueTemplate
-      ? renderPromptTemplate(chosen.cueTemplate, {
-          actor: { name: actor.name, role: actor.role },
-          defender: defender ? { name: defender.name, role: defender.role } : { name: '' },
-          action: { id: chosen.id, label: chosen.label },
-          check: { id: chosen.checkId, attr: attrKey, total: res.total, dc, outcome: res.outcomeLabel },
-        }).trim()
-      : `AI Action (${actor.name}): ${chosen.label} (${attrKey}${defender ? ` vs ${defender.name}` : ''}) — ${res.outcomeLabel} (${res.total} vs ${dc})`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  if (chosen.kind === 'item' && chosen.itemKey) {
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
-      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
-      : undefined;
-    const iRes = useItemAction(compiled, store, actor.id, chosen.itemKey, chosen.itemActionId, {
-      targetId: defender?.id,
-      rng,
-    });
-    const cue = `AI Action (${actor.name}): ${iRes.message}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: iRes.ok, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  if (chosen.kind === 'narrative') {
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
-      ? aiTurnPickDefender(compiled, store, actor, chosen, rng)
-      : undefined;
-    const cue = `AI Action (${actor.name}): ${chosen.label}${defender ? ` → ${defender.name}` : ''}${chosen.description ? ` — ${chosen.description}` : ''}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  if (chosen.kind === 'spend' && chosen.spendId) {
-    const prevActive = store.activeActorId;
-    store.activeActorId = actor.id;
-    let sp: Awaited<ReturnType<typeof executeSpendAction>>;
-    try {
-      sp = await executeSpendAction(compiled, store, chosen.spendId, { readShard: opts.readShard, rng });
-    } finally {
-      store.activeActorId = prevActive;
-    }
-    const cue = store.ui.primedCue && store.ui.primedCue.includes('[')
-      ? store.ui.primedCue
-      : `AI Action (${actor.name}): ${sp.message}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return {
-      ok: sp.ok,
-      actionId: chosen.id,
-      label: chosen.label,
-      message: `AI Action (${actor.name}): ${sp.message}`,
-      cue,
-    };
-  }
-
-  if (chosen.kind === 'table' && chosen.tableId) {
-    const rolled = await rollTable(compiled, store, chosen.tableId, { actorId: actor.id }, { readShard: opts.readShard, rng });
-    const cue = `AI Action (${actor.name}): ${chosen.label} — [${rolled.roll}] ${rolled.label}`;
-    store.ui.primedCue = cue;
-    store.stateRev++;
-    return { ok: true, actionId: chosen.id, label: chosen.label, message: cue, cue };
-  }
-
-  return { ok: false, message: `Unsupported AI action kind: ${chosen.kind}` };
+  commitPendingTurnPlan(compiled, store, { rng: opts.rng });
+  store.ui.pendingTurnPlan = prevPending ?? null;
+  store.ui.primedCue = staged.plan.cue;
+  store.stateRev++;
+  return {
+    ok: true,
+    actionId: staged.plan.actionId,
+    label: staged.plan.label,
+    message: staged.plan.cue,
+    cue: staged.plan.cue,
+  };
 }

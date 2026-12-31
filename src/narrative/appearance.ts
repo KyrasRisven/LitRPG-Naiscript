@@ -40,6 +40,9 @@ export interface AppearanceEntry {
   priority: number;
   prose?: string;
   imageTags?: string;
+  throughProse?: string;
+  throughImageTags?: string;
+  colorValue?: string;
   imageRating?: ImageRating;
   showBeneath?: boolean;
   clear?: boolean;
@@ -54,12 +57,67 @@ export interface CharacterAppearanceResult {
   entries: AppearanceEntry[];
 }
 
-function renderAppearanceTemplate(str: string | undefined, vars: Record<string, string>): string | undefined {
+const DEFERRED_TEMPLATE_KEYS = new Set([
+  'outfit_color',
+  'outfit_color_prefix',
+  'outfit_color_1',
+  'outfit_color_2',
+  'outfit_color_1_prefix',
+  'outfit_color_2_prefix',
+]);
+
+const PRIMARY_OUTFIT_COLOR_TOKEN_RE = /\{\{\s*(?:outfit_color|outfit_color_prefix|outfit_color_1|outfit_color_1_prefix)\s*\}\}/;
+
+const UNDERLAYER_THROUGH_SLOTS = new Set<AppearanceSlot>([
+  'chest_under',
+  'intimate_front',
+  'intimate_rear',
+  'underwear_top',
+  'underwear_bottom',
+  'pelvis_gear',
+]);
+
+function isTransparentColorValue(raw?: string): boolean {
+  if (!raw) return false;
+  const clean = raw.trim().toLowerCase();
+  return clean === 'transparent' || clean === 'translucent' || clean === 'clear' || clean === 'see-through';
+}
+
+function formatOutfitColorForTags(c1: string, c2: string): string {
+  const t1 = c1.trim();
+  const t2 = c2.trim();
+  const l1 = t1.toLowerCase();
+  const l2 = t2.toLowerCase();
+  if (l1 === 'transparent') {
+    return t2 && l2 !== 'transparent' ? `see-through ${t2}` : 'see-through';
+  }
+  if (t1 && t2 && l1 !== l2) {
+    return l2 === 'transparent' ? `${t1} and see-through` : `${t1} and ${t2}`;
+  }
+  return l2 === 'transparent' ? 'see-through' : t1 || t2 || '';
+}
+
+function entryUsesPrimaryOutfitColor(entry: AppearanceEntry): boolean {
+  return Boolean(
+    (entry.imageTags && PRIMARY_OUTFIT_COLOR_TOKEN_RE.test(entry.imageTags)) ||
+    (entry.prose && PRIMARY_OUTFIT_COLOR_TOKEN_RE.test(entry.prose))
+  );
+}
+
+function renderAppearanceTemplate(
+  str: string | undefined,
+  vars: Record<string, string>,
+  preserveDeferred = true
+): string | undefined {
   if (!str) return undefined;
-  return str.replace(/\{\{([^}]+)\}\}/g, (_, rawKey) => {
+  const replaced = str.replace(/\{\{([^}]+)\}\}/g, (_, rawKey) => {
     const k = String(rawKey).trim();
+    if (preserveDeferred && DEFERRED_TEMPLATE_KEYS.has(k)) {
+      return `{{${k}}}`;
+    }
     return k in vars ? vars[k] : '';
-  }).trim() || undefined;
+  });
+  return (preserveDeferred ? replaced : replaced.replace(/\s{2,}/g, ' ')).trim() || undefined;
 }
 
 function normalizeStrList(val: any): string[] {
@@ -91,12 +149,6 @@ function collectOccludesSlots(def: AppearanceDef | AppearancePartDef): Appearanc
   if (Array.isArray(def.occludesSlots)) {
     for (const s of def.occludesSlots) {
       if (isValidAppearanceSlot(s)) out.push(s);
-    }
-  }
-  const legacy = (def as AppearanceDef).replacesSlots;
-  if (Array.isArray(legacy)) {
-    for (const s of legacy) {
-      if (isValidAppearanceSlot(s) && !out.includes(s)) out.push(s);
     }
   }
   return out.length > 0 ? out : undefined;
@@ -210,12 +262,15 @@ export function buildCharacterAppearance(
     defaultPriority: number,
     vars: Record<string, string>
   ) => {
-    const hasContent = Boolean(def.prose || def.imageTags || def.imageRating || def.clear);
+    const hasContent = Boolean(def.prose || def.imageTags || def.throughProse || def.throughImageTags || def.imageRating || def.clear || def.colorValue);
     if (!hasContent) return;
-    const prose = renderAppearanceTemplate(def.prose, vars);
-    const imageTags = renderAppearanceTemplate(def.imageTags, vars);
+    const prose = renderAppearanceTemplate(def.prose, vars, true);
+    const imageTags = renderAppearanceTemplate(def.imageTags, vars, true);
+    const throughProse = renderAppearanceTemplate(def.throughProse, vars, true);
+    const throughImageTags = renderAppearanceTemplate(def.throughImageTags, vars, true);
+    const colorValue = renderAppearanceTemplate(def.colorValue, vars, true);
     const imageRating = normalizeImageRating(def.imageRating);
-    if (!prose && !imageTags && !imageRating && !def.clear) return;
+    if (!prose && !imageTags && !throughProse && !throughImageTags && !imageRating && !def.clear && !colorValue) return;
     const slot: AppearanceSlot = isValidAppearanceSlot(def.slot) ? def.slot : defaultSlot;
     const coversSlots = collectCoversSlots(def);
     const occludesSlots = collectOccludesSlots(def);
@@ -227,6 +282,9 @@ export function buildCharacterAppearance(
       priority: def.priority ?? defaultPriority,
       prose,
       imageTags,
+      ...(throughProse ? { throughProse } : {}),
+      ...(throughImageTags ? { throughImageTags } : {}),
+      ...(colorValue ? { colorValue } : {}),
       ...(imageRating ? { imageRating } : {}),
       ...(def.showBeneath ? { showBeneath: true } : {}),
       ...(def.clear ? { clear: true } : {}),
@@ -315,8 +373,29 @@ export function buildCharacterAppearance(
     }
     lookupValues.set(clean.toLowerCase(), clean);
   }
+  const appCfg = compiled.manifest.appearanceConfig;
+  const flagLookupKeys =
+    Array.isArray(appCfg?.flagLookupKeys) && appCfg!.flagLookupKeys.length > 0
+      ? appCfg!.flagLookupKeys
+      : ['species', 'background', 'colors', 'weapons', 'rolledWeapon'];
+  const transparentColors = new Set(
+    (Array.isArray(appCfg?.transparentColorValues) && appCfg!.transparentColorValues.length > 0
+      ? appCfg!.transparentColorValues
+      : ['transparent', 'translucent', 'clear', 'see-through']
+    ).map((c) => c.trim().toLowerCase())
+  );
+  const underlayerThroughSlots = new Set<AppearanceSlot>(
+    Array.isArray(appCfg?.underlayerThroughSlots) && appCfg!.underlayerThroughSlots.length > 0
+      ? appCfg!.underlayerThroughSlots
+      : ['chest_under', 'intimate_front', 'intimate_rear', 'underwear_top', 'underwear_bottom', 'pelvis_gear']
+  );
+  const throughTagSuffix = appCfg?.throughTagSuffix || 'visible through clothes';
+  const uniformLayerIds = new Set<string>();
+  for (const g of compiled.manifest.equipment?.slotGroups || []) {
+    if (g.isUniformGroup || g.id === 'uniform') uniformLayerIds.add(g.id);
+  }
   const f = actor.flags || {};
-  for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
+  for (const flagKey of flagLookupKeys) {
     for (const v of normalizeStrList(f[flagKey])) {
       lookupValues.set(v.toLowerCase(), v);
     }
@@ -336,7 +415,7 @@ export function buildCharacterAppearance(
     const posTemplates = tDef.positionalAppearanceTemplates;
     if (Array.isArray(posTemplates) && posTemplates.length > 0) {
       let handledPositional = false;
-      for (const flagKey of ['species', 'background', 'colors', 'weapons', 'rolledWeapon']) {
+      for (const flagKey of flagLookupKeys) {
         const arr = f[flagKey];
         const minPos = typeof tDef.positionalMinCount === 'number' ? tDef.positionalMinCount : posTemplates.length;
         if (!Array.isArray(arr) || arr.length < minPos) continue;
@@ -448,7 +527,7 @@ export function buildCharacterAppearance(
     if (!inv?.equipped) continue;
     if (inv.curse?.hiddenUntilEquipped && !(actor.revealedCurses || []).includes(inv.key)) continue;
     const itemDef = getItemDef(compiled, inv.key || inv.name);
-    if (hideBaseUniform && inv.layerId === 'uniform' && !itemDef?.actsAsUniform) continue;
+    if (hideBaseUniform && uniformLayerIds.has(String(inv.layerId || '')) && !itemDef?.actsAsUniform) continue;
     const app = resolveItemApp(inv, itemDef);
     pushApp(`item:${inv.key || inv.name}`, 5, app, 'other', 65);
   }
@@ -485,32 +564,50 @@ export function buildCharacterAppearance(
     }
   }
 
-  // Stage 3: Outer-to-inner transitive occlusion pass (with coversSlots priority checks)
+  // Stage 3: Outer-to-inner transitive occlusion pass (with coversSlots priority checks & seenThrough tracking)
   const occluded = new Set<AppearanceSlot>();
+  const seenThrough = new Set<AppearanceSlot>();
   for (let pass = 0; pass < 4; pass++) {
     const prevSize = occluded.size;
+    const prevThroughSize = seenThrough.size;
+    const primaryOutfitColorWinner = winners.get('outfit_color');
+    const isTransparentColor = (raw?: string) =>
+      Boolean(raw && (transparentColors.has(raw.trim().toLowerCase()) || isTransparentColorValue(raw)));
+    const primaryOutfitIsTransparent = Boolean(
+      primaryOutfitColorWinner &&
+      !primaryOutfitColorWinner.clear &&
+      !occluded.has('outfit_color') &&
+      isTransparentColor(primaryOutfitColorWinner.colorValue)
+    );
     for (const slotDef of OCCLUSION_ORDER) {
       if (occluded.has(slotDef.id)) continue;
       const winner = winners.get(slotDef.id);
       if (!winner || winner.clear) continue;
       if (winner.showBeneath) continue;
+      const isTransparentWinner =
+        isTransparentColor(winner.colorValue) ||
+        (primaryOutfitIsTransparent &&
+          !winner.occludesSlots?.includes('outfit_color') &&
+          !slotDef.occludes?.includes('outfit_color') &&
+          entryUsesPrimaryOutfitColor(winner));
+      const targetSet = isTransparentWinner ? seenThrough : occluded;
       if (slotDef.occludes) {
-        for (const target of slotDef.occludes) markOccludedTransitive(target, occluded);
+        for (const target of slotDef.occludes) markOccludedTransitive(target, targetSet);
       }
       if (winner.coversSlots) {
         for (const cSlot of winner.coversSlots) {
           if (cSlot === winner.slot) continue;
           const existing = winners.get(cSlot);
-          if (!existing || !entryBeats(existing, winner)) {
-            markOccludedTransitive(cSlot, occluded);
+          if (!existing || existing.clear || !entryBeats(existing, winner)) {
+            markOccludedTransitive(cSlot, targetSet);
           }
         }
       }
       if (winner.occludesSlots) {
-        for (const target of winner.occludesSlots) markOccludedTransitive(target, occluded);
+        for (const target of winner.occludesSlots) markOccludedTransitive(target, targetSet);
       }
     }
-    if (occluded.size === prevSize) break;
+    if (occluded.size === prevSize && seenThrough.size === prevThroughSize) break;
   }
 
   // Stage 4: Collect survivors in canonical order & resolve single highest rating
@@ -524,6 +621,54 @@ export function buildCharacterAppearance(
   otherEntries.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.seq - b.seq));
   for (const oe of otherEntries) {
     if (!oe.clear) surviving.push(oe);
+  }
+
+  // Post-occlusion deferred outfit color resolution (prose vs see-through tags) & visible-through-clothes swap
+  const oc1Raw = winners.get('outfit_color');
+  const oc1 = oc1Raw && !oc1Raw.clear && !occluded.has('outfit_color') ? oc1Raw : undefined;
+  const oc2Raw = winners.get('outfit_color_2');
+  const oc2 = oc2Raw && !oc2Raw.clear && !occluded.has('outfit_color_2') ? oc2Raw : undefined;
+  const c1 = (oc1?.colorValue || '').trim();
+  const c2 = (oc2?.colorValue || '').trim();
+  const outfitColorPhrase =
+    c1 && c2 && c1.toLowerCase() !== c2.toLowerCase() ? `${c1} and ${c2}` : c1 || c2 || '';
+  const stage4ProseVars: Record<string, string> = {
+    outfit_color: outfitColorPhrase,
+    outfit_color_prefix: outfitColorPhrase ? `${outfitColorPhrase} ` : '',
+    outfit_color_1: c1,
+    outfit_color_2: c2,
+    outfit_color_1_prefix: c1 ? `${c1} ` : '',
+    outfit_color_2_prefix: c2 ? `${c2} ` : '',
+  };
+  const tagC1 = c1.toLowerCase() === 'transparent' ? 'see-through' : c1;
+  const tagC2 = c2.toLowerCase() === 'transparent' ? 'see-through' : c2;
+  const tagOutfitColorPhrase = formatOutfitColorForTags(c1, c2);
+  const stage4TagVars: Record<string, string> = {
+    outfit_color: tagOutfitColorPhrase,
+    outfit_color_prefix: tagOutfitColorPhrase ? `${tagOutfitColorPhrase} ` : '',
+    outfit_color_1: tagC1,
+    outfit_color_2: tagC2,
+    outfit_color_1_prefix: tagC1 ? `${tagC1} ` : '',
+    outfit_color_2_prefix: tagC2 ? `${tagC2} ` : '',
+  };
+  for (const e of surviving) {
+    const isSeenThrough = seenThrough.has(e.slot);
+    const proseSrc = isSeenThrough && e.throughProse ? e.throughProse : e.prose;
+    if (proseSrc) e.prose = renderAppearanceTemplate(proseSrc, stage4ProseVars, false);
+    if (isSeenThrough && e.throughImageTags) {
+      e.imageTags = renderAppearanceTemplate(e.throughImageTags, stage4TagVars, false);
+    } else if (e.imageTags) {
+      let resolvedTags = renderAppearanceTemplate(e.imageTags, stage4TagVars, false);
+      if (resolvedTags && isSeenThrough && underlayerThroughSlots.has(e.slot) && !resolvedTags.toLowerCase().includes('visible through')) {
+        const parts = resolvedTags.split(',');
+        const first = parts[0].trim();
+        if (first) {
+          parts[0] = `${first} ${throughTagSuffix}`;
+          resolvedTags = parts.map((p) => p.trim()).filter(Boolean).join(', ');
+        }
+      }
+      e.imageTags = resolvedTags;
+    }
   }
 
   const proseSeen = new Set<string>();

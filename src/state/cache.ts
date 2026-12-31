@@ -33,6 +33,7 @@ export function getActorComputed(
   const effAttrMap = new Map(effAttrs.map((a) => [a.key, a]));
   const itemMods = aggregateActorItemMods(compiled, store, actor);
   const attr: Record<string, number> = {};
+  const attrDieSizes: Record<string, number> = {};
   const mod: Record<string, number> = {};
   for (const baseDef of m.attributes || []) {
     const def = effAttrMap.get(baseDef.key) || baseDef;
@@ -41,6 +42,7 @@ export function getActorComputed(
     const hasExactSet = Boolean(ov && typeof ov.set === 'number');
     if (hasExactSet) val = ov.set!;
     if (typeof itemMods.statMods[def.key] === 'number') val += itemMods.statMods[def.key];
+    if (typeof itemMods.statMults[def.key] === 'number') val = Math.floor(val * itemMods.statMults[def.key]);
     if (ov && typeof ov.min === 'number') val = Math.max(ov.min, val);
     if (ov && typeof ov.max === 'number') val = Math.min(ov.max, val);
     if (itemMods.disabledAttrs.has(def.key)) {
@@ -50,6 +52,11 @@ export function getActorComputed(
       if (val > def.max) val = def.max;
     }
     attr[def.key] = val;
+    if (def.valueType === 'die_step' && Array.isArray(def.steps) && def.steps.length > 0) {
+      if (def.steps.includes(val)) attrDieSizes[def.key] = val;
+      else if (val >= 1 && val <= def.steps.length) attrDieSizes[def.key] = def.steps[Math.floor(val) - 1];
+      else attrDieSizes[def.key] = def.steps[0];
+    }
     const modAst = compiled.astCache.get(def.modExpr) ?? def.modExpr;
     mod[def.key] = Number(evalExpr(modAst, { val, attr, mod, actor }).value ?? 0);
   }
@@ -66,6 +73,7 @@ export function getActorComputed(
     const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
     let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
     if (typeof itemMods.statMods[k] === 'number') v += itemMods.statMods[k];
+    if (typeof itemMods.statMults[k] === 'number') v = Math.floor(v * itemMods.statMults[k]);
     if (typeof def.min === 'number') v = Math.max(def.min, v);
     if (typeof def.max === 'number') v = Math.min(def.max, v);
     derived[k] = v;
@@ -91,7 +99,7 @@ export function getActorComputed(
     }
   }
 
-  const computed: ActorComputedState = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities };
+  const computed: ActorComputedState = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities, attrDieSizes };
   storeMap.set(cacheKey, computed);
   return computed;
 }

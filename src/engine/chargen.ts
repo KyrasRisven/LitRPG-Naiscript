@@ -19,6 +19,7 @@ import {
   recalcActorResources,
   rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
+import { executeHookActions } from './hooks.ts';
 import { resolveMatrixCellSubOption, resolveTableEntrySubOption, rollTable } from './tablesDecks.ts';
 
 export interface ChargenStepResult {
@@ -129,12 +130,23 @@ function resolveTableChoiceChain(
   if (!entry) return null;
 
   if (entry.subtableRef && tables[entry.subtableRef]) {
-    const subRes = resolveTableChoiceChain(compiled, tables[entry.subtableRef], subChoice, rng, depth + 1);
-    if (subRes) {
-      return {
-        label: `${entry.label}: ${subRes.label}`,
-        values: { ...(entry.values || {}), ...(subRes.values || {}) },
-      };
+    const subDef = tables[entry.subtableRef];
+    if (subDef.kind === 'matrix_2d') {
+      const cell = subChoice && subChoice.trim() ? subChoice.trim() : rollMatrixCell(subDef, rng);
+      if (cell) {
+        return {
+          label: entry.values?.replaceParentLabel ? cell : `${entry.label}: ${cell}`,
+          values: entry.values,
+        };
+      }
+    } else {
+      const subRes = resolveTableChoiceChain(compiled, subDef, subChoice, rng, depth + 1);
+      if (subRes) {
+        return {
+          label: entry.values?.replaceParentLabel ? subRes.label : `${entry.label}: ${subRes.label}`,
+          values: { ...(entry.values || {}), ...(subRes.values || {}) },
+        };
+      }
     }
   }
   return { label: entry.label, values: entry.values };
@@ -362,9 +374,20 @@ function resolveChargenRollFlagExpr(
 function resolveChargenTableId(
   compiled: CompiledRuleset,
   actor: ActorRuntimeState,
-  step: ChargenStepDef
+  step: ChargenStepDef,
+  pickIndex = 0
 ): string | undefined {
   const cfg = step.config || {};
+  const multi = cfg.roleMultiTableMap?.[actor.role];
+  if (Array.isArray(multi) && multi.length > 0) {
+    const slot = multi[Math.min(Math.max(0, pickIndex), multi.length - 1)];
+    if (slot?.tableId) return slot.tableId;
+  }
+  if (cfg.perArchetype && cfg.archetypeTableMap && Array.isArray(actor.archetypes) && actor.archetypes.length > 0) {
+    const archName = String(actor.archetypes[Math.min(Math.max(0, pickIndex), actor.archetypes.length - 1)] || '');
+    const matchKey = Object.keys(cfg.archetypeTableMap).find((k) => k.toLowerCase() === archName.toLowerCase());
+    if (matchKey) return cfg.archetypeTableMap[matchKey];
+  }
   let tableId: string | undefined = cfg.roleTableMap?.[actor.role];
   if (!tableId && cfg.highestAttrTableMap) {
     const bestAttr = getHighestAttrKey(compiled, actor);
@@ -395,6 +418,8 @@ function resolveChargenStepCount(
     );
   }
   if (step.kind === 'roll_table') {
+    const multi = cfg.roleMultiTableMap?.[actor.role];
+    if (Array.isArray(multi) && multi.length > 0) return multi.length;
     let count = Math.max(0, Number(cfg.roleCountMap?.[actor.role] ?? cfg.count ?? 1));
     if (cfg.bonusCountWhenExpr) {
       const bonusOk = Boolean(
@@ -653,7 +678,22 @@ function shouldSkipStep(step: ChargenStepDef, actor: ActorRuntimeState): boolean
   const cfg = step.config || {};
   if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
   if (Array.isArray(cfg.skipRoles) && cfg.skipRoles.includes(actor.role)) return true;
-  if (Array.isArray(cfg.onlyRoles) && !cfg.onlyRoles.includes(actor.role)) return true;
+  if (typeof cfg.when === 'string' && cfg.when.trim()) {
+    const ok = Boolean(
+      evalExpr(
+        cfg.when,
+        { actor, self: actor, attr: actor.attr, res: actor.res, flags: actor.flags || {} },
+        {
+          helpers: {
+            hasArchetype: (targetObj: any, name: string) =>
+              Array.isArray(targetObj?.archetypes) &&
+              targetObj.archetypes.some((a: any) => String(a || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()),
+          },
+        }
+      ).value
+    );
+    if (!ok) return true;
+  }
   return false;
 }
 
@@ -880,14 +920,12 @@ export async function applyChargenStep(
     }
 
     case 'roll_table': {
-      const tableId = resolveChargenTableId(compiled, actor, step);
-      if (!tableId || !m.tables?.[tableId]) {
+      const baseTableId = resolveChargenTableId(compiled, actor, step, 0);
+      if (!baseTableId || !m.tables?.[baseTableId]) {
         return { stepId: step.id, label: step.label, summary: 'No table', skipped: true };
       }
 
       const count = resolveChargenStepCount(compiled, actor, step, rng);
-
-      const tDef = m.tables[tableId];
       const manualRollObj =
         opts.choice && typeof opts.choice === 'object' && !Array.isArray(opts.choice) && 'roll' in opts.choice
           ? (opts.choice as { roll?: any })
@@ -902,6 +940,9 @@ export async function applyChargenStep(
       const results: string[] = [];
 
       for (let i = 0; i < count; i++) {
+        const tableId = resolveChargenTableId(compiled, actor, step, i) || baseTableId;
+        const tDef = m.tables?.[tableId];
+        if (!tDef) continue;
         let label = '';
         const useManualRoll =
           i === 0 &&
@@ -929,16 +970,26 @@ export async function applyChargenStep(
             const byRoll = pickInlineTableEntryByRoll(tDef, clampedRoll, rng);
             if (byRoll) {
               if (byRoll.subtableRef && m.tables?.[byRoll.subtableRef]) {
-                const sub = resolveTableChoiceChain(compiled, m.tables[byRoll.subtableRef], undefined, rng, 1);
-                entry = sub
-                  ? { label: `${byRoll.label}: ${sub.label}`, values: { ...(byRoll.values || {}), ...(sub.values || {}) } }
-                  : { label: byRoll.label, values: byRoll.values };
+                const subDef = m.tables[byRoll.subtableRef];
+                if (subDef.kind === 'matrix_2d') {
+                  const cell = rollMatrixCell(subDef, rng);
+                  entry = { label: byRoll.values?.replaceParentLabel ? cell : `${byRoll.label}: ${cell}`, values: byRoll.values };
+                } else {
+                  const sub = resolveTableChoiceChain(compiled, subDef, undefined, rng, 1);
+                  entry = sub
+                    ? { label: byRoll.values?.replaceParentLabel ? sub.label : `${byRoll.label}: ${sub.label}`, values: { ...(byRoll.values || {}), ...(sub.values || {}) } }
+                    : { label: byRoll.label, values: byRoll.values };
+                }
               } else {
                 entry = { label: byRoll.label, values: byRoll.values };
               }
             }
           } else {
-            entry = resolveTableChoiceChain(compiled, tDef, choices[i], rng, 0);
+            let tries = 0;
+            do {
+              entry = resolveTableChoiceChain(compiled, tDef, choices[i], rng, 0);
+              tries++;
+            } while (cfg.dedupe && !choices[i] && entry && results.includes(entry.label) && tries < 10);
           }
           if (!entry) break;
           label = entry.label;
@@ -949,7 +1000,7 @@ export async function applyChargenStep(
                 actor.attr[k] = Math.max(min, (actor.attr[k] ?? 0) + v);
               } else if (k === 'trait' && typeof v === 'string') {
                 pushTraitWithPolicy(compiled, actor, v, rng);
-              } else if (!attrKeys.has(k)) {
+              } else if (k !== 'replaceParentLabel' && !attrKeys.has(k)) {
                 actor.flags[k] = v;
               }
             }
@@ -1089,17 +1140,40 @@ export async function applyChargenStep(
         Math.max(0, Math.floor(chosenYears ?? Number(cfg.years ?? 0)))
       );
       let events = 0;
+      const rolledLabels: string[] = [];
       for (let y = 0; y < years; y++) {
         if (cfg.yearlyTableId && m.tables?.[cfg.yearlyTableId]) {
           const hit = !step.chanceExpr || Boolean(evalExpr(step.chanceExpr, { actor, attr: actor.attr, year: y }, { rng }).value);
           if (hit) {
-            pickInlineTableEntry(m.tables[cfg.yearlyTableId], rng);
+            const picked = pickInlineTableEntry(m.tables[cfg.yearlyTableId], rng);
             events++;
+            if (picked?.label) rolledLabels.push(picked.label);
+            const matchedEntry = picked
+              ? (m.tables[cfg.yearlyTableId].entries || []).find(
+                  (e) => e.label === picked.label || (Array.isArray(e.subOptions) && e.subOptions.some((so) => `${e.label}: ${so.label}` === picked.label || so.label === picked.label))
+                )
+              : undefined;
+            if (matchedEntry && Array.isArray((matchedEntry as any).effects) && (matchedEntry as any).effects.length > 0) {
+              executeHookActions(
+                compiled,
+                store,
+                (matchedEntry as any).effects,
+                { actor, self: actor, attr: actor.attr, year: y },
+                { rng }
+              );
+            }
           }
         }
       }
+      if (rolledLabels.length > 0) {
+        const existing = Array.isArray(actor.flags.ageEvents) ? actor.flags.ageEvents : [];
+        actor.flags.ageEvents = [...existing, ...rolledLabels];
+      }
       store.stateRev++;
-      return { stepId: step.id, label: step.label, summary: `${years} years (${events} events)` };
+      const labelBit = rolledLabels.length
+        ? `: ${rolledLabels.slice(0, 4).join(', ')}${rolledLabels.length > 4 ? ', ...' : ''}`
+        : '';
+      return { stepId: step.id, label: step.label, summary: `${years} years (${events} events${labelBit})` };
     }
 
     case 'roll_biometrics': {
@@ -1241,12 +1315,12 @@ export function getChargenStepOptions(
       }
     }
   } else if (step.kind === 'roll_table' && actor) {
-    let tableId: string | undefined = cfg.roleTableMap?.[actor.role];
-    if (!tableId && cfg.highestAttrTableMap) {
-      const bestAttr = getHighestAttrKey(compiled, actor);
-      tableId = cfg.highestAttrTableMap[bestAttr];
-    }
-    if (!tableId) tableId = cfg.tableId;
+    const pdCur = store.ui.pendingDecision;
+    const curPickIdx =
+      pdCur?.kind === 'chargen' && pdCur.actorId === actorId && Array.isArray(pdCur.picks)
+        ? pdCur.picks.length
+        : 0;
+    const tableId = resolveChargenTableId(compiled, actor, step, curPickIdx);
     const tDef = tableId ? m.tables?.[tableId] : undefined;
     if (tDef?.kind === 'list_1d' && Array.isArray(tDef.entries)) {
       pushExpandedTableEntries(tDef.entries, options);
@@ -1330,7 +1404,10 @@ export function getChargenStepOptions(
     pd?.kind === 'chargen' && pd.actorId === actorId && Array.isArray(pd.picks)
       ? [...pd.picks]
       : [];
-  const pickLabels: string[] = Array.isArray(cfg.pickLabels) ? cfg.pickLabels.map(String) : [];
+  const multiCfg = actor && step.kind === 'roll_table' ? cfg.roleMultiTableMap?.[actor.role] : undefined;
+  const pickLabels: string[] = Array.isArray(multiCfg) && multiCfg.length > 0
+    ? multiCfg.map((mc: any, idx: number) => String(mc.label || `Pick ${idx + 1}`))
+    : Array.isArray(cfg.pickLabels) ? cfg.pickLabels.map(String) : [];
   const pickIndex = Math.min(picks.length, Math.max(0, pickCount - 1));
   const pickLabel =
     pickCount > 1

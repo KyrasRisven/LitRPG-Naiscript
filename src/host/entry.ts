@@ -13,6 +13,7 @@ import {
   unequipCatalogItem,
   useFacilityAction,
   useItemAction,
+  usePowerAction,
 } from '../engine/itemsFacilities.ts';
 import { getItemDef } from '../manifest/itemEffects.ts';
 import {
@@ -272,13 +273,14 @@ export async function registerInterpreterHost(
         return { ok: false, message: 'Observer: no passage text to analyze.' };
       }
       const { systemPrompt, userPrompt } = buildObserverPrompt(compiled, store, prevContext, passage);
-      const model = compiled.manifest.observer?.model || 'glm-4-6';
+      const obsCfg = compiled.manifest.observer;
+      const model = obsCfg?.model || 'glm-4-6';
       const resp = await hostApi.v1.generate(
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        { model, temperature: 0.1, max_tokens: 240 }
+        { model, temperature: obsCfg?.temperature ?? 0.1, max_tokens: obsCfg?.maxTokens ?? 240 }
       );
       const rawText = extractGenerateText(resp);
       const parsed = parseAndClampObserverJson(compiled, store, rawText);
@@ -742,7 +744,10 @@ export async function registerInterpreterHost(
     },
     onRollItem: async () => {
       pushSnapshot(store);
-      const tableId = Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) || 'items_d666';
+      const tableId =
+        compiled.manifest.stage?.defaultItemTableId ||
+        Object.keys(compiled.manifest.tables || {}).find((k) => k.toLowerCase().includes('item')) ||
+        'items_d666';
       const res = await rollAndGrantItem(compiled, store, store.activeActorId, tableId, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -757,14 +762,25 @@ export async function registerInterpreterHost(
       }
       await commitMutation(true);
     },
+    onUsePower: async (powerKey: string) => {
+      pushSnapshot(store);
+      const started = startItemChoicePicker(compiled, store, store.activeActorId, powerKey, { isPower: true });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
     onPickItemChoice: async (value: string | undefined) => {
       const pd = store.ui.pendingDecision;
       if (!pd || pd.kind !== 'item_choice') return;
       store.ui.pendingDecision = null;
       const choice = value !== undefined ? { [pd.choiceKey]: value } : undefined;
-      const res = pd.isFacility
-        ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
-        : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
+      const res = pd.isPower
+        ? usePowerAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice })
+        : pd.isFacility
+          ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
+          : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
@@ -780,12 +796,13 @@ export async function registerInterpreterHost(
       const existingCount = Object.keys(store.actors).length;
       const count = existingCount + 1;
       const roles = compiled.manifest.ui?.actorCreateRoles || [];
-      const hasMaster = Object.values(store.actors).some((a) => a.role === 'master');
-      const role =
-        existingCount > 0 && roles.includes('master') && !hasMaster
-          ? 'master'
-          : (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
-      const name = role === 'master' ? 'Master' : `Actor${count}`;
+      const roleDefs = compiled.manifest.roles || {};
+      const missingUnique =
+        existingCount > 0
+          ? roles.find((rk) => roleDefs[rk]?.uniqueInStage && !Object.values(store.actors).some((a) => a.role === rk))
+          : undefined;
+      const role = missingUnique || (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
+      const name = roleDefs[role]?.defaultName || (role === 'master' ? 'Master' : `Actor${count}`);
       const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'success' : 'warning');
