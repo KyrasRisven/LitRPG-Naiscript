@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `6`
-> **Schema Fingerprint:** `6ba6340b11a000db`
+> **Schema Version:** `7`
+> **Schema Fingerprint:** `97c71f915881dc73`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -572,6 +572,7 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `trackedResources` | `string[]` | Active. Overrides `observer.trackedResources` in this mode. |
 | `trackConditions` | `string[]` | Active. Overrides `observer.trackConditions` in this mode. |
 | `trackSlotDamage` | `boolean` | Active. Overrides `observer.trackSlotDamage` in this mode. |
+| `trackClothingState` | `boolean` | Active. Enables `clothingChanges` (`GarmentState`: `'intact' \| 'disheveled' \| 'shifted' \| 'removed'`) in observer JSON. |
 | `trackRelationships` | `string[]` | Active. Whitelisted relationship `edgeType` keys for `relationshipDeltas`. |
 | `trackedTracks` | `string[]` | Active. Whitelisted track keys for `trackDeltas`. |
 | `maxDeltaPerTurn` | `number` | Active. Per-mode resource delta cap. |
@@ -644,6 +645,9 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 ### `ImageRating`
 Accepted values: `'general'`, `'sensitive'`, `'questionable'`, `'explicit'`. Highest tier across surviving (non-occluded) entries wins and emits a single leading `rating:<tier>` tag.
 
+### `GarmentState`
+Accepted values: `'intact'`, `'disheveled'`, `'shifted'`, `'removed'`. Optional runtime state on equipped inventory items. `'shifted'` forces `showBeneath: true` (revealing underlayers); `'disheveled'` appends `(disheveled)` / `disheveled` unless overridden by `disheveledAppearance` or `shiftedAppearance` on `ItemDef`.
+
 ### `AppearanceConfigDef`
 Properties: `flagLookupKeys` (`string[]`), `transparentColorValues` (`string[]`), `underlayerThroughSlots` (`AppearanceSlot[]`), `throughTagSuffix` (`string`), `imageTagsLabel` (`string`).
 
@@ -658,7 +662,7 @@ Properties: `flagLookupKeys` (`string[]`), `transparentColorValues` (`string[]`)
 | `imageRating` | `ImageRating` | Active. First-class content rating. |
 | `slot` | `AppearanceSlot` | Active. Must be one of the 64 canonical slots below (required on `AppearancePartDef`). |
 | `priority` | `number` | Active. Finite number; breaks ties in exclusive slots. |
-| `when` | `string` | Active. AST guard (`hasEquippedSlot`, `hasIntactSlot`, `isSlotDamaged`). |
+| `when` | `string` | Active. AST guard (`hasEquippedSlot`, `hasIntactSlot`, `isSlotDamaged`, `slotGarmentState`, `isSlotDisheveled`, `isSlotShifted`). |
 | `showBeneath` | `boolean` | Active. Reveals occluded layers directly (not marked `seenThrough`). |
 | `clear` | `boolean` | Active. Suppresses lower-priority entries in that slot. |
 | `coversSlots` | `AppearanceSlot[]` | Active. Priority-checked occlusion/see-through propagation. |

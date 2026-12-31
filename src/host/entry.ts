@@ -1,6 +1,6 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, RulesetManifest, StoreState } from '../core/types.ts';
-import { attemptEscape, setSlotDamaged, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
+import { attemptEscape, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
 import {
   cycleItemMode,
   equipCatalogItem,
@@ -293,6 +293,7 @@ export async function registerInterpreterHost(
         Object.keys(parsed.deltas).length > 0 ||
         parsed.relationshipDeltas.length > 0 ||
         Object.keys(parsed.trackDeltas).length > 0 ||
+        parsed.clothingChanges.length > 0 ||
         Boolean(parsed.suggestedMode) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
@@ -921,6 +922,20 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onSetGarmentState: async (slotKey: string, state: any) => {
+      pushSnapshot(store);
+      const res = setSlotGarmentState(compiled, store, store.activeActorId, slotKey, state);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onTidyClothing: async (opts: { includeRemoved?: boolean } = {}) => {
+      pushSnapshot(store);
+      const res = tidyActorClothing(compiled, store, store.activeActorId, opts);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
     onUndo: async () => {
       const ok = undoSnapshot(store);
       toast(ok ? 'Reverted snapshot.' : 'No snapshot available.', ok ? 'info' : 'warning');
@@ -1052,6 +1067,10 @@ export async function registerInterpreterHost(
           lowCmd.startsWith('/chargen') ||
           lowCmd.startsWith('/stage') ||
           lowCmd.startsWith('/mode') ||
+          lowCmd.startsWith('/garment') ||
+          lowCmd.startsWith('/clothing') ||
+          lowCmd.startsWith('/tidy') ||
+          lowCmd.startsWith('/redress') ||
           lowCmd.startsWith('/time') ||
           lowCmd.startsWith('/weather')
         ) {

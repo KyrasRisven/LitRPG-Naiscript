@@ -7,6 +7,7 @@ import type {
   StoreState,
 } from '../core/types.ts';
 import { APPEARANCE_SLOT_DEFS, APPEARANCE_SLOT_MAP, isValidAppearanceSlot } from '../core/appearanceSlots.ts';
+import { getItemGarmentState } from '../engine/bodyGear.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getItemDef } from '../manifest/itemEffects.ts';
 import { findClassDef, getRoleDef } from '../manifest/rolesClasses.ts';
@@ -240,7 +241,8 @@ export function buildCharacterAppearance(
           i?.equipped &&
           i.slot === slotKey &&
           i.damaged !== true &&
-          !(typeof i.wear === 'number' && i.wear <= 0)
+          !(typeof i.wear === 'number' && i.wear <= 0) &&
+          getItemGarmentState(i) === 'intact'
       ),
     isSlotDamaged: (slotKey: string) =>
       (actor.inventory || []).some(
@@ -249,6 +251,14 @@ export function buildCharacterAppearance(
           i.slot === slotKey &&
           (i.damaged === true || (typeof i.wear === 'number' && i.wear <= 0))
       ),
+    slotGarmentState: (slotKey: string) => {
+      const found = (actor.inventory || []).find((i) => i?.slot === slotKey);
+      return getItemGarmentState(found);
+    },
+    isSlotDisheveled: (slotKey: string) =>
+      (actor.inventory || []).some((i) => i?.equipped && i.slot === slotKey && getItemGarmentState(i) === 'disheveled'),
+    isSlotShifted: (slotKey: string) =>
+      (actor.inventory || []).some((i) => i?.equipped && i.slot === slotKey && getItemGarmentState(i) === 'shifted'),
   };
 
   const rawEntries: AppearanceEntry[] = [];
@@ -503,6 +513,41 @@ export function buildCharacterAppearance(
   const resolveItemApp = (inv: any, itemDef: any): AppearanceDef | undefined => {
     const isDamaged = inv.damaged === true || (typeof inv.wear === 'number' && inv.wear <= 0);
     if (isDamaged && inv.damagedAppearance) return inv.damagedAppearance;
+    const gState = getItemGarmentState(inv);
+    if (!isDamaged && gState === 'shifted') {
+      const shiftedApp = inv.shiftedAppearance || itemDef?.shiftedAppearance;
+      if (shiftedApp) {
+        return {
+          ...shiftedApp,
+          showBeneath: true,
+          ...(Array.isArray(shiftedApp.parts)
+            ? { parts: shiftedApp.parts.map((p: any) => ({ ...p, showBeneath: true })) }
+            : {}),
+        };
+      }
+      const baseApp = inv.appearance || (itemDef?.appearance) || (inv.slot && slotDefMap.has(inv.slot) ? slotDefMap.get(inv.slot) : undefined);
+      if (!baseApp) return undefined;
+      return {
+        ...baseApp,
+        showBeneath: true,
+        ...(baseApp.prose ? { prose: `${baseApp.prose} (shifted aside)` } : {}),
+        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}, clothes pull` } : {}),
+        ...(Array.isArray(baseApp.parts)
+          ? { parts: baseApp.parts.map((p: any) => ({ ...p, showBeneath: true })) }
+          : {}),
+      };
+    }
+    if (!isDamaged && gState === 'disheveled') {
+      const dishApp = inv.disheveledAppearance || itemDef?.disheveledAppearance;
+      if (dishApp) return dishApp;
+      const baseApp = inv.appearance || (itemDef?.appearance) || (inv.slot && slotDefMap.has(inv.slot) ? slotDefMap.get(inv.slot) : undefined);
+      if (!baseApp) return undefined;
+      return {
+        ...baseApp,
+        ...(baseApp.prose ? { prose: `${baseApp.prose} (disheveled)` } : {}),
+        ...(baseApp.imageTags ? { imageTags: `${baseApp.imageTags}, disheveled` } : {}),
+      };
+    }
     if (inv.appearance) return inv.appearance;
     if (isDamaged && itemDef?.damagedAppearance) return itemDef.damagedAppearance;
     if (itemDef?.appearance) return itemDef.appearance;

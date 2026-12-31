@@ -1,6 +1,6 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
-import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
+import { computeSlotGroupPenalties, getItemGarmentState } from '../../engine/bodyGear.ts';
 import { getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
@@ -62,6 +62,14 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   }
 
   // Slot groups with missing/damaged penalty tracking (e.g., Maid Uniform)
+  const hasMessyClothing = (actor.inventory || []).some((i) => {
+    if (!i?.equipped) return false;
+    const isDamaged = i.damaged === true || (typeof i.wear === 'number' && i.wear <= 0);
+    if (isDamaged) return false;
+    const gs = getItemGarmentState(i);
+    return gs === 'disheveled' || gs === 'shifted';
+  });
+  let tidyBtnEmitted = false;
   const penInfo = computeSlotGroupPenalties(compiled, store, actor.id);
   for (const group of getEffectiveSlotGroups(compiled, actor)) {
     const penSlots = (group.slots || []).filter((s) => typeof s.missingPenalty === 'number' && s.missingPenalty !== 0);
@@ -76,12 +84,15 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
       const item = (actor.inventory || []).find((i) => i.slot === slot.key);
       const isEquipped = Boolean(item?.equipped);
       const isDamaged = Boolean(item && (item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0)));
-      const icon = !isEquipped ? '✗' : isDamaged ? '⚠' : '✓';
+      const gStateSlot = isEquipped && !isDamaged ? getItemGarmentState(item) : 'intact';
+      const icon = !isEquipped ? '✗' : isDamaged ? '⚠' : gStateSlot !== 'intact' ? '◐' : '✓';
       const detail = !isEquipped
         ? ` (missing ${slot.missingPenalty})`
         : isDamaged
           ? ` (damaged ${slot.missingPenalty})`
-          : '';
+          : gStateSlot !== 'intact'
+            ? ` (${gStateSlot})`
+            : '';
       return uiRow(
         [
           uiText(`${icon} ${slot.label}${detail}`, { fontSize: UI_FONT.base, flex: '1' }),
@@ -93,7 +104,38 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         { alignItems: 'center', marginBottom: '2px' }
       );
     });
+    if (hasMessyClothing && !tidyBtnEmitted) {
+      tidyBtnEmitted = true;
+      rows.push(
+        uiRow(
+          [
+            uiBtn('Tidy / Redress', () => actions.onTidyClothing?.(), {
+              ...UI_THEME.accentBtn,
+              flex: '1',
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+            }),
+          ],
+          { marginTop: '3px' }
+        )
+      );
+    }
     out.push(uiSection(`${group.label} · ${totalLabel}`, rows, `ui.body.group.${group.id}`, false));
+  }
+  if (hasMessyClothing && !tidyBtnEmitted) {
+    out.push(
+      uiRow(
+        [
+          uiBtn('Tidy / Redress', () => actions.onTidyClothing?.(), {
+            ...UI_THEME.accentBtn,
+            flex: '1',
+            fontSize: UI_FONT.xs,
+            padding: '2px 5px',
+          }),
+        ],
+        { marginBottom: '4px' }
+      )
+    );
   }
 
   if (compiled.featureFlags?.restraints !== false) {

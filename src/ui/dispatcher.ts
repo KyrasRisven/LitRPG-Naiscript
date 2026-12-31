@@ -1,6 +1,14 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
-import { attemptEscape, setSlotDamaged, toggleEquipSlot, unequipItem } from '../engine/bodyGear.ts';
+import {
+  attemptEscape,
+  GARMENT_STATES,
+  setSlotDamaged,
+  setSlotGarmentState,
+  tidyActorClothing,
+  toggleEquipSlot,
+  unequipItem,
+} from '../engine/bodyGear.ts';
 import {
   addStageFacility,
   equipCatalogItem,
@@ -362,6 +370,22 @@ export async function runSlashCommand(
   if (low.startsWith('/repair ')) {
     const slotKey = cmd.slice(8).trim().toLowerCase();
     const res = setSlotDamaged(compiled, store, store.activeActorId, slotKey, false);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low.startsWith('/garment ') || low.startsWith('/clothing ')) {
+    const rest = cmd.slice(low.startsWith('/garment ') ? 9 : 10).trim();
+    const parts = rest.split(/\s+/).filter(Boolean);
+    if (parts.length < 2) {
+      return { ok: false, message: `Usage: /garment <slot> <${GARMENT_STATES.join('|')}>` };
+    }
+    const [slotKey, rawState] = parts;
+    const res = setSlotGarmentState(compiled, store, store.activeActorId, slotKey, rawState.toLowerCase() as any);
+    return { ok: res.ok, message: res.message };
+  }
+  if (low === '/tidy' || low.startsWith('/tidy ') || low === '/redress') {
+    const arg = low.startsWith('/tidy ') ? cmd.slice(6).trim().toLowerCase() : '';
+    const includeRemoved = low === '/redress' || arg === 'all';
+    const res = tidyActorClothing(compiled, store, store.activeActorId, { includeRemoved });
     return { ok: res.ok, message: res.message };
   }
 

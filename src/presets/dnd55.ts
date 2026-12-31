@@ -2,7 +2,7 @@ import type { RulesetManifest } from '../core/types.ts';
 
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 export const DEFAULT_DND55_MANIFEST: RulesetManifest = {
-  schemaVersion: 6,
+  schemaVersion: 7,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',

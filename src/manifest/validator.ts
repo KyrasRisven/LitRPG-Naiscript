@@ -286,6 +286,8 @@ export function validateManifest(
   for (const [iKey, iDef] of Object.entries(m.items || {})) {
     validateAppearanceDef(`item.${iKey}.appearance`, iDef.appearance);
     validateAppearanceDef(`item.${iKey}.damagedAppearance`, iDef.damagedAppearance);
+    validateAppearanceDef(`item.${iKey}.disheveledAppearance`, iDef.disheveledAppearance);
+    validateAppearanceDef(`item.${iKey}.shiftedAppearance`, iDef.shiftedAppearance);
     for (const aa of iDef.activeActions || []) {
       for (const act of aa.actions || []) {
         if ((act as any)?.appearance) {
@@ -441,6 +443,7 @@ export function validateManifest(
     for (const bKey of [
       'enabled',
       'trackSlotDamage',
+      'trackClothingState',
       'suggestSceneMode',
       'autoSwitchMode',
       'suppressDamagePoolDeltas',

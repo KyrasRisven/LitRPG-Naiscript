@@ -2,6 +2,8 @@
 
 export type ImageRating = 'general' | 'sensitive' | 'questionable' | 'explicit';
 
+export type GarmentState = 'intact' | 'disheveled' | 'shifted' | 'removed';
+
 export type AppearanceSlot =
   | 'style'
   | 'subject'
@@ -720,6 +722,8 @@ export interface ItemDef extends ModifierBundle {
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
   damagedAppearance?: AppearanceDef;
+  disheveledAppearance?: AppearanceDef;
+  shiftedAppearance?: AppearanceDef;
 }
 
 export type FacilityDef = ItemDef;
@@ -1187,6 +1191,7 @@ export interface SceneModeObserverOverrides {
   trackedResources?: string[];
   trackConditions?: string[];
   trackSlotDamage?: boolean;
+  trackClothingState?: boolean;
   trackRelationships?: string[];
   trackedTracks?: string[];
   maxDeltaPerTurn?: number;
@@ -1363,6 +1368,7 @@ export interface ObserverConfigDef {
   maxExtraJsonFields?: number;
   trackConditions?: string[];
   trackSlotDamage?: boolean;
+  trackClothingState?: boolean;
   trackRelationships?: string[];
   trackedTracks?: string[];
   maxRelationshipDeltaPerTurn?: number;

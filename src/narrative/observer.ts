@@ -1,5 +1,5 @@
-import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
-import { setSlotDamaged } from '../engine/bodyGear.ts';
+import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/types.ts';
+import { GARMENT_STATES, setSlotDamaged, setSlotGarmentState } from '../engine/bodyGear.ts';
 import { executeHookActions } from '../engine/hooks.ts';
 import { getActiveSceneMode, setSceneMode } from '../engine/stage.ts';
 import { deltaRelationshipEdge, tickTrack } from '../engine/tracksSocial.ts';
@@ -11,6 +11,7 @@ export interface EffectiveObserverConfig {
   trackedResources: string[];
   trackConditions: string[];
   trackSlotDamage: boolean;
+  trackClothingState: boolean;
   trackRelationships: string[];
   trackedTracks: string[];
   maxDeltaPerTurn: number;
@@ -47,6 +48,7 @@ export function resolveEffectiveObserverConfig(
     trackedResources,
     trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
     trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
+    trackClothingState: modeObs?.trackClothingState ?? Boolean(obs?.trackClothingState),
     trackRelationships:
       compiled.featureFlags?.relationships !== false
         ? [...(modeObs?.trackRelationships ?? obs?.trackRelationships ?? [])]
@@ -74,6 +76,17 @@ function getValidObserverSlots(compiled: CompiledRuleset): Set<string> {
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
     for (const s of g.slots || []) {
       if (s.key) slots.add(s.key);
+    }
+  }
+  return slots;
+}
+
+function getValidClothingSlots(compiled: CompiledRuleset, store: StoreState): Set<string> {
+  const slots = getValidObserverSlots(compiled);
+  for (const a of Object.values(store.actors)) {
+    if (!a.inScene) continue;
+    for (const item of a.inventory || []) {
+      if (typeof item?.slot === 'string' && item.slot.trim()) slots.add(item.slot.trim());
     }
   }
   return slots;
@@ -146,6 +159,7 @@ export function buildObserverPrompt(
 
   const condKeys = eff.trackConditions.filter((k) => compiled.conditionMap.has(k));
   const slotKeys = eff.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
+  const clothingSlots = eff.trackClothingState ? Array.from(getValidClothingSlots(compiled, store)) : [];
   const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
   const relKeys = eff.trackRelationships.filter((k) => validRelEdges.has(k));
   const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
@@ -168,12 +182,16 @@ export function buildObserverPrompt(
   if (modeKeys.length > 0) {
     schemaFields.push('"suggestedMode": null');
   }
+  if (clothingSlots.length > 0) {
+    schemaFields.push('"clothingChanges": [{ "actor": "<ActorName>", "slot": "<slotKey>", "state": "intact|disheveled|shifted|removed" }]');
+  }
 
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
     `Tracked resources: ${eff.trackedResources.join(', ')}.`,
     condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
     slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
+    clothingSlots.length ? `Allowed clothing slots (clothingChanges; states: ${GARMENT_STATES.join(', ')}): ${clothingSlots.join(', ')}.` : '',
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
@@ -236,6 +254,12 @@ export interface ParsedRelationshipDelta {
   delta: number;
 }
 
+export interface ParsedClothingChange {
+  actor: string;
+  slot: string;
+  state: GarmentState;
+}
+
 export function parseAndClampObserverJson(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -245,6 +269,7 @@ export function parseAndClampObserverJson(
   actorDeltas: Record<string, ParsedActorDeltaEntry>;
   relationshipDeltas: ParsedRelationshipDelta[];
   trackDeltas: Record<string, number>;
+  clothingChanges: ParsedClothingChange[];
   suggestedMode: string | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
@@ -254,6 +279,7 @@ export function parseAndClampObserverJson(
   const tracked = new Set(eff.trackedResources);
   const allowedConds = new Set(eff.trackConditions.filter((k) => compiled.conditionMap.has(k)));
   const allowedSlots = eff.trackSlotDamage ? getValidObserverSlots(compiled) : new Set<string>();
+  const allowedClothingSlots = eff.trackClothingState ? getValidClothingSlots(compiled, store) : new Set<string>();
   const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
   const allowedRelEdges = new Set(eff.trackRelationships.filter((k) => validRelEdges.has(k)));
   const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
@@ -268,6 +294,7 @@ export function parseAndClampObserverJson(
   const actorDeltas: Record<string, ParsedActorDeltaEntry> = {};
   const relationshipDeltas: ParsedRelationshipDelta[] = [];
   const trackDeltas: Record<string, number> = {};
+  const clothingChanges: ParsedClothingChange[] = [];
   let suggestedMode: string | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
@@ -277,10 +304,10 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -408,6 +435,18 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (Array.isArray(parsed.clothingChanges) && allowedClothingSlots.size > 0) {
+    for (const rawEntry of parsed.clothingChanges) {
+      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      const actorRef = String(rawEntry.actor || '').trim();
+      const slot = String(rawEntry.slot || '').trim();
+      const state = String(rawEntry.state || '').trim().toLowerCase() as GarmentState;
+      if (!actorRef || !allowedClothingSlots.has(slot)) continue;
+      if (!GARMENT_STATES.includes(state)) continue;
+      clothingChanges.push({ actor: actorRef, slot, state });
+    }
+  }
+
   if (eff.suggestSceneMode && typeof parsed.suggestedMode === 'string') {
     const q = parsed.suggestedMode.trim().toLowerCase();
     const modes = compiled.manifest.sceneModes || {};
@@ -424,7 +463,7 @@ export function parseAndClampObserverJson(
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, suggestedMode, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -572,6 +611,17 @@ export function applyObserverResult(
         );
         cues.push(...hookRes.cues);
       }
+    }
+  }
+
+  if (Array.isArray(parsed.clothingChanges) && parsed.clothingChanges.length > 0) {
+    const inSceneActors = Object.values(store.actors).filter((a) => a.inScene);
+    for (const cc of parsed.clothingChanges) {
+      const aLow = cc.actor.toLowerCase();
+      const target = inSceneActors.find((a) => a.id.toLowerCase() === aLow || a.name.toLowerCase() === aLow);
+      if (!target) continue;
+      const res = setSlotGarmentState(compiled, store, target.id, cc.slot, cc.state);
+      if (res.ok) changes.push(`${target.name} ${cc.slot} → ${cc.state}`);
     }
   }
 

@@ -1,6 +1,6 @@
 import { LIMITS } from '../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
-import { computeSlotGroupPenalties } from '../engine/bodyGear.ts';
+import { computeSlotGroupPenalties, getItemGarmentState } from '../engine/bodyGear.ts';
 import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
 import { getCurrentTurnInfo } from '../engine/turns.ts';
 import { evalExpr } from '../expr/evaluator.ts';
@@ -198,7 +198,10 @@ export function buildMemoryBlock(
         const allIntact = group.slots.every((s) => {
           const found = (actor.inventory || []).find((i) => i?.equipped && i.slot === s.key);
           if (!found) return false;
-          return !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0));
+          return (
+            !(found.damaged === true || (typeof found.wear === 'number' && found.wear <= 0)) &&
+            getItemGarmentState(found) === 'intact'
+          );
         });
         if (allIntact) {
           intactSummaries.push(group.memorySummaryWhenIntact);
@@ -209,7 +212,12 @@ export function buildMemoryBlock(
         ...intactSummaries,
         ...(actor.inventory || [])
           .filter((i) => i?.equipped && (!i.slot || !suppressedSlots.has(i.slot)))
-          .map((i) => String(i.name || i.key || '').trim())
+          .map((i) => {
+            const name = String(i.name || i.key || '').trim();
+            if (!name) return '';
+            const gs = getItemGarmentState(i);
+            return gs === 'disheveled' || gs === 'shifted' ? `${name} (${gs})` : name;
+          })
           .filter(Boolean),
       ];
       if (equipped.length > 0) {

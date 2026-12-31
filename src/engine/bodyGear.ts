@@ -1,10 +1,20 @@
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
+import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
 import { applyResourceDelta } from './transactions.ts';
+
+export const GARMENT_STATES: readonly GarmentState[] = ['intact', 'disheveled', 'shifted', 'removed'];
+
+export function getItemGarmentState(item: Record<string, any> | undefined): GarmentState {
+  if (!item || !item.equipped) return 'removed';
+  if (item.garmentState === 'disheveled' || item.garmentState === 'shifted' || item.garmentState === 'removed') {
+    return item.garmentState;
+  }
+  return 'intact';
+}
 
 function getLayerOrder(compiled: CompiledRuleset, layerId?: string): number {
   if (!layerId) return 0;
@@ -28,6 +38,10 @@ export function equipItem(
     Object.assign(existing, item);
   }
   existing.equipped = true;
+  existing.garmentState =
+    existing.garmentState && existing.garmentState !== 'removed'
+      ? existing.garmentState
+      : 'intact';
 
   let revealedCurse = false;
   if (existing.curse?.bindOnEquip && existing.curse?.hiddenUntilEquipped) {
@@ -83,6 +97,7 @@ export function unequipItem(
     return { ok: false, reason: 'cursed' };
   }
   item.equipped = false;
+  item.garmentState = 'removed';
   store.stateRev++;
   return { ok: true };
 }
@@ -483,12 +498,13 @@ export function toggleEquipSlot(
   const existing = (actor.inventory || []).find((i) => i.slot === slotKey);
   if (existing) {
     existing.equipped = true;
+    existing.garmentState = 'intact';
     store.stateRev++;
     return { ok: true, equipped: true, message: `Equipped ${existing.name || slotKey}.` };
   }
   const defItem = (compiled.manifest.roles?.[actor.role]?.defaultInventory || []).find((i) => i.slot === slotKey);
   if (defItem) {
-    actor.inventory.push({ ...defItem, equipped: true });
+    actor.inventory.push({ ...defItem, equipped: true, garmentState: 'intact' });
     store.stateRev++;
     return { ok: true, equipped: true, message: `Equipped ${defItem.name || slotKey}.` };
   }
@@ -518,4 +534,105 @@ export function setSlotDamaged(
   item.wear = damaged ? 0 : (item.maxWear ?? 100);
   store.stateRev++;
   return { ok: true, message: `${item.name || slotKey} ${damaged ? 'damaged' : 'repaired'}.` };
+}
+
+export function setSlotGarmentState(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  slotOrKey: string,
+  state: GarmentState
+): { ok: boolean; state: GarmentState; reason?: string; message: string } {
+  if (!GARMENT_STATES.includes(state)) {
+    return {
+      ok: false,
+      state: 'intact',
+      reason: 'invalid_state',
+      message: `Invalid garment state '${String(state)}'. Valid: ${GARMENT_STATES.join(', ')}.`,
+    };
+  }
+  const actor = store.actors[actorId];
+  if (!actor) {
+    return { ok: false, state: 'intact', reason: 'actor_not_found', message: 'No active actor.' };
+  }
+  const qLow = String(slotOrKey || '').trim().toLowerCase();
+  let item = (actor.inventory || []).find(
+    (i) => String(i.slot || '').toLowerCase() === qLow || String(i.key || '').toLowerCase() === qLow
+  );
+  if (!item && state !== 'removed') {
+    const defItem = (compiled.manifest.roles?.[actor.role]?.defaultInventory || []).find(
+      (i) => String(i.slot || '').toLowerCase() === qLow || String(i.key || '').toLowerCase() === qLow
+    );
+    if (defItem) {
+      item = { ...defItem };
+      actor.inventory.push(item);
+    }
+  }
+  if (!item) {
+    return { ok: false, state: 'removed', reason: 'not_found', message: `No item found for '${slotOrKey}'.` };
+  }
+
+  const slotId = item.slot || item.key || slotOrKey;
+  if (state === 'shifted' || state === 'removed') {
+    if (isSlotOccluded(compiled, store, actorId, slotId)) {
+      return { ok: false, state: getItemGarmentState(item), reason: 'occluded', message: `Cannot set ${item.name || slotId} to ${state}: occluded.` };
+    }
+    if (item.locked === true) {
+      return { ok: false, state: getItemGarmentState(item), reason: 'locked', message: `Cannot set ${item.name || slotId} to ${state}: locked.` };
+    }
+  }
+  if (state === 'removed' && item.curse && (item.curse.bindOnEquip || item.curse.preventsSlotReplace)) {
+    return { ok: false, state: getItemGarmentState(item), reason: 'cursed', message: `Cannot remove ${item.name || slotId}: cursed.` };
+  }
+
+  if (state === 'removed') {
+    item.equipped = false;
+    item.garmentState = 'removed';
+  } else {
+    item.equipped = true;
+    item.garmentState = state;
+  }
+  store.stateRev++;
+  return { ok: true, state, message: `${item.name || slotId}: ${state}.` };
+}
+
+export function tidyActorClothing(
+  _compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  opts: { includeRemoved?: boolean } = {}
+): { ok: boolean; tidied: string[]; skipped: string[]; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, tidied: [], skipped: [], message: 'No active actor.' };
+
+  const tidied: string[] = [];
+  const skipped: string[] = [];
+  for (const item of actor.inventory || []) {
+    const label = String(item.name || item.slot || item.key || 'item');
+    const isDamaged = item.damaged === true || (typeof item.wear === 'number' && item.wear <= 0);
+    if (isDamaged) {
+      if (item.garmentState === 'disheveled' || item.garmentState === 'shifted') {
+        skipped.push(label);
+      }
+      continue;
+    }
+    if (item.equipped && (item.garmentState === 'disheveled' || item.garmentState === 'shifted')) {
+      item.garmentState = 'intact';
+      tidied.push(label);
+    } else if (opts.includeRemoved && !item.equipped && item.garmentState === 'removed' && item.slot) {
+      item.equipped = true;
+      item.garmentState = 'intact';
+      tidied.push(label);
+    }
+  }
+
+  if (tidied.length > 0) store.stateRev++;
+  const skipNote = skipped.length > 0 ? ` (needs repair: ${skipped.join(', ')})` : '';
+  const message =
+    tidied.length > 0
+      ? `Tidied: ${tidied.join(', ')}${skipNote}.`
+      : skipped.length > 0
+        ? `Nothing tidied${skipNote}.`
+        : 'Clothing is already neat.';
+  return { ok: true, tidied, skipped, message };
 }
