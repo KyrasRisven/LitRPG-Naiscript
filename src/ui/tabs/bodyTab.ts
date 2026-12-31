@@ -228,7 +228,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   if (compiled.manifest.stage?.defaultItemTableId) {
     footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
-  if (getCatalogCostumes(compiled).length > 0) {
+  if (compiled.manifest.equipment?.costumeConfig?.showCostumeButton === true && getCatalogCostumes(compiled).length > 0) {
     footerBtns.push(uiBtn('Costumes', () => actions.onOpenCostumePicker?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
   if (footerBtns.length > 0) {

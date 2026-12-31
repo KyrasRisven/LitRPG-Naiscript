@@ -1173,6 +1173,7 @@ export interface EquipmentDef {
     conditionKey?: string;
     defaultCostResource?: string;
     revertMessage?: string;
+    showCostumeButton?: boolean;
   };
   layers?: Array<{
     id: string;

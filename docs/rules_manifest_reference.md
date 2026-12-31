@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `20`
-> **Schema Fingerprint:** `7a54c846418047b1`
+> **Schema Version:** `21`
+> **Schema Fingerprint:** `b72d64a415a5486f`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -490,7 +490,7 @@ Shared `config` keys across steps: `onlyRoles?: string[]`, `skipRoles?: string[]
 ### `EquipmentDef`
 Properties:
 - `slotGroups`: `Array<{ id, label, slots: Array<{ key, label, missingPenalty?, pairedWith?, appearance? }>, penaltiesApplyTo?: 'dieMod' \| 'resultMod' \| 'none', penaltiesActiveWhen?, memorySummaryWhenIntact?, isUniformGroup?, hideFromSimpleInventory? }>` (`pairedWith` Declared-Only; `isUniformGroup` and `hideFromSimpleInventory` Active).
-- `costumeConfig`: `{ primarySlot?, accessorySlot?, layerId?, conditionKey?, defaultCostResource?, revertMessage? }` (Active).
+- `costumeConfig`: `{ primarySlot?, accessorySlot?, layerId?, conditionKey?, defaultCostResource?, revertMessage?, showCostumeButton? }` (Active; `showCostumeButton` defaults to `false`).
 - `layers`: `Array<{ id, order, occludesLower?, requiresUnderLayer?, blocksLayers? }>` (`requiresUnderLayer`, `blocksLayers` Declared-Only).
 - `capabilities`: `string[]` (defaults to `['hands','legs','speech','vision','somatic','verbal','item_use','movement','rest_recovery','escape_self']`).
 - `modeCategories`: `Array<{ id, exclusive, precedence }>` (Declared-Only).

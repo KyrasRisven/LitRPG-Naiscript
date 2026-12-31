@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.91
+version: 0.1.92
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798735473122
+updatedAt: 1798735663633
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798735473122
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.91';
-const MANIFEST_SCHEMA_VERSION = 20;
+const INTERPRETER_VERSION = '0.1.92';
+const MANIFEST_SCHEMA_VERSION = 21;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1497,6 +1497,7 @@ function mergeManifestPair(base                 , overlay                       
         ...cloneValue(oe),
         slotGroups: oe.slotGroups ? mergeKeyedArray(be.slotGroups || [], oe.slotGroups, 'id') : be.slotGroups,
         layers: oe.layers ? mergeKeyedArray(be.layers || [], oe.layers, 'id') : be.layers,
+        ...(oe.costumeConfig ? { costumeConfig: { ...(be.costumeConfig || {}), ...cloneValue(oe.costumeConfig) } } : {}),
       };
       continue;
     }
@@ -21013,7 +21014,7 @@ function renderBodyTab(compiled                 , store            , actions    
   if (compiled.manifest.stage?.defaultItemTableId) {
     footerBtns.push(uiBtn('Roll Item', () => actions.onRollItem?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
-  if (getCatalogCostumes(compiled).length > 0) {
+  if (compiled.manifest.equipment?.costumeConfig?.showCostumeButton === true && getCatalogCostumes(compiled).length > 0) {
     footerBtns.push(uiBtn('Costumes', () => actions.onOpenCostumePicker?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }));
   }
   if (footerBtns.length > 0) {

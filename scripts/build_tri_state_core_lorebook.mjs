@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 20,
+  schemaVersion: 21,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.17',
+  version: '1.0.18',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',

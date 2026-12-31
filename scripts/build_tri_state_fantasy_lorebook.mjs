@@ -29,10 +29,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const TRI_STATE_FANTASY_MANIFEST = {
-  schemaVersion: 20,
+  schemaVersion: 21,
   id: 'tri_state_fantasy',
   name: 'Tri-State LitRPG: Fantasy',
-  version: '1.0.12',
+  version: '1.0.13',
   extends: 'tri_state_core',
   description:
     'High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.',

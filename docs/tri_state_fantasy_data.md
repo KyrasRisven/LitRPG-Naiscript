@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.12` · **Schema:** `v20` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.13` · **Schema:** `v21` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 

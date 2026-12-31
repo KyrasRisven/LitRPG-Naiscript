@@ -106,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 20,
+  schemaVersion: 21,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.58',
+  version: '1.5.59',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -1387,6 +1387,7 @@ const MAID_RPG_MANIFEST = {
       conditionKey: 'costume_changed',
       defaultCostResource: 'favor',
       revertMessage: 'reverted to standard Maid Uniform',
+      showCostumeButton: true,
     },
     layers: [
       { id: 'underwear', order: 1, occludesLower: false },

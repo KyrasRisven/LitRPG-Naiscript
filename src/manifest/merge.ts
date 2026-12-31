@@ -154,6 +154,7 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
         ...cloneValue(oe),
         slotGroups: oe.slotGroups ? mergeKeyedArray(be.slotGroups || [], oe.slotGroups, 'id') : be.slotGroups,
         layers: oe.layers ? mergeKeyedArray(be.layers || [], oe.layers, 'id') : be.layers,
+        ...(oe.costumeConfig ? { costumeConfig: { ...(be.costumeConfig || {}), ...cloneValue(oe.costumeConfig) } } : {}),
       };
       continue;
     }

@@ -1084,3 +1084,29 @@ test('Actor Studio Appearance tab pins exact traits, defaults to Random, respect
   assert.ok((blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'hair_color' && String(e.prose).includes('copper')));
   assert.ok(!(blocked.profileMods?.appearanceEntries || []).some((e) => e.slot === 'anatomy_chest'), 'Engine must block adult anatomy selection for juveniles');
 });
+
+test('Gear menu Costumes button is hidden unless equipment.costumeConfig.showCostumeButton is true (Maid RPG only)', async () => {
+  const { loaded: triFantasy } = await loadFantasyWithCore();
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { getCatalogCostumes } = await loadSrc('engine/itemsFacilities.ts');
+
+  // Tri-State Fantasy has costume items, but showCostumeButton is not enabled
+  assert.ok(getCatalogCostumes(triFantasy.compiled).length > 0, 'Tri-State Fantasy should still have costume items');
+  const fStore = createInitialStore(triFantasy.compiled, { actorName: 'Hero' });
+  fStore.ui.activeTab = 'body';
+  const fNodes = collectUiNodes(renderSidebarPanel(triFantasy.compiled, fStore, {}));
+  assert.ok(!fNodes.some((n) => n.type === 'button' && n.text === 'Costumes'), 'Tri-State Fantasy Gear tab must hide Costumes button');
+
+  // Maid RPG enables showCostumeButton: true
+  const maidLb = JSON.parse(fs.readFileSync(path.join(ROOT, 'lorebooks', 'maid_rpg.lorebook'), 'utf8'));
+  const maidMock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
+  const maidLoaded = await loadManifestFromLorebook(maidMock.api, {});
+  assert.equal(maidLoaded.ok, true);
+  assert.equal(maidLoaded.compiled.manifest.equipment?.costumeConfig?.showCostumeButton, true);
+  const mStore = createInitialStore(maidLoaded.compiled, { actorName: 'Maid' });
+  mStore.ui.activeTab = 'body';
+  const mNodes = collectUiNodes(renderSidebarPanel(maidLoaded.compiled, mStore, {}));
+  assert.ok(mNodes.some((n) => n.type === 'button' && n.text === 'Costumes'), 'Maid RPG Gear tab must show Costumes button');
+});
