@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.86
+version: 0.1.87
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798734070167
+updatedAt: 1798734135590
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798734070167
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.86';
+const INTERPRETER_VERSION = '0.1.87';
 const MANIFEST_SCHEMA_VERSION = 19;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -20139,49 +20139,6 @@ function renderSheetTab(compiled                 , store            , actions   
       appLines.push(uiRow(copyBtns, { marginTop: '3px' }));
     }
     out.push(uiSection(`Appearance & ${imgLabel}`, appLines, 'ui.sheet.appearance', true));
-  }
-
-  const roleKeys = Object.keys(compiled.manifest.roles || {});
-  const allowedClasses = getClassesForRole(compiled, actor.role);
-  if (roleKeys.length > 1 || allowedClasses.length > 0) {
-    const rcNodes        = [];
-    if (roleKeys.length > 1) {
-      const roleBtns = roleKeys.slice(0, 6).map((rk) =>
-        uiBtn(
-          getRoleLabel(compiled, rk),
-          () => actions.onSetRole?.(rk),
-          {
-            ...(actor.role === rk ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
-            fontSize: UI_FONT.xs,
-            padding: '2px 4px',
-            flex: '1',
-          }
-        )
-      );
-      rcNodes.push(uiText('Role', { fontSize: UI_FONT.sm, fontWeight: '600' }), ...chunkRows(roleBtns, 3));
-    }
-    if (allowedClasses.length > 0) {
-      const clsBtns = allowedClasses.slice(0, 6).map((cls) =>
-        uiBtn(
-          cls.label.slice(0, 14),
-          () => actions.onSetClass?.(cls.key),
-          {
-            ...(actor.archetypes.includes(cls.label) || actor.archetypes.includes(cls.key)
-              ? UI_THEME.accentBtn
-              : UI_THEME.secondaryBtn),
-            fontSize: UI_FONT.xs,
-            padding: '2px 4px',
-            flex: '1',
-          }
-        )
-      );
-      const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
-      rcNodes.push(uiText(clsLabel, { fontSize: UI_FONT.sm, fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
-    }
-    const rcTitle = allowedClasses.length > 0
-      ? `Role & ${compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class'}`
-      : 'Role';
-    out.push(uiSection(rcTitle, rcNodes, 'ui.sheet.roleClass', true));
   }
 
   const classFeatures = getActorClassFeatures(compiled, actor);

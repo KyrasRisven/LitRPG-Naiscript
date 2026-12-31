@@ -646,49 +646,6 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     out.push(uiSection(`Appearance & ${imgLabel}`, appLines, 'ui.sheet.appearance', true));
   }
 
-  const roleKeys = Object.keys(compiled.manifest.roles || {});
-  const allowedClasses = getClassesForRole(compiled, actor.role);
-  if (roleKeys.length > 1 || allowedClasses.length > 0) {
-    const rcNodes: any[] = [];
-    if (roleKeys.length > 1) {
-      const roleBtns = roleKeys.slice(0, 6).map((rk) =>
-        uiBtn(
-          getRoleLabel(compiled, rk),
-          () => actions.onSetRole?.(rk),
-          {
-            ...(actor.role === rk ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
-            fontSize: UI_FONT.xs,
-            padding: '2px 4px',
-            flex: '1',
-          }
-        )
-      );
-      rcNodes.push(uiText('Role', { fontSize: UI_FONT.sm, fontWeight: '600' }), ...chunkRows(roleBtns, 3));
-    }
-    if (allowedClasses.length > 0) {
-      const clsBtns = allowedClasses.slice(0, 6).map((cls) =>
-        uiBtn(
-          cls.label.slice(0, 14),
-          () => actions.onSetClass?.(cls.key),
-          {
-            ...(actor.archetypes.includes(cls.label) || actor.archetypes.includes(cls.key)
-              ? UI_THEME.accentBtn
-              : UI_THEME.secondaryBtn),
-            fontSize: UI_FONT.xs,
-            padding: '2px 4px',
-            flex: '1',
-          }
-        )
-      );
-      const clsLabel = compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class';
-      rcNodes.push(uiText(clsLabel, { fontSize: UI_FONT.sm, fontWeight: '600', marginTop: '2px' }), ...chunkRows(clsBtns, 3));
-    }
-    const rcTitle = allowedClasses.length > 0
-      ? `Role & ${compiled.manifest.roles?.[actor.role]?.archetypeLabel || compiled.manifest.collections?.archetypes?.label || 'Class'}`
-      : 'Role';
-    out.push(uiSection(rcTitle, rcNodes, 'ui.sheet.roleClass', true));
-  }
-
   const classFeatures = getActorClassFeatures(compiled, actor);
   if (classFeatures.length > 0) {
     out.push(
