@@ -96,7 +96,7 @@ import {
   resolveEffectiveObserverConfig,
 } from '../narrative/observer.ts';
 import { resolveAiPrompt } from '../narrative/prompts.ts';
-import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
+import { EMPTY_SHELL_MANIFEST } from '../presets/emptyShell.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
 import {
   createInitialActor,
@@ -140,10 +140,10 @@ export async function registerInterpreterHost(
   resolvePrompt: (callType: string, vars?: Record<string, any>) => ReturnType<typeof resolveAiPrompt>;
 }> {
   const registry: Record<string, RulesetManifest> = {
-    [DEFAULT_DND55_MANIFEST.id]: DEFAULT_DND55_MANIFEST,
+    [EMPTY_SHELL_MANIFEST.id]: EMPTY_SHELL_MANIFEST,
     ...(opts.registry || {}),
   };
-  const fallback = opts.defaultManifest || DEFAULT_DND55_MANIFEST;
+  const fallback = opts.defaultManifest || EMPTY_SHELL_MANIFEST;
   registry[fallback.id] = fallback;
 
   let baseManifest: RulesetManifest = fallback;
@@ -151,6 +151,9 @@ export async function registerInterpreterHost(
   let overlayEntryId: string | null = null;
   let compiled: CompiledRuleset = compileRuleset(fallback, { registry });
   let store: StoreState = createInitialStore(compiled);
+  if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
+    store.ui.activeTab = 'system';
+  }
   let guard = createAutoStopGuard(compiled);
   let activeCategoryId: string | null = null;
   let cmdDraft = '';
@@ -252,6 +255,9 @@ export async function registerInterpreterHost(
   }
 
   async function syncMemoryAndAn(opts: { interactive?: boolean } = {}): Promise<{ ok: boolean; reason?: string }> {
+    if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
+      return { ok: true };
+    }
     const allowed = await ensureStoryEditPermission(opts);
     if (!allowed) {
       return { ok: false, reason: 'permission_denied' };
@@ -728,6 +734,9 @@ export async function registerInterpreterHost(
     } catch (e: any) {
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to clear Memory/AN blocks:', e?.message || e);
     }
+    baseManifest = fallback;
+    activeOverlay = null;
+    overlayEntryId = null;
     compiled = compileRuleset(fallback, { registry });
     activeCategoryId = null;
     readShard = createLorebookShardReader(hostApi, null);
@@ -1939,7 +1948,7 @@ export async function registerInterpreterHost(
 if (typeof api !== 'undefined' && api?.v1?.hooks?.register) {
   const meta = getInterpreterMeta();
   api.v1.log?.(`[LitRPG-Naiscript] Booting v${meta.version} (memoryLimit=${meta.memoryLimitMb}MB)`);
-  registerInterpreterHost(api, { defaultManifest: DEFAULT_DND55_MANIFEST }).catch((e: any) => {
+  registerInterpreterHost(api, { defaultManifest: EMPTY_SHELL_MANIFEST }).catch((e: any) => {
     api.v1.error?.('[LitRPG-Naiscript] Boot error:', e?.message || e);
   });
 }

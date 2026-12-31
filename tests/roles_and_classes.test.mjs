@@ -168,25 +168,29 @@ test('D&D 5.5 SRD supports roles (pc, ally, npc), 12 classes with Hit Die HP, AC
 
 test('validator catches invalid role.allowedClasses, class.allowedRoles, and bad override ASTs', async () => {
   const { validateManifest } = await loadSrc('manifest/validator.ts');
-  const { DEFAULT_DND55_MANIFEST } = await loadSrc('presets/dnd55.ts');
+  const dndLb = JSON.parse(fs.readFileSync(DND_LB_PATH, 'utf8'));
+  const entry = dndLb.entries.find((e) => e.text.includes('LITRPG_LB_RULESET_MANIFEST'));
+  const start = entry.text.indexOf('<!-- LITRPG_DATA_START -->') + '<!-- LITRPG_DATA_START -->'.length;
+  const end = entry.text.indexOf('<!-- LITRPG_DATA_END -->');
+  const dndManifest = JSON.parse(entry.text.slice(start, end).trim());
 
-  const badRoleCls = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badRoleCls = structuredClone(dndManifest);
   badRoleCls.roles.pc.allowedClasses = ['nonexistent_class'];
   assert.equal(validateManifest(badRoleCls).ok, false);
 
-  const badClsRole = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badClsRole = structuredClone(dndManifest);
   badClsRole.classes.fighter.allowedRoles = ['ghost_role'];
   assert.equal(validateManifest(badClsRole).ok, false);
 
-  const badAst = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badAst = structuredClone(dndManifest);
   badAst.classes.barbarian.derivedStatOverrides.ac.formulaExpr = '10 + (';
   assert.equal(validateManifest(badAst).ok, false);
 
-  const badHintType = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badHintType = structuredClone(dndManifest);
   badHintType.roles.pc.aiBehaviorHints = 'not an array';
   assert.equal(validateManifest(badHintType).ok, false);
 
-  const badHintEmpty = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badHintEmpty = structuredClone(dndManifest);
   badHintEmpty.classes.wizard.aiBehaviorHints = ['valid hint', '   '];
   assert.equal(validateManifest(badHintEmpty).ok, false);
 });

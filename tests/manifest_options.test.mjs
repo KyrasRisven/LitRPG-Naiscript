@@ -498,3 +498,43 @@ test('Phase 2 schema v13 generalization: custom slots, skipPenaltyWhen, resource
   assert.equal(store.actors[store.activeActorId].flags.chassisTag, undefined);
   assert.equal(store.actors[store.activeActorId].playerControlled, true); // defaultPlayerControlled: true
 });
+
+test('Phase 3 empty shell: boots cleanly without built-in D&D 5.5 and respects defaultManifestId', async () => {
+  const { EMPTY_SHELL_MANIFEST } = await loadSrc('presets/emptyShell.ts');
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
+  const { createMockApi, collectUiNodes, VALID_NAISCRIPT_WIDGETS } = await import('./helpers/mockApi.mjs');
+
+  const val = validateManifest(EMPTY_SHELL_MANIFEST);
+  assert.equal(val.ok, true, `EMPTY_SHELL_MANIFEST errors: ${val.errors.join('; ')}`);
+  assert.equal(val.warnings.length, 0, `EMPTY_SHELL_MANIFEST warnings: ${val.warnings.join('; ')}`);
+
+  // Boots onto neutral unloaded shell on System tab without touching Memory/AN
+  const mock = createMockApi({ memory: 'User memory.', an: 'User AN.' });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const { compiled, store } = host.getState();
+  assert.equal(compiled.id, 'unloaded');
+  assert.equal(store.ui.activeTab, 'system');
+  assert.equal(mock.state.memory, 'User memory.');
+  assert.equal(mock.state.an, 'User AN.');
+  const lastExt = mock.state.uiUpdates[mock.state.uiUpdates.length - 1];
+  assert.ok(Array.isArray(lastExt) && lastExt.length >= 2);
+  const nodes = collectUiNodes(lastExt[0]);
+  assert.ok(nodes.length <= 120);
+  for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget: ${n.type}`);
+  assert.ok(nodes.some((n) => typeof n.text === 'string' && n.text.includes('Import a Ruleset Manifest')));
+
+  // loadManifestFromLorebook honors opts.defaultManifestId and first registry entry, never hardcoding dnd55_srd
+  const customA = { ...structuredClone(EMPTY_SHELL_MANIFEST), id: 'custom_a', name: 'Custom A' };
+  const fakeDnd = { ...structuredClone(EMPTY_SHELL_MANIFEST), id: 'dnd55_srd', name: 'Fake DnD' };
+  const resFirst = await loadManifestFromLorebook(createMockApi().api, { custom_a: customA, dnd55_srd: fakeDnd });
+  assert.equal(resFirst.compiled.id, 'custom_a');
+  const resExplicit = await loadManifestFromLorebook(
+    createMockApi().api,
+    { custom_a: customA, dnd55_srd: fakeDnd },
+    { defaultManifestId: 'dnd55_srd' }
+  );
+  assert.equal(resExplicit.compiled.id, 'dnd55_srd');
+});

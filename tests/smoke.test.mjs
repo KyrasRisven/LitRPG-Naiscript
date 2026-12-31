@@ -53,11 +53,12 @@ test('built naiscript bundle exists with valid header, clean spacing, all layers
     'projectStorytellerView',
     'buildAuthorNoteBlock',
     'renderSidebarPanel',
-    'DEFAULT_DND55_MANIFEST',
+    'EMPTY_SHELL_MANIFEST',
     'registerInterpreterHost',
   ]) {
     assert.ok(src.includes(sym), `Bundle missing expected symbol: ${sym}`);
   }
+  assert.ok(!src.includes('DEFAULT_DND55_MANIFEST'), 'Bundle must not include built-in D&D 5.5 preset');
 });
 
 test('built naiscript bundle executes cleanly in sandbox and auto-boots UI', async () => {

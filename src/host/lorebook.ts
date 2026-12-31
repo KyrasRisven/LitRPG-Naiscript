@@ -302,7 +302,7 @@ function buildCategoryChain(
 export async function loadManifestFromLorebook(
   api: any,
   registry: Record<string, RulesetManifest> = {},
-  opts: { selectedManifestId?: string; selectedCategoryId?: string | null; fallbackOverlay?: RulesetOverlay | null } = {}
+  opts: { selectedManifestId?: string; selectedCategoryId?: string | null; fallbackOverlay?: RulesetOverlay | null; defaultManifestId?: string } = {}
 ): Promise<{
   ok: boolean;
   fallback: boolean;
@@ -317,7 +317,9 @@ export async function loadManifestFromLorebook(
   discovered: DiscoveredManifest[];
   catalogs: CategoryCatalogs;
 }> {
-  const defaultManifest = registry.dnd55_srd || Object.values(registry)[0];
+  const defaultManifest =
+    (opts.defaultManifestId && registry[opts.defaultManifestId]) ||
+    Object.values(registry)[0];
   const emptyCatalogs: CategoryCatalogs = { categoryIds: [], entries: [], byMarker: {} };
   const fallbackResult = (errors: string[], discovered: DiscoveredManifest[] = []) => ({
     ok: false,
@@ -328,7 +330,7 @@ export async function loadManifestFromLorebook(
     activeOverlay: null,
     overlayEntryId: null,
     activeCategoryId: null,
-    activeCategoryName: 'Built-in',
+    activeCategoryName: defaultManifest?.id === 'unloaded' ? 'None' : 'Built-in',
     categoryChain: [],
     discovered,
     catalogs: emptyCatalogs,

@@ -126,9 +126,8 @@ test('Manifest-defined custom character name input honors placement, conditions,
   const { renderSidebarPanel, runSlashCommand } = await loadSrc('ui/dispatcher.ts');
   const { buildMemoryBlock } = await loadSrc('narrative/contextBuilder.ts');
   const { registerInterpreterHost } = await loadSrc('host/entry.ts');
-  const { DEFAULT_DND55_MANIFEST } = await loadSrc('presets/dnd55.ts');
 
-  // 1. Both rebuilt lorebooks & built-in preset enable ui.sheet.nameInput
+  // 1. Both rebuilt lorebooks enable ui.sheet.nameInput
   const maidLb = JSON.parse(fs.readFileSync(MAID_LB_PATH, 'utf8'));
   const dndLb = JSON.parse(fs.readFileSync(path.join(ROOT, 'lorebooks', 'dnd55_srd.lorebook'), 'utf8'));
   const extractManifest = (lb) => {
@@ -141,20 +140,19 @@ test('Manifest-defined custom character name input honors placement, conditions,
   const dndManifest = extractManifest(dndLb);
   assert.equal(maidManifest.ui?.sheet?.nameInput?.enabled, true);
   assert.equal(dndManifest.ui?.sheet?.nameInput?.enabled, true);
-  assert.equal(DEFAULT_DND55_MANIFEST.ui?.sheet?.nameInput?.enabled, true);
 
   // 2. Validator catches invalid placement & invalid when AST
-  const badPlacement = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badPlacement = structuredClone(dndManifest);
   badPlacement.ui.sheet.nameInput.placement = 'bottom_moon';
   assert.equal(validateManifest(badPlacement).ok, false);
 
-  const badWhen = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badWhen = structuredClone(dndManifest);
   badWhen.ui.sheet.nameInput.when = 'actor.level === (';
   assert.equal(validateManifest(badWhen).ok, false);
 
   // 3. Placement rendering & node budget across all four spots
   for (const placement of ['top', 'header', 'after_stats', 'profile']) {
-    const m = structuredClone(DEFAULT_DND55_MANIFEST);
+    const m = structuredClone(dndManifest);
     m.ui.sheet.nameInput = {
       enabled: true,
       label: 'Custom Name',
@@ -196,7 +194,7 @@ test('Manifest-defined custom character name input honors placement, conditions,
     { enabled: false, label: 'Name' },
     { enabled: true, label: 'Name', when: 'actor.level > 10' },
   ]) {
-    const m = structuredClone(DEFAULT_DND55_MANIFEST);
+    const m = structuredClone(dndManifest);
     if (cfg === undefined) delete m.ui.sheet;
     else m.ui.sheet.nameInput = cfg;
     const compiled = compileRuleset(m);
@@ -209,7 +207,7 @@ test('Manifest-defined custom character name input honors placement, conditions,
 
   // 5. End-to-end rename via UI callbacks, /rename, /actor rename, encounter table sync, Memory, & reload persistence
   const mock = createMockApi({ categories: maidLb.categories, entries: maidLb.entries });
-  const host = await registerInterpreterHost(mock.api, { defaultManifest: DEFAULT_DND55_MANIFEST });
+  const host = await registerInterpreterHost(mock.api, { defaultManifest: dndManifest });
   await mock.triggerHook('onScriptsLoaded');
 
   const { compiled, store } = host.getState();
@@ -252,7 +250,7 @@ test('Manifest-defined custom character name input honors placement, conditions,
     entries: maidLb.entries,
     initialStorage: { [STORE_STORAGE_KEY]: rawSaved },
   });
-  const host2 = await registerInterpreterHost(mock2.api, { defaultManifest: DEFAULT_DND55_MANIFEST });
+  const host2 = await registerInterpreterHost(mock2.api, { defaultManifest: dndManifest });
   await mock2.triggerHook('onScriptsLoaded');
   const reloadedActor = host2.getState().store.actors[host2.getState().store.activeActorId];
   assert.equal(reloadedActor.name, 'Sakuya Izayoi');

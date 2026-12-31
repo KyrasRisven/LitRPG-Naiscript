@@ -244,7 +244,6 @@ test('D&D 5.5 SRD supports system-agnostic magic items and dungeon facilities', 
 test('Item/facility choices and table references work across Maid RPG and D&D 5.5 including UI picker and validator', async () => {
   const { loadManifestFromLorebook } = await loadSrc('host/lorebook.ts');
   const { validateManifest } = await loadSrc('manifest/validator.ts');
-  const { DEFAULT_DND55_MANIFEST } = await loadSrc('presets/dnd55.ts');
   const { createInitialStore } = await loadSrc('state/store.ts');
   const { getActorComputed } = await loadSrc('state/cache.ts');
   const { advanceTimeMinutes } = await loadSrc('engine/timeAndSafety.ts');
@@ -383,15 +382,15 @@ test('Item/facility choices and table references work across Maid RPG and D&D 5.
   assert.ok(wwRes.message.includes('WAND OF WONDER:'));
 
   // Validator rejects bad tableId, bad stageField, empty options
-  const badTable = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badTable = structuredClone(dndCompiled.manifest);
   badTable.items.wand_of_wonder.activeActions[0].choices = [{ key: 't', label: 'T', kind: 'table', tableId: 'missing_table' }];
   assert.equal(validateManifest(badTable).ok, false);
 
-  const badStage = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badStage = structuredClone(dndCompiled.manifest);
   badStage.items.wand_of_wonder.activeActions[0].choices = [{ key: 's', label: 'S', kind: 'stage_field_options', stageField: 'nope' }];
   assert.equal(validateManifest(badStage).ok, false);
 
-  const badOpts = structuredClone(DEFAULT_DND55_MANIFEST);
+  const badOpts = structuredClone(dndCompiled.manifest);
   badOpts.items.wand_of_wonder.activeActions[0].choices = [{ key: 'o', label: 'O', kind: 'options', options: [] }];
   assert.equal(validateManifest(badOpts).ok, false);
 });

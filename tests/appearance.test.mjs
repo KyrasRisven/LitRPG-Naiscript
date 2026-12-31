@@ -102,7 +102,6 @@ test('D&D 5.5 appearance aggregates species, class, magic gear, conditions, and 
   const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
   const { grantCatalogItem, useItemAction } = await loadSrc('engine/itemsFacilities.ts');
   const { validateManifest } = await loadSrc('manifest/validator.ts');
-  const { DEFAULT_DND55_MANIFEST } = await loadSrc('presets/dnd55.ts');
 
   const compiled = (await loadManifestFromLorebook(mock.api, {})).compiled;
   const store = createInitialStore(compiled, { actorName: 'Zara' });
@@ -133,7 +132,7 @@ test('D&D 5.5 appearance aggregates species, class, magic gear, conditions, and 
   assert.equal(tagList.length, new Set(tagList).size, 'Image tags must be deduplicated');
 
   // Validator rejects bad appearance.when AST
-  const bad = structuredClone(DEFAULT_DND55_MANIFEST);
+  const bad = structuredClone(compiled.manifest);
   bad.items.cloak_of_protection.appearance.when = 'actor.level === (';
   assert.equal(validateManifest(bad).ok, false);
 });

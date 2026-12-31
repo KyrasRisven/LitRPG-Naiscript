@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.62
+version: 0.1.63
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798692499416
+updatedAt: 1798692719426
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798692499416
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.62';
+const INTERPRETER_VERSION = '0.1.63';
 const MANIFEST_SCHEMA_VERSION = 13;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -18319,27 +18319,29 @@ function renderSystemTab(compiled                 , store            , actions  
   const memLen = buildMemoryBlock(compiled, store).length;
   const customCount = listOverlayEntries(actions.getOverlay?.() || store.customOverlay).length;
 
-  const activeCatLabel = store.activeCategoryName || 'Built-in';
+  const activeCatLabel = store.activeCategoryName || (compiled.id === 'unloaded' ? 'None' : 'Built-in');
   const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
-  const switcherNodes        =
-    manifestList.length > 1
-      ? [
-          uiRow(
-            manifestList.slice(0, 6).map((m) =>
-              uiBtn(
-                m.name,
-                () => actions.onSelectManifest?.(m.id, m.categoryId),
-                {
-                  ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
-                    ? UI_THEME.primaryBtn
-                    : UI_THEME.secondaryBtn),
-                  fontSize: UI_FONT.sm,
-                  padding: '2px 5px',
-                }
-              )
+  const showSwitcher = manifestList.length > 1 || (compiled.id === 'unloaded' && manifestList.length === 1);
+  const switcherNodes        = showSwitcher
+    ? [
+        uiRow(
+          manifestList.slice(0, 6).map((m) =>
+            uiBtn(
+              m.name,
+              () => actions.onSelectManifest?.(m.id, m.categoryId),
+              {
+                ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
+                  ? UI_THEME.primaryBtn
+                  : UI_THEME.secondaryBtn),
+                fontSize: UI_FONT.sm,
+                padding: '2px 5px',
+              }
             )
-          ),
-        ]
+          )
+        ),
+      ]
+    : compiled.id === 'unloaded'
+      ? [uiText('Import a Ruleset Manifest .lorebook file, then click Reload LB.', { fontSize: UI_FONT.xs, opacity: '0.85' })]
       : [];
 
   const out        = [
@@ -19959,740 +19961,82 @@ async function runSlashCommand(
   return { ok: false, message: `Unknown command: ${cmd}` };
 }
 
-// ---- presets/dnd55.ts ----
-/** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
-const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 13,
-  id: 'dnd55_srd',
-  name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.0',
-  description: 'Built-in default d20 ruleset manifest.',
+// ---- presets/emptyShell.ts ----
+/**
+ * Neutral empty-shell manifest used when no ruleset lorebook is loaded.
+ * Contains zero ruleset-specific stats, classes, items, tables, or prompts.
+ */
+const EMPTY_SHELL_MANIFEST                  = {
+  schemaVersion: MANIFEST_SCHEMA_VERSION,
+  id: 'unloaded',
+  name: 'No Ruleset Loaded',
+  version: '1.0.0',
+  description:
+    'Import a Ruleset Manifest .lorebook file (e.g., D&D 5.5 SRD, Maid RPG, Tri-State Core, or Velvet Labyrinth) and click Reload LB in the System tab.',
   lorebookModeDefault: 'merge',
-  attributes: [
-    { key: 'STR', label: 'Strength', shortLabel: 'STR', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'frail' }, { max: 13, prose: 'average' }, { max: 17, prose: 'powerfully built' }, { max: 30, prose: 'superhuman' }] },
-    { key: 'DEX', label: 'Dexterity', shortLabel: 'DEX', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'clumsy' }, { max: 13, prose: 'average' }, { max: 17, prose: 'lithe and quick' }, { max: 30, prose: 'uncanny reflexes' }] },
-    { key: 'CON', label: 'Constitution', shortLabel: 'CON', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)', benchmarks: [{ max: 7, prose: 'sickly' }, { max: 13, prose: 'healthy' }, { max: 17, prose: 'tireless' }, { max: 30, prose: 'unyielding' }] },
-    { key: 'INT', label: 'Intelligence', shortLabel: 'INT', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
-    { key: 'WIS', label: 'Wisdom', shortLabel: 'WIS', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
-    { key: 'CHA', label: 'Charisma', shortLabel: 'CHA', min: 1, max: 30, defaultValue: 10, modExpr: 'floor((val - 10) / 2)' },
-  ],
-  derivedStats: [
-    { key: 'pb', label: 'PB', formulaExpr: '2 + floor((actor.level - 1) / 4)' },
-    { key: 'ac', label: 'AC', formulaExpr: '10 + mod.DEX', min: 5, overrideHookable: true },
-    { key: 'critThreshold', label: 'Crit', formulaExpr: '20', min: 15, max: 20 },
-  ],
-  resources: [
-    { key: 'tempHp', label: 'Temp HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '999', startExpr: '0', nonStacking: true },
-    { key: 'hp', label: 'HP', kind: 'pool', direction: 'deplete', min: 0, maxExpr: '20 + mod.CON * actor.level', startExpr: 'max', absorptionChain: ['tempHp', 'hp'] },
-  ],
-  progression: {
-    mode: 'xp_levels',
-    levelLabel: 'Lv.',
-  },
+  attributes: [],
+  derivedStats: [],
+  resources: [],
   resolution: {
-    defaultCheckId: 'check',
+    defaultCheckId: 'roll',
     defaultDc: 10,
-    opposedProfBonusDerivedKey: 'pb',
-    initiativeSource: { mode: 'roll', checkId: 'check' },
     checks: {
-      check: {
-        id: 'check',
-        label: 'd20 Test',
+      roll: {
+        id: 'roll',
+        label: 'Basic Roll',
         mode: 'target_number',
         channels: { main: { diceExpr: '1d20' } },
-        rollModeSupport: ['normal', 'advantage', 'disadvantage'],
-        totalExpr: 'ch.main.sum + mod(effectiveAttr) + resultMod',
-        outcomes: [
-          { id: 'crit', label: 'Critical Success', when: 'ch.main.firstRoll >= derived.critThreshold', narrativeHint: 'Deliver a decisive triumph.' },
-          { id: 'fumble', label: 'Critical Failure', when: 'ch.main.firstRoll == 1', isFailure: true, narrativeHint: 'Introduce a stinging setback.' },
-          { id: 'pass', label: 'Success', when: 'total >= dc' },
-          { id: 'fail', label: 'Failure', when: 'true', isFailure: true },
-        ],
+        totalExpr: 'ch.main.sum',
       },
     },
   },
   spendActions: [],
-  roles: {
-    pc: {
-      key: 'pc',
-      label: 'Player Character',
-      defaultName: 'Adventurer',
-      defaultPlayerControlled: true,
-      archetypeLabel: 'Class',
-      resources: ['tempHp', 'hp'],
-      derivedStats: ['pb', 'ac', 'critThreshold'],
-      checks: ['check'],
-      description: 'Heroic adventurer controlled by the player.',
-      aiBehaviorHints: [
-        'weighs risk and reward before committing to dangerous rooms',
-        'leans into bold heroic moves when allies are watching',
-        'seeks clues and leverage before resorting to blades',
-        'protects the party flank and watches for ambushes',
-      ],
-      hooks: [],
-    },
-    ally: {
-      key: 'ally',
-      label: 'Companion / Ally',
-      defaultName: 'Companion',
-      archetypeLabel: 'Class',
-      resources: ['tempHp', 'hp'],
-      derivedStats: ['pb', 'ac', 'critThreshold'],
-      checks: ['check'],
-      description: 'Allied party member or sidekick.',
-      aiBehaviorHints: [
-        'follows the leader plan unless an ally is in immediate danger',
-        'prioritizes keeping the party alive over chasing glory',
-        'calls out tactical openings and covers exposed flanks',
-        'reacts loyally in dialogue while keeping their own distinct quirk',
-      ],
-      hooks: [],
-    },
-    npc: {
-      key: 'npc',
-      label: 'NPC / Monster',
-      defaultName: 'Creature',
-      allowClasses: false,
-      resources: ['tempHp', 'hp'],
-      derivedStats: ['pb', 'ac', 'critThreshold'],
-      checks: ['check'],
-      description: 'Non-player character or creature without PC classes.',
-      aiBehaviorHints: [
-        'protects their own survival and territory before picking a fight to the death',
-        'bargains or bluffs when outmatched rather than charging blindly',
-        'targets the loudest or most visibly threatening intruder first',
-        'remembers favors and insults from the party in future scenes',
-      ],
-      hooks: [],
-    },
-  },
-  classes: {
-    barbarian: {
-      key: 'barbarian', label: 'Barbarian', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 12,
-      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.CON', min: 5 } },
-      resourceOverrides: { hp: { maxExpr: '12 + mod.CON + (actor.level - 1) * (7 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'rage', label: 'Rage' }, { level: 2, key: 'reckless_attack', label: 'Reckless Attack' }],
-      aiBehaviorHints: [
-        'charges straight at the biggest threat even when allies urge caution',
-        'solves locked doors and tense standoffs with intimidation or brute force',
-        'laughs off pain during combat and refuses to yield the front line',
-        'grows impatient with long plans and pushes the scene into action',
-      ],
-    },
-    bard: {
-      key: 'bard', label: 'Bard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'bardic_inspiration', label: 'Bardic Inspiration' }],
-      aiBehaviorHints: [
-        'tries to talk, flatter, or bluff out of danger before drawing steel',
-        'dramatically boosts allies with quips and stories at clutch moments',
-        'turns every tavern, court, or ambush into a stage for showmanship',
-        'collects rumors and secrets even when they distract from the mission',
-      ],
-    },
-    cleric: {
-      key: 'cleric', label: 'Cleric', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'divine_order', label: 'Divine Order' }],
-      aiBehaviorHints: [
-        'prioritizes healing and shielding wounded allies over chasing finishing blows',
-        'invokes their deity omens and moral code when judging tough choices',
-        'confronts undead and profane threats directly without hesitation',
-        'offers stern mercy to repentant foes but stands firm against cruelty',
-      ],
-    },
-    druid: {
-      key: 'druid', label: 'Druid', allowedRoles: ['pc', 'ally'], primaryAttrs: ['WIS'], hitDie: 8,
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'primal_order', label: 'Primal Order' }],
-      aiBehaviorHints: [
-        'shapes the terrain with vines, weather, or beast forms to control fights',
-        'distrusts wasteful civilization and instinctively defends wild creatures',
-        'scouts quietly in animal form before committing the party',
-        'reacts sharply to fire, blight, or unnatural corruption',
-      ],
-    },
-    fighter: {
-      key: 'fighter', label: 'Fighter', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
-      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'second_wind', label: 'Second Wind' }, { level: 2, key: 'action_surge', label: 'Action Surge' }],
-      aiBehaviorHints: [
-        'holds the chokepoint and trades blows methodically to protect squishier allies',
-        'reads enemy formations quickly and commits decisive strikes at key moments',
-        'treats weapons, armor, and rest discipline with practical veteran care',
-        'challenges worthy martial foes directly instead of hiding behind tricks',
-      ],
-    },
-    monk: {
-      key: 'monk', label: 'Monk', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
-      derivedStatOverrides: { ac: { formulaExpr: '10 + mod.DEX + mod.WIS', min: 5 } },
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'martial_arts', label: 'Martial Arts' }],
-      aiBehaviorHints: [
-        'uses mobility to slip past front lines and disrupt casters or archers',
-        'stays calm and understated under provocation, answering only when needed',
-        'favors disabling, disarming, or nonlethal strikes before lethal force',
-        'tests balance, footing, and environment for acrobatic openings',
-      ],
-    },
-    paladin: {
-      key: 'paladin', label: 'Paladin', allowedRoles: ['pc', 'ally'], primaryAttrs: ['STR'], hitDie: 10,
-      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'lay_on_hands', label: 'Lay on Hands' }],
-      aiBehaviorHints: [
-        'steps between innocent bystanders or weakened allies and incoming harm',
-        'holds fast to their oath even when deceit or retreat would be safer',
-        'saves their heaviest smite for fiends, undead, and unrepentant tyrants',
-        'speaks plainly and demands accountability from corrupt authority',
-      ],
-    },
-    ranger: {
-      key: 'ranger', label: 'Ranger', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 10,
-      resourceOverrides: { hp: { maxExpr: '10 + mod.CON + (actor.level - 1) * (6 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'favored_enemy', label: 'Favored Enemy' }],
-      aiBehaviorHints: [
-        'tracks spoor, checks sightlines, and avoids walking into obvious ambushes',
-        'picks off high-value quarry from range or cover before closing in',
-        'distrusts crowded cities and grows alert when the terrain shifts',
-        'keeps rations, arrows, and escape routes ready for sudden retreats',
-      ],
-    },
-    rogue: {
-      key: 'rogue', label: 'Rogue', allowedRoles: ['pc', 'ally'], primaryAttrs: ['DEX'], hitDie: 8,
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'sneak_attack', label: 'Sneak Attack' }],
-      aiBehaviorHints: [
-        'always checks for traps, hidden exits, and valuable loot before engaging',
-        'avoids fair fights—strikes from ambush or flanks distracted foes',
-        'uses misdirection, locks, and stealth to bypass guards entirely',
-        'disengages quickly if cornered and refuses to play the martyr',
-      ],
-    },
-    sorcerer: {
-      key: 'sorcerer', label: 'Sorcerer', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 6,
-      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'innate_sorcery', label: 'Innate Sorcery' }],
-      aiBehaviorHints: [
-        'reacts emotionally with big flashy spell bursts when cornered or insulted',
-        'relies on instinct and raw charisma rather than careful textbook study',
-        'pushes innate magic harder under pressure even at risk of collateral damage',
-        'takes pride in standing out and hates being told to play it safe',
-      ],
-    },
-    warlock: {
-      key: 'warlock', label: 'Warlock', allowedRoles: ['pc', 'ally'], primaryAttrs: ['CHA'], hitDie: 8,
-      resourceOverrides: { hp: { maxExpr: '8 + mod.CON + (actor.level - 1) * (5 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'eldritch_invocations', label: 'Eldritch Invocations' }],
-      aiBehaviorHints: [
-        'looks for bargains, loopholes, and hidden leverage in every conversation',
-        'keeps a reliable eldritch blast ready while saving pact magic for turning points',
-        'hears whispers of their patron agenda when deciding whom to spare or doom',
-        'stays guarded about the true price of their power around devout allies',
-      ],
-    },
-    wizard: {
-      key: 'wizard', label: 'Wizard', allowedRoles: ['pc', 'ally'], primaryAttrs: ['INT'], hitDie: 6,
-      resourceOverrides: { hp: { maxExpr: '6 + mod.CON + (actor.level - 1) * (4 + mod.CON)', startExpr: 'max' } },
-      features: [{ level: 1, key: 'arcane_recovery', label: 'Arcane Recovery' }],
-      aiBehaviorHints: [
-        'stays behind the front line and analyzes weaknesses before casting',
-        'treats strange runes, tomes, and magic items as irresistible puzzles',
-        'prefers clever control spells over wasting power on brute force',
-        'gets irritated when allies trigger traps before a proper ritual check',
-      ],
-    },
-  },
-  items: {
-    potion_of_healing: {
-      key: 'potion_of_healing', name: 'Potion of Healing', kind: 'consumable',
-      summary: 'Drink to regain 2d4+2 HP.',
-      activeActions: [{ id: 'drink', label: 'Drink (2d4+2 HP)', consumable: true, actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '2d4 + 2', sourceTag: 'potion' }] }],
-    },
-    cloak_of_protection: {
-      key: 'cloak_of_protection', name: 'Cloak of Protection', kind: 'equipment', slot: 'cloak',
-      summary: '+1 bonus to AC.',
-      statMods: { ac: 1 },
-      appearance: { prose: 'wearing a shimmering enchanted cloak of protection', imageTags: 'magic cloak, hooded cloak, glowing runes', slot: 'outerwear', priority: 70, showBeneath: true },
-    },
-    gauntlets_of_ogre_power: {
-      key: 'gauntlets_of_ogre_power', name: 'Gauntlets of Ogre Power', kind: 'equipment', slot: 'hands',
-      summary: 'Your Strength score is 19 while you wear these gauntlets.',
-      attributeOverrides: { STR: { min: 19 } },
-      appearance: { prose: 'wearing heavy iron gauntlets of ogre power', imageTags: 'heavy gauntlets, iron gauntlets, armored hands', slot: 'hands', priority: 68 },
-    },
-    berserker_axe: {
-      key: 'berserker_axe', name: 'Berserker Axe', kind: 'curse', slot: 'main_hand',
-      cursed: true,
-      summary: 'Cursed weapon; cannot be unequipped until curse is broken.',
-      dieMod: 1,
-      appearance: { prose: 'wielding a bloodstained cursed berserker greataxe', imageTags: 'battle axe, cursed weapon, crimson runes', slot: 'held_main', priority: 78 },
-    },
-    elixir_of_giant_strength: {
-      key: 'elixir_of_giant_strength', name: 'Elixir of Hill Giant Strength', kind: 'consumable',
-      summary: 'Sets STR to 21 for 60 minutes.',
-      activeActions: [{ id: 'drink', label: 'Drink (60m STR 21)', consumable: true, actions: [{ op: 'add_timed_effect', target: 'self', id: 'giant_strength', label: 'Giant Strength (STR 21)', durationMinutes: 60, attributeOverrides: { STR: { set: 21 } } }] }],
-    },
-    bag_of_tricks: {
-      key: 'bag_of_tricks', name: 'Bag of Tricks', kind: 'tool',
-      summary: 'Summon a random beast companion (3 charges).',
-      activeActions: [{ id: 'pull', label: 'Pull Random Beast', charges: 3, actions: [{ op: 'roll_table', tableId: 'dnd_bag_of_tricks_beasts', target: 'spawn_actor', role: 'ally' }] }],
-    },
-    wand_of_wonder: {
-      key: 'wand_of_wonder', name: 'Wand of Wonder', kind: 'tool',
-      summary: '7 charges to trigger a random magical effect.',
-      activeActions: [{ id: 'cast', label: 'Cast Wonder', charges: 7, actions: [{ op: 'roll_table', tableId: 'dnd_wonder_effects', target: 'cue', prefix: 'WAND OF WONDER: ' }] }],
-    },
-    potion_of_resistance: {
-      key: 'potion_of_resistance', name: 'Potion of Resistance', kind: 'consumable',
-      summary: 'Gain resistance to a chosen damage type for 60 minutes.',
-      activeActions: [{
-        id: 'drink',
-        label: 'Drink (Choose Type)',
-        consumable: true,
-        choices: [{ key: 'element', label: 'Damage Type', kind: 'options', options: ['Fire', 'Cold', 'Lightning', 'Acid', 'Poison', 'Necrotic'] }],
-        actions: [{ op: 'add_timed_effect', target: 'self', id: 'potion_resistance', label: 'Resist {{choice.element}}', durationMinutes: 60, appearance: { prose: 'wreathed in a protective {{choice.element}} aura', imageTags: 'elemental aura, glowing aura, {{choice.element}}', slot: 'aura', priority: 84 } }],
-      }],
-    },
-    elixir_of_random_prowess: {
-      key: 'elixir_of_random_prowess', name: 'Elixir of Random Prowess', kind: 'consumable',
-      summary: 'Gain +4 to a randomly chosen ability score for 60 minutes.',
-      activeActions: [{
-        id: 'drink',
-        label: 'Drink (+4 Random Stat)',
-        consumable: true,
-        choices: [{ key: 'attr', label: 'Random Ability', kind: 'attribute', random: true }],
-        actions: [{ op: 'add_timed_effect', target: 'self', id: 'random_prowess', label: 'Prowess (+4 {{choice.attr}})', durationMinutes: 60, statModChoice: { choiceKey: 'attr', delta: 4 } }],
-      }],
-    },
-    tome_of_training: {
-      key: 'tome_of_training', name: 'Tome of Training', kind: 'consumable',
-      summary: 'Permanently gain +2 to a chosen ability score.',
-      activeActions: [{
-        id: 'read',
-        label: 'Read (+2 Chosen Stat)',
-        consumable: true,
-        choices: [{ key: 'attr', label: 'Ability Score', kind: 'attribute' }],
-        actions: [{ op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '2' }],
-      }],
-    },
-    ring_of_spell_storing: {
-      key: 'ring_of_spell_storing', name: 'Ring of Spell Storing', kind: 'equipment', slot: 'ring',
-      summary: '3 charges; choose between Cure Wounds, Shield, or Misty Step.',
-      activeActions: [{
-        id: 'cast',
-        label: 'Cast Stored Spell',
-        charges: 3,
-        choices: [{
-          key: 'spell',
-          label: 'Stored Spell',
-          kind: 'options',
-          options: [
-            { value: 'cure_wounds', label: 'Cure Wounds (+1d8+3)', actions: [{ op: 'delta_resource', target: 'self', resource: 'hp', expr: '1d8 + 3', sourceTag: 'ring_spell' }] },
-            { value: 'shield', label: 'Shield (+5 AC, 1m)', actions: [{ op: 'add_timed_effect', target: 'self', id: 'spell_shield', label: 'Shield (+5 AC)', durationMinutes: 1, statMods: { ac: 5 } }] },
-            { value: 'misty_step', label: 'Misty Step (30 ft)', actions: [{ op: 'prime_cue', textExpr: "'Misty Step: teleport up to 30 ft to an unoccupied space!'" }] },
-          ],
-        }],
-        actions: [],
-      }],
-    },
-  },
-  facilities: {
-    desecrated_ground: {
-      key: 'desecrated_ground', name: 'Desecrated Ground',
-      summary: 'Unhallowed aura applies -1 penalty to d20 tests.',
-      dieMod: -1,
-    },
-  },
+  roles: {},
   collections: {
-    archetypes: { label: 'Class', count: 1, allowDuplicates: false, recalcStatsOnChange: true },
-    traits: { label: 'Trait', defaultCount: 2 },
+    archetypes: { label: 'Archetype', count: 0, allowDuplicates: false, recalcStatsOnChange: false },
+    traits: { label: 'Trait', defaultCount: 0 },
   },
-  chargen: [
-    { id: 'class', label: 'Choose Class', kind: 'pick_or_roll_archetypes', config: { tableId: 'dnd_classes', count: 1 } },
-    { id: 'species', label: 'Choose Species', kind: 'roll_table', config: { tableId: 'dnd_species', count: 1, flagKey: 'species' } },
-    {
-      id: 'abilities',
-      label: 'Ability Scores',
-      kind: 'roll_attributes',
-      config: {
-        expr: '4d6kh3',
-        standardArray: [15, 14, 13, 12, 10, 8],
-        points: 27,
-        costTable: { '8': 0, '9': 1, '10': 2, '11': 3, '12': 4, '13': 5, '14': 7, '15': 9 },
-        methods: ['standard_array', 'roll_4d6kh3', 'point_buy'],
-      },
-    },
-    { id: 'background', label: 'Choose Background', kind: 'roll_table', config: { tableId: 'dnd_backgrounds', count: 1, flagKey: 'background', applyAttrMods: true } },
-    { id: 'skills', label: 'Pick Starting Skills', kind: 'pick_skills', config: { count: 2, initialPts: 2 } },
-    {
-      id: 'spells',
-      label: 'Starter Spells',
-      kind: 'pick_spells',
-      config: {
-        count: 3,
-        archetypePools: {
-          Bard: ['Vicious Mockery', 'Healing Word', 'Charm Person'],
-          Cleric: ['Sacred Flame', 'Cure Wounds', 'Bless'],
-          Druid: ['Produce Flame', 'Entangle', 'Healing Word'],
-          Sorcerer: ['Fire Bolt', 'Magic Missile', 'Shield'],
-          Warlock: ['Eldritch Blast', 'Hex', 'Armor of Agathys'],
-          Wizard: ['Fire Bolt', 'Mage Armor', 'Magic Missile'],
-        },
-      },
-    },
-    {
-      id: 'starting_gear',
-      label: 'Grant Starting Gear',
-      kind: 'grant_items',
-      config: {
-        items: [
-          { key: 'dagger', name: 'Dagger', slot: 'main_hand', equipped: true },
-          { key: 'explorers_pack', name: "Explorer's Pack", equipped: false },
-        ],
-        archetypeItems: {
-          Fighter: [{ key: 'longsword', name: 'Longsword', slot: 'main_hand', equipped: true }],
-          Wizard: [{ key: 'quarterstaff', name: 'Quarterstaff', slot: 'main_hand', equipped: true }],
-        },
-      },
-    },
-    { id: 'finalize', label: 'Finalize Sheet', kind: 'finalize', config: {} },
-  ],
-  tables: {
-    dnd_classes: {
-      id: 'dnd_classes',
-      label: 'SRD 5.2.1 Classes',
-      kind: 'list_1d',
-      dice: '1d12',
-      entries: [
-        { range: '1', label: 'Barbarian', values: { primaryAttr: 'STR', hitDie: 12 } },
-        { range: '2', label: 'Bard', values: { primaryAttr: 'CHA', hitDie: 8 } },
-        { range: '3', label: 'Cleric', values: { primaryAttr: 'WIS', hitDie: 8 } },
-        { range: '4', label: 'Druid', values: { primaryAttr: 'WIS', hitDie: 8 } },
-        { range: '5', label: 'Fighter', values: { primaryAttr: 'STR', hitDie: 10 } },
-        { range: '6', label: 'Monk', values: { primaryAttr: 'DEX', hitDie: 8 } },
-        { range: '7', label: 'Paladin', values: { primaryAttr: 'STR', hitDie: 10 } },
-        { range: '8', label: 'Ranger', values: { primaryAttr: 'DEX', hitDie: 10 } },
-        { range: '9', label: 'Rogue', values: { primaryAttr: 'DEX', hitDie: 8 } },
-        { range: '10', label: 'Sorcerer', values: { primaryAttr: 'CHA', hitDie: 6 } },
-        { range: '11', label: 'Warlock', values: { primaryAttr: 'CHA', hitDie: 8 } },
-        { range: '12', label: 'Wizard', values: { primaryAttr: 'INT', hitDie: 6 } },
-      ],
-    },
-    dnd_species: {
-      id: 'dnd_species',
-      label: 'SRD 5.2.1 Species',
-      kind: 'list_1d',
-      dice: '1d9',
-      entries: [
-        { range: '1', label: 'Dragonborn', appearance: { prose: 'a scaled draconic humanoid', imageTags: 'dragonborn, scales, reptilian', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'horns' }] } },
-        { range: '2', label: 'Dwarf', appearance: { prose: 'a stout, sturdy dwarf', imageTags: 'dwarf, beard', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'stout' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
-        { range: '3', label: 'Elf', appearance: { prose: 'a graceful elf with pointed ears', imageTags: 'elf', slot: 'species', priority: 92, parts: [{ slot: 'ears', priority: 92, imageTags: 'pointy ears' }, { slot: 'build', priority: 92, imageTags: 'slender' }] } },
-        { range: '4', label: 'Gnome', appearance: { prose: 'a diminutive, bright-eyed gnome', imageTags: 'gnome', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
-        { range: '5', label: 'Goliath', appearance: { prose: 'a towering stone-built goliath', imageTags: 'goliath', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'giant, towering' }, { slot: 'build', priority: 92, imageTags: 'muscular' }] } },
-        { range: '6', label: 'Halfling', appearance: { prose: 'a nimble, small-statured halfling', imageTags: 'halfling', slot: 'species', priority: 92, parts: [{ slot: 'size', priority: 92, imageTags: 'petite' }, { slot: 'build', priority: 92, imageTags: 'agile' }] } },
-        { range: '7', label: 'Human', appearance: { prose: 'human', imageTags: 'human', slot: 'species', priority: 92 } },
-        { range: '8', label: 'Orc', appearance: { prose: 'a broad-shouldered orc with prominent tusks', imageTags: 'orc, tusks', slot: 'species', priority: 92, parts: [{ slot: 'build', priority: 92, imageTags: 'muscular' }, { slot: 'skin', priority: 70, imageTags: 'green skin' }] } },
-        { range: '9', label: 'Tiefling', appearance: { prose: 'a tiefling with sweeping horns and a slender tail', imageTags: 'tiefling', slot: 'species', priority: 92, parts: [{ slot: 'horns', priority: 92, imageTags: 'demon horns' }, { slot: 'tail', priority: 92, imageTags: 'demon tail' }, { slot: 'ears', priority: 92, imageTags: 'pointy ears' }] } },
-      ],
-    },
-    dnd_backgrounds: {
-      id: 'dnd_backgrounds',
-      label: 'SRD 5.2.1 Backgrounds',
-      kind: 'list_1d',
-      dice: '1d4',
-      entries: [
-        { range: '1', label: 'Acolyte', values: { WIS: 2, INT: 1, trait: 'Magic Initiate (Cleric)' } },
-        { range: '2', label: 'Criminal', values: { DEX: 2, CON: 1, trait: 'Alert' } },
-        { range: '3', label: 'Sage', values: { INT: 2, WIS: 1, trait: 'Magic Initiate (Wizard)' } },
-        { range: '4', label: 'Soldier', values: { STR: 2, CON: 1, trait: 'Savage Attacker' } },
-      ],
-    },
-    dnd_biomes: {
-      id: 'dnd_biomes', label: 'Location Biomes', kind: 'list_1d', dice: '1d8',
-      entries: [
-        { range: '1', label: 'Dungeon' }, { range: '2', label: 'Wilderness' }, { range: '3', label: 'Urban' }, { range: '4', label: 'Cavern' },
-        { range: '5', label: 'Underdark' }, { range: '6', label: 'Coastal' }, { range: '7', label: 'Mountain' }, { range: '8', label: 'Planar' },
-      ],
-    },
-    dnd_lighting: {
-      id: 'dnd_lighting', label: 'Lighting Conditions', kind: 'list_1d', dice: '1d3',
-      entries: [{ range: '1', label: 'Bright Light' }, { range: '2', label: 'Dim Light' }, { range: '3', label: 'Darkness' }],
-    },
-    dnd_terrain: {
-      id: 'dnd_terrain', label: 'Terrain Type', kind: 'list_1d', dice: '1d6',
-      entries: [{ range: '1-3', label: 'Normal' }, { range: '4-5', label: 'Difficult Terrain' }, { range: '6', label: 'Hazardous Terrain' }],
-    },
-    dnd_location_features: {
-      id: 'dnd_location_features', label: 'Location Features', kind: 'list_1d', dice: '1d8',
-      entries: [
-        { range: '1', label: 'Ancient Altar' }, { range: '2', label: 'Collapsed Archway' }, { range: '3', label: 'Flooded Floor' },
-        { range: '4', label: 'Iron Portcullis' }, { range: '5', label: 'Faded Mural' }, { range: '6', label: 'Hidden Alcove' },
-        { range: '7', label: 'Smoldering Brazier' }, { range: '8', label: 'Echoing Chasm' },
-      ],
-    },
-    dnd_weather: {
-      id: 'dnd_weather', label: 'Weather Conditions', kind: 'list_1d', dice: '1d6',
-      entries: [
-        { range: '1-2', label: 'Clear skies' }, { range: '3', label: 'Overcast and breezy' }, { range: '4', label: 'Steady rain' },
-        { range: '5', label: 'Dense fog' }, { range: '6', label: 'Severe storm' },
-      ],
-    },
-    dnd_bag_of_tricks_beasts: {
-      id: 'dnd_bag_of_tricks_beasts', label: 'Bag of Tricks Beasts', kind: 'list_1d', dice: '1d8',
-      entries: [
-        { range: '1', label: 'Weasel', values: { STR: 3, DEX: 16, hp: 1 } },
-        { range: '2', label: 'Giant Rat', values: { STR: 7, DEX: 15, hp: 7 } },
-        { range: '3', label: 'Badger', values: { STR: 4, DEX: 11, hp: 3 } },
-        { range: '4', label: 'Boar', values: { STR: 13, DEX: 11, hp: 11 } },
-        { range: '5', label: 'Panther', values: { STR: 14, DEX: 15, hp: 13 } },
-        { range: '6', label: 'Giant Badger', values: { STR: 13, DEX: 10, hp: 13 } },
-        { range: '7', label: 'Dire Wolf', values: { STR: 17, DEX: 15, hp: 37 } },
-        { range: '8', label: 'Giant Elk', values: { STR: 19, DEX: 16, hp: 42 } },
-      ],
-    },
-    dnd_wonder_effects: {
-      id: 'dnd_wonder_effects', label: 'Wand of Wonder Effects', kind: 'list_1d', dice: '1d8',
-      entries: [
-        { range: '1', label: 'Target is Slowed for 1 minute.' },
-        { range: '2', label: 'Target is Faerie Fire illuminated.' },
-        { range: '3', label: 'A gust of wind blasts backward 60 ft.' },
-        { range: '4', label: 'Confetti and butterflies burst out.' },
-        { range: '5', label: 'Lightning Bolt arcs 120 ft (8d6).' },
-        { range: '6', label: 'Heavy rain falls in a 60-ft radius.' },
-        { range: '7', label: 'Target is Enlarged for 1 minute.' },
-        { range: '8', label: 'Fireball erupts (8d6 fire).' },
-      ],
-    },
-  },
-  stage: {
-    label: 'Location',
-    defaultName: 'Dungeon Chamber',
-    memoryTemplate:
-      '{{stage.head}}: {{stage.fields.biome | Wilderness}} environment, featuring {{stage.fields.features | unremarkable surroundings}}.',
-    worldWeatherTableId: 'dnd_weather',
-    fields: [
-      { key: 'biome', label: 'Biome', kind: 'enum', options: ['Dungeon', 'Wilderness', 'Urban', 'Cavern', 'Underdark', 'Coastal', 'Mountain', 'Planar'], rollTableId: 'dnd_biomes', narrative: { exposeTo: 'memory', priority: 90 } },
-      { key: 'lighting', label: 'Lighting', kind: 'enum', options: ['Bright Light', 'Dim Light', 'Darkness'], rollTableId: 'dnd_lighting', narrative: { exposeTo: 'an', priority: 85 } },
-      { key: 'terrain', label: 'Terrain', kind: 'enum', options: ['Normal', 'Difficult Terrain', 'Hazardous Terrain'], rollTableId: 'dnd_terrain', narrative: { exposeTo: 'an', priority: 80 } },
-      { key: 'dangerTier', label: 'Danger Tier', kind: 'enum', options: ['Tier 1 (Local)', 'Tier 2 (Realm)', 'Tier 3 (Masters)', 'Tier 4 (Planar)'], defaultValue: 'Tier 1 (Local)', narrative: { exposeTo: 'memory', priority: 70 } },
-      { key: 'restSafety', label: 'Rest Safety', kind: 'enum', options: ['Safe Haven', 'Guarded Camp', 'Hostile Wilds', 'Deadly Dungeon'], defaultValue: 'Hostile Wilds', narrative: { exposeTo: 'memory', priority: 65 } },
-      { key: 'features', label: 'Features', kind: 'list', rollTableId: 'dnd_location_features', rollCount: 2, narrative: { exposeTo: 'memory', priority: 75 } },
-    ],
-  },
+  chargen: [],
   equipment: { slotGroups: [] },
-  contentCreator: {
-    enabled: true,
-    aiDraftEnabled: true,
-    aiDraftMaxTokens: 900,
-    aiDraftTemperature: 0.4,
-    types: [
-      {
-        id: 'weapon',
-        label: 'Weapon',
-        targetSection: 'items',
-        description: 'Melee or ranged weapon with attack bonus or action.',
-        defaults: { kind: 'equipment', slot: 'equipped_item', appearanceSlot: 'held_main' },
-        aiPromptHint: 'Use uppercase attribute keys (STR, DEX, CON, INT, WIS, CHA). Apply attack bonuses via combat:{checkIds:["attack"], resultMod:N}. Use NovelAI V5 Danbooru tags in appearance.imageTags.',
-        aiExample: {
-          key: 'hb_frostbite_longsword',
-          def: {
-            key: 'hb_frostbite_longsword',
-            name: 'Frostbite Longsword',
-            kind: 'equipment',
-            slot: 'equipped_item',
-            summary: '+1 magic longsword rimed with eternal frost.',
-            combat: { checkIds: ['attack'], resultMod: 1 },
-            appearance: { slot: 'held_main', priority: 65, prose: 'wielding a frost-rimmed longsword', imageTags: 'ice sword, glowing blade, holding sword' },
-            narrative: { exposeTo: 'an', proseCue: 'Frostbite Longsword: +1 attack, icy steel blade.', priority: 50 },
-          },
-        },
-      },
-      {
-        id: 'magic_item',
-        label: 'Armor / Magic Item',
-        targetSection: 'items',
-        description: 'Magic gear, armor, or wondrous item.',
-        defaults: { kind: 'equipment', slot: 'equipped_item', appearanceSlot: 'torso_armor' },
-        aiPromptHint: 'Use uppercase attribute keys (STR, DEX, CON, INT, WIS, CHA). Pick an appropriate appearance.slot (e.g. torso_armor, headwear, neck_accessory, outerwear, footwear, other).',
-      },
-      {
-        id: 'feat',
-        label: 'Feat / Power',
-        targetSection: 'powers',
-        description: 'Custom feat or class feature (uses Powers system).',
-        defaults: { powerCategory: 'feat' },
-        aiPromptHint: 'Use powerCategory="feat". Prefer passive statMods/combat bonuses or a once-per-rest activeActions entry with chargeReset="rest".',
-        aiExample: {
-          key: 'hb_arcane_reflexes',
-          def: {
-            key: 'hb_arcane_reflexes',
-            name: 'Arcane Reflexes',
-            powerCategory: 'feat',
-            summary: '+1 DEX and heightened spell-dodging instincts.',
-            statMods: { DEX: 1 },
-            narrative: { exposeTo: 'an', proseCue: 'Arcane Reflexes: uncanny dodge instincts (+1 DEX).', priority: 50 },
-          },
-        },
-      },
-      {
-        id: 'condition',
-        label: 'Condition',
-        targetSection: 'conditions',
-        description: 'Custom status effect or debuff.',
-        aiPromptHint: 'Use key/label (not name). Express penalties via negative statMods, dieMod, resultMod, blocksCapabilities, or sidelined.',
-      },
-      {
-        id: 'facility',
-        label: 'Bastion Facility',
-        targetSection: 'facilities',
-        description: 'Location or bastion facility.',
-        defaults: { kind: 'facility', scope: 'stage' },
-        aiPromptHint: 'Facilities use kind="facility", scope="stage", narrative.exposeTo="memory".',
-      },
-      {
-        id: 'table_entry',
-        label: 'Table Entry',
-        targetSection: 'tableAdditions',
-        description: 'Append a new entry to an existing SRD list table.',
-        aiPromptHint: 'Select a valid list_1d tableId and return a concise entry label plus optional proseCue.',
-      },
-    ],
-  },
   hookGuardrails: { maxDepth: 4, defaultOncePerTx: true },
   hooks: [],
-  companionSync: { castDefaultRole: 'pc', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
+  companionSync: { castDefaultRole: '', timeTickOnWthMinutes: false, exposeWthWeatherAndDate: false },
   ui: {
-    panelTitle: 'LitRPG-Naiscript',
-    actorSwitcher: true,
-    actorCreateRoles: ['pc', 'ally', 'npc'],
-    rollBuilder: {
-      showAttrPicker: true,
-      showDcPicker: true,
-      dcPresets: [5, 10, 12, 15, 18, 20],
-    },
-    profileFields: [
-      { key: 'species', label: 'Species', includeInSummary: true },
-      { key: 'background', label: 'Background', includeInSummary: true },
+    panelTitle: 'TTRPG Interpreter',
+    actorSwitcher: false,
+    actorCreateRoles: [],
+    tabs: [
+      { id: 'system', label: 'System' },
+      { id: 'play', label: 'Play' },
     ],
-    sheet: {
-      nameInput: {
-        enabled: true,
-        label: 'Name',
-        placeholder: 'Enter character name...',
-        buttonLabel: 'Rename',
-        placement: 'header',
+    statusBadges: [
+      {
+        id: 'no_manifest_loaded',
+        when: 'true',
+        labelExpr: "'No ruleset lorebook loaded — import a .lorebook file and open the System tab to load it.'",
+        tone: 'info',
       },
-    },
-    quickActions: [
-      { id: 'roll', label: 'Roll', command: '/roll', targetKind: 'check', targetId: 'check' },
-      { id: 'undo', label: 'Undo', command: '/undo', targetKind: 'spend', targetId: 'undo' },
     ],
-    nodeBudget: { maxVisibleListRows: 12, maxLogEntries: 3 },
-  },
-  appearanceConfig: {
-    flagLookupKeys: ['species', 'background'],
-    imageTagsLabel: 'NAI V5',
+    bottomBar: {
+      enabled: true,
+      summaryExprs: ["'No ruleset loaded — import a .lorebook & open System tab'"],
+      maxQuickActions: 0,
+    },
+    nodeBudget: { maxVisibleListRows: 8, maxLogEntries: 3 },
   },
   context: {
     boxPrefix: '[System:',
-    genreCue: 'Classic high-fantasy dungeon delving.',
-    maxAnChars: 1200,
-    maxMemoryChars: 1800,
-    compactBodyAndRestraints: true,
-    anLines: [{ label: 'HP', expr: "res.hp + '/' + res.hp.max", priority: 100 }],
-    inSceneSummaryLines: [
-      {
-        label: 'Status',
-        when: 'resMax.hp > 0 && res.hp < resMax.hp',
-        expr: "res.hp <= 0 ? 'downed/dying' : (res.hp <= resMax.hp / 2 ? 'bloodied (' + res.hp + '/' + resMax.hp + ' HP)' : 'injured (' + res.hp + '/' + resMax.hp + ' HP)')",
-      },
-    ],
-    memoryLines: [{ label: 'AC', expr: 'derived.ac', priority: 80 }],
+    maxAnChars: 400,
+    maxMemoryChars: 400,
+    anLines: [],
+    memoryLines: [],
   },
   observer: {
-    trackedResources: ['hp'],
-    maxExtraJsonFields: 6,
-    trackConditions: ['prone', 'poisoned', 'restrained', 'frightened', 'unconscious'],
+    trackedResources: [],
     extraJsonFields: {},
-    promptRules: ['Only emit numeric deltas.'],
-    doIntentCategories: [{ key: 'attack', description: 'Physical attack', routeToCheckId: 'check' }],
+    promptRules: [],
+    doIntentCategories: [],
   },
-  aiPrompts: {
-    storyteller: [
-      {
-        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
-        systemPrompt:
-          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
-        mode: 'replace',
-        priority: 980,
-      },
-      {
-        systemPrompt:
-          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without printing [System: boxes.',
-        mode: 'replace',
-        priority: 980,
-      },
-    ],
-    author_note: [
-      {
-        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
-        systemPrompt:
-          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character under {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions; never write actions or dialogue for player-controlled characters.',
-        mode: 'replace',
-        priority: 930,
-      },
-      {
-        systemPrompt:
-          'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
-        mode: 'replace',
-        priority: 930,
-      },
-    ],
-    observer: {
-      systemPrompt:
-        'D&D 5.5 Rules: Report numeric deltas only for tracked resources.',
-      mode: 'append',
-    },
-  },
-  aiTurnPlanner: {
-    enabledByDefault: true,
-    model: 'glm-4-6',
-    temperature: 0.3,
-    maxTokens: 180,
-    actionLocks: [
-      {
-        id: 'incapacitated',
-        when: "cond.unconscious || cond.paralyzed || cond.stunned || (actor.role == 'npc' && res.hp <= 0)",
-        cueTemplate: 'AI Turn ({{actor.name}}): Incapacitated or defeated — cannot act this turn.',
-      },
-    ],
-    promptRules: [
-      'Pick the action that best fits the current scene and character role.',
-      'Keep intent to one concise concrete sentence without declaring success or failure.',
-    ],
-  },
-  aiTurnActions: [
-    {
-      id: 'ai_drink_potion',
-      label: 'Drink Healing Potion',
-      description: 'Drink a Potion of Healing to recover 2d4+2 HP when bloodied.',
-      kind: 'item',
-      itemKey: 'potion_of_healing',
-      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
-      weightExpr: '5',
-    },
-    {
-      id: 'ai_parley_or_retreat',
-      label: 'Parley / Retreat',
-      description: 'Bargain, bluff, take cover, or retreat when bloodied.',
-      kind: 'narrative',
-      roles: ['npc'],
-      when: 'resMax.hp > 0 && res.hp > 0 && res.hp <= resMax.hp / 2',
-      weightExpr: '2',
-      targetRoles: ['pc', 'ally'],
-    },
-    { id: 'ai_skill_check', label: 'Action Check', description: 'Attempt an ability or action check.', kind: 'check', when: 'res.hp > 0', weightExpr: '1', checkId: 'check', attrMode: 'highest', dcExpr: '12' },
-  ],
 };
 
 // ---- host/lorebook.ts ----
@@ -20969,11 +20313,13 @@ function buildCategoryChain(
 async function loadManifestFromLorebook(
   api     ,
   registry                                  = {},
-  opts                                                                                                               = {}
+  opts                                                                                                                                           = {}
 )
 
    {
-  const defaultManifest = registry.dnd55_srd || Object.values(registry)[0];
+  const defaultManifest =
+    (opts.defaultManifestId && registry[opts.defaultManifestId]) ||
+    Object.values(registry)[0];
   const emptyCatalogs                   = { categoryIds: [], entries: [], byMarker: {} };
   const fallbackResult = (errors          , discovered                       = []) => ({
     ok: false,
@@ -20984,7 +20330,7 @@ async function loadManifestFromLorebook(
     activeOverlay: null,
     overlayEntryId: null,
     activeCategoryId: null,
-    activeCategoryName: 'Built-in',
+    activeCategoryName: defaultManifest?.id === 'unloaded' ? 'None' : 'Built-in',
     categoryChain: [],
     discovered,
     catalogs: emptyCatalogs,
@@ -21107,10 +20453,10 @@ async function registerInterpreterHost(
 
    {
   const registry                                  = {
-    [DEFAULT_DND55_MANIFEST.id]: DEFAULT_DND55_MANIFEST,
+    [EMPTY_SHELL_MANIFEST.id]: EMPTY_SHELL_MANIFEST,
     ...(opts.registry || {}),
   };
-  const fallback = opts.defaultManifest || DEFAULT_DND55_MANIFEST;
+  const fallback = opts.defaultManifest || EMPTY_SHELL_MANIFEST;
   registry[fallback.id] = fallback;
 
   let baseManifest                  = fallback;
@@ -21118,6 +20464,9 @@ async function registerInterpreterHost(
   let overlayEntryId                = null;
   let compiled                  = compileRuleset(fallback, { registry });
   let store             = createInitialStore(compiled);
+  if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
+    store.ui.activeTab = 'system';
+  }
   let guard = createAutoStopGuard(compiled);
   let activeCategoryId                = null;
   let cmdDraft = '';
@@ -21219,6 +20568,9 @@ async function registerInterpreterHost(
   }
 
   async function syncMemoryAndAn(opts                            = {})                                            {
+    if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
+      return { ok: true };
+    }
     const allowed = await ensureStoryEditPermission(opts);
     if (!allowed) {
       return { ok: false, reason: 'permission_denied' };
@@ -21691,6 +21043,9 @@ async function registerInterpreterHost(
     } catch (e     ) {
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to clear Memory/AN blocks:', e?.message || e);
     }
+    baseManifest = fallback;
+    activeOverlay = null;
+    overlayEntryId = null;
     compiled = compileRuleset(fallback, { registry });
     activeCategoryId = null;
     readShard = createLorebookShardReader(hostApi, null);
@@ -22902,7 +22257,7 @@ async function registerInterpreterHost(
 if (typeof api !== 'undefined' && api?.v1?.hooks?.register) {
   const meta = getInterpreterMeta();
   api.v1.log?.(`[LitRPG-Naiscript] Booting v${meta.version} (memoryLimit=${meta.memoryLimitMb}MB)`);
-  registerInterpreterHost(api, { defaultManifest: DEFAULT_DND55_MANIFEST }).catch((e     ) => {
+  registerInterpreterHost(api, { defaultManifest: EMPTY_SHELL_MANIFEST }).catch((e     ) => {
     api.v1.error?.('[LitRPG-Naiscript] Boot error:', e?.message || e);
   });
 }

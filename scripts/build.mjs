@@ -70,7 +70,7 @@ const MODULE_ORDER = [
   'ui/tabs/systemTab.ts',
   'ui/headerAndBar.ts',
   'ui/dispatcher.ts',
-  'presets/dnd55.ts',
+  'presets/emptyShell.ts',
   'host/lorebook.ts',
   'host/companions.ts',
   'host/entry.ts',

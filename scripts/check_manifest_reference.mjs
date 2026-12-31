@@ -268,7 +268,6 @@ export function syncManifestSchemaVersion({ root = DEFAULT_ROOT, noBump = false 
         fs.writeFileSync(limitsPath, updatedLimits, 'utf8');
       }
       const schemaTargets = [
-        'src/presets/dnd55.ts',
         'scripts/build_maid_rpg_lorebook.mjs',
         'scripts/build_dnd_srd_lorebook.mjs',
         'scripts/build_velvet_labyrinth_lorebook.mjs',

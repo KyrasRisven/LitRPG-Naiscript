@@ -330,27 +330,29 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
   const memLen = buildMemoryBlock(compiled, store).length;
   const customCount = listOverlayEntries(actions.getOverlay?.() || store.customOverlay).length;
 
-  const activeCatLabel = store.activeCategoryName || 'Built-in';
+  const activeCatLabel = store.activeCategoryName || (compiled.id === 'unloaded' ? 'None' : 'Built-in');
   const manifestList = Array.isArray(store.availableManifests) ? store.availableManifests : [];
-  const switcherNodes: any[] =
-    manifestList.length > 1
-      ? [
-          uiRow(
-            manifestList.slice(0, 6).map((m) =>
-              uiBtn(
-                m.name,
-                () => actions.onSelectManifest?.(m.id, m.categoryId),
-                {
-                  ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
-                    ? UI_THEME.primaryBtn
-                    : UI_THEME.secondaryBtn),
-                  fontSize: UI_FONT.sm,
-                  padding: '2px 5px',
-                }
-              )
+  const showSwitcher = manifestList.length > 1 || (compiled.id === 'unloaded' && manifestList.length === 1);
+  const switcherNodes: any[] = showSwitcher
+    ? [
+        uiRow(
+          manifestList.slice(0, 6).map((m) =>
+            uiBtn(
+              m.name,
+              () => actions.onSelectManifest?.(m.id, m.categoryId),
+              {
+                ...(m.id === compiled.id && (m.categoryId ?? null) === (store.activeCategoryId ?? null)
+                  ? UI_THEME.primaryBtn
+                  : UI_THEME.secondaryBtn),
+                fontSize: UI_FONT.sm,
+                padding: '2px 5px',
+              }
             )
-          ),
-        ]
+          )
+        ),
+      ]
+    : compiled.id === 'unloaded'
+      ? [uiText('Import a Ruleset Manifest .lorebook file, then click Reload LB.', { fontSize: UI_FONT.xs, opacity: '0.85' })]
       : [];
 
   const out: any[] = [
