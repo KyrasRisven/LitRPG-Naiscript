@@ -53,11 +53,38 @@ export function convertCurrency(
  * 5. onMaxCycle (if res >= max)
  * 6. defeatConditions[] sorted descending by priority
  */
+export function recordDeterministicEvent(
+  store: StoreState,
+  entry: {
+    kind: 'resource' | 'relationship' | 'track' | 'check' | 'spend';
+    actorId?: string;
+    actorName?: string;
+    key: string;
+    delta?: number;
+    summary: string;
+  }
+): void {
+  if (!store.ui) return;
+  if (!Array.isArray(store.ui.recentDeterministicEvents)) {
+    store.ui.recentDeterministicEvents = [];
+  }
+  store.ui.recentDeterministicEvents.push(entry);
+  if (store.ui.recentDeterministicEvents.length > 12) {
+    store.ui.recentDeterministicEvents.splice(0, store.ui.recentDeterministicEvents.length - 12);
+  }
+}
+
+export function clearDeterministicEvents(store: StoreState): void {
+  if (store.ui) {
+    store.ui.recentDeterministicEvents = [];
+  }
+}
+
 export function applyResourceDelta(
   compiled: CompiledRuleset,
   store: StoreState,
   txInput: ResourceTxInput,
-  deps: { rng?: Rng; depth?: number; seenHookIds?: Set<string> } = {}
+  deps: { rng?: Rng; depth?: number; seenHookIds?: Set<string>; fromObserver?: boolean } = {}
 ): ResourceTxResult {
   const rng = deps.rng ?? createRng();
   const depth = deps.depth ?? 0;
@@ -235,6 +262,19 @@ export function applyResourceDelta(
   } else {
     actor.res[tx.resource] = nextRaw;
     out.appliedDelta = remaining;
+  }
+
+  if (!deps.fromObserver && tx.sourceTag !== 'observer' && out.appliedDelta !== 0) {
+    const sign = out.appliedDelta >= 0 ? '+' : '';
+    const tagPart = tx.sourceTag ? ` (${tx.sourceTag})` : '';
+    recordDeterministicEvent(store, {
+      kind: 'resource',
+      actorId: actor.id,
+      actorName: actor.name,
+      key: tx.resource,
+      delta: out.appliedDelta,
+      summary: `${actor.name} ${tx.resource} ${sign}${out.appliedDelta}${tagPart}`,
+    });
   }
 
   store.stateRev++;

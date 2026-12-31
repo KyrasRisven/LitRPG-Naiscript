@@ -43,7 +43,7 @@ import {
 } from '../engine/aiTurn.ts';
 import { advanceTurn } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
-import { executeSpendAction } from '../engine/transactions.ts';
+import { clearDeterministicEvents, executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
 import {
   AN_BLOCK_END,
@@ -60,6 +60,7 @@ import {
   createAutoStopGuard,
   extractGenerateText,
   parseAndClampObserverJson,
+  resolveEffectiveObserverConfig,
 } from '../narrative/observer.ts';
 import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { DEFAULT_DND55_MANIFEST } from '../presets/dnd55.ts';
@@ -253,6 +254,9 @@ export async function registerInterpreterHost(
 
   async function runObserverPass(passageOverride?: string): Promise<{ ok: boolean; message: string }> {
     if (observerRunning) return { ok: false, message: 'Observer pass already running.' };
+    if (!resolveEffectiveObserverConfig(compiled, store).enabled) {
+      return { ok: true, message: 'Observer disabled in current scene mode.' };
+    }
     if (typeof hostApi?.v1?.generate !== 'function') {
       return { ok: false, message: 'Observer unavailable: api.v1.generate is not provided by this host.' };
     }
@@ -287,6 +291,9 @@ export async function registerInterpreterHost(
       const hasChanges =
         Object.keys(parsed.actorDeltas).length > 0 ||
         Object.keys(parsed.deltas).length > 0 ||
+        parsed.relationshipDeltas.length > 0 ||
+        Object.keys(parsed.trackDeltas).length > 0 ||
+        Boolean(parsed.suggestedMode) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
@@ -844,6 +851,11 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onDismissSuggestedMode: async () => {
+      store.ui.suggestedSceneMode = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
     onRollEncounter: async () => {
       pushSnapshot(store);
       const res = rollStageEncounter(compiled, store);
@@ -1154,6 +1166,7 @@ export async function registerInterpreterHost(
     if (store.ui.observerEnabled && !observerRunning) {
       await runObserverPass(params?.text);
     }
+    clearDeterministicEvents(store);
     if (store.turns?.active && store.turns.autoAdvance) {
       const tRes = advanceTurn(compiled, store);
       if (tRes.ok) appendLog(store, tRes.message);

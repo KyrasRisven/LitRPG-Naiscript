@@ -69,6 +69,33 @@ export function renderSidebarHeader(
           { marginBottom: '4px' }
         )
       );
+      const sugKey = store.ui.suggestedSceneMode;
+      const sugDef = sugKey ? compiled.manifest.sceneModes?.[sugKey] : undefined;
+      if (sugKey && sugDef && sugKey !== activeMode?.key) {
+        out.push(
+          uiBox(
+            [
+              uiRow(
+                [
+                  uiText(`Switch mode to ${sugDef.label}?`, { fontSize: UI_FONT.xs, flex: '1' }),
+                  uiBtn('Switch', () => actions.onSetSceneMode?.(sugKey), {
+                    ...UI_THEME.accentBtn,
+                    fontSize: UI_FONT.xxs,
+                    padding: '1px 5px',
+                  }),
+                  uiBtn('✕', () => actions.onDismissSuggestedMode?.(), {
+                    ...UI_THEME.secondaryBtn,
+                    fontSize: UI_FONT.xxs,
+                    padding: '1px 4px',
+                  }),
+                ],
+                { alignItems: 'center' }
+              ),
+            ],
+            UI_THEME.warnBox
+          )
+        );
+      }
     }
   }
 

@@ -168,6 +168,8 @@ export function createInitialStore(
         compiled.manifest.aiTurnPlanner && compiled.manifest.aiTurnPlanner.enabledByDefault !== false
       ),
       pendingTurnPlan: null,
+      suggestedSceneMode: null,
+      recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
@@ -414,6 +416,12 @@ export function deserializeStoreFromStorage(
             typeof parsed.ui.aiPlannerEnabled === 'boolean'
               ? parsed.ui.aiPlannerEnabled
               : Boolean(base.ui.aiPlannerEnabled),
+          suggestedSceneMode:
+            typeof parsed.ui.suggestedSceneMode === 'string' &&
+            Boolean(compiled.manifest.sceneModes?.[parsed.ui.suggestedSceneMode])
+              ? parsed.ui.suggestedSceneMode
+              : null,
+          recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }

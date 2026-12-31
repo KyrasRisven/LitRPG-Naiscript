@@ -334,6 +334,7 @@ export function setSceneMode(
   }
   const [resolvedKey, nextDef] = matchedEntry;
   if (prevMode === resolvedKey && !opts.force) {
+    store.ui.suggestedSceneMode = null;
     return {
       ok: true,
       changed: false,
@@ -355,6 +356,7 @@ export function setSceneMode(
   }
 
   store.stage.mode = resolvedKey;
+  store.ui.suggestedSceneMode = null;
 
   if (nextDef.roundScale) {
     setStageRoundScale(compiled, store, nextDef.roundScale);

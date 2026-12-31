@@ -1182,6 +1182,22 @@ export interface SceneModeContextOverrides {
   };
 }
 
+export interface SceneModeObserverOverrides {
+  enabled?: boolean;
+  trackedResources?: string[];
+  trackConditions?: string[];
+  trackSlotDamage?: boolean;
+  trackRelationships?: string[];
+  trackedTracks?: string[];
+  maxDeltaPerTurn?: number;
+  maxRelationshipDeltaPerTurn?: number;
+  maxTrackDeltaPerTurn?: number;
+  suggestSceneMode?: boolean;
+  autoSwitchMode?: boolean;
+  suppressDamagePoolDeltas?: boolean;
+  promptRules?: string[];
+}
+
 export interface SceneModeDef {
   label: string;
   description?: string;
@@ -1189,6 +1205,7 @@ export interface SceneModeDef {
   aiPlanner?: 'enabled' | 'disabled' | 'unchanged';
   roundScale?: string;
   context?: SceneModeContextOverrides;
+  observer?: SceneModeObserverOverrides;
   onEnter?: HookAction[];
   onExit?: HookAction[];
 }
@@ -1346,6 +1363,13 @@ export interface ObserverConfigDef {
   maxExtraJsonFields?: number;
   trackConditions?: string[];
   trackSlotDamage?: boolean;
+  trackRelationships?: string[];
+  trackedTracks?: string[];
+  maxRelationshipDeltaPerTurn?: number;
+  maxTrackDeltaPerTurn?: number;
+  suggestSceneMode?: boolean;
+  autoSwitchMode?: boolean;
+  dedupeDeterministicEvents?: boolean;
   autoRollIntent?: boolean;
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
   promptRules: string[];
@@ -1478,6 +1502,15 @@ export interface StoreState {
     observerEnabled?: boolean;
     aiPlannerEnabled?: boolean;
     pendingTurnPlan?: PendingTurnPlan | null;
+    suggestedSceneMode?: string | null;
+    recentDeterministicEvents?: Array<{
+      kind: 'resource' | 'relationship' | 'track' | 'check' | 'spend';
+      actorId?: string;
+      actorName?: string;
+      key: string;
+      delta?: number;
+      summary: string;
+    }>;
     clearDataConfirmStep?: 0 | 1 | 2;
     storyEditMissing?: boolean;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };

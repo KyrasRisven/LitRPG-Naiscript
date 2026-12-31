@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `5`
-> **Schema Fingerprint:** `468a3f0a916ada65`
+> **Schema Version:** `6`
+> **Schema Fingerprint:** `6ba6340b11a000db`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -561,8 +561,26 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `aiPlanner` | `'enabled' \| 'disabled' \| 'unchanged'` | Active. Enables/disables AI turn planner on mode switch (clears `pendingTurnPlan` when disabled). |
 | `roundScale` | `string` | Active. Optional `resolution.roundScales` key applied on enter. |
 | `context` | `SceneModeContextOverrides` | Active. Per-mode Memory/AN inclusion flags, character budgets, and priority overrides. |
+| `observer` | `SceneModeObserverOverrides` | Active. Per-mode observer enablement, allowlists, caps, mode suggestion, and prompt rules. |
 | `onEnter` | `HookAction[]` | Active. Actions executed after switching into the mode. |
 | `onExit` | `HookAction[]` | Active. Actions executed before leaving the previous mode. |
+
+### `SceneModeObserverOverrides`
+| Property | Type | Status / Notes |
+| --- | --- | --- |
+| `enabled` | `boolean` | Active. When `false`, skips `runObserverPass` in this mode. |
+| `trackedResources` | `string[]` | Active. Overrides `observer.trackedResources` in this mode. |
+| `trackConditions` | `string[]` | Active. Overrides `observer.trackConditions` in this mode. |
+| `trackSlotDamage` | `boolean` | Active. Overrides `observer.trackSlotDamage` in this mode. |
+| `trackRelationships` | `string[]` | Active. Whitelisted relationship `edgeType` keys for `relationshipDeltas`. |
+| `trackedTracks` | `string[]` | Active. Whitelisted track keys for `trackDeltas`. |
+| `maxDeltaPerTurn` | `number` | Active. Per-mode resource delta cap. |
+| `maxRelationshipDeltaPerTurn` | `number` | Active. Per-mode relationship delta cap (default `2`). |
+| `maxTrackDeltaPerTurn` | `number` | Active. Per-mode track delta cap (default `2`). |
+| `suggestSceneMode` | `boolean` | Active. Enables `suggestedMode` output in observer JSON. |
+| `autoSwitchMode` | `boolean` | Active. Immediately calls `setSceneMode` instead of showing suggestion banner. |
+| `suppressDamagePoolDeltas` | `boolean` | Active. Excludes damage-pool resources (`isDamagePool` or `stress`) from observer tracking. |
+| `promptRules` | `string[]` | Active. Extra mode-specific observer rules appended to `observer.promptRules`. |
 
 ### `SceneModeContextOverrides`
 | Property | Type | Status / Notes |
@@ -734,7 +752,7 @@ Properties: `castDefaultRole`, `timeTickOnWthMinutes` (Declared-Only), `exposeWt
 Properties: `boxPrefix`, `genreCue`, `maxAnChars`, `maxMemoryChars`, `maxInSceneActors`, `compactBodyAndRestraints` (Declared-Only), `includeAppearanceInMemory`, `includeImageTagsInMemory`, `includeNumericStatsInMemory`, `statScaleNote`, `narrativeTermHints`, `weatherLabelExpr`, `inSceneSummaryLines`, `anLines`, `memoryLines`.
 
 ### `ObserverConfigDef`
-Properties: `trackedResources`, `model`, `temperature`, `maxTokens`, `autoStopMarkers`, `maxDeltaPerTurn`, `maxExtraJsonFields`, `trackConditions`, `trackSlotDamage`, `autoRollIntent`, `extraJsonFields` (`type`, `default`, `instruction` — parsed `extras` currently unused), `promptRules`, `doIntentCategories` (`key`, `description`, `routeToCheckId`).
+Properties: `trackedResources`, `model`, `temperature`, `maxTokens`, `autoStopMarkers`, `maxDeltaPerTurn`, `maxExtraJsonFields`, `trackConditions`, `trackSlotDamage`, `trackRelationships`, `trackedTracks`, `maxRelationshipDeltaPerTurn`, `maxTrackDeltaPerTurn`, `suggestSceneMode`, `autoSwitchMode`, `dedupeDeterministicEvents`, `autoRollIntent`, `extraJsonFields` (`type`, `default`, `instruction` — parsed `extras` currently unused), `promptRules`, `doIntentCategories` (`key`, `description`, `routeToCheckId`).
 
 ### `AiPromptDef` & `AiPromptEntry`
 - `AiPromptEntry`: `AiPromptDef | AiPromptDef[]`.

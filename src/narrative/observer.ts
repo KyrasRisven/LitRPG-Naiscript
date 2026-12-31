@@ -1,7 +1,73 @@
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { setSlotDamaged } from '../engine/bodyGear.ts';
+import { executeHookActions } from '../engine/hooks.ts';
+import { getActiveSceneMode, setSceneMode } from '../engine/stage.ts';
+import { deltaRelationshipEdge, tickTrack } from '../engine/tracksSocial.ts';
 import { applyResourceDelta } from '../engine/transactions.ts';
 import { resolveAiPrompt } from './prompts.ts';
+
+export interface EffectiveObserverConfig {
+  enabled: boolean;
+  trackedResources: string[];
+  trackConditions: string[];
+  trackSlotDamage: boolean;
+  trackRelationships: string[];
+  trackedTracks: string[];
+  maxDeltaPerTurn: number;
+  maxRelationshipDeltaPerTurn: number;
+  maxTrackDeltaPerTurn: number;
+  suggestSceneMode: boolean;
+  autoSwitchMode: boolean;
+  dedupeDeterministicEvents: boolean;
+  promptRules: string[];
+}
+
+export function resolveEffectiveObserverConfig(
+  compiled: CompiledRuleset,
+  store: StoreState
+): EffectiveObserverConfig {
+  const obs = compiled.manifest.observer;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeObs = activeMode?.def.observer;
+
+  const baseResources = modeObs?.trackedResources ?? obs?.trackedResources ?? [];
+  const trackedResources = modeObs?.suppressDamagePoolDeltas
+    ? baseResources.filter((key) => {
+        const rDef = (compiled.manifest.resources || []).find((r) => r.key === key);
+        return !(rDef?.isDamagePool === true || key === 'stress');
+      })
+    : [...baseResources];
+
+  const maxDeltaRaw = modeObs?.maxDeltaPerTurn ?? obs?.maxDeltaPerTurn;
+  const maxRelRaw = modeObs?.maxRelationshipDeltaPerTurn ?? obs?.maxRelationshipDeltaPerTurn;
+  const maxTrackRaw = modeObs?.maxTrackDeltaPerTurn ?? obs?.maxTrackDeltaPerTurn;
+
+  return {
+    enabled: modeObs?.enabled !== false,
+    trackedResources,
+    trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
+    trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
+    trackRelationships:
+      compiled.featureFlags?.relationships !== false
+        ? [...(modeObs?.trackRelationships ?? obs?.trackRelationships ?? [])]
+        : [],
+    trackedTracks:
+      compiled.featureFlags?.tracks !== false
+        ? [...(modeObs?.trackedTracks ?? obs?.trackedTracks ?? [])]
+        : [],
+    maxDeltaPerTurn: typeof maxDeltaRaw === 'number' && maxDeltaRaw > 0 ? maxDeltaRaw : 999,
+    maxRelationshipDeltaPerTurn: typeof maxRelRaw === 'number' && maxRelRaw > 0 ? maxRelRaw : 2,
+    maxTrackDeltaPerTurn: typeof maxTrackRaw === 'number' && maxTrackRaw > 0 ? maxTrackRaw : 2,
+    suggestSceneMode:
+      Boolean(compiled.featureFlags?.sceneModes) &&
+      (modeObs?.suggestSceneMode ?? Boolean(obs?.suggestSceneMode)),
+    autoSwitchMode:
+      Boolean(compiled.featureFlags?.sceneModes) &&
+      (modeObs?.autoSwitchMode ?? Boolean(obs?.autoSwitchMode)),
+    dedupeDeterministicEvents: obs?.dedupeDeterministicEvents !== false,
+    promptRules: [...(obs?.promptRules || []), ...(modeObs?.promptRules || [])],
+  };
+}
 
 function getValidObserverSlots(compiled: CompiledRuleset): Set<string> {
   const slots = new Set<string>();
@@ -62,6 +128,7 @@ export function buildObserverPrompt(
   newPassage: string
 ): { systemPrompt: string; userPrompt: string } {
   const obs = compiled.manifest.observer;
+  const eff = resolveEffectiveObserverConfig(compiled, store);
   const maxExtras = obs?.maxExtraJsonFields ?? 8;
   const extraEntries = Object.entries(obs?.extraJsonFields || {}).slice(0, maxExtras);
   const extraPromptBlock = extraEntries.length
@@ -72,22 +139,48 @@ export function buildObserverPrompt(
         })
         .join('\n')}`
     : '';
-  const rules = (obs?.promptRules || []).map((r) => `- ${r}`).join('\n');
+  const rules = eff.promptRules.map((r) => `- ${r}`).join('\n');
   const intents = (obs?.doIntentCategories || [])
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
-  const condKeys = (obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k));
-  const slotKeys = obs?.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
+  const condKeys = eff.trackConditions.filter((k) => compiled.conditionMap.has(k));
+  const slotKeys = eff.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
+  const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
+  const relKeys = eff.trackRelationships.filter((k) => validRelEdges.has(k));
+  const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
+  const trackKeys = eff.trackedTracks.filter((k) => validTracks.has(k));
+  const modeKeys = eff.suggestSceneMode ? Object.keys(compiled.manifest.sceneModes || {}) : [];
+  const curModeKey = store.stage.mode || '';
+
+  const schemaFields = [
+    '"actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }',
+    '"deltas": { ... }',
+    '"intent": null',
+    '"extras": {}',
+  ];
+  if (relKeys.length > 0) {
+    schemaFields.push('"relationshipDeltas": [{ "from": "<ActorName>", "to": "<ActorName>", "edgeType": "<edgeKey>", "delta": 0 }]');
+  }
+  if (trackKeys.length > 0) {
+    schemaFields.push('"trackDeltas": { "<trackKey>": 0 }');
+  }
+  if (modeKeys.length > 0) {
+    schemaFields.push('"suggestedMode": null');
+  }
+
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
-    `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
+    `Tracked resources: ${eff.trackedResources.join(', ')}.`,
     condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
     slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
+    relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
+    trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
+    modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
     extraPromptBlock,
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
-    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }, "deltas": { ... }, "intent": null, "extras": {} }.',
+    `Return ONLY valid JSON: { ${schemaFields.join(', ')} }.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -97,9 +190,14 @@ export function buildObserverPrompt(
     .filter((a) => a.inScene)
     .map((a) => `${a.name} (${a.role})`)
     .join(', ');
+  const recentDet = eff.dedupeDeterministicEvents ? (store.ui.recentDeterministicEvents || []) : [];
+  const dedupeLine = recentDet.length > 0
+    ? `Already applied by engine this turn (do NOT re-apply these deltas): ${recentDet.map((e) => e.summary).join('; ')}.`
+    : '';
   let userPrompt = [
     actor ? `Active character: ${actor.name}` : '',
     castList ? `Cast in scene: ${castList}` : '',
+    dedupeLine,
     prevContext ? `Previous context:\n${prevContext}` : '',
     `New passage:\n${newPassage}`,
   ]
@@ -131,24 +229,46 @@ export interface ParsedActorDeltaEntry {
   repairSlots?: string[];
 }
 
+export interface ParsedRelationshipDelta {
+  from: string;
+  to: string;
+  edgeType: string;
+  delta: number;
+}
+
 export function parseAndClampObserverJson(
   compiled: CompiledRuleset,
-  _store: StoreState,
+  store: StoreState,
   rawJson: string
 ): {
   deltas: Record<string, number>;
   actorDeltas: Record<string, ParsedActorDeltaEntry>;
+  relationshipDeltas: ParsedRelationshipDelta[];
+  trackDeltas: Record<string, number>;
+  suggestedMode: string | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
 } {
   const obs = compiled.manifest.observer;
-  const tracked = new Set(obs?.trackedResources || []);
-  const allowedConds = new Set((obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k)));
-  const allowedSlots = obs?.trackSlotDamage ? getValidObserverSlots(compiled) : new Set<string>();
-  const maxDelta = typeof obs?.maxDeltaPerTurn === 'number' && obs.maxDeltaPerTurn > 0 ? obs.maxDeltaPerTurn : 999;
+  const eff = resolveEffectiveObserverConfig(compiled, store);
+  const tracked = new Set(eff.trackedResources);
+  const allowedConds = new Set(eff.trackConditions.filter((k) => compiled.conditionMap.has(k)));
+  const allowedSlots = eff.trackSlotDamage ? getValidObserverSlots(compiled) : new Set<string>();
+  const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
+  const allowedRelEdges = new Set(eff.trackRelationships.filter((k) => validRelEdges.has(k)));
+  const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
+  const allowedTracks = new Set(eff.trackedTracks.filter((k) => validTracks.has(k)));
+  const maxDelta = eff.maxDeltaPerTurn;
+  const maxRelDelta = eff.maxRelationshipDeltaPerTurn;
+  const maxTrackDelta = eff.maxTrackDeltaPerTurn;
   const clamp = (n: number) => Math.max(-maxDelta, Math.min(maxDelta, Math.round(n)));
+  const clampRel = (n: number) => Math.max(-maxRelDelta, Math.min(maxRelDelta, Math.round(n)));
+  const clampTrack = (n: number) => Math.max(-maxTrackDelta, Math.min(maxTrackDelta, Math.round(n)));
   const deltas: Record<string, number> = {};
   const actorDeltas: Record<string, ParsedActorDeltaEntry> = {};
+  const relationshipDeltas: ParsedRelationshipDelta[] = [];
+  const trackDeltas: Record<string, number> = {};
+  let suggestedMode: string | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
 
@@ -157,9 +277,11 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
   }
-  if (!parsed || typeof parsed !== 'object') return { deltas, actorDeltas, extras, intentCheckId };
+  if (!parsed || typeof parsed !== 'object') {
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
+  }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
     for (const [k, v] of Object.entries(parsed.deltas)) {
@@ -260,12 +382,49 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (Array.isArray(parsed.relationshipDeltas) && allowedRelEdges.size > 0) {
+    for (const rawEntry of parsed.relationshipDeltas) {
+      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      const from = String(rawEntry.from || '').trim();
+      const to = String(rawEntry.to || '').trim();
+      const edgeType = String(rawEntry.edgeType || '').trim();
+      const deltaNum = Number(rawEntry.delta);
+      if (!from || !to || from.toLowerCase() === to.toLowerCase()) continue;
+      if (!allowedRelEdges.has(edgeType)) continue;
+      if (!Number.isFinite(deltaNum)) continue;
+      const d = clampRel(deltaNum);
+      if (d === 0) continue;
+      relationshipDeltas.push({ from, to, edgeType, delta: d });
+    }
+  }
+
+  if (parsed.trackDeltas && typeof parsed.trackDeltas === 'object' && allowedTracks.size > 0) {
+    for (const [tk, rv] of Object.entries(parsed.trackDeltas)) {
+      if (!allowedTracks.has(tk)) continue;
+      const n = Number(rv);
+      if (!Number.isFinite(n)) continue;
+      const d = clampTrack(n);
+      if (d !== 0) trackDeltas[tk] = d;
+    }
+  }
+
+  if (eff.suggestSceneMode && typeof parsed.suggestedMode === 'string') {
+    const q = parsed.suggestedMode.trim().toLowerCase();
+    const modes = compiled.manifest.sceneModes || {};
+    const hit = Object.entries(modes).find(
+      ([k, d]) => k.toLowerCase() === q || String(d?.label || '').trim().toLowerCase() === q
+    );
+    if (hit && hit[0] !== (store.stage.mode || '')) {
+      suggestedMode = hit[0];
+    }
+  }
+
   if (typeof parsed.intent === 'string') {
     const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -277,12 +436,30 @@ export function applyObserverResult(
   applied: Array<{ actorId: string; actorName: string; resource: string; delta: number }>;
   changes: string[];
   cues: string[];
+  skippedDuplicates: string[];
   suggestedCheckId: string | null;
+  suggestedMode: string | null;
   summary: string;
 } {
+  const eff = resolveEffectiveObserverConfig(compiled, store);
+  const recent = eff.dedupeDeterministicEvents ? (store.ui.recentDeterministicEvents || []) : [];
   const applied: Array<{ actorId: string; actorName: string; resource: string; delta: number }> = [];
   const changes: string[] = [];
   const cues: string[] = [];
+  const skippedDuplicates: string[] = [];
+
+  const isDuplicateResourceDelta = (actorId: string, resource: string, delta: number): boolean => {
+    if (recent.length === 0 || delta === 0) return false;
+    const sign = Math.sign(delta);
+    return recent.some(
+      (e) =>
+        e.kind === 'resource' &&
+        e.actorId === actorId &&
+        e.key === resource &&
+        typeof e.delta === 'number' &&
+        Math.sign(e.delta) === sign
+    );
+  };
 
   const actorKeys = Object.keys(parsed.actorDeltas || {});
   if (actorKeys.length > 0) {
@@ -294,11 +471,15 @@ export function applyObserverResult(
       const entry = parsed.actorDeltas[aKey];
       for (const [resource, delta] of Object.entries(entry.deltas)) {
         if (!delta) continue;
+        if (isDuplicateResourceDelta(target.id, resource, delta)) {
+          skippedDuplicates.push(`${target.name} ${resource} ${delta >= 0 ? `+${delta}` : delta}`);
+          continue;
+        }
         const tx = applyResourceDelta(
           compiled,
           store,
           { targetId: target.id, resource, delta, sourceTag: entry.sourceTag || 'observer' },
-          { rng: opts.rng }
+          { rng: opts.rng, fromObserver: true }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
         changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
@@ -332,16 +513,76 @@ export function applyObserverResult(
     if (target) {
       for (const [resource, delta] of Object.entries(parsed.deltas || {})) {
         if (!delta) continue;
+        if (isDuplicateResourceDelta(target.id, resource, delta)) {
+          skippedDuplicates.push(`${target.name} ${resource} ${delta >= 0 ? `+${delta}` : delta}`);
+          continue;
+        }
         const tx = applyResourceDelta(
           compiled,
           store,
           { targetId: target.id, resource, delta, sourceTag: 'observer' },
-          { rng: opts.rng }
+          { rng: opts.rng, fromObserver: true }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
         changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
       }
+    }
+  }
+
+  if (Array.isArray(parsed.relationshipDeltas) && parsed.relationshipDeltas.length > 0) {
+    const inSceneActors = Object.values(store.actors).filter((a) => a.inScene);
+    for (const entry of parsed.relationshipDeltas) {
+      const fLow = entry.from.toLowerCase();
+      const tLow = entry.to.toLowerCase();
+      const fromActor = inSceneActors.find((a) => a.id.toLowerCase() === fLow || a.name.toLowerCase() === fLow);
+      const toActor = inSceneActors.find((a) => a.id.toLowerCase() === tLow || a.name.toLowerCase() === tLow);
+      if (!fromActor || !toActor || fromActor.id === toActor.id) continue;
+      deltaRelationshipEdge(compiled, store, entry.edgeType, fromActor.id, toActor.id, entry.delta);
+      changes.push(`${fromActor.name}→${toActor.name} ${entry.edgeType} ${entry.delta >= 0 ? `+${entry.delta}` : entry.delta}`);
+    }
+  }
+
+  if (parsed.trackDeltas && Object.keys(parsed.trackDeltas).length > 0) {
+    for (const [trackKey, delta] of Object.entries(parsed.trackDeltas)) {
+      if (!delta) continue;
+      const tDef = (compiled.manifest.tracks || []).find((t) => t.key === trackKey);
+      const prevVal = store.tracks[trackKey] ?? 0;
+      const nextVal = tickTrack(compiled, store, trackKey, delta);
+      if (nextVal !== prevVal) {
+        const diff = nextVal - prevVal;
+        changes.push(`track ${trackKey} ${diff >= 0 ? `+${diff}` : diff} (${nextVal})`);
+      }
+      const maxVal =
+        tDef?.style === 'clock' && typeof tDef.segments === 'number'
+          ? tDef.segments
+          : tDef?.style === 'progress' && typeof tDef.boxes === 'number'
+            ? tDef.boxes * (tDef.ticksPerBox || 4)
+            : tDef?.style === 'discrete_boxes' && Array.isArray(tDef.boxValues)
+              ? tDef.boxValues.length
+              : (tDef?.segments ?? tDef?.boxes ?? 0);
+      if (maxVal > 0 && prevVal < maxVal && nextVal >= maxVal && Array.isArray(tDef?.onFull) && tDef.onFull.length > 0) {
+        const activeActor = store.actors[store.activeActorId];
+        const hookRes = executeHookActions(
+          compiled,
+          store,
+          tDef.onFull,
+          { actor: activeActor, self: activeActor, world: store.world, stage: store.stage },
+          { rng: opts.rng, applyResourceDelta }
+        );
+        cues.push(...hookRes.cues);
+      }
+    }
+  }
+
+  const suggestedMode = parsed.suggestedMode || null;
+  if (suggestedMode && compiled.manifest.sceneModes?.[suggestedMode] && suggestedMode !== (store.stage.mode || '')) {
+    if (eff.autoSwitchMode) {
+      const mRes = setSceneMode(compiled, store, suggestedMode, { rng: opts.rng });
+      if (mRes.ok && mRes.changed) changes.push(`mode → ${mRes.label}`);
+    } else {
+      store.ui.suggestedSceneMode = suggestedMode;
+      cues.push(`Suggested mode: /mode ${suggestedMode}`);
     }
   }
 
@@ -375,8 +616,12 @@ export function applyObserverResult(
     ? `Observer: ${changes.join(', ')}${suggestedCheckId ? ` (intent: /roll ${suggestedCheckId})` : ''}`
     : suggestedCheckId
       ? `Observer: suggested roll /roll ${suggestedCheckId}`
-      : 'Observer: no state changes detected.';
-  return { applied, changes, cues, suggestedCheckId, summary };
+      : suggestedMode && !eff.autoSwitchMode
+        ? `Observer: suggested mode /mode ${suggestedMode}`
+        : skippedDuplicates.length > 0
+          ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+          : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, summary };
 }
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {

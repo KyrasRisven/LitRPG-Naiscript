@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.52
+version: 0.1.53
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798677540018
+updatedAt: 1798677721556
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798677540018
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.52';
-const MANIFEST_SCHEMA_VERSION = 5;
+const INTERPRETER_VERSION = '0.1.53';
+const MANIFEST_SCHEMA_VERSION = 6;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1997,6 +1997,60 @@ function validateManifest(
     validateModeList(`restraint.${rk}.narrative`, rDef.narrative?.modes);
     validateModeList(`restraint.${rk}.lock.narrative`, rDef.lock?.narrative?.modes);
   }
+  const relEdgeKeys = new Set((m.relationships?.edgeTypes || []).map((e) => e.key));
+  const trackDefKeys = new Set((m.tracks || []).map((t) => t.key));
+  const validateObserverBlock = (owner        , cfg     ) => {
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      errors.push(`${owner} must be a plain object.`);
+      return;
+    }
+    for (const bKey of [
+      'enabled',
+      'trackSlotDamage',
+      'suggestSceneMode',
+      'autoSwitchMode',
+      'suppressDamagePoolDeltas',
+      'dedupeDeterministicEvents',
+    ]) {
+      if (cfg[bKey] !== undefined && typeof cfg[bKey] !== 'boolean') {
+        errors.push(`${owner}.${bKey} must be a boolean.`);
+      }
+    }
+    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn']) {
+      if (cfg[nKey] !== undefined && (typeof cfg[nKey] !== 'number' || !Number.isFinite(cfg[nKey]) || cfg[nKey] <= 0)) {
+        errors.push(`${owner}.${nKey} must be a positive finite number.`);
+      }
+    }
+    for (const aKey of ['trackedResources', 'trackConditions', 'trackRelationships', 'trackedTracks', 'promptRules']) {
+      if (cfg[aKey] !== undefined) {
+        if (!Array.isArray(cfg[aKey]) || cfg[aKey].some((v     ) => typeof v !== 'string' || !v.trim())) {
+          errors.push(`${owner}.${aKey} must be an array of non-empty strings.`);
+        }
+      }
+    }
+    if (Array.isArray(cfg.trackRelationships) && relEdgeKeys.size > 0) {
+      for (const ek of cfg.trackRelationships) {
+        if (typeof ek === 'string' && !relEdgeKeys.has(ek)) {
+          errors.push(`${owner}.trackRelationships references unknown edgeType '${ek}'.`);
+        }
+      }
+    }
+    if (Array.isArray(cfg.trackedTracks) && trackDefKeys.size > 0) {
+      for (const tk of cfg.trackedTracks) {
+        if (typeof tk === 'string' && !trackDefKeys.has(tk)) {
+          errors.push(`${owner}.trackedTracks references unknown track '${tk}'.`);
+        }
+      }
+    }
+  };
+  if (m.observer) {
+    validateObserverBlock('observer', m.observer);
+  }
+  for (const [mKey, mDef] of Object.entries(m.sceneModes || {})) {
+    if (mDef && mDef.observer !== undefined) {
+      validateObserverBlock(`sceneModes.${mKey}.observer`, mDef.observer);
+    }
+  }
   for (const sf of m.stage?.fields || []) {
     validateModeList(`stage.field.${sf.key}.narrative`, sf.narrative?.modes);
   }
@@ -3254,6 +3308,8 @@ function createInitialStore(
         compiled.manifest.aiTurnPlanner && compiled.manifest.aiTurnPlanner.enabledByDefault !== false
       ),
       pendingTurnPlan: null,
+      suggestedSceneMode: null,
+      recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
@@ -3497,6 +3553,12 @@ function deserializeStoreFromStorage(
             typeof parsed.ui.aiPlannerEnabled === 'boolean'
               ? parsed.ui.aiPlannerEnabled
               : Boolean(base.ui.aiPlannerEnabled),
+          suggestedSceneMode:
+            typeof parsed.ui.suggestedSceneMode === 'string' &&
+            Boolean(compiled.manifest.sceneModes?.[parsed.ui.suggestedSceneMode])
+              ? parsed.ui.suggestedSceneMode
+              : null,
+          recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
@@ -4843,11 +4905,30 @@ function convertCurrency(
  * 5. onMaxCycle (if res >= max)
  * 6. defeatConditions[] sorted descending by priority
  */
+function recordDeterministicEvent(
+  store            ,
+  entry
+
+)       {
+  if (!store.ui) return;
+  if (!Array.isArray(store.ui.recentDeterministicEvents)) {
+    store.ui.recentDeterministicEvents = [];
+  }
+  store.ui.recentDeterministicEvents.push(entry);
+  if (store.ui.recentDeterministicEvents.length > 12) {
+    store.ui.recentDeterministicEvents.splice(0, store.ui.recentDeterministicEvents.length - 12);
+  }
+}
+function clearDeterministicEvents(store            )       {
+  if (store.ui) {
+    store.ui.recentDeterministicEvents = [];
+  }
+}
 function applyResourceDelta(
   compiled                 ,
   store            ,
   txInput                 ,
-  deps                                                           = {}
+  deps                                                                                   = {}
 )                   {
   const rng = deps.rng ?? createRng();
   const depth = deps.depth ?? 0;
@@ -5025,6 +5106,19 @@ function applyResourceDelta(
   } else {
     actor.res[tx.resource] = nextRaw;
     out.appliedDelta = remaining;
+  }
+
+  if (!deps.fromObserver && tx.sourceTag !== 'observer' && out.appliedDelta !== 0) {
+    const sign = out.appliedDelta >= 0 ? '+' : '';
+    const tagPart = tx.sourceTag ? ` (${tx.sourceTag})` : '';
+    recordDeterministicEvent(store, {
+      kind: 'resource',
+      actorId: actor.id,
+      actorName: actor.name,
+      key: tx.resource,
+      delta: out.appliedDelta,
+      summary: `${actor.name} ${tx.resource} ${sign}${out.appliedDelta}${tagPart}`,
+    });
   }
 
   store.stateRev++;
@@ -8954,6 +9048,7 @@ function setSceneMode(
   }
   const [resolvedKey, nextDef] = matchedEntry;
   if (prevMode === resolvedKey && !opts.force) {
+    store.ui.suggestedSceneMode = null;
     return {
       ok: true,
       changed: false,
@@ -8975,6 +9070,7 @@ function setSceneMode(
   }
 
   store.stage.mode = resolvedKey;
+  store.ui.suggestedSceneMode = null;
 
   if (nextDef.roundScale) {
     setStageRoundScale(compiled, store, nextDef.roundScale);
@@ -12444,6 +12540,53 @@ function buildAuthorNoteBlock(
 }
 
 // ---- narrative/observer.ts ----
+function resolveEffectiveObserverConfig(
+  compiled                 ,
+  store
+)                          {
+  const obs = compiled.manifest.observer;
+  const activeMode = getActiveSceneMode(compiled, store);
+  const modeObs = activeMode?.def.observer;
+
+  const baseResources = modeObs?.trackedResources ?? obs?.trackedResources ?? [];
+  const trackedResources = modeObs?.suppressDamagePoolDeltas
+    ? baseResources.filter((key) => {
+        const rDef = (compiled.manifest.resources || []).find((r) => r.key === key);
+        return !(rDef?.isDamagePool === true || key === 'stress');
+      })
+    : [...baseResources];
+
+  const maxDeltaRaw = modeObs?.maxDeltaPerTurn ?? obs?.maxDeltaPerTurn;
+  const maxRelRaw = modeObs?.maxRelationshipDeltaPerTurn ?? obs?.maxRelationshipDeltaPerTurn;
+  const maxTrackRaw = modeObs?.maxTrackDeltaPerTurn ?? obs?.maxTrackDeltaPerTurn;
+
+  return {
+    enabled: modeObs?.enabled !== false,
+    trackedResources,
+    trackConditions: [...(modeObs?.trackConditions ?? obs?.trackConditions ?? [])],
+    trackSlotDamage: modeObs?.trackSlotDamage ?? Boolean(obs?.trackSlotDamage),
+    trackRelationships:
+      compiled.featureFlags?.relationships !== false
+        ? [...(modeObs?.trackRelationships ?? obs?.trackRelationships ?? [])]
+        : [],
+    trackedTracks:
+      compiled.featureFlags?.tracks !== false
+        ? [...(modeObs?.trackedTracks ?? obs?.trackedTracks ?? [])]
+        : [],
+    maxDeltaPerTurn: typeof maxDeltaRaw === 'number' && maxDeltaRaw > 0 ? maxDeltaRaw : 999,
+    maxRelationshipDeltaPerTurn: typeof maxRelRaw === 'number' && maxRelRaw > 0 ? maxRelRaw : 2,
+    maxTrackDeltaPerTurn: typeof maxTrackRaw === 'number' && maxTrackRaw > 0 ? maxTrackRaw : 2,
+    suggestSceneMode:
+      Boolean(compiled.featureFlags?.sceneModes) &&
+      (modeObs?.suggestSceneMode ?? Boolean(obs?.suggestSceneMode)),
+    autoSwitchMode:
+      Boolean(compiled.featureFlags?.sceneModes) &&
+      (modeObs?.autoSwitchMode ?? Boolean(obs?.autoSwitchMode)),
+    dedupeDeterministicEvents: obs?.dedupeDeterministicEvents !== false,
+    promptRules: [...(obs?.promptRules || []), ...(modeObs?.promptRules || [])],
+  };
+}
+
 function getValidObserverSlots(compiled                 )              {
   const slots = new Set        ();
   for (const g of compiled.manifest.equipment?.slotGroups || []) {
@@ -12501,6 +12644,7 @@ function buildObserverPrompt(
   newPassage
 )                                               {
   const obs = compiled.manifest.observer;
+  const eff = resolveEffectiveObserverConfig(compiled, store);
   const maxExtras = obs?.maxExtraJsonFields ?? 8;
   const extraEntries = Object.entries(obs?.extraJsonFields || {}).slice(0, maxExtras);
   const extraPromptBlock = extraEntries.length
@@ -12511,22 +12655,48 @@ function buildObserverPrompt(
         })
         .join('\n')}`
     : '';
-  const rules = (obs?.promptRules || []).map((r) => `- ${r}`).join('\n');
+  const rules = eff.promptRules.map((r) => `- ${r}`).join('\n');
   const intents = (obs?.doIntentCategories || [])
     .map((c) => `- ${c.key}: ${c.description}`)
     .join('\n');
 
-  const condKeys = (obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k));
-  const slotKeys = obs?.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
+  const condKeys = eff.trackConditions.filter((k) => compiled.conditionMap.has(k));
+  const slotKeys = eff.trackSlotDamage ? Array.from(getValidObserverSlots(compiled)) : [];
+  const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
+  const relKeys = eff.trackRelationships.filter((k) => validRelEdges.has(k));
+  const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
+  const trackKeys = eff.trackedTracks.filter((k) => validTracks.has(k));
+  const modeKeys = eff.suggestSceneMode ? Object.keys(compiled.manifest.sceneModes || {}) : [];
+  const curModeKey = store.stage.mode || '';
+
+  const schemaFields = [
+    '"actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }',
+    '"deltas": { ... }',
+    '"intent": null',
+    '"extras": {}',
+  ];
+  if (relKeys.length > 0) {
+    schemaFields.push('"relationshipDeltas": [{ "from": "<ActorName>", "to": "<ActorName>", "edgeType": "<edgeKey>", "delta": 0 }]');
+  }
+  if (trackKeys.length > 0) {
+    schemaFields.push('"trackDeltas": { "<trackKey>": 0 }');
+  }
+  if (modeKeys.length > 0) {
+    schemaFields.push('"suggestedMode": null');
+  }
+
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
-    `Tracked resources: ${(obs?.trackedResources || []).join(', ')}.`,
+    `Tracked resources: ${eff.trackedResources.join(', ')}.`,
     condKeys.length ? `Allowed conditions (addConditions / removeConditions): ${condKeys.join(', ')}.` : '',
     slotKeys.length ? `Allowed equipment slots (damageSlots / repairSlots): ${slotKeys.join(', ')}.` : '',
+    relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
+    trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
+    modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
     extraPromptBlock,
     intents ? `Intent categories:\n${intents}` : '',
     rules ? `Rules:\n${rules}` : '',
-    'Return ONLY valid JSON: { "actorDeltas": { "<ActorName>": { "<resource>": 0, "sourceTag": "", "addConditions": [], "removeConditions": [], "damageSlots": [], "repairSlots": [] } }, "deltas": { ... }, "intent": null, "extras": {} }.',
+    `Return ONLY valid JSON: { ${schemaFields.join(', ')} }.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -12536,9 +12706,14 @@ function buildObserverPrompt(
     .filter((a) => a.inScene)
     .map((a) => `${a.name} (${a.role})`)
     .join(', ');
+  const recentDet = eff.dedupeDeterministicEvents ? (store.ui.recentDeterministicEvents || []) : [];
+  const dedupeLine = recentDet.length > 0
+    ? `Already applied by engine this turn (do NOT re-apply these deltas): ${recentDet.map((e) => e.summary).join('; ')}.`
+    : '';
   let userPrompt = [
     actor ? `Active character: ${actor.name}` : '',
     castList ? `Cast in scene: ${castList}` : '',
+    dedupeLine,
     prevContext ? `Previous context:\n${prevContext}` : '',
     `New passage:\n${newPassage}`,
   ]
@@ -12562,19 +12737,31 @@ function buildObserverPrompt(
 }
 function parseAndClampObserverJson(
   compiled                 ,
-  _store            ,
+  store            ,
   rawJson
 )
 
   {
   const obs = compiled.manifest.observer;
-  const tracked = new Set(obs?.trackedResources || []);
-  const allowedConds = new Set((obs?.trackConditions || []).filter((k) => compiled.conditionMap.has(k)));
-  const allowedSlots = obs?.trackSlotDamage ? getValidObserverSlots(compiled) : new Set        ();
-  const maxDelta = typeof obs?.maxDeltaPerTurn === 'number' && obs.maxDeltaPerTurn > 0 ? obs.maxDeltaPerTurn : 999;
+  const eff = resolveEffectiveObserverConfig(compiled, store);
+  const tracked = new Set(eff.trackedResources);
+  const allowedConds = new Set(eff.trackConditions.filter((k) => compiled.conditionMap.has(k)));
+  const allowedSlots = eff.trackSlotDamage ? getValidObserverSlots(compiled) : new Set        ();
+  const validRelEdges = new Set((compiled.manifest.relationships?.edgeTypes || []).map((e) => e.key));
+  const allowedRelEdges = new Set(eff.trackRelationships.filter((k) => validRelEdges.has(k)));
+  const validTracks = new Set((compiled.manifest.tracks || []).map((t) => t.key));
+  const allowedTracks = new Set(eff.trackedTracks.filter((k) => validTracks.has(k)));
+  const maxDelta = eff.maxDeltaPerTurn;
+  const maxRelDelta = eff.maxRelationshipDeltaPerTurn;
+  const maxTrackDelta = eff.maxTrackDeltaPerTurn;
   const clamp = (n        ) => Math.max(-maxDelta, Math.min(maxDelta, Math.round(n)));
+  const clampRel = (n        ) => Math.max(-maxRelDelta, Math.min(maxRelDelta, Math.round(n)));
+  const clampTrack = (n        ) => Math.max(-maxTrackDelta, Math.min(maxTrackDelta, Math.round(n)));
   const deltas                         = {};
   const actorDeltas                                        = {};
+  const relationshipDeltas                            = [];
+  const trackDeltas                         = {};
+  let suggestedMode                = null;
   const extras                      = {};
   let intentCheckId                = null;
 
@@ -12583,9 +12770,11 @@ function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
   }
-  if (!parsed || typeof parsed !== 'object') return { deltas, actorDeltas, extras, intentCheckId };
+  if (!parsed || typeof parsed !== 'object') {
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
+  }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
     for (const [k, v] of Object.entries(parsed.deltas)) {
@@ -12686,12 +12875,49 @@ function parseAndClampObserverJson(
     }
   }
 
+  if (Array.isArray(parsed.relationshipDeltas) && allowedRelEdges.size > 0) {
+    for (const rawEntry of parsed.relationshipDeltas) {
+      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      const from = String(rawEntry.from || '').trim();
+      const to = String(rawEntry.to || '').trim();
+      const edgeType = String(rawEntry.edgeType || '').trim();
+      const deltaNum = Number(rawEntry.delta);
+      if (!from || !to || from.toLowerCase() === to.toLowerCase()) continue;
+      if (!allowedRelEdges.has(edgeType)) continue;
+      if (!Number.isFinite(deltaNum)) continue;
+      const d = clampRel(deltaNum);
+      if (d === 0) continue;
+      relationshipDeltas.push({ from, to, edgeType, delta: d });
+    }
+  }
+
+  if (parsed.trackDeltas && typeof parsed.trackDeltas === 'object' && allowedTracks.size > 0) {
+    for (const [tk, rv] of Object.entries(parsed.trackDeltas)) {
+      if (!allowedTracks.has(tk)) continue;
+      const n = Number(rv);
+      if (!Number.isFinite(n)) continue;
+      const d = clampTrack(n);
+      if (d !== 0) trackDeltas[tk] = d;
+    }
+  }
+
+  if (eff.suggestSceneMode && typeof parsed.suggestedMode === 'string') {
+    const q = parsed.suggestedMode.trim().toLowerCase();
+    const modes = compiled.manifest.sceneModes || {};
+    const hit = Object.entries(modes).find(
+      ([k, d]) => k.toLowerCase() === q || String(d?.label || '').trim().toLowerCase() === q
+    );
+    if (hit && hit[0] !== (store.stage.mode || '')) {
+      suggestedMode = hit[0];
+    }
+  }
+
   if (typeof parsed.intent === 'string') {
     const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, suggestedMode, extras, intentCheckId };
 }
 function applyObserverResult(
   compiled                 ,
@@ -12701,9 +12927,25 @@ function applyObserverResult(
 )
 
   {
+  const eff = resolveEffectiveObserverConfig(compiled, store);
+  const recent = eff.dedupeDeterministicEvents ? (store.ui.recentDeterministicEvents || []) : [];
   const applied                                                                                 = [];
   const changes           = [];
   const cues           = [];
+  const skippedDuplicates           = [];
+
+  const isDuplicateResourceDelta = (actorId        , resource        , delta        )          => {
+    if (recent.length === 0 || delta === 0) return false;
+    const sign = Math.sign(delta);
+    return recent.some(
+      (e) =>
+        e.kind === 'resource' &&
+        e.actorId === actorId &&
+        e.key === resource &&
+        typeof e.delta === 'number' &&
+        Math.sign(e.delta) === sign
+    );
+  };
 
   const actorKeys = Object.keys(parsed.actorDeltas || {});
   if (actorKeys.length > 0) {
@@ -12715,11 +12957,15 @@ function applyObserverResult(
       const entry = parsed.actorDeltas[aKey];
       for (const [resource, delta] of Object.entries(entry.deltas)) {
         if (!delta) continue;
+        if (isDuplicateResourceDelta(target.id, resource, delta)) {
+          skippedDuplicates.push(`${target.name} ${resource} ${delta >= 0 ? `+${delta}` : delta}`);
+          continue;
+        }
         const tx = applyResourceDelta(
           compiled,
           store,
           { targetId: target.id, resource, delta, sourceTag: entry.sourceTag || 'observer' },
-          { rng: opts.rng }
+          { rng: opts.rng, fromObserver: true }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
         changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
@@ -12753,16 +12999,76 @@ function applyObserverResult(
     if (target) {
       for (const [resource, delta] of Object.entries(parsed.deltas || {})) {
         if (!delta) continue;
+        if (isDuplicateResourceDelta(target.id, resource, delta)) {
+          skippedDuplicates.push(`${target.name} ${resource} ${delta >= 0 ? `+${delta}` : delta}`);
+          continue;
+        }
         const tx = applyResourceDelta(
           compiled,
           store,
           { targetId: target.id, resource, delta, sourceTag: 'observer' },
-          { rng: opts.rng }
+          { rng: opts.rng, fromObserver: true }
         );
         applied.push({ actorId: target.id, actorName: target.name, resource, delta: tx.appliedDelta });
         changes.push(`${target.name} ${resource} ${tx.appliedDelta >= 0 ? `+${tx.appliedDelta}` : tx.appliedDelta}`);
         cues.push(...tx.cues);
       }
+    }
+  }
+
+  if (Array.isArray(parsed.relationshipDeltas) && parsed.relationshipDeltas.length > 0) {
+    const inSceneActors = Object.values(store.actors).filter((a) => a.inScene);
+    for (const entry of parsed.relationshipDeltas) {
+      const fLow = entry.from.toLowerCase();
+      const tLow = entry.to.toLowerCase();
+      const fromActor = inSceneActors.find((a) => a.id.toLowerCase() === fLow || a.name.toLowerCase() === fLow);
+      const toActor = inSceneActors.find((a) => a.id.toLowerCase() === tLow || a.name.toLowerCase() === tLow);
+      if (!fromActor || !toActor || fromActor.id === toActor.id) continue;
+      deltaRelationshipEdge(compiled, store, entry.edgeType, fromActor.id, toActor.id, entry.delta);
+      changes.push(`${fromActor.name}→${toActor.name} ${entry.edgeType} ${entry.delta >= 0 ? `+${entry.delta}` : entry.delta}`);
+    }
+  }
+
+  if (parsed.trackDeltas && Object.keys(parsed.trackDeltas).length > 0) {
+    for (const [trackKey, delta] of Object.entries(parsed.trackDeltas)) {
+      if (!delta) continue;
+      const tDef = (compiled.manifest.tracks || []).find((t) => t.key === trackKey);
+      const prevVal = store.tracks[trackKey] ?? 0;
+      const nextVal = tickTrack(compiled, store, trackKey, delta);
+      if (nextVal !== prevVal) {
+        const diff = nextVal - prevVal;
+        changes.push(`track ${trackKey} ${diff >= 0 ? `+${diff}` : diff} (${nextVal})`);
+      }
+      const maxVal =
+        tDef?.style === 'clock' && typeof tDef.segments === 'number'
+          ? tDef.segments
+          : tDef?.style === 'progress' && typeof tDef.boxes === 'number'
+            ? tDef.boxes * (tDef.ticksPerBox || 4)
+            : tDef?.style === 'discrete_boxes' && Array.isArray(tDef.boxValues)
+              ? tDef.boxValues.length
+              : (tDef?.segments ?? tDef?.boxes ?? 0);
+      if (maxVal > 0 && prevVal < maxVal && nextVal >= maxVal && Array.isArray(tDef?.onFull) && tDef.onFull.length > 0) {
+        const activeActor = store.actors[store.activeActorId];
+        const hookRes = executeHookActions(
+          compiled,
+          store,
+          tDef.onFull,
+          { actor: activeActor, self: activeActor, world: store.world, stage: store.stage },
+          { rng: opts.rng, applyResourceDelta }
+        );
+        cues.push(...hookRes.cues);
+      }
+    }
+  }
+
+  const suggestedMode = parsed.suggestedMode || null;
+  if (suggestedMode && compiled.manifest.sceneModes?.[suggestedMode] && suggestedMode !== (store.stage.mode || '')) {
+    if (eff.autoSwitchMode) {
+      const mRes = setSceneMode(compiled, store, suggestedMode, { rng: opts.rng });
+      if (mRes.ok && mRes.changed) changes.push(`mode → ${mRes.label}`);
+    } else {
+      store.ui.suggestedSceneMode = suggestedMode;
+      cues.push(`Suggested mode: /mode ${suggestedMode}`);
     }
   }
 
@@ -12796,8 +13102,12 @@ function applyObserverResult(
     ? `Observer: ${changes.join(', ')}${suggestedCheckId ? ` (intent: /roll ${suggestedCheckId})` : ''}`
     : suggestedCheckId
       ? `Observer: suggested roll /roll ${suggestedCheckId}`
-      : 'Observer: no state changes detected.';
-  return { applied, changes, cues, suggestedCheckId, summary };
+      : suggestedMode && !eff.autoSwitchMode
+        ? `Observer: suggested mode /mode ${suggestedMode}`
+        : skippedDuplicates.length > 0
+          ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+          : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, summary };
 }
 function createAutoStopGuard(compiled                 )                                         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
@@ -14433,6 +14743,33 @@ function renderSidebarHeader(
           { marginBottom: '4px' }
         )
       );
+      const sugKey = store.ui.suggestedSceneMode;
+      const sugDef = sugKey ? compiled.manifest.sceneModes?.[sugKey] : undefined;
+      if (sugKey && sugDef && sugKey !== activeMode?.key) {
+        out.push(
+          uiBox(
+            [
+              uiRow(
+                [
+                  uiText(`Switch mode to ${sugDef.label}?`, { fontSize: UI_FONT.xs, flex: '1' }),
+                  uiBtn('Switch', () => actions.onSetSceneMode?.(sugKey), {
+                    ...UI_THEME.accentBtn,
+                    fontSize: UI_FONT.xxs,
+                    padding: '1px 5px',
+                  }),
+                  uiBtn('✕', () => actions.onDismissSuggestedMode?.(), {
+                    ...UI_THEME.secondaryBtn,
+                    fontSize: UI_FONT.xxs,
+                    padding: '1px 4px',
+                  }),
+                ],
+                { alignItems: 'center' }
+              ),
+            ],
+            UI_THEME.warnBox
+          )
+        );
+      }
     }
   }
 
@@ -15610,7 +15947,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',
@@ -16684,6 +17021,9 @@ async function registerInterpreterHost(
 
   async function runObserverPass(passageOverride         )                                            {
     if (observerRunning) return { ok: false, message: 'Observer pass already running.' };
+    if (!resolveEffectiveObserverConfig(compiled, store).enabled) {
+      return { ok: true, message: 'Observer disabled in current scene mode.' };
+    }
     if (typeof hostApi?.v1?.generate !== 'function') {
       return { ok: false, message: 'Observer unavailable: api.v1.generate is not provided by this host.' };
     }
@@ -16718,6 +17058,9 @@ async function registerInterpreterHost(
       const hasChanges =
         Object.keys(parsed.actorDeltas).length > 0 ||
         Object.keys(parsed.deltas).length > 0 ||
+        parsed.relationshipDeltas.length > 0 ||
+        Object.keys(parsed.trackDeltas).length > 0 ||
+        Boolean(parsed.suggestedMode) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
@@ -17275,6 +17618,11 @@ async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
+    onDismissSuggestedMode: async () => {
+      store.ui.suggestedSceneMode = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
     onRollEncounter: async () => {
       pushSnapshot(store);
       const res = rollStageEncounter(compiled, store);
@@ -17585,6 +17933,7 @@ async function registerInterpreterHost(
     if (store.ui.observerEnabled && !observerRunning) {
       await runObserverPass(params?.text);
     }
+    clearDeterministicEvents(store);
     if (store.turns?.active && store.turns.autoAdvance) {
       const tRes = advanceTurn(compiled, store);
       if (tRes.ok) appendLog(store, tRes.message);

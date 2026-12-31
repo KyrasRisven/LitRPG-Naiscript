@@ -431,6 +431,60 @@ export function validateManifest(
     validateModeList(`restraint.${rk}.narrative`, rDef.narrative?.modes);
     validateModeList(`restraint.${rk}.lock.narrative`, rDef.lock?.narrative?.modes);
   }
+  const relEdgeKeys = new Set((m.relationships?.edgeTypes || []).map((e) => e.key));
+  const trackDefKeys = new Set((m.tracks || []).map((t) => t.key));
+  const validateObserverBlock = (owner: string, cfg: any) => {
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      errors.push(`${owner} must be a plain object.`);
+      return;
+    }
+    for (const bKey of [
+      'enabled',
+      'trackSlotDamage',
+      'suggestSceneMode',
+      'autoSwitchMode',
+      'suppressDamagePoolDeltas',
+      'dedupeDeterministicEvents',
+    ]) {
+      if (cfg[bKey] !== undefined && typeof cfg[bKey] !== 'boolean') {
+        errors.push(`${owner}.${bKey} must be a boolean.`);
+      }
+    }
+    for (const nKey of ['maxDeltaPerTurn', 'maxRelationshipDeltaPerTurn', 'maxTrackDeltaPerTurn']) {
+      if (cfg[nKey] !== undefined && (typeof cfg[nKey] !== 'number' || !Number.isFinite(cfg[nKey]) || cfg[nKey] <= 0)) {
+        errors.push(`${owner}.${nKey} must be a positive finite number.`);
+      }
+    }
+    for (const aKey of ['trackedResources', 'trackConditions', 'trackRelationships', 'trackedTracks', 'promptRules']) {
+      if (cfg[aKey] !== undefined) {
+        if (!Array.isArray(cfg[aKey]) || cfg[aKey].some((v: any) => typeof v !== 'string' || !v.trim())) {
+          errors.push(`${owner}.${aKey} must be an array of non-empty strings.`);
+        }
+      }
+    }
+    if (Array.isArray(cfg.trackRelationships) && relEdgeKeys.size > 0) {
+      for (const ek of cfg.trackRelationships) {
+        if (typeof ek === 'string' && !relEdgeKeys.has(ek)) {
+          errors.push(`${owner}.trackRelationships references unknown edgeType '${ek}'.`);
+        }
+      }
+    }
+    if (Array.isArray(cfg.trackedTracks) && trackDefKeys.size > 0) {
+      for (const tk of cfg.trackedTracks) {
+        if (typeof tk === 'string' && !trackDefKeys.has(tk)) {
+          errors.push(`${owner}.trackedTracks references unknown track '${tk}'.`);
+        }
+      }
+    }
+  };
+  if (m.observer) {
+    validateObserverBlock('observer', m.observer);
+  }
+  for (const [mKey, mDef] of Object.entries(m.sceneModes || {})) {
+    if (mDef && mDef.observer !== undefined) {
+      validateObserverBlock(`sceneModes.${mKey}.observer`, mDef.observer);
+    }
+  }
   for (const sf of m.stage?.fields || []) {
     validateModeList(`stage.field.${sf.key}.narrative`, sf.narrative?.modes);
   }
