@@ -112,8 +112,16 @@ Recommended edge types (bounded `-5..5` or `0..10`):
 - **`rival`** — competitive edge (boosts tension and preferred combat targeting)
 
 #### Background Clocks
+- **`alarm`** *(clock, 4 segments)*: Combat/facility alert tracked by `combat`'s `observer.trackedTracks: ['alarm']`. Ticks on loud `struggle`, watch whistles, or blown stealth; `onFull` triggers reinforcements or `+2 social_heat`; resets when clearing or leaving the zone.
 - **`privacy_risk`** *(clock, 4–6 segments)*: Active in semi-public Social/Intimate scenes; emits qualitative `stateBands` (e.g., *Footsteps echo nearby*) and fires an interruption cue on `onFull`. Resets when moving to a `private` venue or passing a quiet `perception` check.
 - **`social_heat`** *(clock, 6 segments)*: Tracks gossip, scandal, or guards taking notice across scenes. Adds **`+1` to Social DCs per `2` segments**; decays by `1` per day of keeping a low profile, or clears via `coin` / `favor`.
+
+### 2.4 Actor Roles, Companion Sync & Context / UI Budgets
+
+- **4 Standard `roles`:** `pc` (player protagonist), `companion` (`companionSync.castDefaultRole` — allied cast with full continuity), `npc` (humanoid actors, merchants, rivals), `creature` (monsters, beasts, non-humanoid encounters).
+- **`companionSync`:** `timeTickOnWthMinutes: true`, `exposeWthWeatherAndDate: true`.
+- **NovelAI Context Budgets:** `maxMemoryChars: 1400`, `maxAnChars: 750`, `maxInSceneActors: 4`, `compactBodyAndRestraints: true`.
+- **UI Tabs & Node Budget:** 4 tabs (`play`, `sheet`, `body`, `world`/`system`) staying under the `< 120` UI node budget via `nodeBudget` caps and collapsible sections.
 
 ---
 
@@ -187,7 +195,7 @@ flowchart LR
   grace["Grace"] --> evasion["Evasion"]
   wits["Wits"] --> evasion
   grace --> tempo["Tempo"]
-  wits["Wits"] --> tempo
+  wits --> tempo
   resolve["Resolve"] --> poise["Poise"]
   allure["Allure"] --> poise
   allure --> magnetism["Magnetism"]
@@ -297,12 +305,12 @@ Standardized keys used across hooks, `aiTurnPlanner.actionLocks`, `defeatConditi
 
 Each character selects **1 Core Path** representing their reliable combat/utility backbone. Instead of a 40-node branching tree, progression uses **compact milestone picks at Levels 1, 3, 5, and 7** (plus **9, 12, 15, 18** for long novels): **1 pick per milestone** from **2–3 signature `PowerDef` options**, plus an optional **`subclasses` specialization at Level 3**.
 
-| Core Path | Primary Stats | Setting Flavor Examples *(Fantasy / Sci-Fi / Modern)* | Lv. 1 / 3 / 5 / 7 Signature `PowerDef` Roles |
-| --- | --- | --- | --- |
-| **Vanguard** | `might`, `vigor` | Knight / Marine / Enforcer | Guard stance · Power cleave/breach · Grapple lockdown · Unbreakable poise |
-| **Shadow** | `grace`, `wits` | Rogue / Infiltrator / Operative | Ambush/feint · Quick slip/disarm · Covert sabotage · Escape artist |
-| **Specialist** | `wits`, `resolve` | Arcanist / Hacker / Tactician | Tactical burst · Control/bind tool · Analysis/counter · Area/mode override |
-| **Courtier** | `allure`, `resolve` | Bard / Envoy / Fixer | Disarming opener · Leverage/parley boost · Composure shield · Velvet command |
+| Core Path | Primary Stats | Setting Flavor *(Fantasy / Sci-Fi / Modern)* | Starter Skills | Lv. 1 / 3 / 5 / 7 Signature `PowerDef`s *(all `stamina`-fueled)* |
+| --- | --- | --- | --- | --- |
+| **Vanguard** | `might`, `vigor` | Knight / Marine / Enforcer | `athletics`, `endurance`, `intimidation` | **Lv. 1 `Iron Guard`** (`2 sta`: `+2 eva`/`poise`, halves `wear`) · **Lv. 3 `Power Cleave`** (`3 sta`: `+derived.mastery*2` dmg + heavy `wear`) · **Lv. 5 `Lockdown Grip`** (`2 sta`: `advantage` on **Restrain** / pin) · **Lv. 7 `Unbreakable`** (`3 sta`: ignore `exhausted` / `flustered` for 2 turns) |
+| **Shadow** | `grace`, `wits` | Rogue / Infiltrator / Operative | `stealth`, `acrobatics`, `thievery` | **Lv. 1 `Quick Step`** (`2 sta`: `+2 eva` / dodge & disengage; evolves → `Poised Footwork`) · **Lv. 3 `Slip & Disarm`** (`2 sta`: `advantage` on `slip` / `Expose`) · **Lv. 5 `Blindside`** (`3 sta`: `+1d6` from stealth/flank) · **Lv. 7 `Ghost Key`** (`3 sta`: quiet `pick` / sabotage at `+2`) |
+| **Specialist** | `wits`, `resolve` | Arcanist / Hacker / Tactician | `lore`, `perception`, `discipline` | **Lv. 1 `Focus Ward`** (`2 sta`: `+2` vs charm/arousal/focus; evolves → `Still Mind`) · **Lv. 3 `Tactical Burst`** (`3 sta`: ranged/focus strike vs `evasion` or `poise`) · **Lv. 5 `Counter-Signal`** (`2 sta`: interrupt/analyze active gear or lock) · **Lv. 7 `Mode Override`** (`3 sta`: remote `set_item_mode` at `+2`) |
+| **Courtier** | `allure`, `resolve` | Bard / Envoy / Fixer | `persuasion`, `seduction`, `insight` | **Lv. 1 `Charming Smile`** (`2 sta`: `+2` social/seduction opener; evolves → `Velvet Tongue`) · **Lv. 3 `Leverage Call`** (`2 sta`: `+2` mid-combat **Parley** / bluff) · **Lv. 5 `Composure Shield`** (`2 sta`: restore `1d6 + mod.resolve` `comp`) · **Lv. 7 `Velvet Command`** (`3 sta`: push `Hesitant` target toward `Swayed`) |
 
 ### 5.2 Binary Capabilities (12 Canonical Keys) vs. Rolled Skills
 
@@ -326,7 +334,7 @@ Rather than bloating the sheet with 30+ narrow proficiencies, the system uses **
 
 | Skill Key | Governing Attribute(s) (`attrCombine`) | Required Capability | Combat | Social | Intimate |
 | --- | --- | --- | --- | --- | --- |
-| **`athletics`** | `might` | `walk` *(or hands for climbs)* | Grapple, shove, force doors, struggle out of bonds | Intimidating feats of strength, carrying cargo | Lifting/restraining, holding posture under strain |
+| **`athletics`** | `might` | `walk` *(or `two_handed` for climbs)* | Grapple, shove, force doors, struggle out of bonds | Intimidating feats of strength, carrying cargo | Lifting/restraining, holding posture under strain |
 | **`intimidation`** | `might` / `allure` (`max`) | `speech` *(soft: `-2` if blocked)* | Demoralize foes, break morale | Coerce guards, dominate negotiations | Assert dominance, command obedience |
 | **`stealth`** | `grace` | `walk` | Ambush positioning, break line of sight | Eavesdrop, tail targets, slip past curfews | Hide arousal/clandestine trysts, quiet movement |
 | **`acrobatics`** | `grace` | `walk` | Escape grapples, dodge hazards, slip restraints | Graceful dancing, poise in tight attire | Flexibility, balance in heels/boots or harnesses |
@@ -415,7 +423,7 @@ Actions use a **single unified resolution engine** (`resolution.checks` + `spend
 | **Strike** *(melee / finesse / ranged)* | `1d20 + attackMod` vs `derived.evasion` | Main | `weapon_use` *(unarmed exempt)* | Weapon die + `max(0, derived.force)` (melee) or `mod.grace` (finesse/ranged) to `hp` |
 | **Heavy / Power Strike** | `1d20 + mod.might + mastery - 2` vs `derived.evasion` | Main + `3 stamina` | `weapon_use` | Weapon die + `derived.force + (derived.mastery * 2)` to `hp`; crit also lowers target `composure` / `wear` |
 | **Tactical / Special Strike** | `1d20 + mod.wits + mastery` vs `evasion` / `poise` | Main + `2–4 stamina` | `verbal_focus` / `somatic_focus` | Focus/tier die + `max(0, mod.wits)` (`Section 8.5`) to `hp` or `stamina`; applies status/debuff or exposes weakness |
-| **Grapple / Pin / Restrain** | `athletics` vs target `evasion` *(or opposed `athletics`/`acrobatics`)* | Main + `2 stamina` | `walk` + free hands *(soft if restricted)* | Applies grab/restraint (`apply_restraint` or tightens `+1`); supports **Snare / Entangle** & **Expose / Shift Gear** *(see Section 7.6)* |
+| **Grapple / Pin / Restrain** | `athletics` vs target `evasion` *(or opposed `athletics`/`acrobatics`)* | Main + `2 stamina` | `walk` *(soft: `-2` if `two_handed` blocked)* | Applies grab/restraint (`apply_restraint` or tightens `+1`); supports **Snare / Entangle** & **Expose / Shift Gear** *(see Section 7.6)* |
 | **Taunt / Feint / Distract** | `intimidation` / `seduction` vs target `derived.poise` | Main or Minor | `speech` *(soft: `-2` if blocked)* | `1d6 + max(0, derived.magnetism)` to `composure` (overflows to `arousal` / *Flustered*) |
 | **Guard / Brace** | None | Main | — | `+2 evasion` and `+2 poise` until next turn; halves next incoming `wear` hit |
 | **Escape / Struggle / Slip** | `athletics` (`struggle`) or `acrobatics` (`slip`) vs Escape DC | Main + `2 stamina` | Per restraint method *(Section 9.6)* | Reduces restraint `tightness` / wear or frees target slot cleanly |
@@ -433,7 +441,7 @@ Actions use a **single unified resolution engine** (`resolution.checks` + `spend
 | **Read the Room / Sense Motive** | `insight` or `perception` vs DC | `sight` or `hearing` | Detects lies, hidden traps/weapons, active hidden gear, or impending `privacy_risk` |
 | **Maintain Facade / Hold Composure** | `discipline` vs DC *(scaled by `arousal` / heat)* | — | Conceals active hidden gear, blushes, or distress; prevents `social_heat` spike |
 | **Sleight of Hand / Snooping / Lockpick** | `thievery` vs DC | `fine_manipulation` *(soft: `sight` missing → `-3`)* | Picks locks, steals keys, plants items, or disables simple clasps quietly |
-| **Tidy / Redress & Recover** | Passive *(time beat)* | `walk` / hands free *(for own clothing)* | Calls `tidyActorClothing` (`/tidy`) to reset `garmentState` to `'intact'` (non-damaged) and lets `stamina`/`composure` recover |
+| **Tidy / Redress & Recover** | Passive *(time beat)* | `walk`, `fine_manipulation` *(for own clothing)* | Calls `tidyActorClothing` (`/tidy`) to reset `garmentState` to `'intact'` (non-damaged) and lets `stamina`/`composure` recover |
 
 ### 7.4 Intimate Actions (`stage.mode == 'intimate'`)
 
@@ -569,7 +577,7 @@ Multi-part sets populate multiple canonical slots cleanly via `appearance.parts[
 | --- | --- | :---: | --- |
 | **Tail plug** | `intimate_rear` + `tail` *(via `parts[]`)* | `1` | Plug occluded by `pelvis_gear` / `bottom`; attached `tail` remains visible unless enclosed |
 | **Chastity belt** | `pelvis_gear` | `2` | `occlusionDepth: 2` — occludes `underwear_bottom`, `intimate_front`, `intimate_rear`; supports `lock` + `escapeMethods` |
-| **Pony boots** | `footwear` *(occludes `ankles`)* | `3` | Modifies `grace`/`tempo`/balance; optional running/kicking capability limits |
+| **Pony boots** | `footwear` *(occludes `ankles`)* | `3` | Modifies `grace`/`tempo`/balance; blocks `sprint` *(unless trained trait)* |
 | **Pony gloves / hoof mittens** | `hands` *(+ `occludesSlots: ['held_main', 'held_off']`)* | `5` | Blocks `weapon_use`, `two_handed`, `fine_manipulation`, and `somatic_focus` (prevents self-picking locks) |
 | **Body harness** | `restraints_waist` + `torso_armor` / `shoulders` *(with `showBeneath: true`)* | `5` | Sits over skin/clothing without hiding what is beneath; supports `tightness` penalties |
 | **Bridle / headgear** | `headwear` / `face_cover` + `neck_restraint` *(optional blinkers on `eyewear`)* | `5` | `showBeneath: true` on straps keeps hair/face visible; blinkers occlude `eyes_state` |
@@ -859,7 +867,7 @@ Unlike mortals, long-lived magical species **do not suffer Elder physical decay*
 | **Huge** | `14–28 ft` | Giant, adult dragon | **`-2`** | **`-4`** | **`+4`** | **`+2`** | `×4.0` | `×1.25` | `15 ft` | Immune to mundane humanoid grapples/cuffs without magic or siege chains |
 | **Gargantuan** | `28+ ft` | Ancient dragon, titan | **`-3`** | **`-6`** | **`+6`** | **`+3`** | `×8.0` | `×1.5` | `20+ ft` | Environmental-scale threat; requires siege/arcane bindings |
 
-- **Grapple / Pin / Sensual Grapple Differential:** Each size step larger grants **`+2`** to overpower or lift. A creature **2+ sizes smaller** cannot physically pin via `might`/`force` alone—it must rely on `acrobatics`, `seduction`/`composure`, magic, or snares.
+- **Grapple / Pin / Sensual Grapple Differential:** Each size step larger grants **`+2`** to overpower or lift. A creature **2+ sizes smaller** cannot physically pin via `might`/`force` alone—it must rely on `acrobatics`, `seduction`/`composure`, focus/special, or snares.
 - **Restraint & Garment Fit (`garmentFitTolerance`):** Mundane clothing and rigid cuffs fit their matching size category *(flexible bindings like rope, silk, or enchanted sizing span `±1` step)*. Oversized cuffs drop Escape DC by **`-4`** or slip straight off; undersized cuffs cannot clasp.
 - **Shapeshifting Override:** Shapeshifted dragons, demons, or fey adopt **Medium** physical size modifiers (standard `evasion`, `stealth`, reach, and garment/restraint fit) while retaining their core `wits`, `resolve`, `allure`, and `poise`.
 
@@ -995,7 +1003,8 @@ Unlike mortals, long-lived magical species **do not suffer Elder physical decay*
 | :---: | --- | --- |
 | **1.3** | Core / Overlay Split | `extends` (Manifest inheritance) |
 | **2.1–2.2** | Tri-State Modes & Stage Fields | `sceneModes` (`combat`, `social`, `intimate`), `defaultSceneMode`, `sceneModes[k].context`, `sceneModes[k].observer`, `stage.fields` |
-| **2.3** | Relationships & Clocks | `relationships.edgeTypes[]`, `tracks[]` with `stateBands` & `onFull` |
+| **2.3** | Relationships & Clocks | `relationships.edgeTypes[]`, `tracks[]` (`alarm`, `privacy_risk`, `social_heat`) with `stateBands` & `onFull` |
+| **2.4** | Roles, Sync & UI/Context Budgets | `roles` (`pc`, `companion`, `npc`, `creature`), `companionSync`, `context`, `ui` |
 | **3.1–3.2** | 6 Attributes & 5 Derived Stats (+ `mastery`) | `attributes[]` (`modExpr`, `benchmarks`), `derivedStats[]` (`evasion`, `poise`, `tempo`, `force`, `magnetism`, `mastery`) |
 | **4.1–4.4** | Pools, Arousal Bands & Conditions | `resources[]` (`hp`, `stamina`, `composure`, `arousal` w/ `onMaxCycle`, `xp`), `stateBands`, `conditions` (`ConditionDef`) |
 | **5.1–5.3** | Chargen, Core Paths, Capabilities & Skills | `chargen[]`, `classes` (`ClassDef` / `ClassFeatureDef` / `subclasses`), `equipment.capabilities`, `skills` (`SkillSystemDef` / `SkillDef`) |
