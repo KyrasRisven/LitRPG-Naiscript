@@ -106,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 10,
+  schemaVersion: 11,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.47',
+  version: '1.5.48',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -390,7 +390,7 @@ const MAID_RPG_MANIFEST = {
     tragedy: {
       key: 'tragedy',
       label: 'Tragedy',
-      narrative: { exposeTo: 'an', proseCue: 'Heartbroken in a romantic Tragedy; roll Affection or Will DC 8 (no Favor) to avoid a Tragedy event.', priority: 100 },
+      narrative: { exposeTo: 'an', proseCue: 'Heartbroken and overwhelmed by romantic tragedy, teetering on a dramatic breakdown.', priority: 100 },
     },
     trauma: {
       key: 'trauma',
@@ -427,18 +427,18 @@ const MAID_RPG_MANIFEST = {
           { slot: 'held_off', priority: 90, clear: true },
         ],
       },
-      narrative: { exposeTo: 'an', proseCue: 'Unconscious from fainting; unable to make rolls or act until recovered.', priority: 95 },
+      narrative: { exposeTo: 'an', proseCue: 'Unconscious from fainting; slumped and unable to act until revived.', priority: 95 },
     },
     costume_changed: {
       key: 'costume_changed',
       label: 'Costume Changed',
       appearance: { prose: 'dressed in an alternate costume', imageTags: 'alternate costume', slot: 'full_outfit', priority: 55, when: '!actor.flags.activeCostume' },
-      narrative: { exposeTo: 'an', proseCue: 'Wearing a non-maid costume: uniform penalties and Maid Powers suspended; Stress Explosion becomes Fainting.', priority: 65 },
+      narrative: { exposeTo: 'an', proseCue: 'Wearing an unusual non-maid costume instead of the standard mansion uniform.', priority: 65 },
     },
     uniform_damaged: {
       key: 'uniform_damaged',
       label: 'Uniform Damaged',
-      narrative: { exposeTo: 'an', proseCue: 'Maid uniform is damaged, missing pieces, or disheveled; die roll penalties apply.', priority: 55 },
+      narrative: { exposeTo: 'an', proseCue: 'Maid uniform is damaged, missing pieces, or disheveled.', priority: 55 },
     },
     restrained_costume: {
       key: 'restrained_costume',
@@ -450,12 +450,12 @@ const MAID_RPG_MANIFEST = {
       key: 'head_maid_overworked',
       label: 'Head Maid Overworked',
       statMods: { Athletics: -1, Affection: -1, Skill: -1, Cunning: -1, Luck: -1, Will: -1 },
-      narrative: { exposeTo: 'an', proseCue: 'Suppressed a Stress Explosion through sheer Head Maid authority (-1 to all attributes during duration).', priority: 75 },
+      narrative: { exposeTo: 'an', proseCue: 'Strained from suppressing a meltdown through sheer Head Maid discipline.', priority: 75 },
     },
     poisoned_touch: {
       key: 'poisoned_touch',
       label: 'Poisoned',
-      narrative: { exposeTo: 'an', proseCue: 'Suffering lingering poison (1 Stress per in-game minute until Skill 9+ medical treatment).', priority: 70 },
+      narrative: { exposeTo: 'an', proseCue: 'Suffering from lingering poison that steadily worsens until properly treated.', priority: 70 },
     },
   },
   progression: {
@@ -659,14 +659,14 @@ const MAID_RPG_MANIFEST = {
         label: 'NPC Defeated',
         priority: 90,
         when: "actor.role == 'npc' && res.stress > derived.spirit",
-        actions: [{ op: 'prime_cue', textExpr: "'NPC exceeded Spirit and flees, falls unconscious, or is defeated.'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'Overwhelmed past endurance, the NPC flees or collapses in defeat.'" }],
       },
       {
         id: 'apprentice_dismissed',
         label: 'Apprentice Dismissed',
         priority: 85,
         when: "(actor.role == 'apprentice_maid' || actor.role == 'apprentice_butler') && res.favor < 0",
-        actions: [{ op: 'prime_cue', textExpr: "'Apprentice Favor dropped below 0 and is immediately dismissed (cannot lower attributes).'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'Out of good graces, the apprentice is abruptly dismissed from the mansion.'" }],
       },
     ],
   },
@@ -688,7 +688,7 @@ const MAID_RPG_MANIFEST = {
       choices: [{ key: 'mode', label: 'Boost Type', kind: 'enum', options: ['die', 'attr'] }],
       actions: [
         { op: 'arm_check_mod', target: 'self', dieModExpr: "choice.mode == 'attr' ? 0 : 1", attrModExpr: "choice.mode == 'attr' ? 1 : 0" },
-        { op: 'prime_cue', textExpr: "'Spent 1d6 Favor to arm +1 ' + (choice.mode == 'attr' ? 'attribute' : 'die') + ' boost for the next roll.'" },
+        { op: 'prime_cue', textExpr: "'Draws on goodwill to push harder on the coming effort.'" },
       ],
     },
     {
@@ -700,7 +700,7 @@ const MAID_RPG_MANIFEST = {
       choices: [{ key: 'attr', label: 'Attribute', kind: 'attribute' }],
       actions: [
         { op: 'set_attr', target: 'self', attr: '$choice.attr', mode: 'add', expr: '1' },
-        { op: 'prime_cue', textExpr: "'Permanently raised ' + chosenAttr + ' to ' + (curLevel + 1) + '!'" },
+        { op: 'prime_cue', textExpr: "'Permanently sharpens ' + chosenAttr + ' through sheer dedication!'" },
       ],
     },
     {
@@ -767,7 +767,7 @@ const MAID_RPG_MANIFEST = {
       actions: [
         { op: 'set_flag', target: 'self', key: 'costumeChanged', value: true },
         { op: 'apply_condition', target: 'self', key: 'costume_changed' },
-        { op: 'prime_cue', textExpr: "'Changed costume! Uniform penalties and Maid Powers are replaced by the costume benefits until changed back.'" },
+        { op: 'prime_cue', textExpr: "'Changes into a bold new costume, shedding the usual uniform routine for now.'" },
       ],
     },
     {
@@ -785,7 +785,7 @@ const MAID_RPG_MANIFEST = {
         { op: 'set_flag', target: 'self', key: 'loweredAttrAtZero', value: true },
         {
           op: 'prime_cue',
-          textExpr: "'Lowered ' + chosenAttr + ' to ' + prevLevel + ' for Favor (ineligible for Head Maid if at 0 Favor).'",
+          textExpr: "'Trades away a bit of ' + chosenAttr + ' edge to curry extra favor with the Master.'",
         },
       ],
     },
@@ -799,7 +799,7 @@ const MAID_RPG_MANIFEST = {
       actions: [
         { op: 'remove_condition', target: 'self', key: 'stress_explosion' },
         { op: 'apply_condition', target: 'self', key: 'head_maid_overworked' },
-        { op: 'prime_cue', textExpr: "'Head Maid suppressed Stress Explosion (-1 to all attributes until Stress reaches 0).'" },
+        { op: 'prime_cue', textExpr: "'The Head Maid forces down a meltdown through sheer poise, though the strain wears on her.'" },
       ],
     },
     {
@@ -831,7 +831,7 @@ const MAID_RPG_MANIFEST = {
       resource: 'powerSources',
       costExpr: '1',
       requiresExpr: "actor.role == 'master'",
-      actions: [{ op: 'prime_cue', textExpr: "'Master issued an absolute Session Order using a Power Source! Cannot be opposed by maids, head maid, or butler.'" }],
+      actions: [{ op: 'prime_cue', textExpr: "'The Master issues an absolute decree that no servant can refuse!'" }],
     },
   ],
   roles: {
@@ -903,7 +903,7 @@ const MAID_RPG_MANIFEST = {
           trigger: 'onResourceDelta',
           priority: 50,
           when: "actor.role == 'head_maid' && tx.resource == 'stress' && res.stress + tx.delta > derived.spirit",
-          actions: [{ op: 'prime_cue', textExpr: "'Head Maid may suppress Stress Explosion by taking -1 to all attributes during the explosion.'" }],
+          actions: [{ op: 'prime_cue', textExpr: "'The Head Maid may suppress Stress Explosion through grim determination and authority.'" }],
         },
       ],
     },
@@ -1414,7 +1414,7 @@ const MAID_RPG_MANIFEST = {
         wear: 15,
         blocksCapabilities: ['hands', 'legs', 'movement'],
         appearance: { prose: 'bound in decorative straps and bondage-style restraints', imageTags: 'restraints, straps, cuffs, bound', imageRating: 'sensitive', slot: 'restraints_arms', priority: 86, coversSlots: ['forearms', 'restraints_legs'], parts: [{ slot: 'pose', priority: 85, imageTags: 'bound pose, arms behind back, helpless' }] },
-        narrative: { exposeTo: 'an', proseCue: 'Wearing +Restraints accessory costume: automatically loses combat (takes 0 Stress), reverses Seduction attempts.', priority: 85 },
+        narrative: { exposeTo: 'an', proseCue: 'Bound in decorative straps and cuffs, unable to fight back and turning clumsy advances around.', priority: 85 },
         escapeMethods: [{ method: 'unlock', checkId: 'action', dcExpr: '6' }],
       },
       non_removable_uniform: {
@@ -1426,7 +1426,7 @@ const MAID_RPG_MANIFEST = {
         blocksCapabilities: [],
         appearance: { prose: 'locked inside the buckled Non-Removable Maid Uniform', imageTags: 'locked buckles, non-removable maid uniform', slot: 'torso_armor', priority: 78, showBeneath: true },
         lock: { lockType: 'simple', pickable: true, pickCheckId: 'action', pickDcExpr: '10', narrative: { exposeTo: 'memory', proseCue: 'Locked with buckles requiring the Master to remove.' } },
-        narrative: { exposeTo: 'an', proseCue: 'Locked inside Non-Removable Maid Uniform (#134).', priority: 60 },
+        narrative: { exposeTo: 'an', proseCue: 'Locked inside a buckled, non-removable maid uniform.', priority: 60 },
         escapeMethods: [{ method: 'unlock', checkId: 'action', dcExpr: '10' }],
       },
       adamantium_chastity_belt: {
@@ -1438,7 +1438,7 @@ const MAID_RPG_MANIFEST = {
         blocksCapabilities: [],
         appearance: { prose: 'locked inside an impervious adamantium chastity belt', imageTags: 'chastity belt, metal belt, padlock', throughImageTags: 'chastity belt visible through clothes', slot: 'pelvis_gear', priority: 88 },
         lock: { lockType: 'ancient', pickable: true, pickCheckId: 'action', pickDcExpr: '12' },
-        narrative: { exposeTo: 'memory', proseCue: 'Locked in Adamantium Chastity Belt (#433): auto-resists and blocks seduction; requires magic/Skill/weapon 12+ to remove.' },
+        narrative: { exposeTo: 'memory', proseCue: 'Locked inside an impervious adamantium chastity belt that resists tampering and blocks advances.' },
         escapeMethods: [{ method: 'pick', checkId: 'action', dcExpr: '12' }],
       },
     },
@@ -2507,7 +2507,7 @@ const MAID_RPG_MANIFEST = {
       trigger: 'onCheck',
       priority: 60,
       when: "actor.role == 'head_maid'",
-      actions: [{ op: 'prime_cue', textExpr: "'Head Maid gains +1 die in combat or seduction against other maids.'" }],
+      actions: [{ op: 'prime_cue', textExpr: "'The Head Maid asserts commanding authority over the rival maids.'" }],
     },
   ],
   companionSync: { castDefaultRole: 'maid', timeTickOnWthMinutes: true, exposeWthWeatherAndDate: true },
@@ -2761,13 +2761,13 @@ const MAID_RPG_MANIFEST = {
       {
         when: "!actor.playerControlled && actor.role != 'master' && (turns.active || cast.playerCount > 0)",
         systemPrompt:
-          'Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. Act proactively in-character as {{actor.name}} ({{actor.flags.aiBehaviorHint | serving eagerly and competing for Favor}}). Master {{roles.master.summary | an eccentric Mansion Master}} observes and judges the staff in-character.',
+          'Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama at {{stage.name | the Mansion}}. Act proactively in-character as {{actor.name}} ({{actor.flags.aiBehaviorHint | serving eagerly and competing for Favor}}). {{roles.master.summary | An eccentric Mansion Master}} observes and judges the staff in-character.',
         mode: 'replace',
         priority: 980,
       },
       {
         systemPrompt:
-          "Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama. Master {{roles.master.summary | an eccentric Mansion Master}} commands, evaluates, teases, and rewards the staff in-character at {{stage.name | the Mansion}}; leave {{actor.name}}'s actions and dialogue to the player.",
+          "Narrative Direction: Write third-person anime prose blending {{stage.fields.world | Contemporary}} and {{stage.fields.mood | Light}} atmosphere with slapstick comedy and melodrama. {{roles.master.summary | An eccentric Mansion Master}} commands, evaluates, teases, and rewards the staff in-character at {{stage.name | the Mansion}}; leave {{actor.name}}'s actions and dialogue to the player.",
         mode: 'replace',
         priority: 980,
       },
@@ -2790,14 +2790,14 @@ const MAID_RPG_MANIFEST = {
       {
         when: "actor.role != 'master' && !actor.playerControlled && (turns.active || cast.playerCount > 0)",
         systemPrompt:
-          "Spotlight {{actor.name}}'s in-character turn first (with Master {{roles.master.name | Master}} watching to judge afterward); keep {{actor.name}} proactive.",
+          "Spotlight {{actor.name}}'s in-character turn first (with {{roles.master.name | the Master}} watching to judge afterward); keep {{actor.name}} proactive.",
         mode: 'replace',
         priority: 930,
       },
       {
         when: "actor.role != 'master'",
         systemPrompt:
-          'Voice Master {{roles.master.name | Master}} (traits: {{roles.master.traits | eccentric}}; explosion: {{roles.master.flags.stressExplosion | Spoiled Child}}) responding directly to {{actor.name}}.',
+          'Voice {{roles.master.name | the Master}} (traits: {{roles.master.traits | eccentric}}; explosion: {{roles.master.flags.stressExplosion | Spoiled Child}}) responding directly to {{actor.name}}.',
         mode: 'replace',
         priority: 930,
       },
@@ -2814,7 +2814,7 @@ const MAID_RPG_MANIFEST = {
     },
     event_narrator: {
       systemPrompt:
-        'Weave the triggered event ({{event | a sudden mansion crisis}}) into {{stage.name | the Mansion}} ({{stage.fields.appearance | grand estate}}, {{stage.fields.world | Contemporary}} / {{stage.fields.mood | Light}}) with Master {{roles.master.name | Master}} witnessing and reacting.',
+        'Weave the triggered event ({{event | a sudden mansion crisis}}) into {{stage.name | the Mansion}} ({{stage.fields.appearance | grand estate}}, {{stage.fields.world | Contemporary}} / {{stage.fields.mood | Light}}) with {{roles.master.name | the Master}} witnessing and reacting.',
       mode: 'replace',
     },
     chargen_bio: {
@@ -3624,7 +3624,7 @@ MAID_RPG_MANIFEST.contentCreator = {
           },
           narrative: {
             exposeTo: 'an',
-            proseCue: 'Starlight Idol Dress: dazzling stage outfit (+1 Affection, +1 die on action).',
+            proseCue: 'Starlight Idol Dress: dazzling stage outfit radiating idol charm.',
             priority: 74,
           },
         },
@@ -3652,7 +3652,7 @@ MAID_RPG_MANIFEST.contentCreator = {
             prose: 'holding a gilded feather duster',
             imageTags: 'feather duster, holding duster',
           },
-          narrative: { exposeTo: 'an', proseCue: 'Golden Feather Duster: +1 Skill while cleaning or serving.', priority: 50 },
+          narrative: { exposeTo: 'an', proseCue: 'Golden Feather Duster: gleaming heirloom duster that makes cleaning look effortless.', priority: 50 },
         },
       },
     },
@@ -3681,7 +3681,7 @@ MAID_RPG_MANIFEST.contentCreator = {
               { op: 'prime_cue', textExpr: '"Serves a flawlessly brewed cup of calming tea."' },
             ],
           }],
-          narrative: { exposeTo: 'an', proseCue: 'Teatime Grace: calm Stress once per session with perfect tea.', priority: 50 },
+          narrative: { exposeTo: 'an', proseCue: 'Teatime Grace: calms frayed nerves with a flawlessly brewed cup of tea.', priority: 50 },
         },
       },
     },

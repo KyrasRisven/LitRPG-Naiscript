@@ -53,7 +53,8 @@ export function computeSkillMod(
   const ptBonus = sDef.pointCurveExpr
     ? Number(evalExpr(sDef.pointCurveExpr, { val: st.pts, actor, attr: computed.attr, mod: computed.mod }).value ?? 0)
     : 0;
-  return base + ptBonus + lcPenalty;
+  const profMod = Number(actor.profileMods?.skillMods?.[skillKey] ?? 0);
+  return base + ptBonus + lcPenalty + (Number.isFinite(profMod) ? profMod : 0);
 }
 
 export function recordSkillUse(

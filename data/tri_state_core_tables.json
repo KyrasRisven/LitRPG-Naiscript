@@ -1,0 +1,1016 @@
+{
+  "age_mortal_modifiers": {
+    "id": "age_mortal_modifiers",
+    "label": "Age Curves — Mortal / Humanoid",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "key",
+      "ageSpan",
+      "might",
+      "grace",
+      "vigor",
+      "wits",
+      "resolve",
+      "allure",
+      "defaultSize",
+      "allowIntimate",
+      "statusPoiseBonus"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Child (~6–12)",
+        "values": {
+          "key": "child",
+          "ageSpan": "6-12",
+          "might": -5,
+          "grace": 0,
+          "vigor": -3,
+          "wits": -2,
+          "resolve": -3,
+          "allure": -1,
+          "defaultSize": "small",
+          "allowIntimate": 0,
+          "statusPoiseBonus": 0
+        },
+        "proseCue": "Juvenile civilian only; strictly non-intimate worldbuilding and Social scenes."
+      },
+      {
+        "range": "2",
+        "label": "Teen / Youth (~13–17)",
+        "values": {
+          "key": "teen",
+          "ageSpan": "13-17",
+          "might": -2,
+          "grace": 1,
+          "vigor": -1,
+          "wits": -1,
+          "resolve": -2,
+          "allure": 0,
+          "defaultSize": "medium",
+          "allowIntimate": 0,
+          "statusPoiseBonus": 0
+        },
+        "proseCue": "Juvenile civilian only; strictly non-intimate worldbuilding and Social scenes."
+      },
+      {
+        "range": "3",
+        "label": "Prime Adult (~18–45)",
+        "values": {
+          "key": "adult",
+          "ageSpan": "18-45",
+          "might": 0,
+          "grace": 0,
+          "vigor": 0,
+          "wits": 0,
+          "resolve": 0,
+          "allure": 0,
+          "defaultSize": "medium",
+          "allowIntimate": 1,
+          "statusPoiseBonus": 0
+        },
+        "proseCue": "Standard adult baseline (0 modifiers across all attributes)."
+      },
+      {
+        "range": "4",
+        "label": "Mature (~46–64)",
+        "values": {
+          "key": "mature",
+          "ageSpan": "46-64",
+          "might": -1,
+          "grace": -1,
+          "vigor": -1,
+          "wits": 1,
+          "resolve": 1,
+          "allure": 0,
+          "defaultSize": "medium",
+          "allowIntimate": 1,
+          "statusPoiseBonus": 0
+        },
+        "proseCue": "Slight physical taper offset by seasoned wits and resolve."
+      },
+      {
+        "range": "5",
+        "label": "Elder (~65+)",
+        "values": {
+          "key": "elder",
+          "ageSpan": "65+",
+          "might": -3,
+          "grace": -3,
+          "vigor": -3,
+          "wits": 2,
+          "resolve": 3,
+          "allure": 0,
+          "defaultSize": "medium",
+          "allowIntimate": 1,
+          "statusPoiseBonus": 1
+        },
+        "proseCue": "Frailer frame compensated by high mental fortitude and standing (+1–2 status poise)."
+      }
+    ]
+  },
+  "age_apex_growth": {
+    "id": "age_apex_growth",
+    "label": "Age Curves — Apex / Magical Growth",
+    "kind": "list_1d",
+    "dice": "1d4",
+    "columns": [
+      "key",
+      "size",
+      "tier",
+      "targetLevel",
+      "might",
+      "grace",
+      "vigor",
+      "wits",
+      "resolve",
+      "allure",
+      "naturalArmor",
+      "poiseBonus",
+      "hpMult",
+      "mastery"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Wyrmling",
+        "values": {
+          "key": "wyrmling",
+          "size": "small",
+          "tier": "T1",
+          "targetLevel": 4,
+          "might": 12,
+          "grace": 12,
+          "vigor": 12,
+          "wits": 10,
+          "resolve": 10,
+          "allure": 10,
+          "naturalArmor": 1,
+          "poiseBonus": 0,
+          "hpMult": 0.8,
+          "mastery": 2
+        }
+      },
+      {
+        "range": "2",
+        "label": "Young Apex",
+        "values": {
+          "key": "young",
+          "size": "large",
+          "tier": "T2",
+          "targetLevel": 9,
+          "might": 15,
+          "grace": 14,
+          "vigor": 15,
+          "wits": 13,
+          "resolve": 13,
+          "allure": 13,
+          "naturalArmor": 3,
+          "poiseBonus": 1,
+          "hpMult": 1.0,
+          "mastery": 4
+        }
+      },
+      {
+        "range": "3",
+        "label": "Adult Apex",
+        "values": {
+          "key": "adult",
+          "size": "huge",
+          "tier": "T3",
+          "targetLevel": 14,
+          "might": 18,
+          "grace": 15,
+          "vigor": 18,
+          "wits": 16,
+          "resolve": 16,
+          "allure": 16,
+          "naturalArmor": 5,
+          "poiseBonus": 1,
+          "hpMult": 1.25,
+          "mastery": 5
+        }
+      },
+      {
+        "range": "4",
+        "label": "Ancient / Apex",
+        "values": {
+          "key": "ancient",
+          "size": "gargantuan",
+          "tier": "T4",
+          "targetLevel": 19,
+          "might": 20,
+          "grace": 16,
+          "vigor": 20,
+          "wits": 18,
+          "resolve": 18,
+          "allure": 18,
+          "naturalArmor": 6,
+          "poiseBonus": 2,
+          "hpMult": 1.5,
+          "mastery": 6
+        }
+      }
+    ]
+  },
+  "creature_size_modifiers": {
+    "id": "creature_size_modifiers",
+    "label": "Creature Size Categories",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": [
+      "key",
+      "sizeStep",
+      "heightRange",
+      "evasionMod",
+      "stealthMod",
+      "forceGrappleMod",
+      "intimidationMod",
+      "carryMult",
+      "monsterHpMult",
+      "monsterHpMultMax",
+      "reachFt",
+      "minRestraintTier",
+      "rigidFitTolerance",
+      "flexibleFitTolerance"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Tiny",
+        "values": {
+          "key": "tiny",
+          "sizeStep": -2,
+          "heightRange": "< 2.5 ft",
+          "evasionMod": 2,
+          "stealthMod": 4,
+          "forceGrappleMod": -4,
+          "intimidationMod": -2,
+          "carryMult": 0.25,
+          "monsterHpMult": 0.5,
+          "monsterHpMultMax": 0.5,
+          "reachFt": 5,
+          "minRestraintTier": "T0",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Fits tiny gaps; requires specialized cages or enclosures."
+      },
+      {
+        "range": "2",
+        "label": "Small",
+        "values": {
+          "key": "small",
+          "sizeStep": -1,
+          "heightRange": "2.5-4.5 ft",
+          "evasionMod": 1,
+          "stealthMod": 2,
+          "forceGrappleMod": -2,
+          "intimidationMod": -1,
+          "carryMult": 0.5,
+          "monsterHpMult": 0.8,
+          "monsterHpMultMax": 0.8,
+          "reachFt": 5,
+          "minRestraintTier": "T0",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Easily lifted or pinned by Medium+; needs tailored gear."
+      },
+      {
+        "range": "3",
+        "label": "Medium",
+        "values": {
+          "key": "medium",
+          "sizeStep": 0,
+          "heightRange": "4.5-7.5 ft",
+          "evasionMod": 0,
+          "stealthMod": 0,
+          "forceGrappleMod": 0,
+          "intimidationMod": 0,
+          "carryMult": 1.0,
+          "monsterHpMult": 1.0,
+          "monsterHpMultMax": 1.0,
+          "reachFt": 5,
+          "minRestraintTier": "T0",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Baseline for standard clothing, armor, and restraints; shapeshifters adopt Medium physical modifiers."
+      },
+      {
+        "range": "4",
+        "label": "Large",
+        "values": {
+          "key": "large",
+          "sizeStep": 1,
+          "heightRange": "7.5-14 ft",
+          "evasionMod": -1,
+          "stealthMod": -2,
+          "forceGrappleMod": 2,
+          "intimidationMod": 1,
+          "carryMult": 2.0,
+          "monsterHpMult": 1.0,
+          "monsterHpMultMax": 1.15,
+          "reachFt": 10,
+          "minRestraintTier": "T2",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Lifts Medium easily; requires T2+ reinforced restraints."
+      },
+      {
+        "range": "5",
+        "label": "Huge",
+        "values": {
+          "key": "huge",
+          "sizeStep": 2,
+          "heightRange": "14-28 ft",
+          "evasionMod": -2,
+          "stealthMod": -4,
+          "forceGrappleMod": 4,
+          "intimidationMod": 2,
+          "carryMult": 4.0,
+          "monsterHpMult": 1.25,
+          "monsterHpMultMax": 1.25,
+          "reachFt": 15,
+          "minRestraintTier": "T3",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Immune to mundane humanoid grapples/cuffs without magic or siege chains."
+      },
+      {
+        "range": "6",
+        "label": "Gargantuan",
+        "values": {
+          "key": "gargantuan",
+          "sizeStep": 3,
+          "heightRange": "28+ ft",
+          "evasionMod": -3,
+          "stealthMod": -6,
+          "forceGrappleMod": 6,
+          "intimidationMod": 3,
+          "carryMult": 8.0,
+          "monsterHpMult": 1.5,
+          "monsterHpMultMax": 1.5,
+          "reachFt": 20,
+          "minRestraintTier": "T4",
+          "rigidFitTolerance": 0,
+          "flexibleFitTolerance": 1
+        },
+        "proseCue": "Environmental-scale threat; requires siege or arcane bindings."
+      }
+    ]
+  },
+  "actor_role_templates": {
+    "id": "actor_role_templates",
+    "label": "Actor & Creature Role Scaling Templates",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "key",
+      "defaultRole",
+      "attrArray",
+      "hpMult",
+      "xpPerLevel",
+      "baseTrainedSkills",
+      "shieldHpRatio",
+      "evenLevelAttrCap"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Civilian",
+        "values": {
+          "key": "civilian",
+          "defaultRole": "npc",
+          "attrArray": "10,10,10,10,10,10",
+          "hpMult": 1.0,
+          "xpPerLevel": 15,
+          "baseTrainedSkills": 1,
+          "shieldHpRatio": 0,
+          "evenLevelAttrCap": 20
+        },
+        "proseCue": "Lv. 1 baseline + Mortal Age Curve + optional +1 occupation nudge and 1 trained skill."
+      },
+      {
+        "range": "2",
+        "label": "Minion",
+        "values": {
+          "key": "minion",
+          "defaultRole": "creature",
+          "attrArray": "12,11,10,10,9,8",
+          "hpMult": 0.6,
+          "xpPerLevel": 15,
+          "baseTrainedSkills": 1,
+          "shieldHpRatio": 0,
+          "evenLevelAttrCap": 20
+        },
+        "proseCue": "Swarm or minor threat; fast defeat in 1–2 hits."
+      },
+      {
+        "range": "3",
+        "label": "Standard NPC / Creature",
+        "values": {
+          "key": "standard",
+          "defaultRole": "npc",
+          "attrArray": "14,13,12,11,10,8",
+          "hpMult": 1.0,
+          "xpPerLevel": 25,
+          "baseTrainedSkills": 3,
+          "shieldHpRatio": 0,
+          "evenLevelAttrCap": 20
+        },
+        "proseCue": "Full named NPC, companion, or standard level-appropriate monster (+1 attr per even level)."
+      },
+      {
+        "range": "4",
+        "label": "Elite",
+        "values": {
+          "key": "elite",
+          "defaultRole": "creature",
+          "attrArray": "15,13,12,11,10,9",
+          "hpMult": 1.3,
+          "xpPerLevel": 32,
+          "baseTrainedSkills": 3,
+          "shieldHpRatio": 0.15,
+          "evenLevelAttrCap": 20
+        },
+        "proseCue": "+30% HP lieutenant or mini-boss; optional minor ward shield."
+      },
+      {
+        "range": "5",
+        "label": "Boss / Apex",
+        "values": {
+          "key": "boss",
+          "defaultRole": "creature",
+          "attrArray": "16,14,13,12,11,10",
+          "hpMult": 1.5,
+          "xpPerLevel": 40,
+          "baseTrainedSkills": 4,
+          "shieldHpRatio": 0.3,
+          "evenLevelAttrCap": 20
+        },
+        "proseCue": "+50% HP and/or shield pool so solo encounters last 5–8 turns without breaking bounded evasion/poise."
+      }
+    ]
+  },
+  "susceptibility_tiers": {
+    "id": "susceptibility_tiers",
+    "label": "Social & Intimate Susceptibility Tiers",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "key",
+      "poiseBonus",
+      "arousalResistMod",
+      "requiresComposureBreak",
+      "minLevelOrTribute",
+      "mindless",
+      "allowsIntimate"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Vulnerable",
+        "values": {
+          "key": "vulnerable",
+          "poiseBonus": -1,
+          "arousalResistMod": -2,
+          "requiresComposureBreak": 0,
+          "minLevelOrTribute": 0,
+          "mindless": 0,
+          "allowsIntimate": 1
+        },
+        "proseCue": "Easily swayed, flustered, or open to peaceful/intimate resolution."
+      },
+      {
+        "range": "2",
+        "label": "Standard",
+        "values": {
+          "key": "standard",
+          "poiseBonus": 0,
+          "arousalResistMod": 0,
+          "requiresComposureBreak": 0,
+          "minLevelOrTribute": 0,
+          "mindless": 0,
+          "allowsIntimate": 1
+        },
+        "proseCue": "Normal Composure Shield and disposition contest rules apply."
+      },
+      {
+        "range": "3",
+        "label": "Stoic",
+        "values": {
+          "key": "stoic",
+          "poiseBonus": 1,
+          "arousalResistMod": 2,
+          "requiresComposureBreak": 1,
+          "minLevelOrTribute": 0,
+          "mindless": 0,
+          "allowsIntimate": 1
+        },
+        "proseCue": "High discipline; resists intimate/social shifts until Composure drops below 50% or is broken."
+      },
+      {
+        "range": "4",
+        "label": "Imperious",
+        "values": {
+          "key": "imperious",
+          "poiseBonus": 2,
+          "arousalResistMod": 4,
+          "requiresComposureBreak": 1,
+          "minLevelOrTribute": 15,
+          "mindless": 0,
+          "allowsIntimate": 1
+        },
+        "proseCue": "Endgame sovereign or apex entity; demands equal standing (Lv. 15+), major tribute, or broken Composure."
+      },
+      {
+        "range": "5",
+        "label": "Immune (Mindless)",
+        "values": {
+          "key": "immune",
+          "poiseBonus": 0,
+          "arousalResistMod": 99,
+          "requiresComposureBreak": 0,
+          "minLevelOrTribute": 0,
+          "mindless": 1,
+          "allowsIntimate": 0
+        },
+        "proseCue": "Mindless ooze, construct, or hazard; omits Composure and is immune to Taunt, Tease, Parley, and Arousal."
+      }
+    ]
+  },
+  "item_tier_budgets": {
+    "id": "item_tier_budgets",
+    "label": "Item Rarity Tiers & Budgets (T0–T4)",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "tier",
+      "rarity",
+      "minLevel",
+      "maxLevel",
+      "weaponHitBonus",
+      "maxArmorEvasion",
+      "maxArmorPoise",
+      "maxItemAttrBonus",
+      "totalGearAttrCap",
+      "totalMagicDefCap",
+      "restraintEscapeDc",
+      "restraintWear",
+      "activeToyDotMin",
+      "activeToyDotMax",
+      "activeToyPulseMin",
+      "activeToyPulseMax",
+      "priceMinSp",
+      "priceMaxSp",
+      "favorCostMin",
+      "favorCostMax"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "T0 Common (Mundane)",
+        "values": {
+          "tier": "T0",
+          "rarity": "Common",
+          "minLevel": 1,
+          "maxLevel": 3,
+          "weaponHitBonus": 0,
+          "maxArmorEvasion": 0,
+          "maxArmorPoise": 0,
+          "maxItemAttrBonus": 0,
+          "totalGearAttrCap": 4,
+          "totalMagicDefCap": 4,
+          "restraintEscapeDc": 10,
+          "restraintWear": 30,
+          "activeToyDotMin": 0,
+          "activeToyDotMax": 0,
+          "activeToyPulseMin": 0,
+          "activeToyPulseMax": 0,
+          "priceMinSp": 10,
+          "priceMaxSp": 80,
+          "favorCostMin": 0,
+          "favorCostMax": 0
+        }
+      },
+      {
+        "range": "2",
+        "label": "T1 Uncommon (Masterwork)",
+        "values": {
+          "tier": "T1",
+          "rarity": "Uncommon",
+          "minLevel": 3,
+          "maxLevel": 6,
+          "weaponHitBonus": 1,
+          "maxArmorEvasion": 1,
+          "maxArmorPoise": 1,
+          "maxItemAttrBonus": 1,
+          "totalGearAttrCap": 4,
+          "totalMagicDefCap": 4,
+          "restraintEscapeDc": 12,
+          "restraintWear": 45,
+          "activeToyDotMin": 1.0,
+          "activeToyDotMax": 1.5,
+          "activeToyPulseMin": 4,
+          "activeToyPulseMax": 6,
+          "priceMinSp": 100,
+          "priceMaxSp": 400,
+          "favorCostMin": 0,
+          "favorCostMax": 0
+        }
+      },
+      {
+        "range": "3",
+        "label": "T2 Rare (Enchanted)",
+        "values": {
+          "tier": "T2",
+          "rarity": "Rare",
+          "minLevel": 6,
+          "maxLevel": 10,
+          "weaponHitBonus": 2,
+          "maxArmorEvasion": 2,
+          "maxArmorPoise": 2,
+          "maxItemAttrBonus": 2,
+          "totalGearAttrCap": 4,
+          "totalMagicDefCap": 4,
+          "restraintEscapeDc": 14,
+          "restraintWear": 60,
+          "activeToyDotMin": 1.5,
+          "activeToyDotMax": 2.5,
+          "activeToyPulseMin": 6,
+          "activeToyPulseMax": 9,
+          "priceMinSp": 500,
+          "priceMaxSp": 1500,
+          "favorCostMin": 0,
+          "favorCostMax": 1
+        }
+      },
+      {
+        "range": "4",
+        "label": "T3 Epic (Renowned)",
+        "values": {
+          "tier": "T3",
+          "rarity": "Epic",
+          "minLevel": 10,
+          "maxLevel": 15,
+          "weaponHitBonus": 3,
+          "maxArmorEvasion": 2,
+          "maxArmorPoise": 2,
+          "maxItemAttrBonus": 2,
+          "totalGearAttrCap": 4,
+          "totalMagicDefCap": 4,
+          "restraintEscapeDc": 16,
+          "restraintWear": 80,
+          "activeToyDotMin": 2.5,
+          "activeToyDotMax": 3.0,
+          "activeToyPulseMin": 10,
+          "activeToyPulseMax": 12,
+          "priceMinSp": 2500,
+          "priceMaxSp": 6000,
+          "favorCostMin": 2,
+          "favorCostMax": 4
+        }
+      },
+      {
+        "range": "5",
+        "label": "T4 Legendary / Relic",
+        "values": {
+          "tier": "T4",
+          "rarity": "Legendary",
+          "minLevel": 15,
+          "maxLevel": 20,
+          "weaponHitBonus": 4,
+          "maxArmorEvasion": 3,
+          "maxArmorPoise": 2,
+          "maxItemAttrBonus": 3,
+          "totalGearAttrCap": 4,
+          "totalMagicDefCap": 4,
+          "restraintEscapeDc": 18,
+          "restraintWear": 100,
+          "activeToyDotMin": 3.0,
+          "activeToyDotMax": 4.0,
+          "activeToyPulseMin": 15,
+          "activeToyPulseMax": 15,
+          "priceMinSp": 10000,
+          "priceMaxSp": 25000,
+          "favorCostMin": 4,
+          "favorCostMax": 8
+        }
+      }
+    ]
+  },
+  "weapon_archetype_curves": {
+    "id": "weapon_archetype_curves",
+    "label": "Weapon Damage Curves by Archetype (T0–T4)",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "key",
+      "scalingStat",
+      "damageResource",
+      "T0",
+      "T1",
+      "T2",
+      "T3",
+      "T4",
+      "bonusArousalT2",
+      "bonusArousalT3",
+      "bonusArousalT4"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Light / Finesse",
+        "values": {
+          "key": "light_finesse",
+          "scalingStat": "mod.grace",
+          "damageResource": "hp",
+          "T0": "1d6",
+          "T1": "1d6 + 1",
+          "T2": "1d8 + 2",
+          "T3": "2d6 + 3",
+          "T4": "2d8 + 4",
+          "bonusArousalT2": 0,
+          "bonusArousalT3": 0,
+          "bonusArousalT4": 0
+        }
+      },
+      {
+        "range": "2",
+        "label": "Standard / Versatile",
+        "values": {
+          "key": "standard_versatile",
+          "scalingStat": "derived.force",
+          "damageResource": "hp",
+          "T0": "1d8",
+          "T1": "1d8 + 1",
+          "T2": "2d6 + 2",
+          "T3": "2d8 + 3",
+          "T4": "2d10 + 4",
+          "bonusArousalT2": 0,
+          "bonusArousalT3": 0,
+          "bonusArousalT4": 0
+        }
+      },
+      {
+        "range": "3",
+        "label": "Heavy / Two-Handed",
+        "values": {
+          "key": "heavy_two_handed",
+          "scalingStat": "derived.force",
+          "damageResource": "hp",
+          "T0": "1d10",
+          "T1": "2d6 + 1",
+          "T2": "2d8 + 2",
+          "T3": "2d10 + 3",
+          "T4": "3d8 + 4",
+          "bonusArousalT2": 0,
+          "bonusArousalT3": 0,
+          "bonusArousalT4": 0
+        }
+      },
+      {
+        "range": "4",
+        "label": "Tactical / Focus",
+        "values": {
+          "key": "tactical_focus",
+          "scalingStat": "mod.wits",
+          "damageResource": "hp",
+          "T0": "1d6",
+          "T1": "1d8 + 1",
+          "T2": "2d6 + 2",
+          "T3": "2d8 + 3",
+          "T4": "2d10 + 4",
+          "bonusArousalT2": 0,
+          "bonusArousalT3": 0,
+          "bonusArousalT4": 0
+        }
+      },
+      {
+        "range": "5",
+        "label": "Courtly / Charm",
+        "values": {
+          "key": "courtly_charm",
+          "scalingStat": "derived.magnetism",
+          "damageResource": "composure",
+          "T0": "1d6",
+          "T1": "1d6 + 1",
+          "T2": "1d8 + 2",
+          "T3": "2d6 + 3",
+          "T4": "2d8 + 4",
+          "bonusArousalT2": 3,
+          "bonusArousalT3": 6,
+          "bonusArousalT4": 10
+        }
+      }
+    ]
+  },
+  "intimate_gear_profiles": {
+    "id": "intimate_gear_profiles",
+    "label": "Intimate Gear & Active Toy Profiles",
+    "kind": "list_1d",
+    "dice": "1d3",
+    "columns": [
+      "key",
+      "sourceTag",
+      "dotMinPerMin",
+      "dotMaxPerMin",
+      "softCeiling",
+      "pulse10mMin",
+      "pulse10mMax",
+      "idleFallbackKey",
+      "canTriggerMaxCycle"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Containment & Restraints",
+        "values": {
+          "key": "containment_restraint",
+          "sourceTag": "containment_restraint",
+          "dotMinPerMin": 0,
+          "dotMaxPerMin": 0.5,
+          "softCeiling": 0,
+          "pulse10mMin": 0,
+          "pulse10mMax": 0,
+          "idleFallbackKey": "containment_restraint",
+          "canTriggerMaxCycle": 0
+        },
+        "proseCue": "0 arousal/min for T0–T2; optional +0.25–0.5/min for enchanted T3–T4 pieces."
+      },
+      {
+        "range": "2",
+        "label": "Static Internal Inserts & Clamps",
+        "values": {
+          "key": "static_insert",
+          "sourceTag": "static_insert",
+          "dotMinPerMin": 0.5,
+          "dotMaxPerMin": 1.5,
+          "softCeiling": 40,
+          "pulse10mMin": 0,
+          "pulse10mMax": 4,
+          "idleFallbackKey": "static_insert",
+          "canTriggerMaxCycle": 0
+        },
+        "proseCue": "Uses sourceTag 'static_insert' so core hook enforces soft ceiling 40; never triggers onMaxCycle alone."
+      },
+      {
+        "range": "3",
+        "label": "Active / Enchanted Stimulation Toys",
+        "values": {
+          "key": "active_toy",
+          "sourceTag": "active_toy",
+          "dotMinPerMin": 1.5,
+          "dotMaxPerMin": 4.0,
+          "softCeiling": 100,
+          "pulse10mMin": 6,
+          "pulse10mMax": 15,
+          "idleFallbackKey": "static_insert",
+          "canTriggerMaxCycle": 1
+        },
+        "proseCue": "Active modes push to 100; idle/Off mode falls back to static_insert (+0.5–1.5/min, soft ceiling 40)."
+      }
+    ]
+  },
+  "xp_and_income_tiers": {
+    "id": "xp_and_income_tiers",
+    "label": "Tier-Scaled XP & Cross-Pillar Income (T0–T4)",
+    "kind": "list_1d",
+    "dice": "1d5",
+    "columns": [
+      "tier",
+      "minLevel",
+      "maxLevel",
+      "minorBeatXp",
+      "standardSceneXp",
+      "majorClimaxXp",
+      "combatCoinMinSp",
+      "combatCoinMaxSp",
+      "socialCoinMinSp",
+      "socialCoinMaxSp",
+      "socialFavorMin",
+      "socialFavorMax",
+      "intimateCoinMinSp",
+      "intimateCoinMaxSp",
+      "intimateFavorMin",
+      "intimateFavorMax"
+    ],
+    "entries": [
+      {
+        "range": "1",
+        "label": "T0 (Lv. 1–3)",
+        "values": {
+          "tier": "T0",
+          "minLevel": 1,
+          "maxLevel": 3,
+          "minorBeatXp": 20,
+          "standardSceneXp": 35,
+          "majorClimaxXp": 60,
+          "combatCoinMinSp": 25,
+          "combatCoinMaxSp": 60,
+          "socialCoinMinSp": 20,
+          "socialCoinMaxSp": 50,
+          "socialFavorMin": 0,
+          "socialFavorMax": 1,
+          "intimateCoinMinSp": 15,
+          "intimateCoinMaxSp": 40,
+          "intimateFavorMin": 0,
+          "intimateFavorMax": 1
+        }
+      },
+      {
+        "range": "2",
+        "label": "T1 (Lv. 3–6)",
+        "values": {
+          "tier": "T1",
+          "minLevel": 3,
+          "maxLevel": 6,
+          "minorBeatXp": 40,
+          "standardSceneXp": 75,
+          "majorClimaxXp": 125,
+          "combatCoinMinSp": 100,
+          "combatCoinMaxSp": 300,
+          "socialCoinMinSp": 100,
+          "socialCoinMaxSp": 200,
+          "socialFavorMin": 1,
+          "socialFavorMax": 1,
+          "intimateCoinMinSp": 100,
+          "intimateCoinMaxSp": 200,
+          "intimateFavorMin": 1,
+          "intimateFavorMax": 1
+        }
+      },
+      {
+        "range": "3",
+        "label": "T2 (Lv. 6–10)",
+        "values": {
+          "tier": "T2",
+          "minLevel": 6,
+          "maxLevel": 10,
+          "minorBeatXp": 75,
+          "standardSceneXp": 150,
+          "majorClimaxXp": 250,
+          "combatCoinMinSp": 400,
+          "combatCoinMaxSp": 1000,
+          "socialCoinMinSp": 300,
+          "socialCoinMaxSp": 800,
+          "socialFavorMin": 1,
+          "socialFavorMax": 2,
+          "intimateCoinMinSp": 300,
+          "intimateCoinMaxSp": 600,
+          "intimateFavorMin": 2,
+          "intimateFavorMax": 2
+        }
+      },
+      {
+        "range": "4",
+        "label": "T3 (Lv. 10–15)",
+        "values": {
+          "tier": "T3",
+          "minLevel": 10,
+          "maxLevel": 15,
+          "minorBeatXp": 140,
+          "standardSceneXp": 280,
+          "majorClimaxXp": 450,
+          "combatCoinMinSp": 1500,
+          "combatCoinMaxSp": 3500,
+          "socialCoinMinSp": 1000,
+          "socialCoinMaxSp": 2500,
+          "socialFavorMin": 2,
+          "socialFavorMax": 3,
+          "intimateCoinMinSp": 1000,
+          "intimateCoinMaxSp": 2000,
+          "intimateFavorMin": 2,
+          "intimateFavorMax": 3
+        }
+      },
+      {
+        "range": "5",
+        "label": "T4 (Lv. 15–20)",
+        "values": {
+          "tier": "T4",
+          "minLevel": 15,
+          "maxLevel": 20,
+          "minorBeatXp": 225,
+          "standardSceneXp": 450,
+          "majorClimaxXp": 750,
+          "combatCoinMinSp": 5000,
+          "combatCoinMaxSp": 10000,
+          "socialCoinMinSp": 5000,
+          "socialCoinMaxSp": 10000,
+          "socialFavorMin": 4,
+          "socialFavorMax": 6,
+          "intimateCoinMinSp": 5000,
+          "intimateCoinMaxSp": 10000,
+          "intimateFavorMin": 4,
+          "intimateFavorMax": 6
+        }
+      }
+    ]
+  }
+}

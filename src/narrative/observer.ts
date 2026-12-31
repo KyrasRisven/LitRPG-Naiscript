@@ -23,6 +23,7 @@ export interface EffectiveObserverConfig {
   maxTrackDeltaPerTurn: number;
   suggestSceneMode: boolean;
   autoSwitchMode: boolean;
+  suggestNewNpcs: boolean;
   dedupeDeterministicEvents: boolean;
   promptRules: string[];
 }
@@ -76,6 +77,7 @@ export function resolveEffectiveObserverConfig(
     autoSwitchMode:
       Boolean(compiled.featureFlags?.sceneModes) &&
       (modeObs?.autoSwitchMode ?? Boolean(obs?.autoSwitchMode)),
+    suggestNewNpcs: modeObs?.suggestNewNpcs ?? Boolean(obs?.suggestNewNpcs),
     dedupeDeterministicEvents: obs?.dedupeDeterministicEvents !== false,
     promptRules: [...(obs?.promptRules || []), ...(modeObs?.promptRules || [])],
   };
@@ -204,6 +206,10 @@ export function buildObserverPrompt(
   if (achCandidates.length > 0) {
     schemaFields.push('"unlockAchievements": [{ "key": "<achievementKey>", "evidence": "<short passage justification>" }]');
   }
+  if (eff.suggestNewNpcs) {
+    schemaFields.push('"newNpc": null');
+  }
+  const roleKeysForNpc = Object.keys(compiled.manifest.roles || {});
 
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
@@ -214,6 +220,9 @@ export function buildObserverPrompt(
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
+    eff.suggestNewNpcs
+      ? `New NPC detection (newNpc): If a brand-new named character or notable creature actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null.${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      : '',
     achCandidates.length
       ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
           .map(({ def }) => `- ${def.key} ("${def.title}"): ${def.criteria}`)
@@ -301,6 +310,7 @@ export function parseAndClampObserverJson(
   clothingChanges: ParsedClothingChange[];
   unlockAchievements: ParsedAchievementUnlock[];
   suggestedMode: string | null;
+  suggestedNpc: { name: string; role?: string; concept?: string } | null;
   extras: Record<string, any>;
   intentCheckId: string | null;
 } {
@@ -327,6 +337,7 @@ export function parseAndClampObserverJson(
   const clothingChanges: ParsedClothingChange[] = [];
   const unlockAchievements: ParsedAchievementUnlock[] = [];
   let suggestedMode: string | null = null;
+  let suggestedNpc: { name: string; role?: string; concept?: string } | null = null;
   const extras: Record<string, any> = {};
   let intentCheckId: string | null = null;
 
@@ -335,10 +346,10 @@ export function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -512,12 +523,38 @@ export function parseAndClampObserverJson(
     }
   }
 
+  if (eff.suggestNewNpcs && parsed.newNpc && typeof parsed.newNpc === 'object') {
+    const rawName = String(parsed.newNpc.name || '').trim();
+    if (rawName.length >= 2 && rawName.length <= 40) {
+      const nameLow = rawName.toLowerCase();
+      const exists = Object.values(store.actors).some(
+        (a) => a.name.toLowerCase() === nameLow || a.id.toLowerCase() === nameLow
+      );
+      if (!exists) {
+        const roles = compiled.manifest.roles || {};
+        const roleKeys = Object.keys(roles);
+        const roleReq = String(parsed.newNpc.role || '').trim().toLowerCase();
+        const role =
+          roleKeys.find((rk) => rk.toLowerCase() === roleReq || String(roles[rk]?.label || '').toLowerCase() === roleReq) ||
+          (roleKeys.includes('npc') ? 'npc' : roleKeys[0]);
+        const concept = typeof parsed.newNpc.concept === 'string'
+          ? parsed.newNpc.concept.trim().slice(0, 180)
+          : undefined;
+        suggestedNpc = {
+          name: rawName,
+          ...(role ? { role } : {}),
+          ...(concept ? { concept } : {}),
+        };
+      }
+    }
+  }
+
   if (typeof parsed.intent === 'string') {
     const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
 }
 
 export function applyObserverResult(
@@ -532,6 +569,7 @@ export function applyObserverResult(
   skippedDuplicates: string[];
   suggestedCheckId: string | null;
   suggestedMode: string | null;
+  suggestedNpc: { name: string; role?: string; concept?: string } | null;
   summary: string;
 } {
   const eff = resolveEffectiveObserverConfig(compiled, store);
@@ -721,6 +759,12 @@ export function applyObserverResult(
     }
   }
 
+  const suggestedNpc = parsed.suggestedNpc || null;
+  if (suggestedNpc) {
+    store.ui.suggestedNpc = suggestedNpc;
+    cues.push(`New NPC spotted: ${suggestedNpc.name}`);
+  }
+
   const suggestedCheckId = parsed.intentCheckId || null;
   if (suggestedCheckId) {
     cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
@@ -735,10 +779,12 @@ export function applyObserverResult(
       ? `Observer: suggested roll /roll ${suggestedCheckId}`
       : suggestedMode && !eff.autoSwitchMode
         ? `Observer: suggested mode /mode ${suggestedMode}`
-        : skippedDuplicates.length > 0
-          ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
-          : 'Observer: no state changes detected.';
-  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, summary };
+        : suggestedNpc
+          ? `Observer: new NPC spotted (${suggestedNpc.name})`
+          : skippedDuplicates.length > 0
+            ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+            : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, summary };
 }
 
 export function createAutoStopGuard(compiled: CompiledRuleset): { inspect: (text: string) => boolean } {

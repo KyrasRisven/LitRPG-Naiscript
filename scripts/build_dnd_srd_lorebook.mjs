@@ -25,10 +25,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const DND55_FULL_MANIFEST = {
-  schemaVersion: 10,
+  schemaVersion: 11,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.25',
+  version: '1.5.26',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -500,7 +500,7 @@ const DND55_FULL_MANIFEST = {
     ring_of_evasion: {
       key: 'ring_of_evasion', name: 'Ring of Evasion', kind: 'equipment', slot: 'ring',
       summary: '3 charges to succeed on a failed Dexterity saving throw.',
-      activeActions: [{ id: 'evade', label: 'Evade Save', charges: 3, actions: [{ op: 'prime_cue', textExpr: "'Ring of Evasion: turned failed DEX save into a success!'" }] }],
+      activeActions: [{ id: 'evade', label: 'Evade Save', charges: 3, actions: [{ op: 'prime_cue', textExpr: "'Ring of Evasion flashes, letting the wearer slip narrowly out of harm\\'s way!'" }] }],
       appearance: { prose: 'wearing a gleaming silver Ring of Evasion', imageTags: 'silver ring', slot: 'other', priority: 64 },
     },
     berserker_axe: {
@@ -867,7 +867,7 @@ const DND55_FULL_MANIFEST = {
             summary: '+1 magic longsword rimed with eternal frost.',
             combat: { checkIds: ['attack'], resultMod: 1 },
             appearance: { slot: 'held_main', priority: 65, prose: 'wielding a frost-rimmed longsword', imageTags: 'ice sword, glowing blade, holding sword' },
-            narrative: { exposeTo: 'an', proseCue: 'Frostbite Longsword: +1 attack, icy steel blade.', priority: 50 },
+            narrative: { exposeTo: 'an', proseCue: 'Frostbite Longsword: frost-rimed steel blade humming with bitter cold.', priority: 50 },
           },
         },
       },
@@ -894,7 +894,7 @@ const DND55_FULL_MANIFEST = {
             powerCategory: 'feat',
             summary: '+1 DEX and heightened spell-dodging instincts.',
             statMods: { DEX: 1 },
-            narrative: { exposeTo: 'an', proseCue: 'Arcane Reflexes: uncanny dodge instincts (+1 DEX).', priority: 50 },
+            narrative: { exposeTo: 'an', proseCue: 'Arcane Reflexes: uncanny dodge instincts honed by arcane awareness.', priority: 50 },
           },
         },
       },
@@ -949,6 +949,7 @@ const DND55_FULL_MANIFEST = {
   context: {
     boxPrefix: '[System:',
     genreCue: 'Heroic fantasy dungeon delving following D&D 5.5 (SRD 5.2.1) conventions.',
+    statScaleNote: '3-20 D&D ability scale',
     maxAnChars: 1200,
     maxMemoryChars: 1800,
     compactBodyAndRestraints: true,
@@ -957,13 +958,13 @@ const DND55_FULL_MANIFEST = {
       {
         label: 'Status',
         when: 'resMax.hp > 0 && res.hp < resMax.hp',
-        expr: "res.hp <= 0 ? 'downed/dying' : (res.hp <= resMax.hp / 2 ? 'bloodied (' + res.hp + '/' + resMax.hp + ' HP)' : 'injured (' + res.hp + '/' + resMax.hp + ' HP)')",
+        expr: "res.hp <= 0 ? 'downed/dying' : (res.hp <= resMax.hp / 2 ? 'bloodied (' + res.hp + '/' + res.hp.max + ' HP)' : 'injured (' + res.hp + '/' + res.hp.max + ' HP)')",
       },
     ],
     memoryLines: [
-      { label: 'AC', expr: 'derived.ac', priority: 85 },
-      { label: 'PB', expr: "'+' + derived.pb", priority: 80 },
-      { label: 'Spell DC', expr: 'derived.spellSaveDc', priority: 70 },
+      { label: 'Armor Class', expr: 'derived.ac', priority: 85 },
+      { label: 'Proficiency Bonus', expr: "'+' + derived.pb", priority: 80 },
+      { label: 'Spell Save DC', expr: 'derived.spellSaveDc', priority: 70 },
     ],
   },
   observer: {
@@ -985,30 +986,30 @@ const DND55_FULL_MANIFEST = {
   aiPrompts: {
     storyteller: [
       {
-        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        when: "!actor.playerControlled && (turns.active || cast.playerCount > 0 || actor.role != 'pc')",
         systemPrompt:
-          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
+          'You are an impartial D&D 5.5 Dungeon Master portraying {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) acting in-character in {{stage.name | this location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences purely in vivid fantasy prose.',
         mode: 'replace',
         priority: 980,
       },
       {
         systemPrompt:
-          'You are an impartial D&D 5.5 (SRD 5.2.1) Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | the current location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences vividly without rolling dice or printing [System: boxes.',
+          'You are an impartial D&D 5.5 Dungeon Master guiding {{actor.name}} ({{actor.archetypes | Adventurer}}, Lv.{{actor.level}}) through {{stage.name | this location}} ({{stage.fields.biome | Dungeon}}). Present stakes and consequences purely in vivid fantasy prose.',
         mode: 'replace',
         priority: 980,
       },
     ],
     author_note: [
       {
-        when: '!actor.playerControlled && (turns.active || cast.playerCount > 0)',
+        when: "!actor.playerControlled && (turns.active || cast.playerCount > 0 || actor.role != 'pc')",
         systemPrompt:
-          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character under {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions; never write actions or dialogue for player-controlled characters.',
+          'Write grounded third-person fantasy prose portraying {{actor.name}} acting in-character with {{stage.fields.lighting | Bright Light}} lighting and {{stage.fields.terrain | Normal}} footing; never write actions or dialogue for player-controlled characters.',
         mode: 'replace',
         priority: 930,
       },
       {
         systemPrompt:
-          'Write grounded second-person fantasy prose honoring {{stage.fields.lighting | Bright Light}} and {{stage.fields.terrain | Normal}} conditions.',
+          'Write grounded second-person fantasy prose with {{stage.fields.lighting | Bright Light}} lighting and {{stage.fields.terrain | Normal}} footing.',
         mode: 'replace',
         priority: 930,
       },

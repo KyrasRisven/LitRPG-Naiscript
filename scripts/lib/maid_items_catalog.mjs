@@ -43,7 +43,7 @@ const ITEM_MECHANICS = {
       max: 20,
       onBreak: [
         { op: 'delta_resource', target: 'self', resource: 'stress', expr: '1d6', sourceTag: 'mecha_explosion' },
-        { op: 'prime_cue', textExpr: "'Mecha Suit overloaded and exploded for 1d6 Stress!'" },
+        { op: 'prime_cue', textExpr: "'Mecha Suit overloads and bursts open in a comical puff of smoke!'" },
       ],
     },
   },
@@ -106,9 +106,9 @@ const ITEM_MECHANICS = {
     appearance: { prose: 'dressed in an over-the-top flashy anime cosplayer suit', imageTags: 'cosplay, flashy costume, colorful outfit', slot: 'full_outfit', priority: 80, occludesSlots: ['outfit_color', 'outfit_color_2'] },
     narrative: { exposeTo: 'memory', proseCue: 'Can only seduce/be seduced by geeky qualities.', priority: 40 },
   },
-  '146': { activeActions: [{ id: 'set_10', label: 'Set Result to 10', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Role-playing Handbook: substituted roll result with 10!'" }] }] },
+  '146': { activeActions: [{ id: 'set_10', label: 'Set Result to 10', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Role-playing Handbook: delivers a textbook maneuver by the book!'" }] }] },
   '151': { statMods: { Cunning: 1 } },
-  '152': { activeActions: [{ id: 'invert', label: 'Invert NPC Attrs', targetRequired: true, actions: [{ op: 'prime_cue', textExpr: "'Reverse Bat: target NPC attributes inverted to (6 - current).'" }] }] },
+  '152': { activeActions: [{ id: 'invert', label: 'Invert NPC Attrs', targetRequired: true, actions: [{ op: 'prime_cue', textExpr: "'Reverse Bat: flips the target NPC\'s strengths and weaknesses upside down!'" }] }] },
   '153': { cursed: true, onEquip: [{ op: 'set_explosion', target: 'self', value: 'Montezuma Curse' }] },
   '154': {
     allowedRoles: ['head_maid', 'butler'],
@@ -147,7 +147,7 @@ const ITEM_MECHANICS = {
     combat: { checkIds: ['seduction'], bonusResultExpr: '0' },
     dieMod: 0,
   },
-  '216': { activeActions: [{ id: 'overcharge', label: 'Take Stress for +Atk', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '2', sourceTag: 'item_216' }, { op: 'prime_cue', textExpr: "'Left Arm Gun: +2 added to attack roll result.'" }] }] },
+  '216': { activeActions: [{ id: 'overcharge', label: 'Take Stress for +Atk', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '2', sourceTag: 'item_216' }, { op: 'prime_cue', textExpr: "'Left Arm Gun: overcharges for a blistering extra punch at real personal strain.'" }] }] },
   '221': {
     activeActions: [{
       id: 'vent',
@@ -225,7 +225,7 @@ const ITEM_MECHANICS = {
       occludesSlots: ['outfit_color', 'outfit_color_2'],
       parts: [{ slot: 'aura', priority: 80, imageTags: 'dark aura' }],
     },
-    activeActions: [{ id: 'dark_strike', label: '2d6 Dark Attack', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Dark Battle Dress: call attack name and roll 2d6!'" }] }],
+    activeActions: [{ id: 'dark_strike', label: '2d6 Dark Attack', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Dark Battle Dress: shouts a dramatic attack name and unleashes a dark blast!'" }] }],
   },
   '311': {
     appearance: { prose: 'wearing a twin-thruster Rocket Pack strapped to her back', imageTags: 'jetpack, rocket pack, thrusters', slot: 'back', priority: 78 },
@@ -354,7 +354,7 @@ const ITEM_MECHANICS = {
   '422': { activeActions: [{ id: 'link', label: 'Mirror Stress (-1d6F)', targetRequired: true, costResource: 'favor', costExpr: '1d6', actions: [{ op: 'mirror_resource', from: 'self', to: 'target', resource: 'stress', sourceKey: 'straw_doll' }] }] },
   '423': { activeActions: [{ id: 'copy', label: 'Copy Power/Item', charges: 1, actions: [{ op: 'prime_cue', textExpr: "'Copycat: copy any visible Maid Power or Item once.'" }] }] },
   '424': { activeActions: [{ id: 'write', label: 'Juicy Diary (-20S)', charges: 1, actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-20', sourceTag: 'item_424' }] }] },
-  '425': { activeActions: [{ id: 'flip', label: 'Decisive Coin', actions: [{ op: 'prime_cue', textExpr: "'Decisive Coin: 50/50 coin flip settles combat with 0 Stress.'" }] }] },
+  '425': { activeActions: [{ id: 'flip', label: 'Decisive Coin', actions: [{ op: 'prime_cue', textExpr: "'Decisive Coin: a dramatic coin toss decides the clash cleanly without harm.'" }] }] },
   '426': { cursed: true, activeActions: [{ id: 'write_name', label: 'Shinigami Notebook', actions: [{ op: 'prime_cue', textExpr: "'Shinigami Notebook: roll Luck 8+ or suffer fatal backlash!'" }] }] },
   '431': {
     cursed: true,
@@ -617,7 +617,7 @@ const FACILITY_MECHANICS = {
         kind: 'options',
         options: [
           { value: 'heal', label: 'Restore 2d6 Stress', actions: [{ op: 'delta_resource', target: 'self', resource: 'stress', expr: '-2d6', sourceTag: 'fac_266' }] },
-          { value: 'seduce', label: '+1 Seduction Die', actions: [{ op: 'prime_cue', textExpr: "'Romantic Vessel: +1 die to seduce companion!'" }] },
+          { value: 'seduce', label: '+1 Seduction Die', actions: [{ op: 'prime_cue', textExpr: "'Romantic Vessel: creates an intimate mood, making it easier to seduce a companion!'" }] },
         ],
       }],
       actions: [],
@@ -628,7 +628,7 @@ const FACILITY_MECHANICS = {
   '614': { dieMod: -1, narrative: { exposeTo: 'memory', proseCue: 'Dark Temple: -1 to Will rolls; Will-based Maid Powers disabled.', priority: 60 } },
   '615': { narrative: { exposeTo: 'memory', proseCue: 'Dragon God Pond: Luck 8+ to enter or leave mansion.', priority: 50 } },
   '616': { resourceGainMod: { favor: -2 } },
-  '621': { dieMod: -1, dieModWhen: '!world.isNight', hooks: [{ id: 'fac_621_night', trigger: 'onCheck', when: 'world.isNight', actions: [{ op: 'prime_cue', textExpr: "'Rose Gate grants +1 die after sunset!'" }] }], narrative: { exposeTo: 'an', proseCue: 'Rose Gate: -1 die by day, +1 die at night.', priority: 60 } },
+  '621': { dieMod: -1, dieModWhen: '!world.isNight', hooks: [{ id: 'fac_621_night', trigger: 'onCheck', when: 'world.isNight', actions: [{ op: 'prime_cue', textExpr: "'Rose Gate blooms with eerie grace after sunset.'" }] }], narrative: { exposeTo: 'an', proseCue: 'Rose Gate: moody and dim by day, alluring and vivid after sunset.', priority: 60 } },
   '622': { activeActions: [{ id: 'break', label: 'Break Mirror (-> Horror)', actions: [{ op: 'set_stage_field', field: 'mood', value: 'Horror' }] }] },
   '623': { activeActions: [{ id: 'rest', label: 'Zen Garden (-1d6S all)', actions: [{ op: 'delta_all_resource', resource: 'stress', expr: '-1d6', sourceTag: 'fac_623' }] }] },
   '624': { narrative: { exposeTo: 'memory', proseCue: 'Surveillance Cameras: Master/Head Maid/Butler see all secrets.', priority: 50 } },
@@ -657,7 +657,7 @@ const FACILITY_MECHANICS = {
   '645': { activeActions: [{ id: 'sleep', label: 'Bedtime (+1d6F all)', actions: [{ op: 'delta_all_resource', resource: 'favor', expr: '1d6', sourceTag: 'fac_645' }] }] },
   '646': { activeActions: [{ id: 'claim', label: 'Grant Mansion PS', actions: [{ op: 'delta_resource', target: 'self', resource: 'powerSources', expr: '1', sourceTag: 'fac_646' }] }] },
   '651': { activeActions: [{ id: 'enter', label: 'Risk Pit (10m timeout)', actions: [{ op: 'add_timed_effect', target: 'self', id: 'pit_caught', label: 'Caught in Pit', durationMinutes: 10, sidelined: true }] }] },
-  '652': { activeActions: [{ id: 'enter', label: 'World for Two (Free)', actions: [{ op: 'prime_cue', textExpr: "'P.E. Shed: free World for Two, auto-seduced by partner.'" }] }] },
+  '652': { activeActions: [{ id: 'enter', label: 'World for Two (Free)', actions: [{ op: 'prime_cue', textExpr: "'P.E. Shed: slips into a cramped, heart-pounding private moment together.'" }] }] },
   '653': { resourceGainMod: { favor: 0 }, narrative: { exposeTo: 'an', proseCue: 'Secret Garden: +1d6 romantic Favor/Stress, roll 2d6 seducing.', priority: 50 } },
   '655': { narrative: { exposeTo: 'memory', proseCue: 'Belfry Full of Bats: Vampire PC becomes Master or Master turns Vampire.', priority: 45 } },
   '656': { blockSpendActions: ['sacrifice_attribute_for_favor'], narrative: { exposeTo: 'memory', proseCue: 'Gallows: Favor < 0 executes instead of dismissal.', priority: 70 } },

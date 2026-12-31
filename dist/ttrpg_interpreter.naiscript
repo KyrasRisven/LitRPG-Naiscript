@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.57
+version: 0.1.58
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798689326820
+updatedAt: 1798690454573
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798689326820
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.57';
-const MANIFEST_SCHEMA_VERSION = 10;
+const INTERPRETER_VERSION = '0.1.58';
+const MANIFEST_SCHEMA_VERSION = 11;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1422,6 +1422,19 @@ function mergeManifestPair(base                 , overlay                       
       };
       continue;
     }
+    if (k === 'actorGenerator') {
+      const bg = out.actorGenerator || {};
+      const og = v       ;
+      out.actorGenerator = {
+        ...bg,
+        ...cloneValue(og),
+        ...(og.axes ? { axes: mergeKeyedArray(bg.axes || [], og.axes, 'key') } : {}),
+        ...(og.presets ? { presets: mergeKeyedArray(bg.presets || [], og.presets, 'id') } : {}),
+        ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
+        ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
+      };
+      continue;
+    }
     if (k === 'observer') {
       const bo = out.observer || { trackedResources: [], extraJsonFields: {}, promptRules: [], doIntentCategories: [] };
       const oo = v       ;
@@ -2481,6 +2494,29 @@ function validateManifest(
     }
   }
 
+  // actorGenerator cross-refs
+  if (m.actorGenerator) {
+    const tables = m.tables || {};
+    const roles = m.roles || {};
+    const hasRoles = Object.keys(roles).length > 0;
+    for (const ax of m.actorGenerator.axes || []) {
+      if (!ax?.tableId || !(ax.tableId in tables)) {
+        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax?.tableId}'.`);
+      }
+    }
+    const tierTbl = m.actorGenerator.levelScaling?.tierTableId;
+    if (tierTbl && !(tierTbl in tables)) {
+      errors.push(`actorGenerator.levelScaling references unknown tierTableId '${tierTbl}'.`);
+    }
+    if (hasRoles) {
+      for (const preset of m.actorGenerator.presets || []) {
+        if (preset?.role && !(preset.role in roles)) {
+          errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
+        }
+      }
+    }
+  }
+
   // Cycle checks on derivedStats & biometrics
   try {
     if (Array.isArray(m.derivedStats) && m.derivedStats.length > 0) {
@@ -2850,8 +2886,13 @@ function getEffectiveResources(compiled                 , actorOrRole           
       ? new Set(roleDef .resources)
       : null;
 
+  const omittedSet =
+    Array.isArray(actorOrRole.profileMods?.omittedResources) && actorOrRole.profileMods .omittedResources .length > 0
+      ? new Set(actorOrRole.profileMods .omittedResources )
+      : null;
+
   return (compiled.manifest.resources || [])
-    .filter((r) => !filterSet || filterSet.has(r.key))
+    .filter((r) => (!filterSet || filterSet.has(r.key)) && (!omittedSet || !omittedSet.has(r.key)))
     .map((r) => {
       let merged              = { ...r };
       const rOv = roleDef?.resourceOverrides?.[r.key];
@@ -3005,16 +3046,27 @@ function recalcActorResources(
     let v = Number(
       evalExpr(def.formulaExpr, { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics }, { rng }).value ?? 0
     );
+    const pMod = actor.profileMods?.derivedMods?.[k];
+    if (typeof pMod === 'number' && Number.isFinite(pMod)) v += pMod;
     if (typeof def.min === 'number') v = Math.max(def.min, v);
     if (typeof def.max === 'number') v = Math.min(def.max, v);
     derived[k] = v;
   }
 
+  for (const ok of actor.profileMods?.omittedResources || []) {
+    delete actor.res[ok];
+    delete actor.resMax[ok];
+  }
+
   const effRes = getEffectiveResources(compiled, actor);
   for (const r of effRes) {
-    const maxVal = r.maxExpr
+    let maxVal = r.maxExpr
       ? Number(evalExpr(r.maxExpr, { actor, attr: actor.attr, mod, derived, res: actor.res }, { rng }).value ?? 0)
       : 0;
+    const rMult = actor.profileMods?.resourceMults?.[r.key];
+    if (typeof rMult === 'number' && Number.isFinite(rMult) && rMult > 0 && maxVal > 0) {
+      maxVal = Math.max(1, Math.round(maxVal * rMult));
+    }
     actor.resMax[r.key] = maxVal;
     const shouldReset = opts.resetToStart || !(r.key in actor.res);
     if (shouldReset) {
@@ -3988,6 +4040,8 @@ function getActorComputed(
     const def = dOv ? { ...baseDef, ...dOv } : baseDef;
     const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
     let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
+    const pMod = actor.profileMods?.derivedMods?.[k];
+    if (typeof pMod === 'number' && Number.isFinite(pMod)) v += pMod;
     if (typeof itemMods.statMods[k] === 'number') v += itemMods.statMods[k];
     if (typeof itemMods.statMults[k] === 'number') v = Math.floor(v * itemMods.statMults[k]);
     if (typeof def.min === 'number') v = Math.max(def.min, v);
@@ -6977,7 +7031,8 @@ function computeSkillMod(
   const ptBonus = sDef.pointCurveExpr
     ? Number(evalExpr(sDef.pointCurveExpr, { val: st.pts, actor, attr: computed.attr, mod: computed.mod }).value ?? 0)
     : 0;
-  return base + ptBonus + lcPenalty;
+  const profMod = Number(actor.profileMods?.skillMods?.[skillKey] ?? 0);
+  return base + ptBonus + lcPenalty + (Number.isFinite(profMod) ? profMod : 0);
 }
 function recordSkillUse(
   compiled                 ,
@@ -8679,6 +8734,754 @@ function cancelChargenWizard(store            )       {
     store.ui.pendingDecision = null;
     store.stateRev++;
   }
+}
+
+// ---- engine/actorGenerator.ts ----
+const ACTOR_GEN_IMAGE_RATINGS                         = ['general', 'sensitive', 'questionable', 'explicit'];
+function getActorGeneratorRoles(compiled                 )           {
+  const m = compiled.manifest;
+  if (m.roles && Object.keys(m.roles).length > 0) return Object.keys(m.roles);
+  if (Array.isArray(m.ui?.actorCreateRoles) && m.ui .actorCreateRoles .length > 0) {
+    return [...m.ui .actorCreateRoles ];
+  }
+  return ['pc', 'npc'];
+}
+function getApplicableAxes(compiled                 , role        )                          {
+  const axes = compiled.manifest.actorGenerator?.axes || [];
+  return axes.filter(
+    (ax) => !Array.isArray(ax.appliesToRoles) || ax.appliesToRoles.length === 0 || ax.appliesToRoles.includes(role)
+  );
+}
+function getAxisEntryKey(entry     )         {
+  const vk = entry?.values?.key;
+  if (vk !== undefined && vk !== null && String(vk).trim()) return String(vk).trim();
+  return String(entry?.label || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+function getAxisOptions(compiled                 , axis                       )                                                    {
+  const tDef = compiled.manifest.tables?.[axis.tableId];
+  const entries = Array.isArray(tDef?.entries) ? tDef .entries  : [];
+  const opts = entries.map((entry) => ({
+    key: getAxisEntryKey(entry),
+    label: String(entry.label || getAxisEntryKey(entry)),
+    entry,
+  }));
+  if (axis.optional) {
+    return [{ key: 'none', label: 'None', entry: null }, ...opts];
+  }
+  return opts;
+}
+
+function findAxisEntry(
+  compiled                 ,
+  axis                       ,
+  rawVal                    ,
+  rng
+)                                                    {
+  const opts = getAxisOptions(compiled, axis);
+  const nonNone = opts.filter((o) => o.key !== 'none');
+  if (nonNone.length === 0) return null;
+
+  const q = String(rawVal ?? axis.defaultEntryKey ?? '').trim().toLowerCase();
+  if (axis.optional && (!q || q === 'none' || q === 'skip')) {
+    return null;
+  }
+  if (q === 'random') {
+    return nonNone[rng.rollDie(nonNone.length) - 1];
+  }
+  if (q) {
+    const exact = nonNone.find(
+      (o) => o.key.toLowerCase() === q || o.label.toLowerCase() === q
+    );
+    if (exact) return exact;
+    const partial = nonNone.find(
+      (o) => o.key.toLowerCase().includes(q) || o.label.toLowerCase().includes(q)
+    );
+    if (partial) return partial;
+  }
+  if (axis.optional) return null;
+  const defKey = String(axis.defaultEntryKey || '').trim().toLowerCase();
+  if (defKey) {
+    const defHit = nonNone.find((o) => o.key.toLowerCase() === defKey);
+    if (defHit) return defHit;
+  }
+  return nonNone[0];
+}
+
+function pickTableLabel(tDef                      , rng     )                     {
+  if (!tDef || !Array.isArray(tDef.entries) || tDef.entries.length === 0) return undefined;
+  const e = tDef.entries[rng.rollDie(tDef.entries.length) - 1];
+  return e?.label ? String(e.label).trim() : undefined;
+}
+
+function parseAttrArray(raw     )           {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => Number(x)).filter((n) => Number.isFinite(n));
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(/[,\s]+/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n));
+  }
+  return [];
+}
+
+function findTierRow(tDef                      , level        )             {
+  if (!tDef || !Array.isArray(tDef.entries) || tDef.entries.length === 0) return null;
+  let match             = null;
+  for (const e of tDef.entries) {
+    const minL = Number(e?.values?.minLevel);
+    const maxL = Number(e?.values?.maxLevel);
+    if (Number.isFinite(minL) && Number.isFinite(maxL) && level >= minL && level <= maxL) {
+      match = e;
+    }
+  }
+  return match || tDef.entries[tDef.entries.length - 1];
+}
+function generateActorFromSpec(
+  compiled                 ,
+  store            ,
+  spec               = {},
+  opts                                                      = {}
+)                                                             {
+  const m = compiled.manifest;
+  const ag = m.actorGenerator;
+  const rng = opts.rng ?? createRng();
+  const roles = getActorGeneratorRoles(compiled);
+  const roleReq = String(spec.role || '').trim().toLowerCase();
+  const role =
+    roles.find((rk) => rk.toLowerCase() === roleReq || getRoleLabel(compiled, rk).toLowerCase() === roleReq) ||
+    roles[0] ||
+    'npc';
+
+  const maxLevel = Math.max(1, ag?.maxLevel ?? 20);
+  const explicitLevel = typeof spec.level === 'number' && Number.isFinite(spec.level)
+    ? Math.max(1, Math.min(maxLevel, Math.trunc(spec.level)))
+    : undefined;
+  let level = explicitLevel ?? Math.max(1, Math.min(maxLevel, ag?.defaultLevel ?? 1));
+  const playerControlled = spec.playerControlled !== undefined ? Boolean(spec.playerControlled) : role === 'pc';
+
+  const count = Object.keys(store.actors).length + 1;
+  const nameTblId = ag?.nameTablesByRole?.[role];
+  const rolledName = nameTblId ? pickTableLabel(m.tables?.[nameTblId], rng) : undefined;
+  const name = (spec.name && spec.name.trim()) || rolledName || `${getRoleLabel(compiled, role)} ${count}`;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 14) || 'actor';
+  const id = `${role}_${slug}_${count}_${rng.rollDie(999)}`;
+
+  const actor = createInitialActor(compiled, id, name, { role, playerControlled, seed: rng.rollDie(100000) });
+  actor.level = level;
+  actor.inScene = spec.inScene !== false;
+
+  // Class / archetype
+  const allowedClasses = getClassesForRole(compiled, role);
+  let chosenCls =
+    spec.archetype === 'random'
+      ? allowedClasses.length > 0
+        ? allowedClasses[rng.rollDie(allowedClasses.length) - 1]
+        : undefined
+      : spec.archetype && spec.archetype !== 'none'
+        ? findClassDef(compiled, spec.archetype)
+        : undefined;
+  if (chosenCls && allowedClasses.length > 0 && !allowedClasses.some((c) => c.key === chosenCls .key)) {
+    chosenCls = undefined;
+  }
+  if (chosenCls) {
+    actor.archetypes = [chosenCls.label];
+    actor.archetypeLevels = { [chosenCls.label]: level };
+    if (chosenCls.primaryAttrs?.length) actor.flags.primaryAttr = chosenCls.primaryAttrs[0];
+    if (typeof chosenCls.hitDie === 'number') actor.flags.hitDie = chosenCls.hitDie;
+  }
+
+  const profileMods                   = {
+    derivedMods: {},
+    skillMods: {},
+    resourceMults: {},
+    omittedResources: [],
+    appearanceEntries: [],
+  };
+
+  const attrDefs = m.attributes || [];
+  const attrMap = new Map(attrDefs.map((a) => [a.key, a]));
+  const attrDeltas                         = {};
+  let hasBaseline = false;
+  let pendingAttrArray           = [];
+  let targetTrainedSkills = 0;
+  let shieldSpec                                                             = null;
+  const omittedSet = new Set        ();
+  const axisSummaryParts           = [];
+
+  // Process compositional scaling axes
+  for (const axis of getApplicableAxes(compiled, role)) {
+    const picked = findAxisEntry(compiled, axis, spec.axisValues?.[axis.key], rng);
+    if (!picked || !picked.entry) continue;
+    const vals = picked.entry.values || {};
+    actor.flags[axis.key] = picked.key;
+    actor.flags[`${axis.key}Label`] = picked.label;
+    axisSummaryParts.push(`${axis.label}: ${picked.label}`);
+
+    const eff = axis.effects || {};
+    if (eff.levelFromKey && explicitLevel === undefined) {
+      const lvVal = Number(vals[eff.levelFromKey]);
+      if (Number.isFinite(lvVal) && lvVal >= 1) {
+        level = Math.max(1, Math.min(maxLevel, Math.trunc(lvVal)));
+        actor.level = level;
+        if (chosenCls) actor.archetypeLevels[chosenCls.label] = level;
+      }
+    }
+    if (Array.isArray(eff.attrBaselines) && eff.attrBaselines.length > 0) {
+      for (const ak of eff.attrBaselines) {
+        const bv = Number(vals[ak]);
+        if (Number.isFinite(bv)) {
+          actor.attr[ak] = bv;
+          hasBaseline = true;
+        }
+      }
+    }
+    if (eff.attrArrayKey && vals[eff.attrArrayKey] !== undefined) {
+      const arr = parseAttrArray(vals[eff.attrArrayKey]);
+      if (arr.length > 0) pendingAttrArray = arr;
+    }
+    if (Array.isArray(eff.attrDeltas)) {
+      for (const ak of eff.attrDeltas) {
+        const dv = Number(vals[ak]);
+        if (Number.isFinite(dv) && dv !== 0) {
+          attrDeltas[ak] = (attrDeltas[ak] ?? 0) + Math.trunc(dv);
+        }
+      }
+    }
+    if (eff.resourceMults) {
+      for (const [resKey, valKey] of Object.entries(eff.resourceMults)) {
+        const mult = Number(vals[valKey]);
+        if (Number.isFinite(mult) && mult > 0 && mult !== 1) {
+          profileMods.resourceMults [resKey] = Number(((profileMods.resourceMults [resKey] ?? 1) * mult).toFixed(4));
+        }
+      }
+    }
+    if (eff.derivedMods) {
+      for (const [dKey, valKey] of Object.entries(eff.derivedMods)) {
+        const dm = Number(vals[valKey]);
+        if (Number.isFinite(dm) && dm !== 0) {
+          profileMods.derivedMods [dKey] = (profileMods.derivedMods [dKey] ?? 0) + Math.trunc(dm);
+        }
+      }
+    }
+    if (eff.skillMods) {
+      for (const [sKey, valKey] of Object.entries(eff.skillMods)) {
+        const sm = Number(vals[valKey]);
+        if (Number.isFinite(sm) && sm !== 0) {
+          profileMods.skillMods [sKey] = (profileMods.skillMods [sKey] ?? 0) + Math.trunc(sm);
+        }
+      }
+    }
+    if (eff.trainedSkillCountKey) {
+      const tc = Number(vals[eff.trainedSkillCountKey]);
+      if (Number.isFinite(tc) && tc > targetTrainedSkills) targetTrainedSkills = Math.trunc(tc);
+    }
+    if (eff.shieldPool) {
+      const ratio = Number(vals[eff.shieldPool.ratioKey]);
+      if (Number.isFinite(ratio) && ratio > 0) {
+        shieldSpec = { resource: eff.shieldPool.resource, ratio, label: eff.shieldPool.label };
+      }
+    }
+    if (Array.isArray(eff.flagKeys)) {
+      for (const fk of eff.flagKeys) {
+        if (vals[fk] !== undefined) actor.flags[fk] = vals[fk];
+      }
+    }
+    if (eff.omitResourcesWhenKey) {
+      const triggerVal = Number(vals[eff.omitResourcesWhenKey.flagKey]);
+      if (Number.isFinite(triggerVal) && triggerVal > 0) {
+        for (const rk of eff.omitResourcesWhenKey.resources) omittedSet.add(rk);
+      }
+    }
+    if (eff.appearanceSlot) {
+      if (picked.entry.appearance && typeof picked.entry.appearance === 'object') {
+        profileMods.appearanceEntries .push({
+          ...picked.entry.appearance,
+          slot: isValidAppearanceSlot(picked.entry.appearance.slot) ? picked.entry.appearance.slot : eff.appearanceSlot,
+        });
+      } else {
+        const isNeutral =
+          picked.key === axis.defaultEntryKey ||
+          picked.key === 'medium' ||
+          picked.key === 'adult' ||
+          picked.key === 'standard';
+        if (!isNeutral) {
+          const cleanLabel = picked.label.replace(/\s*\([^)]*\)\s*/g, '').trim();
+          profileMods.appearanceEntries .push({
+            slot: eff.appearanceSlot,
+            priority: 35,
+            prose: cleanLabel.toLowerCase(),
+            imageTags: cleanLabel.toLowerCase(),
+          });
+        }
+      }
+    }
+  }
+
+  // Assign attribute array prioritized by spec.attrPriorities -> cls.primaryAttrs -> remaining attrs
+  if (!hasBaseline && pendingAttrArray.length > 0) {
+    const sorted = pendingAttrArray.slice().sort((a, b) => b - a);
+    const orderedKeys           = [];
+    const pushKey = (k        ) => {
+      if (attrMap.has(k) && !orderedKeys.includes(k)) orderedKeys.push(k);
+    };
+    for (const k of spec.attrPriorities || []) pushKey(k);
+    for (const k of chosenCls?.primaryAttrs || []) pushKey(k);
+    for (const a of attrDefs) pushKey(a.key);
+    for (let i = 0; i < orderedKeys.length && i < sorted.length; i++) {
+      actor.attr[orderedKeys[i]] = sorted[i];
+    }
+  }
+
+  // Apply accumulated attr deltas (clamped)
+  for (const [ak, delta] of Object.entries(attrDeltas)) {
+    const def = attrMap.get(ak);
+    if (!def) continue;
+    actor.attr[ak] = Math.max(def.min, Math.min(def.max, (actor.attr[ak] ?? def.defaultValue) + delta));
+  }
+
+  // Level scaling (even-level bumps, ASIs, class features, tier budget)
+  const ls = ag?.levelScaling;
+  const attrCap = ls?.attrCap ?? 20;
+  const priorityAttrs           = [];
+  for (const k of spec.attrPriorities || []) {
+    if (attrMap.has(k) && !priorityAttrs.includes(k)) priorityAttrs.push(k);
+  }
+  for (const k of chosenCls?.primaryAttrs || []) {
+    if (attrMap.has(k) && !priorityAttrs.includes(k)) priorityAttrs.push(k);
+  }
+  if (priorityAttrs.length === 0 && attrDefs.length > 0) {
+    const sortedAttrs = attrDefs.slice().sort((a, b) => (actor.attr[b.key] ?? 0) - (actor.attr[a.key] ?? 0));
+    priorityAttrs.push(sortedAttrs[0].key, ...(sortedAttrs[1] ? [sortedAttrs[1].key] : []));
+  }
+
+  if (ls?.evenLevelAttrStep && ls.evenLevelAttrStep > 0 && priorityAttrs.length > 0) {
+    let idx = 0;
+    for (let lv = 2; lv <= actor.level; lv += 2) {
+      for (let attempt = 0; attempt < priorityAttrs.length; attempt++) {
+        const ak = priorityAttrs[(idx + attempt) % priorityAttrs.length];
+        const def = attrMap.get(ak);
+        const cap = def ? Math.min(def.max, attrCap) : attrCap;
+        if ((actor.attr[ak] ?? 0) < cap) {
+          actor.attr[ak] = Math.min(cap, (actor.attr[ak] ?? 0) + ls.evenLevelAttrStep);
+          idx = (idx + attempt + 1) % priorityAttrs.length;
+          break;
+        }
+      }
+    }
+  }
+  if (Array.isArray(ls?.asiLevels) && priorityAttrs.length > 0) {
+    for (const mile of ls .asiLevels ) {
+      if (actor.level >= mile) {
+        const ak = priorityAttrs[0];
+        const def = attrMap.get(ak);
+        const cap = def ? Math.min(def.max, attrCap) : attrCap;
+        if ((actor.attr[ak] ?? 0) < cap) {
+          actor.attr[ak] = Math.min(cap, (actor.attr[ak] ?? 0) + 2);
+        }
+      }
+    }
+  }
+  if (ls?.grantClassFeaturesToLevel && chosenCls) {
+    const feats = getActorClassFeatures(compiled, actor);
+    const powerCatalog = m.powers || {};
+    const existingPowers           = Array.isArray(actor.flags.powers) ? [...actor.flags.powers] : [];
+    for (const feat of feats) {
+      const fk = feat.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      const matchKey = fk in powerCatalog ? fk : Object.keys(powerCatalog).find((pk) => powerCatalog[pk].name?.toLowerCase() === feat.label.toLowerCase());
+      if (matchKey && !existingPowers.includes(matchKey)) existingPowers.push(matchKey);
+    }
+    if (existingPowers.length > 0) actor.flags.powers = existingPowers;
+  }
+
+  let startingCoin                    ;
+  if (ls?.tierTableId && m.tables?.[ls.tierTableId]) {
+    const tierRow = findTierRow(m.tables[ls.tierTableId], actor.level);
+    if (tierRow?.values) {
+      if (tierRow.values.tier) actor.flags.gearTier = String(tierRow.values.tier);
+      if (typeof tierRow.values.priceMinSp === 'number') startingCoin = tierRow.values.priceMinSp;
+    }
+  }
+
+  // Trained skills
+  const skillDefs = m.skills?.skills || {};
+  const grantedSkills           = [];
+  for (const sk of chosenCls?.startingSkills || []) {
+    if (sk in skillDefs && !grantedSkills.includes(sk)) {
+      actor.skillState[sk] = { pts: Math.max(actor.skillState[sk]?.pts ?? 0, 1) };
+      grantedSkills.push(sk);
+    }
+  }
+  if (targetTrainedSkills > grantedSkills.length) {
+    const candidates = Object.entries(skillDefs)
+      .filter(([sk]) => !grantedSkills.includes(sk))
+      .sort((a, b) => {
+        const score = (def     ) =>
+          Math.max(...(def.relatedAttrs || []).map((ra     ) => actor.attr[ra.attr] ?? 0), 0);
+        return score(b[1]) - score(a[1]);
+      });
+    for (const [sk] of candidates) {
+      if (grantedSkills.length >= targetTrainedSkills) break;
+      actor.skillState[sk] = { pts: 1 };
+      grantedSkills.push(sk);
+    }
+  }
+
+  // Starter items (class + spec)
+  for (const itm of chosenCls?.startingItems || []) {
+    const key = String(itm.key || itm.name || 'item');
+    if (!actor.inventory.some((x) => x.key === key)) {
+      actor.inventory.push({ ...itm });
+    }
+  }
+  for (const ik of spec.grantItems || []) {
+    const def = getItemDef(compiled, ik);
+    if (!def) continue;
+    if (actor.inventory.some((x) => x.key === def.key)) continue;
+    const isEq = def.kind === 'equipment' || def.kind === 'costume';
+    const slotOccupied = Boolean(def.slot && actor.inventory.some((x) => x.equipped && x.slot === def.slot));
+    actor.inventory.push({
+      key: def.key,
+      name: def.name,
+      slot: def.slot,
+      layerId: def.layerId,
+      equipped: isEq && !slotOccupied,
+      wear: 100,
+    });
+  }
+
+  // Traits & extra appearance & AI behavior
+  for (const t of spec.traits || []) {
+    if (t && !actor.traits.includes(t)) actor.traits.push(t);
+  }
+  for (const app of spec.extraAppearance || []) {
+    if (!app || typeof app !== 'object') continue;
+    profileMods.appearanceEntries .push({
+      ...app,
+      slot: isValidAppearanceSlot(app.slot) ? app.slot : 'other',
+      priority: typeof app.priority === 'number' && Number.isFinite(app.priority) ? app.priority : 40,
+    });
+  }
+  if (spec.notes && spec.notes.trim()) {
+    actor.flags.notes = spec.notes.trim();
+  }
+  if (playerControlled) {
+    actor.flags.aiBehaviorHint = '';
+  } else if (spec.aiBehaviorHint && spec.aiBehaviorHint.trim()) {
+    actor.flags.aiBehaviorHint = spec.aiBehaviorHint.trim();
+  } else {
+    rollActorBehaviorHint(compiled, actor, { rng });
+  }
+
+  // Attach cleaned profileMods
+  const cleanMods                   = {};
+  if (Object.keys(profileMods.derivedMods ).length > 0) cleanMods.derivedMods = profileMods.derivedMods;
+  if (Object.keys(profileMods.skillMods ).length > 0) cleanMods.skillMods = profileMods.skillMods;
+  if (Object.keys(profileMods.resourceMults ).length > 0) cleanMods.resourceMults = profileMods.resourceMults;
+  if (omittedSet.size > 0) cleanMods.omittedResources = Array.from(omittedSet);
+  if (profileMods.appearanceEntries .length > 0) cleanMods.appearanceEntries = profileMods.appearanceEntries;
+  if (Object.keys(cleanMods).length > 0) {
+    actor.profileMods = cleanMods;
+  }
+
+  recalcActorResources(compiled, actor, { resetToStart: true, rng });
+  if (startingCoin !== undefined && 'coin' in actor.res && actor.res.coin < startingCoin) {
+    actor.res.coin = startingCoin;
+  }
+
+  if (shieldSpec && actor.resMax[shieldSpec.resource] > 0) {
+    const maxShield = Math.max(1, Math.round(actor.resMax[shieldSpec.resource] * shieldSpec.ratio));
+    actor.shields = {
+      ...(actor.shields || {}),
+      ward: { cur: maxShield, max: maxShield, sourceKey: 'actor_generator_ward' },
+    };
+  }
+
+  if (opts.commit) {
+    store.actors[actor.id] = actor;
+    if (opts.switchTo !== false) store.activeActorId = actor.id;
+    if (m.stage?.encounterTableSize) {
+      buildEncounterTable(compiled, store);
+    }
+    store.stateRev++;
+  }
+
+  const clsPart = chosenCls ? ` · ${chosenCls.label}` : '';
+  const summary = `Created ${actor.name} (${getRoleLabel(compiled, role)}${clsPart} · Lv.${actor.level}${axisSummaryParts.length ? ` · ${axisSummaryParts.join(', ')}` : ''})`;
+  return { ok: true, actor, summary };
+}
+function createActorGenDraft(
+  compiled                 ,
+  overrides                         = {}
+)                {
+  const roles = getActorGeneratorRoles(compiled);
+  const role =
+    overrides.role && roles.includes(overrides.role)
+      ? overrides.role
+      : roles.includes('npc')
+        ? 'npc'
+        : roles[0] || 'pc';
+  const axisValues                         = {};
+  for (const ax of getApplicableAxes(compiled, role)) {
+    axisValues[ax.key] = overrides.axisValues?.[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
+  }
+  return {
+    mode: overrides.mode || 'pick_mode',
+    name: overrides.name || '',
+    role,
+    level: overrides.level ?? (compiled.manifest.actorGenerator?.defaultLevel ?? 1),
+    playerControlled: overrides.playerControlled ?? role === 'pc',
+    archetype: overrides.archetype || 'none',
+    axisValues,
+    concept: overrides.concept || '',
+    builtSpec: overrides.builtSpec || null,
+    preview: overrides.preview || null,
+    error: overrides.error || '',
+  };
+}
+function syncDraftAxesForRole(compiled                 , draft               )       {
+  const nextAxes                         = {};
+  for (const ax of getApplicableAxes(compiled, draft.role)) {
+    nextAxes[ax.key] = draft.axisValues[ax.key] ?? ax.defaultEntryKey ?? (ax.optional ? 'none' : getAxisOptions(compiled, ax)[0]?.key || '');
+  }
+  draft.axisValues = nextAxes;
+  const allowed = getClassesForRole(compiled, draft.role);
+  if (draft.archetype !== 'none' && draft.archetype !== 'random' && !allowed.some((c) => c.key === draft.archetype || c.label === draft.archetype)) {
+    draft.archetype = 'none';
+  }
+}
+function buildSpecFromDraft(draft               )               {
+  if (draft.builtSpec) {
+    return {
+      ...draft.builtSpec,
+      name: draft.name.trim() || draft.builtSpec.name,
+      role: draft.role || draft.builtSpec.role,
+      level: draft.level || draft.builtSpec.level,
+      playerControlled: draft.playerControlled,
+    };
+  }
+  return {
+    name: draft.name.trim() || undefined,
+    role: draft.role,
+    level: draft.level,
+    playerControlled: draft.playerControlled,
+    archetype: draft.archetype && draft.archetype !== 'none' ? draft.archetype : undefined,
+    axisValues: { ...draft.axisValues },
+  };
+}
+function applyPresetToSpec(preset                         , nameOverride         )               {
+  return {
+    name: nameOverride?.trim() || undefined,
+    role: preset.role,
+    level: preset.level,
+    playerControlled: preset.playerControlled,
+    archetype: preset.archetype,
+    axisValues: preset.axisValues ? { ...preset.axisValues } : undefined,
+    grantItems: preset.grantItems ? [...preset.grantItems] : undefined,
+    runChargen: preset.runChargen,
+  };
+}
+function buildActorPreview(
+  compiled                 ,
+  store            ,
+  spec              ,
+  appearanceBuilder                                                                                                        ,
+  opts                = {}
+)                           {
+  const { actor } = generateActorFromSpec(compiled, store, spec, { rng: opts.rng, commit: false });
+  const tempStore             = {
+    ...store,
+    actors: { ...store.actors, [actor.id]: actor },
+    stateRev: store.stateRev + 1,
+  };
+  const app = appearanceBuilder(compiled, tempStore, { actorId: actor.id });
+  const attrs = (compiled.manifest.attributes || [])
+    .slice(0, 6)
+    .map((a) => `${a.shortLabel || a.label} ${actor.attr[a.key] ?? a.defaultValue}`)
+    .join(' · ');
+  const pools = Object.entries(actor.resMax)
+    .filter(([, max]) => max > 0)
+    .slice(0, 4)
+    .map(([k, max]) => `${k.toUpperCase()} ${actor.res[k] ?? 0}/${max}`);
+  if (actor.shields?.ward) {
+    pools.push(`SHIELD ${actor.shields.ward.cur}/${actor.shields.ward.max}`);
+  }
+  const dMods = actor.profileMods?.derivedMods || {};
+  const dModParts = Object.entries(dMods).map(([k, v]) => `${k} ${v >= 0 ? `+${v}` : v}`);
+  const skills = Object.keys(actor.skillState || {}).filter((sk) => (actor.skillState[sk]?.pts ?? 0) > 0);
+  const gear = (actor.inventory || []).map((i) => i.name || i.key).slice(0, 6);
+  const axisSummary = getApplicableAxes(compiled, actor.role)
+    .map((ax) => actor.flags[`${ax.key}Label`])
+    .filter(Boolean);
+
+  return {
+    name: actor.name,
+    roleLabel: getRoleLabel(compiled, actor.role),
+    level: actor.level,
+    archetype: actor.archetypes[0],
+    axisSummary,
+    attrLine: attrs,
+    poolLine: pools.join(' · '),
+    derivedLine: dModParts.join(' · '),
+    skillLine: skills.join(', '),
+    gearLine: gear.join(', '),
+    prose: app.prose,
+    imageTags: app.imageTags,
+    behaviorHint: String(actor.flags.aiBehaviorHint || ''),
+  };
+}
+function buildAiActorPrompt(
+  compiled                 ,
+  _store            ,
+  opts
+)                                               {
+  const m = compiled.manifest;
+  const ag = m.actorGenerator;
+  const roles = getActorGeneratorRoles(compiled).join(', ');
+  const classes = Object.keys(m.classes || {}).join(', ');
+  const attrs = (m.attributes || []).map((a) => a.key).join(', ');
+  const items = Object.keys(m.items || {}).slice(0, 30).join(', ');
+  const slots = APPEARANCE_SLOT_DEFS.map((d) => d.id).join(', ');
+  const axisLines = (ag?.axes || []).map((ax) => {
+    const keys = getAxisOptions(compiled, ax).map((o) => o.key).join('|');
+    return `  - ${ax.key} (${ax.label}): ${keys}`;
+  });
+
+  const systemPrompt = [
+    `You are a JSON character & NPC designer for the TTRPG "${m.name}" (${m.id}).`,
+    `Return ONLY valid JSON with NO markdown or commentary.`,
+    `Output shape: { "name": "...", "role": "<role>", "level": 1, "archetype": "<classKey|null>", "axisValues": { "<axisKey>": "<rowKey>" }, "attrPriorities": ["<attrKey>", ...], "grantItems": ["<itemKey>", ...], "appearance": [{ "slot": "<slotId>", "priority": 40, "prose": "...", "imageTags": "comma-separated Danbooru tags", "imageRating": "general|sensitive|questionable|explicit" }], "aiBehaviorHint": "1 short behavioral sentence", "notes": "brief GM note" }`,
+    `Valid roles: ${roles}`,
+    `Valid classes/archetypes: ${classes || 'none'}`,
+    `Valid attributes (case-sensitive): ${attrs}`,
+    ...(axisLines.length > 0 ? [`Valid axisValues:\n${axisLines.join('\n')}`] : []),
+    `Valid items (optional starter gear): ${items || 'none'}`,
+    `Valid appearance slots (all ${APPEARANCE_SLOT_DEFS.length}): ${slots}`,
+    `The deterministic engine computes final stats, HP, shields, and skill bonuses from role, level, archetype, and axisValues.`,
+    ...(ag?.aiPromptHint ? [`Ruleset guidance: ${ag.aiPromptHint}`] : []),
+    ...(ag?.aiExample ? [`Example valid JSON: ${JSON.stringify(ag.aiExample)}`] : []),
+  ].join('\n');
+
+  const userParts           = [];
+  if (opts.nameHint) userParts.push(`Name hint: ${opts.nameHint}`);
+  if (opts.roleHint) userParts.push(`Preferred role: ${opts.roleHint}`);
+  if (opts.levelHint) userParts.push(`Preferred level: ${opts.levelHint}`);
+  if (opts.concept) userParts.push(`Character concept:\n${opts.concept.trim()}`);
+  if (opts.storyExcerpt) userParts.push(`Extract and stat the newly introduced named NPC/creature from this story excerpt:\n${opts.storyExcerpt.trim()}`);
+  return { systemPrompt, userPrompt: userParts.join('\n\n') || 'Design a memorable NPC.' };
+}
+
+function extractOuterJson(rawText        )         {
+  const s = String(rawText || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start >= 0 && end > start) return s.slice(start, end + 1);
+  return s;
+}
+function parseAiActorJson(
+  rawText        ,
+  compiled                 ,
+  fallback                                                                               = {}
+)                                                       {
+  let parsed     ;
+  try {
+    parsed = JSON.parse(extractOuterJson(rawText));
+  } catch (e     ) {
+    return { ok: false, error: `AI returned invalid JSON: ${e?.message || e}` };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'AI response must be a JSON object.' };
+  }
+  const m = compiled.manifest;
+  const roles = getActorGeneratorRoles(compiled);
+  const roleQ = String(parsed.role || fallback.role || '').trim().toLowerCase();
+  const role =
+    roles.find((rk) => rk.toLowerCase() === roleQ || getRoleLabel(compiled, rk).toLowerCase() === roleQ) ||
+    fallback.role ||
+    roles[0] ||
+    'npc';
+  const maxLv = Math.max(1, m.actorGenerator?.maxLevel ?? 20);
+  const rawLv = Number(parsed.level ?? fallback.level ?? m.actorGenerator?.defaultLevel ?? 1);
+  const level = Number.isFinite(rawLv) ? Math.max(1, Math.min(maxLv, Math.trunc(rawLv))) : 1;
+
+  let archetype                    ;
+  if (typeof parsed.archetype === 'string' && parsed.archetype.trim() && parsed.archetype !== 'none') {
+    const cls = findClassDef(compiled, parsed.archetype.trim());
+    if (cls) archetype = cls.key;
+  }
+
+  const axisValues                         = {};
+  for (const ax of getApplicableAxes(compiled, role)) {
+    const rawVal = parsed.axisValues?.[ax.key];
+    const validOpts = getAxisOptions(compiled, ax);
+    if (typeof rawVal === 'string' && rawVal.trim()) {
+      const q = rawVal.trim().toLowerCase();
+      const hit = validOpts.find((o) => o.key.toLowerCase() === q || o.label.toLowerCase() === q);
+      if (hit) axisValues[ax.key] = hit.key;
+      else if (ax.defaultEntryKey) axisValues[ax.key] = ax.defaultEntryKey;
+    } else if (ax.defaultEntryKey) {
+      axisValues[ax.key] = ax.defaultEntryKey;
+    }
+  }
+
+  const attrByLower                         = {};
+  for (const a of m.attributes || []) attrByLower[a.key.toLowerCase()] = a.key;
+  const attrPriorities           = [];
+  if (Array.isArray(parsed.attrPriorities)) {
+    for (const k of parsed.attrPriorities) {
+      const canon = attrByLower[String(k || '').trim().toLowerCase()];
+      if (canon && !attrPriorities.includes(canon)) attrPriorities.push(canon);
+    }
+  }
+
+  const grantItems           = [];
+  if (Array.isArray(parsed.grantItems)) {
+    for (const ik of parsed.grantItems) {
+      const clean = String(ik || '').trim();
+      if (clean && m.items?.[clean] && !grantItems.includes(clean)) grantItems.push(clean);
+    }
+  }
+
+  const extraAppearance                  = [];
+  if (Array.isArray(parsed.appearance)) {
+    for (const raw of parsed.appearance) {
+      if (!raw || typeof raw !== 'object') continue;
+      const slot                 = isValidAppearanceSlot(raw.slot) ? raw.slot : 'other';
+      const entry                = {
+        slot,
+        priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority) ? raw.priority : 40,
+      };
+      if (typeof raw.prose === 'string' && raw.prose.trim()) entry.prose = raw.prose.trim();
+      if (typeof raw.imageTags === 'string' && raw.imageTags.trim()) entry.imageTags = raw.imageTags.trim();
+      if (raw.imageRating) {
+        const r = String(raw.imageRating).trim().toLowerCase().replace(/^rating:/, '');
+        if (ACTOR_GEN_IMAGE_RATINGS.includes(r               )) entry.imageRating = r               ;
+      }
+      if (entry.prose || entry.imageTags || entry.imageRating) extraAppearance.push(entry);
+    }
+  }
+
+  const name = String(parsed.name || fallback.name || '').trim().slice(0, 48) || undefined;
+  const aiBehaviorHint = typeof parsed.aiBehaviorHint === 'string' ? parsed.aiBehaviorHint.trim().slice(0, 200) : undefined;
+  const notes = typeof parsed.notes === 'string' ? parsed.notes.trim().slice(0, 200) : undefined;
+
+  return {
+    ok: true,
+    spec: {
+      name,
+      role,
+      level,
+      playerControlled: fallback.playerControlled ?? role === 'pc',
+      archetype,
+      axisValues,
+      attrPriorities: attrPriorities.length > 0 ? attrPriorities : undefined,
+      grantItems: grantItems.length > 0 ? grantItems : undefined,
+      extraAppearance: extraAppearance.length > 0 ? extraAppearance : undefined,
+      aiBehaviorHint,
+      notes,
+    },
+  };
 }
 
 // ---- engine/timeAndSafety.ts ----
@@ -13169,6 +13972,14 @@ function buildCharacterAppearance(
     pushApp(`class:${archName}`, 2, cls?.appearance, 'other', 45);
   }
 
+  // 2b. Generator / profile appearance entries (sourceRank 2)
+  if (Array.isArray(actor.profileMods?.appearanceEntries)) {
+    actor.profileMods .appearanceEntries .forEach((entry, idx) => {
+      if (!entry) return;
+      pushApp(`profile:${idx}`, 2, entry, entry.slot || 'other', entry.priority ?? 35);
+    });
+  }
+
   // 3. Traits + Table entries / matrix appearanceTemplate (sourceRank 3)
   const parentToSubtables = new Map                     ();
   const registerParentSubtable = (parentLabel                    , tableId                    ) => {
@@ -14385,6 +15196,7 @@ function resolveEffectiveObserverConfig(
     autoSwitchMode:
       Boolean(compiled.featureFlags?.sceneModes) &&
       (modeObs?.autoSwitchMode ?? Boolean(obs?.autoSwitchMode)),
+    suggestNewNpcs: modeObs?.suggestNewNpcs ?? Boolean(obs?.suggestNewNpcs),
     dedupeDeterministicEvents: obs?.dedupeDeterministicEvents !== false,
     promptRules: [...(obs?.promptRules || []), ...(modeObs?.promptRules || [])],
   };
@@ -14511,6 +15323,10 @@ function buildObserverPrompt(
   if (achCandidates.length > 0) {
     schemaFields.push('"unlockAchievements": [{ "key": "<achievementKey>", "evidence": "<short passage justification>" }]');
   }
+  if (eff.suggestNewNpcs) {
+    schemaFields.push('"newNpc": null');
+  }
+  const roleKeysForNpc = Object.keys(compiled.manifest.roles || {});
 
   let systemPrompt = [
     `You are a strict JSON state-delta observer for ruleset '${compiled.manifest.name}'.`,
@@ -14521,6 +15337,9 @@ function buildObserverPrompt(
     relKeys.length ? `Allowed relationship edge types (relationshipDeltas, max ±${eff.maxRelationshipDeltaPerTurn}): ${relKeys.join(', ')}.` : '',
     trackKeys.length ? `Allowed tracks (trackDeltas, max ±${eff.maxTrackDeltaPerTurn}): ${trackKeys.join(', ')}.` : '',
     modeKeys.length ? `Allowed scene modes (suggestedMode, current '${curModeKey}'): ${modeKeys.join(', ')}.` : '',
+    eff.suggestNewNpcs
+      ? `New NPC detection (newNpc): If a brand-new named character or notable creature actively interacts in the new passage and is NOT already in Cast in scene, return { "name": "<Name>", "role": "<roleKey>", "concept": "<brief 1-sentence description>" }; otherwise null.${roleKeysForNpc.length ? ` Allowed roles: ${roleKeysForNpc.join(', ')}.` : ''}`
+      : '',
     achCandidates.length
       ? `Eligible achievements (unlock ONLY if clearly achieved in the new passage; return key and brief evidence):\n${achCandidates
           .map(({ def }) => `- ${def.key} ("${def.title}"): ${def.criteria}`)
@@ -14598,6 +15417,7 @@ function parseAndClampObserverJson(
   const clothingChanges                         = [];
   const unlockAchievements                            = [];
   let suggestedMode                = null;
+  let suggestedNpc                                                           = null;
   const extras                      = {};
   let intentCheckId                = null;
 
@@ -14606,10 +15426,10 @@ function parseAndClampObserverJson(
     const jsonText = extractBalancedJson(rawJson) ?? rawJson;
     parsed = JSON.parse(jsonText);
   } catch {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+    return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
   }
 
   if (parsed.deltas && typeof parsed.deltas === 'object') {
@@ -14783,12 +15603,38 @@ function parseAndClampObserverJson(
     }
   }
 
+  if (eff.suggestNewNpcs && parsed.newNpc && typeof parsed.newNpc === 'object') {
+    const rawName = String(parsed.newNpc.name || '').trim();
+    if (rawName.length >= 2 && rawName.length <= 40) {
+      const nameLow = rawName.toLowerCase();
+      const exists = Object.values(store.actors).some(
+        (a) => a.name.toLowerCase() === nameLow || a.id.toLowerCase() === nameLow
+      );
+      if (!exists) {
+        const roles = compiled.manifest.roles || {};
+        const roleKeys = Object.keys(roles);
+        const roleReq = String(parsed.newNpc.role || '').trim().toLowerCase();
+        const role =
+          roleKeys.find((rk) => rk.toLowerCase() === roleReq || String(roles[rk]?.label || '').toLowerCase() === roleReq) ||
+          (roleKeys.includes('npc') ? 'npc' : roleKeys[0]);
+        const concept = typeof parsed.newNpc.concept === 'string'
+          ? parsed.newNpc.concept.trim().slice(0, 180)
+          : undefined;
+        suggestedNpc = {
+          name: rawName,
+          ...(role ? { role } : {}),
+          ...(concept ? { concept } : {}),
+        };
+      }
+    }
+  }
+
   if (typeof parsed.intent === 'string') {
     const cat = (obs?.doIntentCategories || []).find((c) => c.key === parsed.intent);
     if (cat?.routeToCheckId) intentCheckId = cat.routeToCheckId;
   }
 
-  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, extras, intentCheckId };
+  return { deltas, actorDeltas, relationshipDeltas, trackDeltas, clothingChanges, unlockAchievements, suggestedMode, suggestedNpc, extras, intentCheckId };
 }
 function applyObserverResult(
   compiled                 ,
@@ -14985,6 +15831,12 @@ function applyObserverResult(
     }
   }
 
+  const suggestedNpc = parsed.suggestedNpc || null;
+  if (suggestedNpc) {
+    store.ui.suggestedNpc = suggestedNpc;
+    cues.push(`New NPC spotted: ${suggestedNpc.name}`);
+  }
+
   const suggestedCheckId = parsed.intentCheckId || null;
   if (suggestedCheckId) {
     cues.push(`Suggested roll: /roll ${suggestedCheckId}`);
@@ -14999,10 +15851,12 @@ function applyObserverResult(
       ? `Observer: suggested roll /roll ${suggestedCheckId}`
       : suggestedMode && !eff.autoSwitchMode
         ? `Observer: suggested mode /mode ${suggestedMode}`
-        : skippedDuplicates.length > 0
-          ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
-          : 'Observer: no state changes detected.';
-  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, summary };
+        : suggestedNpc
+          ? `Observer: new NPC spotted (${suggestedNpc.name})`
+          : skippedDuplicates.length > 0
+            ? `Observer: skipped duplicate delta (${skippedDuplicates.join(', ')})`
+            : 'Observer: no state changes detected.';
+  return { applied, changes, cues, skippedDuplicates, suggestedCheckId, suggestedMode, suggestedNpc, summary };
 }
 function createAutoStopGuard(compiled                 )                                         {
   const prefix = compiled.manifest.context?.boxPrefix || '[System:';
@@ -15801,7 +16655,194 @@ function chunkRows(items       , size        )        {
   }
   return rows;
 }
+
+function renderActorStudioModal(
+  compiled                 ,
+  draft     ,
+  actions
+)      {
+  const mode = draft.mode || 'pick_mode';
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const roles = getActorGeneratorRoles(compiled);
+  const aiEnabled = compiled.manifest.actorGenerator?.aiDraftEnabled !== false;
+
+  if (mode === 'npc_builder') {
+    const allowedClasses = getClassesForRole(compiled, draft.role);
+    const axes = getApplicableAxes(compiled, draft.role);
+    const axisBtns = axes.slice(0, 6).map((ax) => {
+      const opts = getAxisOptions(compiled, ax);
+      const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
+      return uiBtn(`${ax.label}: ${(cur?.label || '—').slice(0, 11)} ▸`, () => actions.onActorGenCycleAxis?.(ax.key), {
+        ...UI_THEME.secondaryBtn,
+        fontSize: UI_FONT.xs,
+        padding: '2px 4px',
+        flex: '1',
+      });
+    });
+    const clsObj = allowedClasses.find((c) => c.key === draft.archetype || c.label === draft.archetype);
+    const clsLabel = draft.archetype === 'random' ? 'Random' : clsObj?.label || 'None';
+
+    return uiBox([
+      uiText('Actor Studio — Quick NPC / Creature', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      uiRow([
+        {
+          type: 'textInput',
+          placeholder: draft.name || 'Name (blank = random)',
+          style: { flex: '1', fontSize: UI_FONT.sm },
+          onChange: (v        ) => actions.onActorGenInput?.('name', v),
+        },
+      ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn(`Role: ${getRoleLabel(compiled, draft.role)} ▸`, () => actions.onActorGenCycleRole?.(), {
+          ...UI_THEME.primaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 5px',
+          flex: '1',
+        }),
+        uiBtn(draft.playerControlled ? 'PC ✓' : 'AI', () => actions.onActorGenTogglePc?.(), {
+          ...(draft.playerControlled ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xs,
+          padding: '2px 6px',
+        }),
+      ], { marginTop: '2px' }),
+      uiRow([
+        uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
+        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+      ], { marginTop: '2px', alignItems: 'center' }),
+      ...(allowedClasses.length > 0
+        ? [
+            uiRow([
+              uiBtn(`Class: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '2px 5px',
+                flex: '1',
+              }),
+            ], { marginTop: '2px' }),
+          ]
+        : []),
+      ...chunkRows(axisBtns, 2),
+      uiRow([
+        uiBtn('Randomize', () => actions.onActorGenRandomize?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+        uiBtn('Preview', () => actions.onActorGenPreview?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+        uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  if (mode === 'ai') {
+    return uiBox([
+      uiText('Actor Studio — AI Draft / Extract', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      uiRow([
+        uiBtn(`Role: ${getRoleLabel(compiled, draft.role)} ▸`, () => actions.onActorGenCycleRole?.(), {
+          ...UI_THEME.primaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 5px',
+          flex: '1',
+        }),
+        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
+        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+      ], { marginTop: '3px', alignItems: 'center' }),
+      uiRow([
+        {
+          type: 'textInput',
+          placeholder: draft.concept || 'Describe character or NPC concept...',
+          style: { flex: '1', fontSize: UI_FONT.sm },
+          onChange: (v        ) => actions.onActorGenInput?.('concept', v),
+        },
+      ], { marginTop: '3px' }),
+      ...(draft.error ? [uiText(draft.error, { fontSize: UI_FONT.xs, color: '#ff8a8a', marginTop: '2px' })] : []),
+      uiRow([
+        uiBtn('Generate AI', () => actions.onActorGenAiDraft?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+        uiBtn('From Story', () => actions.onActorGenExtractStory?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 6px' }),
+        uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  if (mode === 'preview' && draft.preview) {
+    const p = draft.preview;
+    return uiBox([
+      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''} · Lv.${p.level})`, {
+        fontSize: UI_FONT.lead,
+        fontWeight: '600',
+      }),
+      ...(p.axisSummary.length > 0 ? [uiText(p.axisSummary.join(' · '), { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      uiText(p.attrLine, { fontSize: UI_FONT.sm, marginTop: '2px' }),
+      ...(p.poolLine ? [uiText(p.poolLine, { fontSize: UI_FONT.xs })] : []),
+      ...(p.derivedLine ? [uiText(`Mods: ${p.derivedLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.imageTags ? [uiText(`V5: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
+      ...(p.behaviorHint ? [uiText(`AI: ${p.behaviorHint}`, { fontSize: UI_FONT.xs, opacity: '0.88' })] : []),
+      uiRow([
+        uiBtn('Create & Switch', () => actions.onActorGenCommit?.(true), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+        uiBtn('Create Bg', () => actions.onActorGenCommit?.(false), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+      uiRow([
+        uiBtn('Reroll', () => actions.onActorGenPreview?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+        uiBtn('Edit', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+        uiBtn('Cancel', () => actions.onActorGenCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+      ], { marginTop: '2px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  // pick_mode landing
+  const presetBtns = presets.length > 0
+    ? presets.slice(0, 6).map((p) =>
+        uiBtn(p.label.slice(0, 18), () => actions.onActorGenPreset?.(p.id), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        })
+      )
+    : roles.slice(0, 4).map((rk) =>
+        uiBtn(`+ ${getRoleLabel(compiled, rk)}`, () => actions.onActorGenQuickRole?.(rk), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        })
+      );
+
+  const hasChargen = (compiled.manifest.chargen?.length || 0) > 0;
+  return uiBox([
+    uiText('Actor Studio — Create Character / NPC', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+    uiRow([
+      ...(hasChargen
+        ? [uiBtn('Guided Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' })]
+        : []),
+      uiBtn('Quick NPC', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+    ], { marginTop: '3px' }),
+    ...(aiEnabled
+      ? [
+          uiRow([
+            uiBtn('AI Concept', () => actions.onActorGenMode?.('ai'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+            uiBtn('From Story', () => actions.onActorGenExtractStory?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+          ], { marginTop: '2px' }),
+        ]
+      : []),
+    ...(presetBtns.length > 0
+      ? [
+          uiText(presets.length > 0 ? 'Quick Presets:' : 'Quick Add by Role:', { fontSize: UI_FONT.xs, opacity: '0.85', marginTop: '3px' }),
+          ...chunkRows(presetBtns, 2),
+        ]
+      : []),
+    uiRow([
+      uiBtn('Cancel', () => actions.onActorGenCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 6px', flex: '1' }),
+    ], { marginTop: '3px' }),
+  ], UI_THEME.warnBox);
+}
 function renderSheetTab(compiled                 , store            , actions                      = {})        {
+  if (store.ui.pendingDecision?.kind === 'actor_gen') {
+    return [renderActorStudioModal(compiled, store.ui.pendingDecision.draft || {}, actions)];
+  }
   const actor = store.actors[store.activeActorId];
   if (!actor) {
     const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
@@ -15924,12 +16965,20 @@ function renderSheetTab(compiled                 , store            , actions   
   if (nameRow && namePlacement === 'top') {
     out.push(uiBox([nameRow]));
   }
+  const hudDerived = (compiled.manifest.derivedStats || [])
+    .filter((d) => d.showInHud && computed.derived[d.key] !== undefined)
+    .slice(0, 5)
+    .map((d) => `${d.label} ${computed.derived[d.key]}`);
+  const wardShield = actor.shields?.ward;
+  const shieldLine = wardShield && wardShield.max > 0 ? `Shield: ${wardShield.cur}/${wardShield.max}` : '';
   out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: UI_FONT.sub, fontWeight: '600' }),
       ...(archLine ? [uiText(archLine, { fontSize: UI_FONT.body, opacity: '0.9' })] : []),
       ...(nameRow && namePlacement === 'header' ? [nameRow] : []),
       ...attrLines,
+      ...(hudDerived.length > 0 ? [uiText(hudDerived.join(' · '), { fontSize: UI_FONT.xs, opacity: '0.9', marginTop: '2px' })] : []),
+      ...(shieldLine ? [uiText(shieldLine, { fontSize: UI_FONT.xs, fontWeight: '600', marginTop: '1px' })] : []),
       ...(nameRow && namePlacement === 'after_stats' ? [nameRow] : []),
       ...chargenBtns,
     ])
@@ -16280,6 +17329,37 @@ function renderSheetTab(compiled                 , store            , actions   
         )
       );
     }
+  }
+
+  const allActors = Object.values(store.actors);
+  if (allActors.length > 0) {
+    const rosterRows = allActors.slice(0, 6).map((a) =>
+      uiRow([
+        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)} Lv.${a.level})`, {
+          fontSize: UI_FONT.xs,
+          flex: '1',
+        }),
+        uiBtn(a.inScene ? 'In' : 'Off', () => actions.onToggleActorInScene?.(a.id), {
+          ...(a.inScene ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+        uiBtn('Go', () => actions.onSwitchActor?.(a.id), {
+          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+        uiBtn('✕', () => actions.onRemoveActor?.(a.id), {
+          ...UI_THEME.dangerBtn,
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+      ], { alignItems: 'center', marginBottom: '2px' })
+    );
+    if (allActors.length > 6) {
+      rosterRows.push(uiText(`+${allActors.length - 6} more (use /actor switch or /actor remove)`, { fontSize: UI_FONT.xxs, opacity: '0.8' }));
+    }
+    out.push(uiSection(`Cast Roster (${allActors.length})`, rosterRows, 'ui.sheet.roster', true));
   }
 
   return out;
@@ -17054,6 +18134,38 @@ function renderSidebarHeader(
     }
   }
 
+  const sugNpc = store.ui.suggestedNpc;
+  if (sugNpc && sugNpc.name) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText(`Track ${sugNpc.name.slice(0, 14)}?`, { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('+ AI', () => actions.onAcceptSuggestedNpc?.(true), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+              uiBtn('Quick', () => actions.onAcceptSuggestedNpc?.(false), {
+                ...UI_THEME.primaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+              uiBtn('✕', () => actions.onDismissSuggestedNpc?.(), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
     if (actors.length === 0) {
@@ -17385,6 +18497,89 @@ async function runSlashCommand(
   const cmd = String(rawCmd || '').trim();
   if (!cmd) return { ok: false, message: 'Empty command.' };
   const low = cmd.toLowerCase();
+
+  if (low === '/npc' || low.startsWith('/npc ')) {
+    const rest = cmd.slice(4).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = {
+        kind: 'actor_gen',
+        prompt: 'Actor Studio',
+        draft: createActorGenDraft(compiled, { mode: 'npc_builder' }),
+      };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Actor Studio (Quick NPC).' };
+    }
+    if (restLow.startsWith('preset ')) {
+      const tokens = rest.slice(7).trim().split(/\s+/).filter(Boolean);
+      const presetId = tokens[0] || '';
+      const nameOverride = tokens.slice(1).join(' ').trim() || undefined;
+      const presets = compiled.manifest.actorGenerator?.presets || [];
+      const preset = presets.find(
+        (p) => p.id.toLowerCase() === presetId.toLowerCase() || p.label.toLowerCase() === presetId.toLowerCase()
+      );
+      if (!preset) {
+        return {
+          ok: false,
+          message: presets.length
+            ? `Unknown preset '${presetId}'. Available: ${presets.map((p) => p.id).join(', ')}`
+            : 'No actorGenerator presets defined for this ruleset.',
+        };
+      }
+      const spec = applyPresetToSpec(preset, nameOverride);
+      const gen = generateActorFromSpec(compiled, store, spec, { rng: deps.rng, commit: true, switchTo: true });
+      store.ui.activeTab = 'sheet';
+      if (spec.runChargen && (compiled.manifest.chargen?.length || 0) > 0) {
+        startChargenWizard(compiled, store, gen.actor.id);
+      }
+      return { ok: true, message: gen.summary };
+    }
+    if (restLow.startsWith('gen ')) {
+      const tokens = rest.slice(4).trim().split(/\s+/).filter(Boolean);
+      const role = tokens[0];
+      const kv                         = {};
+      for (const tok of tokens.slice(1)) {
+        const eq = tok.indexOf('=');
+        if (eq > 0) kv[tok.slice(0, eq).toLowerCase()] = tok.slice(eq + 1);
+      }
+      const axisValues                         = {};
+      if (kv.template) axisValues.roleTemplate = kv.template;
+      if (kv.roletemplate) axisValues.roleTemplate = kv.roletemplate;
+      if (kv.age) axisValues.ageCurve = kv.age;
+      if (kv.agecurve) axisValues.ageCurve = kv.agecurve;
+      if (kv.apex) axisValues.apexAge = kv.apex;
+      if (kv.apexage) axisValues.apexAge = kv.apexage;
+      if (kv.size) axisValues.size = kv.size;
+      if (kv.susc) axisValues.susceptibility = kv.susc;
+      if (kv.susceptibility) axisValues.susceptibility = kv.susceptibility;
+      const spec = {
+        role,
+        name: kv.name ? kv.name.replace(/_/g, ' ') : undefined,
+        level: kv.lv ? Number(kv.lv) : kv.level ? Number(kv.level) : undefined,
+        archetype: kv.class || kv.archetype,
+        axisValues,
+      };
+      const gen = generateActorFromSpec(compiled, store, spec, { rng: deps.rng, commit: true, switchTo: true });
+      store.ui.activeTab = 'sheet';
+      return { ok: true, message: gen.summary };
+    }
+    if (restLow.startsWith('ai ')) {
+      const concept = rest.slice(3).trim();
+      if (!concept) return { ok: false, message: 'Usage: /npc ai <concept description>' };
+      if (typeof deps.onAiActorDraft === 'function') {
+        return await deps.onAiActorDraft(concept);
+      }
+      return { ok: false, message: 'AI Actor Draft unavailable in this context.' };
+    }
+    if (restLow === 'extract') {
+      if (typeof deps.onExtractNpcFromStory === 'function') {
+        return await deps.onExtractNpcFromStory();
+      }
+      return { ok: false, message: 'AI Story Extract unavailable in this context.' };
+    }
+    return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
+  }
 
   if (low === '/chargen' || low.startsWith('/chargen ')) {
     const arg = cmd.slice(8).trim();
@@ -18250,7 +19445,36 @@ async function runSlashCommand(
       store.stateRev++;
       return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
     }
-    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>|role <roleKey>]' };
+    if (restLow.startsWith('scene ')) {
+      const args = rest.slice(6).trim().split(/\s+/).filter(Boolean);
+      const last = (args[args.length - 1] || '').toLowerCase();
+      const hasFlag = last === 'on' || last === 'off';
+      const targetName = (hasFlag ? args.slice(0, -1) : args).join(' ').trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === targetName || a.name.toLowerCase() === targetName
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${targetName}` };
+      found.inScene = hasFlag ? last === 'on' : !found.inScene;
+      store.stateRev++;
+      return { ok: true, message: `${found.name} is now ${found.inScene ? 'In Scene' : 'Offstage'}.` };
+    }
+    if (restLow.startsWith('remove ')) {
+      const target = rest.slice(7).trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === target || a.name.toLowerCase() === target
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${target}` };
+      delete store.actors[found.id];
+      if (store.activeActorId === found.id) {
+        store.activeActorId = Object.keys(store.actors)[0] || '';
+      }
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Removed actor ${found.name}.` };
+    }
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|scene <idOrName> [on|off]|remove <idOrName>|rename <newName>|role <roleKey>]' };
   }
 
   if (low.startsWith('/roll')) {
@@ -18324,7 +19548,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 10,
+  schemaVersion: 11,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',
@@ -19470,6 +20694,7 @@ async function registerInterpreterHost(
   let observerRunning = false;
   let plannerRunning = false;
   let homebrewRunning = false;
+  let actorGenRunning = false;
   let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -19757,6 +20982,77 @@ async function registerInterpreterHost(
     }
   }
 
+  async function runAiActorDraft(opts
+
+   )                                            {
+    if (actorGenRunning) return { ok: false, message: 'AI Actor Draft already running.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'AI Draft unavailable: api.v1.generate is not provided by this host.' };
+    }
+    actorGenRunning = true;
+    try {
+      let storyExcerpt = '';
+      if (opts.extractFromStory && typeof hostApi?.v1?.document?.get === 'function') {
+        const docText = String((await hostApi.v1.document.get()) || '');
+        storyExcerpt = docText.slice(-1500).trim();
+      }
+      if (!opts.concept?.trim() && !storyExcerpt) {
+        return { ok: false, message: opts.extractFromStory ? 'No recent story text to extract an NPC from.' : 'Please enter a concept first.' };
+      }
+      const { systemPrompt, userPrompt } = buildAiActorPrompt(compiled, store, {
+        concept: opts.concept,
+        storyExcerpt,
+        roleHint: opts.roleHint,
+        levelHint: opts.levelHint,
+        nameHint: opts.nameHint,
+      });
+      const ag = compiled.manifest.actorGenerator;
+      const model = ag?.aiDraftModel || compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: ag?.aiDraftTemperature ?? 0.5, max_tokens: ag?.aiDraftMaxTokens ?? 900 }
+      );
+      const rawText = extractGenerateText(resp);
+      const parsed = parseAiActorJson(rawText, compiled, {
+        name: opts.nameHint,
+        role: opts.roleHint,
+        level: opts.levelHint,
+      });
+      if (!parsed.ok || !parsed.spec) {
+        const curDraft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+        curDraft.mode = 'ai';
+        curDraft.error = parsed.error || 'Failed to parse AI actor draft.';
+        store.ui.activeTab = 'sheet';
+        store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft: curDraft };
+        store.stateRev++;
+        return { ok: false, message: curDraft.error };
+      }
+      const draft = createActorGenDraft(compiled, {
+        mode: 'preview',
+        name: parsed.spec.name || '',
+        role: parsed.spec.role || opts.roleHint || 'npc',
+        level: parsed.spec.level || opts.levelHint || 1,
+        playerControlled: Boolean(parsed.spec.playerControlled),
+        archetype: parsed.spec.archetype || 'none',
+        axisValues: parsed.spec.axisValues || {},
+        concept: opts.concept || '',
+        builtSpec: parsed.spec,
+      });
+      draft.preview = buildActorPreview(compiled, store, parsed.spec, buildCharacterAppearance);
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft };
+      store.stateRev++;
+      return { ok: true, message: `AI drafted ${draft.preview?.name || 'NPC'} — review and create!` };
+    } catch (e     ) {
+      return { ok: false, message: `AI Actor Draft failed: ${e?.message || e}` };
+    } finally {
+      actorGenRunning = false;
+    }
+  }
+
   async function copyTextWithPermission(text        , label        )                                            {
     try {
       if (typeof hostApi?.v1?.permissions?.has === 'function') {
@@ -19826,6 +21122,7 @@ async function registerInterpreterHost(
         parsed.clothingChanges.length > 0 ||
         parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
+        Boolean(parsed.suggestedNpc) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
@@ -20332,20 +21629,211 @@ async function registerInterpreterHost(
       }
     },
     onAddActor: async () => {
-      const existingCount = Object.keys(store.actors).length;
-      const count = existingCount + 1;
-      const roles = compiled.manifest.ui?.actorCreateRoles || [];
-      const roleDefs = compiled.manifest.roles || {};
-      const missingUnique =
-        existingCount > 0
-          ? roles.find((rk) => roleDefs[rk]?.uniqueInStage && !Object.values(store.actors).some((a) => a.role === rk))
-          : undefined;
-      const role = missingUnique || (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
-      const name = roleDefs[role]?.defaultName || (role === 'master' ? 'Master' : `Actor${count}`);
-      const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
-      appendLog(store, res.message);
+      const draft = createActorGenDraft(compiled, { mode: 'pick_mode' });
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenMode: async (mode                                                ) => {
+      const cur = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled);
+      cur.mode = mode;
+      cur.error = '';
+      if (mode === 'npc_builder') cur.builtSpec = null;
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft: cur };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenInput: (field                    , value        ) => {
+      if (store.ui.pendingDecision?.kind === 'actor_gen') {
+        store.ui.pendingDecision.draft[field] = String(value ?? '');
+      }
+    },
+    onActorGenCycleRole: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const roles = getActorGeneratorRoles(compiled);
+      const idx = roles.indexOf(draft.role);
+      draft.role = roles[(idx + 1) % roles.length] || roles[0] || 'npc';
+      draft.playerControlled = draft.role === 'pc';
+      syncDraftAxesForRole(compiled, draft);
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenTogglePc: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      draft.playerControlled = !draft.playerControlled;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenLevel: async (delta        ) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const maxLv = Math.max(1, compiled.manifest.actorGenerator?.maxLevel ?? 20);
+      draft.level = Math.max(1, Math.min(maxLv, (Number(draft.level) || 1) + delta));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleArchetype: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowed = getClassesForRole(compiled, draft.role);
+      const cycle = ['none', 'random', ...allowed.map((c) => c.key)];
+      const idx = cycle.indexOf(draft.archetype || 'none');
+      draft.archetype = cycle[(idx + 1) % cycle.length] || 'none';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleAxis: async (axisKey        ) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const ax = getApplicableAxes(compiled, draft.role).find((a) => a.key === axisKey);
+      if (!ax) return;
+      const opts = getAxisOptions(compiled, ax).map((o) => o.key);
+      if (opts.length === 0) return;
+      const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
+      draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenRandomize: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowed = getClassesForRole(compiled, draft.role);
+      draft.archetype = allowed.length > 0 ? allowed[Math.floor(Math.random() * allowed.length)].key : 'none';
+      for (const ax of getApplicableAxes(compiled, draft.role)) {
+        const opts = getAxisOptions(compiled, ax).filter((o) => o.key !== 'none');
+        if (opts.length > 0) {
+          draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenPreview: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const spec = buildSpecFromDraft(draft);
+      draft.builtSpec = spec;
+      draft.preview = buildActorPreview(compiled, store, spec, buildCharacterAppearance);
+      draft.mode = 'preview';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenAiDraft: async () => {
+      const draft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+      const res = await runAiActorDraft({
+        concept: draft.concept,
+        roleHint: draft.role,
+        levelHint: draft.level,
+        nameHint: draft.name,
+      });
       toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onActorGenExtractStory: async () => {
+      const draft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+      const res = await runAiActorDraft({
+        extractFromStory: true,
+        roleHint: draft.role,
+        levelHint: draft.level,
+        nameHint: draft.name,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onActorGenPreset: async (presetId        ) => {
+      const preset = (compiled.manifest.actorGenerator?.presets || []).find((p) => p.id === presetId);
+      if (!preset) return;
+      pushSnapshot(store);
+      const spec = applyPresetToSpec(preset);
+      const gen = generateActorFromSpec(compiled, store, spec, { commit: true, switchTo: true });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      if (spec.runChargen && (compiled.manifest.chargen?.length || 0) > 0) {
+        startChargenWizard(compiled, store, gen.actor.id);
+      }
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
       await commitMutation(true);
+    },
+    onActorGenQuickRole: async (roleKey        ) => {
+      pushSnapshot(store);
+      const gen = generateActorFromSpec(compiled, store, { role: roleKey }, { commit: true, switchTo: true });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onActorGenCommit: async (switchTo         ) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      pushSnapshot(store);
+      const spec = buildSpecFromDraft(draft);
+      const gen = generateActorFromSpec(compiled, store, spec, { commit: true, switchTo });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onActorGenCancel: async () => {
+      if (store.ui.pendingDecision?.kind === 'actor_gen') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onToggleActorInScene: async (actorId        ) => {
+      const target = store.actors[actorId];
+      if (!target) return;
+      target.inScene = !target.inScene;
+      store.stateRev++;
+      appendLog(store, `${target.name} is now ${target.inScene ? 'In Scene' : 'Offstage'}.`);
+      await commitMutation(true);
+    },
+    onRemoveActor: async (actorId        ) => {
+      const target = store.actors[actorId];
+      if (!target) return;
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/actor remove ${target.id}`, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onAcceptSuggestedNpc: async (useAi         ) => {
+      const sug = store.ui.suggestedNpc;
+      if (!sug) return;
+      store.ui.suggestedNpc = null;
+      if (useAi && typeof hostApi?.v1?.generate === 'function') {
+        const res = await runAiActorDraft({
+          concept: sug.concept || `Character named ${sug.name}`,
+          extractFromStory: true,
+          roleHint: sug.role || 'npc',
+          nameHint: sug.name,
+        });
+        toast(res.message, res.ok ? 'success' : 'warning');
+        await commitMutation(false);
+        return;
+      }
+      pushSnapshot(store);
+      const gen = generateActorFromSpec(
+        compiled,
+        store,
+        { name: sug.name, role: sug.role || 'npc', notes: sug.concept },
+        { commit: true, switchTo: false }
+      );
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onDismissSuggestedNpc: async () => {
+      store.ui.suggestedNpc = null;
+      store.stateRev++;
+      await commitMutation(false);
     },
     onRunCommandString: async (command        ) => {
       pushSnapshot(store);
@@ -20369,6 +21857,8 @@ async function registerInterpreterHost(
           }
         },
         onHomebrewAiDraft: async (typeId        , desc        ) => await runAiHomebrewDraft(typeId, desc),
+        onAiActorDraft: async (concept        ) => await runAiActorDraft({ concept }),
+        onExtractNpcFromStory: async () => await runAiActorDraft({ extractFromStory: true }),
         onHomebrewRemove: async (sec        , key        , entryId         ) => await deleteHomebrewEntry(sec                         , key, entryId),
         onHomebrewExport: async () => {
           const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';

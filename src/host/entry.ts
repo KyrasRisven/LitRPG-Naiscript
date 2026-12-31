@@ -36,6 +36,19 @@ import { applyManifestOverlay } from '../manifest/merge.ts';
 import { validateManifest, validateOverlayEntryAgainstBase } from '../manifest/validator.ts';
 import { recalcActorResources } from '../manifest/rolesClasses.ts';
 import {
+  applyPresetToSpec,
+  buildActorPreview,
+  buildAiActorPrompt,
+  buildSpecFromDraft,
+  createActorGenDraft,
+  generateActorFromSpec,
+  getActorGeneratorRoles,
+  getApplicableAxes,
+  getAxisOptions,
+  parseAiActorJson,
+  syncDraftAxesForRole,
+} from '../engine/actorGenerator.ts';
+import {
   advanceChargenStep,
   cancelChargenWizard,
   finishChargenWizard,
@@ -64,6 +77,7 @@ import { advanceTurn } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { clearDeterministicEvents, executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
+import { buildCharacterAppearance } from '../narrative/appearance.ts';
 import {
   AN_BLOCK_END,
   AN_BLOCK_START,
@@ -145,6 +159,7 @@ export async function registerInterpreterHost(
   let observerRunning = false;
   let plannerRunning = false;
   let homebrewRunning = false;
+  let actorGenRunning = false;
   let storyEditPrompted = false;
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -432,6 +447,81 @@ export async function registerInterpreterHost(
     }
   }
 
+  async function runAiActorDraft(opts: {
+    concept?: string;
+    extractFromStory?: boolean;
+    roleHint?: string;
+    levelHint?: number;
+    nameHint?: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    if (actorGenRunning) return { ok: false, message: 'AI Actor Draft already running.' };
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      return { ok: false, message: 'AI Draft unavailable: api.v1.generate is not provided by this host.' };
+    }
+    actorGenRunning = true;
+    try {
+      let storyExcerpt = '';
+      if (opts.extractFromStory && typeof hostApi?.v1?.document?.get === 'function') {
+        const docText = String((await hostApi.v1.document.get()) || '');
+        storyExcerpt = docText.slice(-1500).trim();
+      }
+      if (!opts.concept?.trim() && !storyExcerpt) {
+        return { ok: false, message: opts.extractFromStory ? 'No recent story text to extract an NPC from.' : 'Please enter a concept first.' };
+      }
+      const { systemPrompt, userPrompt } = buildAiActorPrompt(compiled, store, {
+        concept: opts.concept,
+        storyExcerpt,
+        roleHint: opts.roleHint,
+        levelHint: opts.levelHint,
+        nameHint: opts.nameHint,
+      });
+      const ag = compiled.manifest.actorGenerator;
+      const model = ag?.aiDraftModel || compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: ag?.aiDraftTemperature ?? 0.5, max_tokens: ag?.aiDraftMaxTokens ?? 900 }
+      );
+      const rawText = extractGenerateText(resp);
+      const parsed = parseAiActorJson(rawText, compiled, {
+        name: opts.nameHint,
+        role: opts.roleHint,
+        level: opts.levelHint,
+      });
+      if (!parsed.ok || !parsed.spec) {
+        const curDraft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+        curDraft.mode = 'ai';
+        curDraft.error = parsed.error || 'Failed to parse AI actor draft.';
+        store.ui.activeTab = 'sheet';
+        store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft: curDraft };
+        store.stateRev++;
+        return { ok: false, message: curDraft.error };
+      }
+      const draft = createActorGenDraft(compiled, {
+        mode: 'preview',
+        name: parsed.spec.name || '',
+        role: parsed.spec.role || opts.roleHint || 'npc',
+        level: parsed.spec.level || opts.levelHint || 1,
+        playerControlled: Boolean(parsed.spec.playerControlled),
+        archetype: parsed.spec.archetype || 'none',
+        axisValues: parsed.spec.axisValues || {},
+        concept: opts.concept || '',
+        builtSpec: parsed.spec,
+      });
+      draft.preview = buildActorPreview(compiled, store, parsed.spec, buildCharacterAppearance);
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft };
+      store.stateRev++;
+      return { ok: true, message: `AI drafted ${draft.preview?.name || 'NPC'} — review and create!` };
+    } catch (e: any) {
+      return { ok: false, message: `AI Actor Draft failed: ${e?.message || e}` };
+    } finally {
+      actorGenRunning = false;
+    }
+  }
+
   async function copyTextWithPermission(text: string, label: string): Promise<{ ok: boolean; message: string }> {
     try {
       if (typeof hostApi?.v1?.permissions?.has === 'function') {
@@ -501,6 +591,7 @@ export async function registerInterpreterHost(
         parsed.clothingChanges.length > 0 ||
         parsed.unlockAchievements.length > 0 ||
         Boolean(parsed.suggestedMode) ||
+        Boolean(parsed.suggestedNpc) ||
         Boolean(parsed.intentCheckId);
       if (!hasChanges) {
         return { ok: true, message: 'Observer: no state changes detected.' };
@@ -1007,20 +1098,211 @@ export async function registerInterpreterHost(
       }
     },
     onAddActor: async () => {
-      const existingCount = Object.keys(store.actors).length;
-      const count = existingCount + 1;
-      const roles = compiled.manifest.ui?.actorCreateRoles || [];
-      const roleDefs = compiled.manifest.roles || {};
-      const missingUnique =
-        existingCount > 0
-          ? roles.find((rk) => roleDefs[rk]?.uniqueInStage && !Object.values(store.actors).some((a) => a.role === rk))
-          : undefined;
-      const role = missingUnique || (roles[0] || compiled.manifest.companionSync?.castDefaultRole || 'pc');
-      const name = roleDefs[role]?.defaultName || (role === 'master' ? 'Master' : `Actor${count}`);
-      const res = await runSlashCommand(compiled, store, `/actor add ${name} ${role}`, { readShard });
-      appendLog(store, res.message);
+      const draft = createActorGenDraft(compiled, { mode: 'pick_mode' });
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenMode: async (mode: 'pick_mode' | 'npc_builder' | 'ai' | 'preview') => {
+      const cur = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled);
+      cur.mode = mode;
+      cur.error = '';
+      if (mode === 'npc_builder') cur.builtSpec = null;
+      store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft: cur };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenInput: (field: 'name' | 'concept', value: string) => {
+      if (store.ui.pendingDecision?.kind === 'actor_gen') {
+        store.ui.pendingDecision.draft[field] = String(value ?? '');
+      }
+    },
+    onActorGenCycleRole: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const roles = getActorGeneratorRoles(compiled);
+      const idx = roles.indexOf(draft.role);
+      draft.role = roles[(idx + 1) % roles.length] || roles[0] || 'npc';
+      draft.playerControlled = draft.role === 'pc';
+      syncDraftAxesForRole(compiled, draft);
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenTogglePc: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      draft.playerControlled = !draft.playerControlled;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenLevel: async (delta: number) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const maxLv = Math.max(1, compiled.manifest.actorGenerator?.maxLevel ?? 20);
+      draft.level = Math.max(1, Math.min(maxLv, (Number(draft.level) || 1) + delta));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleArchetype: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowed = getClassesForRole(compiled, draft.role);
+      const cycle = ['none', 'random', ...allowed.map((c) => c.key)];
+      const idx = cycle.indexOf(draft.archetype || 'none');
+      draft.archetype = cycle[(idx + 1) % cycle.length] || 'none';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenCycleAxis: async (axisKey: string) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const ax = getApplicableAxes(compiled, draft.role).find((a) => a.key === axisKey);
+      if (!ax) return;
+      const opts = getAxisOptions(compiled, ax).map((o) => o.key);
+      if (opts.length === 0) return;
+      const idx = opts.indexOf(draft.axisValues?.[axisKey] || '');
+      draft.axisValues[axisKey] = opts[(idx + 1) % opts.length];
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenRandomize: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const allowed = getClassesForRole(compiled, draft.role);
+      draft.archetype = allowed.length > 0 ? allowed[Math.floor(Math.random() * allowed.length)].key : 'none';
+      for (const ax of getApplicableAxes(compiled, draft.role)) {
+        const opts = getAxisOptions(compiled, ax).filter((o) => o.key !== 'none');
+        if (opts.length > 0) {
+          draft.axisValues[ax.key] = opts[Math.floor(Math.random() * opts.length)].key;
+        }
+      }
+      draft.builtSpec = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenPreview: async () => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      const spec = buildSpecFromDraft(draft);
+      draft.builtSpec = spec;
+      draft.preview = buildActorPreview(compiled, store, spec, buildCharacterAppearance);
+      draft.mode = 'preview';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onActorGenAiDraft: async () => {
+      const draft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+      const res = await runAiActorDraft({
+        concept: draft.concept,
+        roleHint: draft.role,
+        levelHint: draft.level,
+        nameHint: draft.name,
+      });
       toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onActorGenExtractStory: async () => {
+      const draft = store.ui.pendingDecision?.kind === 'actor_gen' ? store.ui.pendingDecision.draft : createActorGenDraft(compiled, { mode: 'ai' });
+      const res = await runAiActorDraft({
+        extractFromStory: true,
+        roleHint: draft.role,
+        levelHint: draft.level,
+        nameHint: draft.name,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+      await commitMutation(false);
+    },
+    onActorGenPreset: async (presetId: string) => {
+      const preset = (compiled.manifest.actorGenerator?.presets || []).find((p) => p.id === presetId);
+      if (!preset) return;
+      pushSnapshot(store);
+      const spec = applyPresetToSpec(preset);
+      const gen = generateActorFromSpec(compiled, store, spec, { commit: true, switchTo: true });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      if (spec.runChargen && (compiled.manifest.chargen?.length || 0) > 0) {
+        startChargenWizard(compiled, store, gen.actor.id);
+      }
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
       await commitMutation(true);
+    },
+    onActorGenQuickRole: async (roleKey: string) => {
+      pushSnapshot(store);
+      const gen = generateActorFromSpec(compiled, store, { role: roleKey }, { commit: true, switchTo: true });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onActorGenCommit: async (switchTo: boolean) => {
+      if (store.ui.pendingDecision?.kind !== 'actor_gen') return;
+      const draft = store.ui.pendingDecision.draft;
+      pushSnapshot(store);
+      const spec = buildSpecFromDraft(draft);
+      const gen = generateActorFromSpec(compiled, store, spec, { commit: true, switchTo });
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'sheet';
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onActorGenCancel: async () => {
+      if (store.ui.pendingDecision?.kind === 'actor_gen') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onToggleActorInScene: async (actorId: string) => {
+      const target = store.actors[actorId];
+      if (!target) return;
+      target.inScene = !target.inScene;
+      store.stateRev++;
+      appendLog(store, `${target.name} is now ${target.inScene ? 'In Scene' : 'Offstage'}.`);
+      await commitMutation(true);
+    },
+    onRemoveActor: async (actorId: string) => {
+      const target = store.actors[actorId];
+      if (!target) return;
+      pushSnapshot(store);
+      const res = await runSlashCommand(compiled, store, `/actor remove ${target.id}`, { readShard });
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onAcceptSuggestedNpc: async (useAi: boolean) => {
+      const sug = store.ui.suggestedNpc;
+      if (!sug) return;
+      store.ui.suggestedNpc = null;
+      if (useAi && typeof hostApi?.v1?.generate === 'function') {
+        const res = await runAiActorDraft({
+          concept: sug.concept || `Character named ${sug.name}`,
+          extractFromStory: true,
+          roleHint: sug.role || 'npc',
+          nameHint: sug.name,
+        });
+        toast(res.message, res.ok ? 'success' : 'warning');
+        await commitMutation(false);
+        return;
+      }
+      pushSnapshot(store);
+      const gen = generateActorFromSpec(
+        compiled,
+        store,
+        { name: sug.name, role: sug.role || 'npc', notes: sug.concept },
+        { commit: true, switchTo: false }
+      );
+      appendLog(store, gen.summary);
+      toast(gen.summary, 'success');
+      await commitMutation(true);
+    },
+    onDismissSuggestedNpc: async () => {
+      store.ui.suggestedNpc = null;
+      store.stateRev++;
+      await commitMutation(false);
     },
     onRunCommandString: async (command: string) => {
       pushSnapshot(store);
@@ -1044,6 +1326,8 @@ export async function registerInterpreterHost(
           }
         },
         onHomebrewAiDraft: async (typeId: string, desc: string) => await runAiHomebrewDraft(typeId, desc),
+        onAiActorDraft: async (concept: string) => await runAiActorDraft({ concept }),
+        onExtractNpcFromStory: async () => await runAiActorDraft({ extractFromStory: true }),
         onHomebrewRemove: async (sec: string, key: string, entryId?: string) => await deleteHomebrewEntry(sec as HomebrewTargetSection, key, entryId),
         onHomebrewExport: async () => {
           const text = activeOverlay ? formatOverlayEntryText(baseManifest.name, activeOverlay) : '';

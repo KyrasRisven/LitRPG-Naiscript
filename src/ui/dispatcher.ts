@@ -26,6 +26,11 @@ import {
   useItemAction,
   usePowerAction,
 } from '../engine/itemsFacilities.ts';
+import {
+  applyPresetToSpec,
+  createActorGenDraft,
+  generateActorFromSpec,
+} from '../engine/actorGenerator.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
@@ -269,6 +274,89 @@ export async function runSlashCommand(
   const cmd = String(rawCmd || '').trim();
   if (!cmd) return { ok: false, message: 'Empty command.' };
   const low = cmd.toLowerCase();
+
+  if (low === '/npc' || low.startsWith('/npc ')) {
+    const rest = cmd.slice(4).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      store.ui.activeTab = 'sheet';
+      store.ui.pendingDecision = {
+        kind: 'actor_gen',
+        prompt: 'Actor Studio',
+        draft: createActorGenDraft(compiled, { mode: 'npc_builder' }),
+      };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Actor Studio (Quick NPC).' };
+    }
+    if (restLow.startsWith('preset ')) {
+      const tokens = rest.slice(7).trim().split(/\s+/).filter(Boolean);
+      const presetId = tokens[0] || '';
+      const nameOverride = tokens.slice(1).join(' ').trim() || undefined;
+      const presets = compiled.manifest.actorGenerator?.presets || [];
+      const preset = presets.find(
+        (p) => p.id.toLowerCase() === presetId.toLowerCase() || p.label.toLowerCase() === presetId.toLowerCase()
+      );
+      if (!preset) {
+        return {
+          ok: false,
+          message: presets.length
+            ? `Unknown preset '${presetId}'. Available: ${presets.map((p) => p.id).join(', ')}`
+            : 'No actorGenerator presets defined for this ruleset.',
+        };
+      }
+      const spec = applyPresetToSpec(preset, nameOverride);
+      const gen = generateActorFromSpec(compiled, store, spec, { rng: deps.rng, commit: true, switchTo: true });
+      store.ui.activeTab = 'sheet';
+      if (spec.runChargen && (compiled.manifest.chargen?.length || 0) > 0) {
+        startChargenWizard(compiled, store, gen.actor.id);
+      }
+      return { ok: true, message: gen.summary };
+    }
+    if (restLow.startsWith('gen ')) {
+      const tokens = rest.slice(4).trim().split(/\s+/).filter(Boolean);
+      const role = tokens[0];
+      const kv: Record<string, string> = {};
+      for (const tok of tokens.slice(1)) {
+        const eq = tok.indexOf('=');
+        if (eq > 0) kv[tok.slice(0, eq).toLowerCase()] = tok.slice(eq + 1);
+      }
+      const axisValues: Record<string, string> = {};
+      if (kv.template) axisValues.roleTemplate = kv.template;
+      if (kv.roletemplate) axisValues.roleTemplate = kv.roletemplate;
+      if (kv.age) axisValues.ageCurve = kv.age;
+      if (kv.agecurve) axisValues.ageCurve = kv.agecurve;
+      if (kv.apex) axisValues.apexAge = kv.apex;
+      if (kv.apexage) axisValues.apexAge = kv.apexage;
+      if (kv.size) axisValues.size = kv.size;
+      if (kv.susc) axisValues.susceptibility = kv.susc;
+      if (kv.susceptibility) axisValues.susceptibility = kv.susceptibility;
+      const spec = {
+        role,
+        name: kv.name ? kv.name.replace(/_/g, ' ') : undefined,
+        level: kv.lv ? Number(kv.lv) : kv.level ? Number(kv.level) : undefined,
+        archetype: kv.class || kv.archetype,
+        axisValues,
+      };
+      const gen = generateActorFromSpec(compiled, store, spec, { rng: deps.rng, commit: true, switchTo: true });
+      store.ui.activeTab = 'sheet';
+      return { ok: true, message: gen.summary };
+    }
+    if (restLow.startsWith('ai ')) {
+      const concept = rest.slice(3).trim();
+      if (!concept) return { ok: false, message: 'Usage: /npc ai <concept description>' };
+      if (typeof deps.onAiActorDraft === 'function') {
+        return await deps.onAiActorDraft(concept);
+      }
+      return { ok: false, message: 'AI Actor Draft unavailable in this context.' };
+    }
+    if (restLow === 'extract') {
+      if (typeof deps.onExtractNpcFromStory === 'function') {
+        return await deps.onExtractNpcFromStory();
+      }
+      return { ok: false, message: 'AI Story Extract unavailable in this context.' };
+    }
+    return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
+  }
 
   if (low === '/chargen' || low.startsWith('/chargen ')) {
     const arg = cmd.slice(8).trim();
@@ -1134,7 +1222,36 @@ export async function runSlashCommand(
       store.stateRev++;
       return { ok: true, message: `Switched to ${found.name} (${found.role}).` };
     }
-    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|rename <newName>|role <roleKey>]' };
+    if (restLow.startsWith('scene ')) {
+      const args = rest.slice(6).trim().split(/\s+/).filter(Boolean);
+      const last = (args[args.length - 1] || '').toLowerCase();
+      const hasFlag = last === 'on' || last === 'off';
+      const targetName = (hasFlag ? args.slice(0, -1) : args).join(' ').trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === targetName || a.name.toLowerCase() === targetName
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${targetName}` };
+      found.inScene = hasFlag ? last === 'on' : !found.inScene;
+      store.stateRev++;
+      return { ok: true, message: `${found.name} is now ${found.inScene ? 'In Scene' : 'Offstage'}.` };
+    }
+    if (restLow.startsWith('remove ')) {
+      const target = rest.slice(7).trim().toLowerCase();
+      const found = Object.values(store.actors).find(
+        (a) => a.id.toLowerCase() === target || a.name.toLowerCase() === target
+      );
+      if (!found) return { ok: false, message: `Actor not found: ${target}` };
+      delete store.actors[found.id];
+      if (store.activeActorId === found.id) {
+        store.activeActorId = Object.keys(store.actors)[0] || '';
+      }
+      if (compiled.manifest.stage?.encounterTableSize) {
+        buildEncounterTable(compiled, store);
+      }
+      store.stateRev++;
+      return { ok: true, message: `Removed actor ${found.name}.` };
+    }
+    return { ok: false, message: 'Usage: /actor [add <name> [role]|switch <idOrName>|scene <idOrName> [on|off]|remove <idOrName>|rename <newName>|role <roleKey>]' };
   }
 
   if (low.startsWith('/roll')) {

@@ -133,10 +133,10 @@ const DEFAULT_DELVER_OUTFIT = [
 ];
 
 const VELVET_LABYRINTH_MANIFEST = {
-  schemaVersion: 10,
+  schemaVersion: 11,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.15',
+  version: '1.5.16',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -301,7 +301,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           {
             op: 'prime_cue',
             textExpr:
-              "'OVERSTIMULATION: Climax overwhelms composure — Stamina (-20) and Willpower (-15) drop, Trance rises (+15), leaving the delver briefly stunned and trembling.'",
+              "'An overwhelming peak breaks through composure, sapping strength and clarity while leaving the delver stunned and trembling.'",
           },
         ],
       },
@@ -515,7 +515,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       key: 'heat_haze_2',
       label: 'Feverish Heat (T2)',
       stacking: 'non_stacking',
-      narrative: { exposeTo: 'an', proseCue: 'Feverish aphrodisiac heat magnifies every touch (+35% arousal gain).', priority: 84 },
+      narrative: { exposeTo: 'an', proseCue: 'Feverish aphrodisiac heat magnifies every touch and breath.', priority: 84 },
       appearance: { prose: 'shivering in a feverish glossy blush', imageTags: 'heavy blush, sweat, trembling', slot: 'expression', priority: 76, parts: [{ slot: 'eyes_state', priority: 76, showBeneath: true, imageTags: 'glossy eyes' }] },
     },
     overwhelming_heat_3: {
@@ -523,7 +523,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       label: 'Delirious Fever (T3)',
       stacking: 'non_stacking',
       blocksCapabilities: ['rest_recovery'],
-      narrative: { exposeTo: 'an', proseCue: 'Delirious aphrodisiac fever overwhelms rest and focus (+60% arousal gain).', priority: 95 },
+      narrative: { exposeTo: 'an', proseCue: 'Delirious aphrodisiac fever overwhelms rest, focus, and restraint.', priority: 95 },
       appearance: { prose: 'flushed crimson and breathless in delirious fever', imageTags: 'full-body flush, heavy sweat, breathless', slot: 'expression', priority: 82, parts: [{ slot: 'eyes_state', priority: 82, showBeneath: true, imageTags: 'heart-shaped pupils' }] },
     },
     drowsy_1: {
@@ -596,13 +596,13 @@ const VELVET_LABYRINTH_MANIFEST = {
       key: 'weakened_knees',
       label: 'Weakened Knees',
       stacking: 'refresh',
-      narrative: { exposeTo: 'an', proseCue: 'Legs tremble weakly with jelly-legged fatigue (-3 STR, -3 DEX while active).', priority: 82 },
+      narrative: { exposeTo: 'an', proseCue: 'Legs tremble weakly with jelly-legged fatigue, undermining balance and strength.', priority: 82 },
     },
     edging_lock: {
       key: 'edging_lock',
       label: 'Edging Lock',
       stacking: 'non_stacking',
-      narrative: { exposeTo: 'an', proseCue: 'An arcane seal blocks release at the brink (95% cap), turning every surge into agonizing tension.', priority: 96 },
+      narrative: { exposeTo: 'an', proseCue: 'An arcane seal holds release back right at the brink, turning every surge into agonizing tension.', priority: 96 },
     },
     refractory_stun: {
       key: 'refractory_stun',
@@ -616,14 +616,14 @@ const VELVET_LABYRINTH_MANIFEST = {
       key: 'exposed',
       label: 'Exposed',
       stacking: 'non_stacking',
-      narrative: { exposeTo: 'an', proseCue: 'Torn or missing attire leaves skin exposed, amplifying shame and sensitivity (+20% arousal/trance).', priority: 86 },
+      narrative: { exposeTo: 'an', proseCue: 'Torn or missing attire leaves skin exposed, amplifying shame and sensitivity.', priority: 86 },
       appearance: { prose: 'self-consciously exposed in tattered remnants', imageTags: 'tattered clothes, exposed skin', slot: 'clothing_state', priority: 78 },
     },
     humiliating_attire: {
       key: 'humiliating_attire',
       label: 'Humiliating Attire',
       stacking: 'non_stacking',
-      narrative: { exposeTo: 'an', proseCue: 'Forced into impractical cursed garments that erode composure (-2 composure saves).', priority: 80 },
+      narrative: { exposeTo: 'an', proseCue: 'Forced into impractical cursed garments that steadily erode composure.', priority: 80 },
     },
     sensory_overload: {
       key: 'sensory_overload',
@@ -822,7 +822,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         wear: 35,
         cutResistant: false,
         blocksCapabilities: ['vision'],
-        narrative: { exposeTo: 'an', proseCue: 'Blindfolded in dark silk; rely purely on sound, scent, and touch (+15% arousal sensitivity).', priority: 91 },
+        narrative: { exposeTo: 'an', proseCue: 'Blindfolded in dark silk; unable to see and forced to rely purely on sound, scent, and heightened touch.', priority: 91 },
         appearance: { prose: 'wearing a dark silk blindfold', imageTags: 'blindfold, dark silk', slot: 'eyewear', priority: 88, showBeneath: false },
         escapeMethods: [
           { method: 'slip', dcExpr: '11 + item.tightness - mod.DEX', costResource: 'stamina', costExpr: '6', progressExpr: '50' },
@@ -1800,7 +1800,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         actions: [
           { op: 'apply_condition', target: 'self', key: 'captive', unit: 'permanent' },
           { op: 'set_stage_field', field: 'room_state', value: 'Encased Alcove' },
-          { op: 'prime_cue', textExpr: "'SUCCUMB (Cocoon): Completely encased and immobile — shift scene to the Encased Alcove for escape/rescue.'" },
+          { op: 'prime_cue', textExpr: "'Completely encased and immobile inside the living cocoon; the scene shifts to the Encased Alcove as escape or rescue becomes the only way out.'" },
         ],
       },
       {
@@ -1811,7 +1811,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         actions: [
           { op: 'apply_condition', target: 'self', key: 'enthralled_3', unit: 'permanent' },
           { op: 'add_timed_effect', target: 'self', id: 'thrall_haze', label: 'Thrall Haze', durationMinutes: 60, statMods: { WIL: -3 } },
-          { op: 'prime_cue', textExpr: "'SUCCUMB (Thrall): Mind yields to hypnotic conditioning — transition to captive obedience and eventual snap-back arc.'" },
+          { op: 'prime_cue', textExpr: "'The mind yields to hypnotic conditioning, drifting into pliant captive obedience until a spark breaks the trance.'" },
         ],
       },
       {
@@ -1823,7 +1823,7 @@ const VELVET_LABYRINTH_MANIFEST = {
           { op: 'apply_condition', target: 'self', key: 'captive', unit: 'permanent' },
           { op: 'grant_item', target: 'self', itemKey: 'inmon_1' },
           { op: 'delta_resource', target: 'self', resource: 'arousal', expr: '-50', sourceTag: 'fever_reset' },
-          { op: 'prime_cue', textExpr: "'SUCCUMB (Fever): Collapses into delirious heat — route to captive-ward recovery with a newly etched Dormant Sigil.'" },
+          { op: 'prime_cue', textExpr: "'Collapses into delirious fever and is moved to captive recovery bearing a newly etched Dormant Sigil.'" },
         ],
       },
       {
@@ -1833,7 +1833,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         when: "res.stamina <= 0 && !hasCapability('hands')",
         actions: [
           { op: 'apply_condition', target: 'self', key: 'captive', unit: 'permanent' },
-          { op: 'prime_cue', textExpr: "'SUCCUMB (Bound): Exhausted while helplessly restrained — route to holding cell recovery.'" },
+          { op: 'prime_cue', textExpr: "'Exhausted and helplessly restrained, giving way as the labyrinth shifts the scene to a holding cell.'" },
         ],
       },
       {
@@ -1843,7 +1843,7 @@ const VELVET_LABYRINTH_MANIFEST = {
         when: 'res.willpower <= 0',
         actions: [
           { op: 'apply_condition', target: 'self', key: 'compliant_haze', durationExpr: '30', unit: 'minutes' },
-          { op: 'prime_cue', textExpr: "'SUCCUMB (Broken Will): Composure shatters under stacked afflictions into a dazed reprieve.'" },
+          { op: 'prime_cue', textExpr: "'Composure shatters under stacked afflictions, slipping into a dazed, pliant reprieve.'" },
         ],
       },
     ],
@@ -2049,7 +2049,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   safetyOverride: {
     command: '/safeword',
     fadeToBlackOnTrigger: true,
-    lines: ['Non-consensual real-world harm or lethal gore'],
+    lines: ['Keep peril strictly fantasy-adventure and non-lethal; avoid graphic injury or permanent harm'],
     veils: ['Explicit acts beyond chosen comfort level (fade to black)'],
     actions: [
       { op: 'remove_restraint', target: 'self', zoneOrKey: '*', force: true },
@@ -2062,7 +2062,7 @@ const VELVET_LABYRINTH_MANIFEST = {
       { op: 'delta_resource', target: 'self', resource: 'aphrodisiac', expr: '-999', sourceTag: 'safeword' },
       { op: 'delta_resource', target: 'self', resource: 'trance', expr: '-999', sourceTag: 'safeword' },
       { op: 'delta_resource', target: 'self', resource: 'coating', expr: '-999', sourceTag: 'safeword' },
-      { op: 'prime_cue', textExpr: "'SAFE WORD invoked: pause/fade scene and clear all restraints, locks, and acute tension.'" },
+      { op: 'prime_cue', textExpr: "'Scene pauses cleanly; restraints, locks, and acute tension clear away.'" },
     ],
   },
   contentCreator: {
@@ -2422,14 +2422,15 @@ const VELVET_LABYRINTH_MANIFEST = {
     boxPrefix: '[System:',
     genreCue:
       'Non-lethal adult fantasy ero-trap dungeon crawl centered on escalating status ladders, composure erosion, clever escapes, and sensory tension.',
+    statScaleNote: '1-20 scale',
     maxAnChars: 1200,
     maxMemoryChars: 1800,
     compactBodyAndRestraints: true,
     includeAppearanceInMemory: true,
-    includeImageTagsInMemory: true,
+    includeImageTagsInMemory: false,
     anLines: [
-      { label: 'Vitals', expr: "'STA ' + res.stamina + '/' + res.stamina.max + ' · WIL ' + res.willpower + '/' + res.willpower.max", priority: 100 },
-      { label: 'Afflictions', expr: "'ARO ' + res.arousal + '% · APH ' + res.aphrodisiac + ' · TRN ' + res.trance + ' · COT ' + res.coating", priority: 95 },
+      { label: 'Vitals', expr: "'Stamina ' + res.stamina + '/' + res.stamina.max + ' · Willpower ' + res.willpower + '/' + res.willpower.max", priority: 100 },
+      { label: 'Afflictions', expr: "'Arousal ' + res.arousal + '% · Aphrodisiac ' + res.aphrodisiac + '/100 · Trance ' + res.trance + '/100 · Coating ' + res.coating + '/100'", priority: 95 },
     ],
     memoryLines: [
       { label: 'Climaxes', expr: 'res.climax_count', when: 'res.climax_count > 0', priority: 75 },
@@ -2438,7 +2439,7 @@ const VELVET_LABYRINTH_MANIFEST = {
   aiPrompts: {
     storyteller: {
       systemPrompt:
-        'Narrate sensual-perilous dark-fantasy dungeon exploration. Reflect active restraints, torn clothing, glowing crests, and escalating status tiers strictly in prose. Never output [System: boxes or game mechanics.',
+        'Narrate sensual-perilous dark-fantasy dungeon exploration. Express active restraints, torn clothing, glowing crests, and escalating status tiers strictly through immersive sensory prose.',
       priority: 920,
     },
     author_note: [

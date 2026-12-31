@@ -38,7 +38,7 @@ export function buildMaidPowersCatalog() {
         label: 'Evade (+1d6 Stress)',
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'stress', expr: '1d6', sourceTag: 'power_evasion' },
-          { op: 'prime_cue', textExpr: "'Super Evasion! Took 1d6 Stress to completely negate the incoming attack.'" },
+          { op: 'prime_cue', textExpr: "'Super Evasion! Dives clear in a breathless blur, narrowly negating the incoming attack.'" },
         ],
       }],
     }),
@@ -55,7 +55,7 @@ export function buildMaidPowersCatalog() {
         label: 'Giant Weapon (+1 ATH atk)',
         actions: [
           { op: 'arm_check_mod', target: 'self', attrModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Giant Weapon readied: +1 Athletics armed for your next attack!'" },
+          { op: 'prime_cue', textExpr: "'Giant Weapon readied! An absurdly oversized weapon swings into position for the next strike.'" },
         ],
       }],
     }),
@@ -76,12 +76,12 @@ export function buildMaidPowersCatalog() {
         label: 'Spring Trap',
         actions: [
           { op: 'arm_check_mod', target: 'self', dieModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Trap sprung! Prepared ambush grants +1 die on this combat action.'" },
+          { op: 'prime_cue', textExpr: "'Trap sprung! A clever ambush catches the foe completely off guard.'" },
         ],
       }],
     }),
     mkPower('Punishment', 'shared', 'Punish maids for mistakes with no opposed roll allowed.', {
-      activeActions: [{ id: 'punish', label: 'Deliver Punishment', actions: [{ op: 'prime_cue', textExpr: "'Punishment! Delivers unopposed discipline to a maid who made a mistake.'" }] }],
+      activeActions: [{ id: 'punish', label: 'Deliver Punishment', actions: [{ op: 'prime_cue', textExpr: "'Punishment! Delivers sharp, undeniable discipline to an errant maid.'" }] }],
     }),
     mkPower('Lie Detector', 'shared', 'Take 1 Stress to force others (or the Master) to admit if they lied.', {
       activeActions: [{
@@ -170,7 +170,7 @@ export function buildMaidPowersCatalog() {
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'stress', expr: '1d6', sourceTag: 'power_friendship' },
           { op: 'delta_resource', target: 'target', resource: 'stress', expr: '-2d6', sourceTag: 'power_friendship' },
-          { op: 'prime_cue', textExpr: "'Power of Friendship! Took 1d6 Stress to relieve 2d6 Stress from an ally.'" },
+          { op: 'prime_cue', textExpr: "'Power of Friendship! Shoulders an ally\'s burden with heartfelt resolve.'" },
         ],
       }],
     }),
@@ -181,7 +181,7 @@ export function buildMaidPowersCatalog() {
         targetRequired: true,
         actions: [
           { op: 'delta_resource', target: 'target', resource: 'stress', expr: '-1d6', sourceTag: 'power_cooking' },
-          { op: 'prime_cue', textExpr: "'Cooked With Love! Warm dish eased 1d6 Stress.'" },
+          { op: 'prime_cue', textExpr: "'Cooked With Love! A warm home-cooked dish melts away tension.'" },
         ],
       }],
     }),
@@ -235,7 +235,7 @@ export function buildMaidPowersCatalog() {
         targetRequired: true,
         actions: [
           { op: 'delta_resource', target: 'target', resource: 'stress', expr: '2', sourceTag: 'power_mockery' },
-          { op: 'prime_cue', textExpr: "'Mockery! Cutting remark inflicts 2 Stress.'" },
+          { op: 'prime_cue', textExpr: "'Mockery! A cutting remark stings the target\'s pride.'" },
         ],
       }],
     }),
@@ -246,7 +246,7 @@ export function buildMaidPowersCatalog() {
       activeActions: [{ id: 'teleport', label: 'Teleport', actions: [{ op: 'prime_cue', textExpr: "'Teleport! Appears instantaneously elsewhere in the mansion.'" }] }],
     }),
     mkPower('Escape', 'maid', 'Slip away from combat or pursuit with 0 Stress.', {
-      activeActions: [{ id: 'escape', label: 'Escape', actions: [{ op: 'prime_cue', textExpr: "'Escape! Slips safely away taking 0 Stress.'" }] }],
+      activeActions: [{ id: 'escape', label: 'Escape', actions: [{ op: 'prime_cue', textExpr: "'Escape! Slips safely away unscathed.'" }] }],
     }),
     mkPower('Persistence', 'maid', 'Reduce incoming Stress by 1 (min 0).', {
       stressTakenMod: -1,
@@ -273,7 +273,7 @@ export function buildMaidPowersCatalog() {
         label: 'Surprise Attack (+10 Res)',
         actions: [
           { op: 'arm_check_mod', target: 'self', resultModExpr: '10' },
-          { op: 'prime_cue', textExpr: "'Surprise Attack! +10 armed for your next weapon attack result.'" },
+          { op: 'prime_cue', textExpr: "'Surprise Attack! Strikes suddenly from an unexpected angle with devastating precision.'" },
         ],
       }],
     }),
@@ -296,7 +296,7 @@ export function buildMaidPowersCatalog() {
             { value: '-1', label: '-1 Die', actions: [{ op: 'arm_check_mod', target: 'target', dieModExpr: '-1' }] },
           ],
         }],
-        actions: [{ op: 'prime_cue', textExpr: "'Support! Adjusted target\'s next die roll.'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'Support! Steps in smoothly to guide the target\'s next move.'" }],
       }],
     }),
     mkPower('Intrigue', 'butler', 'Resist maid actions when the Master isn\'t watching.', {
@@ -325,7 +325,7 @@ export function buildMaidPowersCatalog() {
       combat: { checkIds: ['combat'], when: "defender && defender.role != 'butler'", dieMod: 1 },
     }),
     mkPower('Eerie', 'butler', '-1 penalty to resistance rolls against you by the opposite sex.', {
-      activeActions: [{ id: 'eerie', label: 'Eerie Aura', actions: [{ op: 'prime_cue', textExpr: "'Eerie: opposite-sex targets suffer -1 to resist.'" }] }],
+      activeActions: [{ id: 'eerie', label: 'Eerie Aura', actions: [{ op: 'prime_cue', textExpr: "'Eerie: an unsettling aura unnerves onlookers and shakes their composure.'" }] }],
     }),
     mkPower('Limiter', 'butler', 'Release limiter for 2 Athletics attacks, taking 10 Stress per attack.', {
       activeActions: [{
@@ -333,7 +333,7 @@ export function buildMaidPowersCatalog() {
         label: 'Release Limiter (+10S)',
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'stress', expr: '10', sourceTag: 'power_limiter' },
-          { op: 'prime_cue', textExpr: "'Limiter released! Make an extra Athletics attack (+10 Stress).'" },
+          { op: 'prime_cue', textExpr: "'Limiter released! Pushes recklessly past normal limits in a strain-inducing flurry.'" },
         ],
       }],
     }),
@@ -343,7 +343,7 @@ export function buildMaidPowersCatalog() {
         label: 'Berserker (+1 Die)',
         actions: [
           { op: 'arm_check_mod', target: 'self', dieModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Berserker! All-out attack (+1 die armed, hits friend and foe).'" },
+          { op: 'prime_cue', textExpr: "'Berserker! Launches a wild all-out assault regardless of friend or foe.'" },
         ],
       }],
     }),
@@ -386,7 +386,7 @@ export function buildMaidPowersCatalog() {
         label: 'Consequences (3 Favor)',
         costResource: 'favor',
         costExpr: '3',
-        actions: [{ op: 'prime_cue', textExpr: "'Consequences! Spent 3 Favor to reroll the die.'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'Consequences! Cools nerves and calls in goodwill to turn the moment around.'" }],
       }],
     }),
     mkPower('Invincible', 'butler', 'Take no Stress from attacks made with Attributes of 2 or less.', {

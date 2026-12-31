@@ -49,6 +49,7 @@ const MODULE_ORDER = [
   'engine/bodyGear.ts',
   'engine/tracksSocial.ts',
   'engine/chargen.ts',
+  'engine/actorGenerator.ts',
   'engine/timeAndSafety.ts',
   'engine/turns.ts',
   'engine/stage.ts',

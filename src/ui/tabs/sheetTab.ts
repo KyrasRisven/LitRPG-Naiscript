@@ -1,4 +1,9 @@
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
+import {
+  getActorGeneratorRoles,
+  getApplicableAxes,
+  getAxisOptions,
+} from '../../engine/actorGenerator.ts';
 import { getActorUnlockedAchievements } from '../../engine/achievements.ts';
 import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
@@ -25,7 +30,194 @@ function chunkRows(items: any[], size: number): any[] {
   return rows;
 }
 
+function renderActorStudioModal(
+  compiled: CompiledRuleset,
+  draft: any,
+  actions: Record<string, any>
+): any {
+  const mode = draft.mode || 'pick_mode';
+  const presets = compiled.manifest.actorGenerator?.presets || [];
+  const roles = getActorGeneratorRoles(compiled);
+  const aiEnabled = compiled.manifest.actorGenerator?.aiDraftEnabled !== false;
+
+  if (mode === 'npc_builder') {
+    const allowedClasses = getClassesForRole(compiled, draft.role);
+    const axes = getApplicableAxes(compiled, draft.role);
+    const axisBtns = axes.slice(0, 6).map((ax) => {
+      const opts = getAxisOptions(compiled, ax);
+      const cur = opts.find((o) => o.key === draft.axisValues?.[ax.key]) || opts[0];
+      return uiBtn(`${ax.label}: ${(cur?.label || '—').slice(0, 11)} ▸`, () => actions.onActorGenCycleAxis?.(ax.key), {
+        ...UI_THEME.secondaryBtn,
+        fontSize: UI_FONT.xs,
+        padding: '2px 4px',
+        flex: '1',
+      });
+    });
+    const clsObj = allowedClasses.find((c) => c.key === draft.archetype || c.label === draft.archetype);
+    const clsLabel = draft.archetype === 'random' ? 'Random' : clsObj?.label || 'None';
+
+    return uiBox([
+      uiText('Actor Studio — Quick NPC / Creature', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      uiRow([
+        {
+          type: 'textInput',
+          placeholder: draft.name || 'Name (blank = random)',
+          style: { flex: '1', fontSize: UI_FONT.sm },
+          onChange: (v: string) => actions.onActorGenInput?.('name', v),
+        },
+      ], { marginTop: '3px' }),
+      uiRow([
+        uiBtn(`Role: ${getRoleLabel(compiled, draft.role)} ▸`, () => actions.onActorGenCycleRole?.(), {
+          ...UI_THEME.primaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 5px',
+          flex: '1',
+        }),
+        uiBtn(draft.playerControlled ? 'PC ✓' : 'AI', () => actions.onActorGenTogglePc?.(), {
+          ...(draft.playerControlled ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xs,
+          padding: '2px 6px',
+        }),
+      ], { marginTop: '2px' }),
+      uiRow([
+        uiBtn('-5', () => actions.onActorGenLevel?.(-5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.sm, fontWeight: '600', textAlign: 'center', flex: '1' }),
+        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiBtn('+5', () => actions.onActorGenLevel?.(5), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+      ], { marginTop: '2px', alignItems: 'center' }),
+      ...(allowedClasses.length > 0
+        ? [
+            uiRow([
+              uiBtn(`Class: ${clsLabel.slice(0, 14)} ▸`, () => actions.onActorGenCycleArchetype?.(), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '2px 5px',
+                flex: '1',
+              }),
+            ], { marginTop: '2px' }),
+          ]
+        : []),
+      ...chunkRows(axisBtns, 2),
+      uiRow([
+        uiBtn('Randomize', () => actions.onActorGenRandomize?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+        uiBtn('Preview', () => actions.onActorGenPreview?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+        uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  if (mode === 'ai') {
+    return uiBox([
+      uiText('Actor Studio — AI Draft / Extract', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      uiRow([
+        uiBtn(`Role: ${getRoleLabel(compiled, draft.role)} ▸`, () => actions.onActorGenCycleRole?.(), {
+          ...UI_THEME.primaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 5px',
+          flex: '1',
+        }),
+        uiBtn('-1', () => actions.onActorGenLevel?.(-1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+        uiText(`Lv.${draft.level || 1}`, { fontSize: UI_FONT.xs, padding: '0 4px' }),
+        uiBtn('+1', () => actions.onActorGenLevel?.(1), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '1px 5px' }),
+      ], { marginTop: '3px', alignItems: 'center' }),
+      uiRow([
+        {
+          type: 'textInput',
+          placeholder: draft.concept || 'Describe character or NPC concept...',
+          style: { flex: '1', fontSize: UI_FONT.sm },
+          onChange: (v: string) => actions.onActorGenInput?.('concept', v),
+        },
+      ], { marginTop: '3px' }),
+      ...(draft.error ? [uiText(draft.error, { fontSize: UI_FONT.xs, color: '#ff8a8a', marginTop: '2px' })] : []),
+      uiRow([
+        uiBtn('Generate AI', () => actions.onActorGenAiDraft?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 6px', flex: '1' }),
+        uiBtn('From Story', () => actions.onActorGenExtractStory?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 6px' }),
+        uiBtn('Back', () => actions.onActorGenMode?.('pick_mode'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  if (mode === 'preview' && draft.preview) {
+    const p = draft.preview;
+    return uiBox([
+      uiText(`Preview: ${p.name} (${p.roleLabel}${p.archetype ? ` · ${p.archetype}` : ''} · Lv.${p.level})`, {
+        fontSize: UI_FONT.lead,
+        fontWeight: '600',
+      }),
+      ...(p.axisSummary.length > 0 ? [uiText(p.axisSummary.join(' · '), { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      uiText(p.attrLine, { fontSize: UI_FONT.sm, marginTop: '2px' }),
+      ...(p.poolLine ? [uiText(p.poolLine, { fontSize: UI_FONT.xs })] : []),
+      ...(p.derivedLine ? [uiText(`Mods: ${p.derivedLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.skillLine ? [uiText(`Skills: ${p.skillLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.gearLine ? [uiText(`Gear: ${p.gearLine}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.prose ? [uiText(`Look: ${p.prose}`, { fontSize: UI_FONT.xs, opacity: '0.9' })] : []),
+      ...(p.imageTags ? [uiText(`V5: ${p.imageTags}`, { fontSize: UI_FONT.xxs, opacity: '0.8' })] : []),
+      ...(p.behaviorHint ? [uiText(`AI: ${p.behaviorHint}`, { fontSize: UI_FONT.xs, opacity: '0.88' })] : []),
+      uiRow([
+        uiBtn('Create & Switch', () => actions.onActorGenCommit?.(true), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+        uiBtn('Create Bg', () => actions.onActorGenCommit?.(false), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px' }),
+      ], { marginTop: '4px' }),
+      uiRow([
+        uiBtn('Reroll', () => actions.onActorGenPreview?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+        uiBtn('Edit', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+        uiBtn('Cancel', () => actions.onActorGenCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 5px' }),
+      ], { marginTop: '2px' }),
+    ], UI_THEME.warnBox);
+  }
+
+  // pick_mode landing
+  const presetBtns = presets.length > 0
+    ? presets.slice(0, 6).map((p) =>
+        uiBtn(p.label.slice(0, 18), () => actions.onActorGenPreset?.(p.id), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        })
+      )
+    : roles.slice(0, 4).map((rk) =>
+        uiBtn(`+ ${getRoleLabel(compiled, rk)}`, () => actions.onActorGenQuickRole?.(rk), {
+          ...UI_THEME.secondaryBtn,
+          fontSize: UI_FONT.xs,
+          padding: '2px 4px',
+          flex: '1',
+        })
+      );
+
+  const hasChargen = (compiled.manifest.chargen?.length || 0) > 0;
+  return uiBox([
+    uiText('Actor Studio — Create Character / NPC', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+    uiRow([
+      ...(hasChargen
+        ? [uiBtn('Guided Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' })]
+        : []),
+      uiBtn('Quick NPC', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+    ], { marginTop: '3px' }),
+    ...(aiEnabled
+      ? [
+          uiRow([
+            uiBtn('AI Concept', () => actions.onActorGenMode?.('ai'), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+            uiBtn('From Story', () => actions.onActorGenExtractStory?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+          ], { marginTop: '2px' }),
+        ]
+      : []),
+    ...(presetBtns.length > 0
+      ? [
+          uiText(presets.length > 0 ? 'Quick Presets:' : 'Quick Add by Role:', { fontSize: UI_FONT.xs, opacity: '0.85', marginTop: '3px' }),
+          ...chunkRows(presetBtns, 2),
+        ]
+      : []),
+    uiRow([
+      uiBtn('Cancel', () => actions.onActorGenCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 6px', flex: '1' }),
+    ], { marginTop: '3px' }),
+  ], UI_THEME.warnBox);
+}
+
 export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
+  if (store.ui.pendingDecision?.kind === 'actor_gen') {
+    return [renderActorStudioModal(compiled, store.ui.pendingDecision.draft || {}, actions)];
+  }
   const actor = store.actors[store.activeActorId];
   if (!actor) {
     const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
@@ -148,12 +340,20 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
   if (nameRow && namePlacement === 'top') {
     out.push(uiBox([nameRow]));
   }
+  const hudDerived = (compiled.manifest.derivedStats || [])
+    .filter((d) => d.showInHud && computed.derived[d.key] !== undefined)
+    .slice(0, 5)
+    .map((d) => `${d.label} ${computed.derived[d.key]}`);
+  const wardShield = actor.shields?.ward;
+  const shieldLine = wardShield && wardShield.max > 0 ? `Shield: ${wardShield.cur}/${wardShield.max}` : '';
   out.push(
     uiBox([
       uiText(headerParts.join(' · '), { fontSize: UI_FONT.sub, fontWeight: '600' }),
       ...(archLine ? [uiText(archLine, { fontSize: UI_FONT.body, opacity: '0.9' })] : []),
       ...(nameRow && namePlacement === 'header' ? [nameRow] : []),
       ...attrLines,
+      ...(hudDerived.length > 0 ? [uiText(hudDerived.join(' · '), { fontSize: UI_FONT.xs, opacity: '0.9', marginTop: '2px' })] : []),
+      ...(shieldLine ? [uiText(shieldLine, { fontSize: UI_FONT.xs, fontWeight: '600', marginTop: '1px' })] : []),
       ...(nameRow && namePlacement === 'after_stats' ? [nameRow] : []),
       ...chargenBtns,
     ])
@@ -504,6 +704,37 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
         )
       );
     }
+  }
+
+  const allActors = Object.values(store.actors);
+  if (allActors.length > 0) {
+    const rosterRows = allActors.slice(0, 6).map((a) =>
+      uiRow([
+        uiText(`${a.name.slice(0, 12)} (${getRoleLabel(compiled, a.role)} Lv.${a.level})`, {
+          fontSize: UI_FONT.xs,
+          flex: '1',
+        }),
+        uiBtn(a.inScene ? 'In' : 'Off', () => actions.onToggleActorInScene?.(a.id), {
+          ...(a.inScene ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+        uiBtn('Go', () => actions.onSwitchActor?.(a.id), {
+          ...(a.id === store.activeActorId ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+        uiBtn('✕', () => actions.onRemoveActor?.(a.id), {
+          ...UI_THEME.dangerBtn,
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        }),
+      ], { alignItems: 'center', marginBottom: '2px' })
+    );
+    if (allActors.length > 6) {
+      rosterRows.push(uiText(`+${allActors.length - 6} more (use /actor switch or /actor remove)`, { fontSize: UI_FONT.xxs, opacity: '0.8' }));
+    }
+    out.push(uiSection(`Cast Roster (${allActors.length})`, rosterRows, 'ui.sheet.roster', true));
   }
 
   return out;

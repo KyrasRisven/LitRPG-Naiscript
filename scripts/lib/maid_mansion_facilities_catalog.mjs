@@ -27,7 +27,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         label: 'Beach Romance (-1d6 Stress)',
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'stress', expr: '-1d6', sourceTag: 'romantic_activity' },
-          { op: 'prime_cue', textExpr: "'Beach bonus! Roll an extra die for Romantic Activities by two people on the beach.'" },
+          { op: 'prime_cue', textExpr: "'A romantic mood sweeps across the sunlit beach between the two of them.'" },
         ],
       }],
     }),
@@ -88,7 +88,7 @@ export function buildMaidMansionFacilitiesCatalog() {
       activeActions: [{
         id: 'barrier_cue',
         label: 'Raise Barrier (-10 Enemy)',
-        actions: [{ op: 'prime_cue', textExpr: "'Electromagnetic Barrier active: attacks against the mansion take -10 to the die roll.'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'The Electromagnetic Barrier hums alive, shielding the mansion from incoming assaults.'" }],
       }],
     }),
     mfac_26: mkMfac('26', 'Electromagnetic Isolation', 'Signals and telepathy cannot penetrate inside the mansion.'),
@@ -134,7 +134,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         requiresExpr: "actor.role == 'maid' || actor.role == 'head_maid'",
         actions: [
           { op: 'arm_check_mod', target: 'self', dieModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Canopied Bed: +1 die armed for next bed-related action!'" },
+          { op: 'prime_cue', textExpr: "'The lush Canopied Bed invites effortless comfort and intimacy.'" },
         ],
       }],
     }),
@@ -146,7 +146,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         requiresExpr: "actor.flags.roots == 'Childhood Friend' || actor.flags.roots == 'Hereditary Maid' || actor.flags.roots == 'Distant Relative'",
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'favor', expr: '10', sourceTag: 'traces_of_memories' },
-          { op: 'prime_cue', textExpr: "'Nostalgic Traces of Memories granted +10 Favor!'" },
+          { op: 'prime_cue', textExpr: "'Nostalgic Traces of Memories warm the Master\'s heart deeply.'" },
         ],
       }],
     }),
@@ -220,7 +220,7 @@ export function buildMaidMansionFacilitiesCatalog() {
           { op: 'add_trait', target: 'self', trait: 'Superintendent' },
           { op: 'set_attr', target: 'self', attr: 'Affection', mode: 'add', expr: '1' },
           { op: 'set_attr', target: 'self', attr: 'Will', mode: 'add', expr: '1' },
-          { op: 'prime_cue', textExpr: "'Superintendent bonus applied: +1 Affection, +1 Will, Superintendent SQ!'" },
+          { op: 'prime_cue', textExpr: "'Appointed as Superintendent, carrying new poise and authority throughout the mansion.'" },
         ],
       }],
     }),
@@ -230,7 +230,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         label: 'Base Ambush (+1 Die vs Org)',
         actions: [
           { op: 'arm_check_mod', target: 'self', dieModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Secret Base tactical advantage: +1 die armed against organizations!'" },
+          { op: 'prime_cue', textExpr: "'The Secret Base gives a sharp tactical edge against shadowy rivals.'" },
         ],
       }],
     }),
@@ -241,7 +241,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'stress', expr: '10', sourceTag: 'waste_disposal' },
           { op: 'remove_item', target: 'self', itemKey: '*', kind: 'curse' },
-          { op: 'prime_cue', textExpr: "'Incinerated cursed items in the Waste Disposal Facility (+10 Stress).'" },
+          { op: 'prime_cue', textExpr: "'Incinerated cursed items in the Waste Disposal Facility amidst acrid, nerve-wracking smoke.'" },
         ],
       }],
     }),
@@ -251,7 +251,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         label: 'Highest CUN (+1 Die)',
         actions: [
           { op: 'arm_check_mod', target: 'self', dieModExpr: '1' },
-          { op: 'prime_cue', textExpr: "'Underground Kingdom boon: +1 die armed (if highest Cunning).'" },
+          { op: 'prime_cue', textExpr: "'The sprawling Underground Kingdom lends cunning leverage beneath the mansion.'" },
         ],
       }],
     }),
@@ -259,7 +259,7 @@ export function buildMaidMansionFacilitiesCatalog() {
       activeActions: [{
         id: 'passage_encounter',
         label: 'Sneak Passage',
-        actions: [{ op: 'prime_cue', textExpr: "'Slip through the Secret Passages — roll /encounter to see who you run into!'" }],
+        actions: [{ op: 'prime_cue', textExpr: "'Slips quietly through hidden Secret Passages — someone unexpected may be just around the corner!'" }],
       }],
     }),
     mfac_56: mkMfac('56', 'Portrait', 'Highest-Affection character can gaze at the Master\'s portrait once per day for +2 Favor.', {
@@ -270,7 +270,7 @@ export function buildMaidMansionFacilitiesCatalog() {
         chargeReset: 'rest',
         actions: [
           { op: 'delta_resource', target: 'self', resource: 'favor', expr: '2', sourceTag: 'portrait' },
-          { op: 'prime_cue', textExpr: "'Gazed affectionately at the Master\'s Portrait (+2 Favor).'" },
+          { op: 'prime_cue', textExpr: "'Gazed affectionately at the Master\'s Portrait, winning warm goodwill.'" },
         ],
       }],
     }),
@@ -303,7 +303,7 @@ export function buildMaidMansionFacilitiesCatalog() {
           label: 'Power',
           kind: 'options',
           options: [
-            { value: 'Punishment', label: 'Punishment', actions: [{ op: 'prime_cue', textExpr: "'Torture Room (Punishment): punish target maid with no opposed roll!'" }] },
+            { value: 'Punishment', label: 'Punishment', actions: [{ op: 'prime_cue', textExpr: "'Torture Room: delivers stern, dramatic mansion discipline.'" }] },
             { value: 'Lie Detector', label: 'Lie Detector', actions: [{ op: 'prime_cue', textExpr: "'Torture Room (Lie Detector): force target to confess whether they lied!'" }] },
           ],
         }],

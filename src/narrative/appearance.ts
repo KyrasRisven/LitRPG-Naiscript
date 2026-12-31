@@ -334,6 +334,14 @@ export function buildCharacterAppearance(
     pushApp(`class:${archName}`, 2, cls?.appearance, 'other', 45);
   }
 
+  // 2b. Generator / profile appearance entries (sourceRank 2)
+  if (Array.isArray(actor.profileMods?.appearanceEntries)) {
+    actor.profileMods!.appearanceEntries!.forEach((entry, idx) => {
+      if (!entry) return;
+      pushApp(`profile:${idx}`, 2, entry, entry.slot || 'other', entry.priority ?? 35);
+    });
+  }
+
   // 3. Traits + Table entries / matrix appearanceTemplate (sourceRank 3)
   const parentToSubtables = new Map<string, Set<string>>();
   const registerParentSubtable = (parentLabel: string | undefined, tableId: string | undefined) => {

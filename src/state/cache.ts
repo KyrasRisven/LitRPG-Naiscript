@@ -72,6 +72,8 @@ export function getActorComputed(
     const def = dOv ? { ...baseDef, ...dOv } : baseDef;
     const ast = compiled.astCache.get(def.formulaExpr) ?? def.formulaExpr;
     let v = Number(evalExpr(ast, { actor, attr, mod, derived, biometrics, res: actor.res }).value ?? 0);
+    const pMod = actor.profileMods?.derivedMods?.[k];
+    if (typeof pMod === 'number' && Number.isFinite(pMod)) v += pMod;
     if (typeof itemMods.statMods[k] === 'number') v += itemMods.statMods[k];
     if (typeof itemMods.statMults[k] === 'number') v = Math.floor(v * itemMods.statMults[k]);
     if (typeof def.min === 'number') v = Math.max(def.min, v);

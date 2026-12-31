@@ -99,6 +99,38 @@ export function renderSidebarHeader(
     }
   }
 
+  const sugNpc = store.ui.suggestedNpc;
+  if (sugNpc && sugNpc.name) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText(`Track ${sugNpc.name.slice(0, 14)}?`, { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('+ AI', () => actions.onAcceptSuggestedNpc?.(true), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+              uiBtn('Quick', () => actions.onAcceptSuggestedNpc?.(false), {
+                ...UI_THEME.primaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+              uiBtn('✕', () => actions.onDismissSuggestedNpc?.(), {
+                ...UI_THEME.secondaryBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 4px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   if (compiled.manifest.ui?.actorSwitcher) {
     const actors = Object.values(store.actors).slice(0, compiled.manifest.ui?.nodeBudget?.maxActorButtons ?? 4);
     if (actors.length === 0) {

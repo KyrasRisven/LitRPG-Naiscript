@@ -17,7 +17,7 @@ import type {
 } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 
-type ActorOrRoleRef = Pick<ActorRuntimeState, 'role' | 'archetypes'> & Partial<Pick<ActorRuntimeState, 'level' | 'archetypeLevels'>>;
+type ActorOrRoleRef = Pick<ActorRuntimeState, 'role' | 'archetypes'> & Partial<Pick<ActorRuntimeState, 'level' | 'archetypeLevels' | 'profileMods'>>;
 
 export function getRoleDef(compiled: CompiledRuleset, roleKey?: string): RoleDef | undefined {
   if (!roleKey) return undefined;
@@ -124,8 +124,13 @@ export function getEffectiveResources(compiled: CompiledRuleset, actorOrRole: Ac
       ? new Set(roleDef!.resources)
       : null;
 
+  const omittedSet =
+    Array.isArray(actorOrRole.profileMods?.omittedResources) && actorOrRole.profileMods!.omittedResources!.length > 0
+      ? new Set(actorOrRole.profileMods!.omittedResources!)
+      : null;
+
   return (compiled.manifest.resources || [])
-    .filter((r) => !filterSet || filterSet.has(r.key))
+    .filter((r) => (!filterSet || filterSet.has(r.key)) && (!omittedSet || !omittedSet.has(r.key)))
     .map((r) => {
       let merged: ResourceDef = { ...r };
       const rOv = roleDef?.resourceOverrides?.[r.key];
@@ -289,16 +294,27 @@ export function recalcActorResources(
     let v = Number(
       evalExpr(def.formulaExpr, { actor, attr: actor.attr, mod, derived, biometrics: actor.biometrics }, { rng }).value ?? 0
     );
+    const pMod = actor.profileMods?.derivedMods?.[k];
+    if (typeof pMod === 'number' && Number.isFinite(pMod)) v += pMod;
     if (typeof def.min === 'number') v = Math.max(def.min, v);
     if (typeof def.max === 'number') v = Math.min(def.max, v);
     derived[k] = v;
   }
 
+  for (const ok of actor.profileMods?.omittedResources || []) {
+    delete actor.res[ok];
+    delete actor.resMax[ok];
+  }
+
   const effRes = getEffectiveResources(compiled, actor);
   for (const r of effRes) {
-    const maxVal = r.maxExpr
+    let maxVal = r.maxExpr
       ? Number(evalExpr(r.maxExpr, { actor, attr: actor.attr, mod, derived, res: actor.res }, { rng }).value ?? 0)
       : 0;
+    const rMult = actor.profileMods?.resourceMults?.[r.key];
+    if (typeof rMult === 'number' && Number.isFinite(rMult) && rMult > 0 && maxVal > 0) {
+      maxVal = Math.max(1, Math.round(maxVal * rMult));
+    }
     actor.resMax[r.key] = maxVal;
     const shouldReset = opts.resetToStart || !(r.key in actor.res);
     if (shouldReset) {

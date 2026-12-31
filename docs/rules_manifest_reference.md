@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `10`
-> **Schema Fingerprint:** `c9748e0978587263`
+> **Schema Version:** `11`
+> **Schema Fingerprint:** `0d7ed4ab726e6bf0`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -70,6 +70,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `aiTurnActions` | No | `AiTurnActionDef[]` | Candidate actions for AI-controlled turns | Active |
 | `aiTurnPlanner` | No | `AiTurnPlannerConfigDef` | 3-stage AI turn planner config | Active |
 | `contentCreator` | No | `ContentCreatorConfigDef` | Declarative Homebrew Studio templates (`enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`) | Active |
+| `actorGenerator` | No | `ActorGeneratorConfigDef` | Declarative Actor & NPC Studio compositional scaling axes, level scaling, presets, and AI draft config | Active |
 
 *(Note: `TraitDef` is defined in `src/core/types.ts` and read loosely via `(manifest as any).traits`, though not yet a typed top-level key on `RulesetManifest`.)*
 
@@ -425,6 +426,13 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ContentCreatorConfigDef`: `enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`.
 - `RulesetOverlay`: `overlaySchemaVersion`, `targetRulesetId`, `updatedAt`, `items`, `facilities`, `powers`, `conditions`, `restraints`, `tableAdditions`, `meta`.
 
+### `ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorAxisEffectsDef` / `ActorGeneratorLevelScalingDef` / `ActorGeneratorPresetDef`
+- `ActorGeneratorAxisEffectsDef`: `attrArrayKey`, `attrDeltas`, `attrBaselines`, `levelFromKey`, `resourceMults`, `shieldPool` (`resource`, `ratioKey`, `label`), `derivedMods`, `skillMods`, `trainedSkillCountKey`, `flagKeys`, `appearanceSlot`, `omitResourcesWhenKey` (`flagKey`, `resources`).
+- `ActorGeneratorAxisDef`: `key`, `label`, `tableId`, `appliesToRoles`, `defaultEntryKey`, `optional`, `effects`.
+- `ActorGeneratorLevelScalingDef`: `evenLevelAttrStep`, `asiLevels`, `attrCap`, `grantClassFeaturesToLevel`, `tierTableId`.
+- `ActorGeneratorPresetDef`: `id`, `label`, `role`, `level`, `playerControlled`, `archetype`, `axisValues`, `grantItems`, `runChargen`.
+- `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `presets`, `nameTablesByRole`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
+
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.
 
@@ -613,6 +621,7 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `maxTrackDeltaPerTurn` | `number` | Active. Per-mode track delta cap (default `2`). |
 | `suggestSceneMode` | `boolean` | Active. Enables `suggestedMode` output in observer JSON. |
 | `autoSwitchMode` | `boolean` | Active. Immediately calls `setSceneMode` instead of showing suggestion banner. |
+| `suggestNewNpcs` | `boolean` | Active. Enables `newNpc` detection in observer JSON to prompt tracking newly introduced named characters. |
 | `suppressDamagePoolDeltas` | `boolean` | Active. Excludes damage-pool resources (`isDamagePool` or `stress`) from observer tracking. |
 | `promptRules` | `string[]` | Active. Extra mode-specific observer rules appended to `observer.promptRules`. |
 
@@ -804,7 +813,7 @@ Properties: `castDefaultRole`, `timeTickOnWthMinutes` (Declared-Only), `exposeWt
 Properties: `boxPrefix`, `genreCue`, `maxAnChars`, `maxMemoryChars`, `maxInSceneActors`, `compactBodyAndRestraints` (Declared-Only), `includeAppearanceInMemory`, `includeImageTagsInMemory`, `includeNumericStatsInMemory`, `statScaleNote`, `narrativeTermHints`, `weatherLabelExpr`, `inSceneSummaryLines`, `anLines`, `memoryLines`.
 
 ### `ObserverConfigDef`
-Properties: `trackedResources`, `model`, `temperature`, `maxTokens`, `autoStopMarkers`, `maxDeltaPerTurn`, `maxExtraJsonFields`, `trackConditions`, `trackSlotDamage`, `trackRelationships`, `trackedTracks`, `maxRelationshipDeltaPerTurn`, `maxTrackDeltaPerTurn`, `suggestSceneMode`, `autoSwitchMode`, `dedupeDeterministicEvents`, `autoRollIntent`, `extraJsonFields` (`type`, `default`, `instruction` — parsed `extras` currently unused), `promptRules`, `doIntentCategories` (`key`, `description`, `routeToCheckId`).
+Properties: `trackedResources`, `model`, `temperature`, `maxTokens`, `autoStopMarkers`, `maxDeltaPerTurn`, `maxExtraJsonFields`, `trackConditions`, `trackSlotDamage`, `trackRelationships`, `trackedTracks`, `maxRelationshipDeltaPerTurn`, `maxTrackDeltaPerTurn`, `suggestSceneMode`, `autoSwitchMode`, `suggestNewNpcs`, `dedupeDeterministicEvents`, `autoRollIntent`, `extraJsonFields` (`type`, `default`, `instruction` — parsed `extras` currently unused), `promptRules`, `doIntentCategories` (`key`, `description`, `routeToCheckId`).
 
 ### `AiPromptDef` & `AiPromptEntry`
 - `AiPromptEntry`: `AiPromptDef | AiPromptDef[]`.

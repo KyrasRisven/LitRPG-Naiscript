@@ -90,6 +90,19 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       };
       continue;
     }
+    if (k === 'actorGenerator') {
+      const bg = out.actorGenerator || {};
+      const og = v as any;
+      out.actorGenerator = {
+        ...bg,
+        ...cloneValue(og),
+        ...(og.axes ? { axes: mergeKeyedArray(bg.axes || [], og.axes, 'key') } : {}),
+        ...(og.presets ? { presets: mergeKeyedArray(bg.presets || [], og.presets, 'id') } : {}),
+        ...(og.levelScaling ? { levelScaling: { ...(bg.levelScaling || {}), ...cloneValue(og.levelScaling) } } : {}),
+        ...(og.nameTablesByRole ? { nameTablesByRole: { ...(bg.nameTablesByRole || {}), ...cloneValue(og.nameTablesByRole) } } : {}),
+      };
+      continue;
+    }
     if (k === 'observer') {
       const bo = out.observer || { trackedResources: [], extraJsonFields: {}, promptRules: [], doIntentCategories: [] };
       const oo = v as any;

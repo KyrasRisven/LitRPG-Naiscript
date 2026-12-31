@@ -257,6 +257,7 @@ export interface RulesetManifest {
   aiTurnActions?: AiTurnActionDef[];
   aiTurnPlanner?: AiTurnPlannerConfigDef;
   contentCreator?: ContentCreatorConfigDef;
+  actorGenerator?: ActorGeneratorConfigDef;
 }
 
 export type HomebrewTargetSection =
@@ -285,6 +286,67 @@ export interface ContentCreatorConfigDef {
   aiDraftMaxTokens?: number;
   aiDraftTemperature?: number;
   types?: ContentCreatorTypeDef[];
+}
+
+export interface ActorGeneratorAxisEffectsDef {
+  attrArrayKey?: string;
+  attrDeltas?: string[];
+  attrBaselines?: string[];
+  levelFromKey?: string;
+  resourceMults?: Record<string, string>;
+  shieldPool?: { resource: string; ratioKey: string; label?: string };
+  derivedMods?: Record<string, string>;
+  skillMods?: Record<string, string>;
+  trainedSkillCountKey?: string;
+  flagKeys?: string[];
+  appearanceSlot?: AppearanceSlot;
+  omitResourcesWhenKey?: { flagKey: string; resources: string[] };
+}
+
+export interface ActorGeneratorAxisDef {
+  key: string;
+  label: string;
+  tableId: string;
+  appliesToRoles?: string[];
+  defaultEntryKey?: string;
+  optional?: boolean;
+  effects: ActorGeneratorAxisEffectsDef;
+}
+
+export interface ActorGeneratorLevelScalingDef {
+  evenLevelAttrStep?: number;
+  asiLevels?: number[];
+  attrCap?: number;
+  grantClassFeaturesToLevel?: boolean;
+  tierTableId?: string;
+}
+
+export interface ActorGeneratorPresetDef {
+  id: string;
+  label: string;
+  role: string;
+  level?: number;
+  playerControlled?: boolean;
+  archetype?: string;
+  axisValues?: Record<string, string>;
+  grantItems?: string[];
+  runChargen?: boolean;
+}
+
+export interface ActorGeneratorConfigDef {
+  enabled?: boolean;
+  defaultLevel?: number;
+  maxLevel?: number;
+  axes?: ActorGeneratorAxisDef[];
+  levelScaling?: ActorGeneratorLevelScalingDef;
+  presets?: ActorGeneratorPresetDef[];
+  nameTablesByRole?: Record<string, string>;
+  aiDraftEnabled?: boolean;
+  aiDraftModel?: string;
+  aiDraftMaxTokens?: number;
+  aiDraftTemperature?: number;
+  aiPromptHint?: string;
+  aiExample?: Record<string, any>;
 }
 
 export interface RulesetOverlay {
@@ -1270,6 +1332,7 @@ export interface SceneModeObserverOverrides {
   maxTrackDeltaPerTurn?: number;
   suggestSceneMode?: boolean;
   autoSwitchMode?: boolean;
+  suggestNewNpcs?: boolean;
   suppressDamagePoolDeltas?: boolean;
   promptRules?: string[];
 }
@@ -1468,6 +1531,7 @@ export interface ObserverConfigDef {
   maxTrackDeltaPerTurn?: number;
   suggestSceneMode?: boolean;
   autoSwitchMode?: boolean;
+  suggestNewNpcs?: boolean;
   dedupeDeterministicEvents?: boolean;
   autoRollIntent?: boolean;
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
@@ -1513,6 +1577,14 @@ export interface CompiledRuleset {
   featureFlags: Record<string, boolean>;
 }
 
+export interface ActorProfileMods {
+  derivedMods?: Record<string, number>;
+  skillMods?: Record<string, number>;
+  resourceMults?: Record<string, number>;
+  omittedResources?: string[];
+  appearanceEntries?: AppearanceDef[];
+}
+
 export interface ActorRuntimeState {
   id: string;
   name: string;
@@ -1549,6 +1621,7 @@ export interface ActorRuntimeState {
   shields?: Record<string, { cur: number; max: number; sourceKey: string }>;
   mirrorTargets?: Array<{ resource: string; targetId: string; sourceKey: string }>;
   achievements?: UnlockedAchievement[];
+  profileMods?: ActorProfileMods;
 }
 
 export interface UnlockedAchievement {
@@ -1615,6 +1688,7 @@ export interface StoreState {
     aiPlannerEnabled?: boolean;
     pendingTurnPlan?: PendingTurnPlan | null;
     suggestedSceneMode?: string | null;
+    suggestedNpc?: { name: string; role?: string; concept?: string } | null;
     recentDeterministicEvents?: Array<{
       kind: 'resource' | 'relationship' | 'track' | 'check' | 'spend';
       actorId?: string;

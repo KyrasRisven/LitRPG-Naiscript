@@ -835,6 +835,29 @@ export function validateManifest(
     }
   }
 
+  // actorGenerator cross-refs
+  if (m.actorGenerator) {
+    const tables = m.tables || {};
+    const roles = m.roles || {};
+    const hasRoles = Object.keys(roles).length > 0;
+    for (const ax of m.actorGenerator.axes || []) {
+      if (!ax?.tableId || !(ax.tableId in tables)) {
+        errors.push(`actorGenerator axis '${ax?.key}' references unknown tableId '${ax?.tableId}'.`);
+      }
+    }
+    const tierTbl = m.actorGenerator.levelScaling?.tierTableId;
+    if (tierTbl && !(tierTbl in tables)) {
+      errors.push(`actorGenerator.levelScaling references unknown tierTableId '${tierTbl}'.`);
+    }
+    if (hasRoles) {
+      for (const preset of m.actorGenerator.presets || []) {
+        if (preset?.role && !(preset.role in roles)) {
+          errors.push(`actorGenerator preset '${preset.id}' references unknown role '${preset.role}'.`);
+        }
+      }
+    }
+  }
+
   // Cycle checks on derivedStats & biometrics
   try {
     if (Array.isArray(m.derivedStats) && m.derivedStats.length > 0) {
