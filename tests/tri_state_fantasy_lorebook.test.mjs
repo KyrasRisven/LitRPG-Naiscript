@@ -752,3 +752,37 @@ test('Reactive observer newHostiles clamps count to threat budget, avoids pink-e
   assert.ok(JSON.stringify(outHdr).includes('Out-of-tier:'));
   assert.ok(JSON.stringify(outHdr).includes('Scale Lv.'));
 });
+
+test('Tri-State Fantasy routes character creation purely through Actor Studio with no Wizard chargen', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { createActorGenDraft, applyPresetToSpec, generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  assert.ok(!loaded.compiled.manifest.chargen || loaded.compiled.manifest.chargen.length === 0, 'Tri-State Fantasy must not define standalone chargen wizard');
+
+  const emptyStore = createInitialStore(loaded.compiled, { emptyActors: true });
+  for (const tab of ['play', 'sheet', 'body']) {
+    emptyStore.ui.activeTab = tab;
+    const nodes = collectUiNodes(renderSidebarPanel(loaded.compiled, emptyStore, {}));
+    assert.ok(!nodes.some((n) => n.type === 'button' && (n.text === 'Wizard' || n.text === 'Auto-Roll' || n.text === 'Guided Wizard')), `tab=${tab} should not show Wizard/Auto-Roll`);
+    assert.ok(nodes.some((n) => n.type === 'button' && (n.text === 'Create Character' || n.text === '+ Create')), `tab=${tab} should link to Actor Studio`);
+  }
+
+  emptyStore.ui.activeTab = 'sheet';
+  emptyStore.ui.pendingDecision = { kind: 'actor_gen', draft: createActorGenDraft(loaded.compiled, { mode: 'pick_mode', role: 'pc', playerControlled: true }) };
+  const studioNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, emptyStore, {}));
+  assert.ok(studioNodes.some((n) => n.type === 'button' && n.text === 'Build Character'), 'Actor Studio should show Build Character');
+  assert.ok(studioNodes.some((n) => n.type === 'button' && n.text === 'New PC (Lv.1)'), 'Actor Studio should show New PC (Lv.1) preset');
+  assert.ok(!studioNodes.some((n) => n.type === 'button' && n.text === 'Guided Wizard'), 'Actor Studio should not show Guided Wizard on Tri-State');
+
+  const pcPreset = loaded.compiled.manifest.actorGenerator.presets.find((p) => p.id === 'pc_starter');
+  assert.ok(pcPreset, 'Expected pc_starter preset');
+  const gen = generateActorFromSpec(loaded.compiled, emptyStore, applyPresetToSpec(pcPreset, 'Aldric'), { rng: createRng(31), commit: true, switchTo: true });
+  assert.equal(gen.actor.role, 'pc');
+  assert.equal(gen.actor.level, 1);
+  assert.equal(gen.actor.playerControlled, true);
+  assert.ok(gen.actor.inventory.some((i) => i.key === 'everyday_top'));
+  assert.ok((gen.actor.profileMods?.appearanceEntries || []).some((e) => e.slot === 'hair_color'));
+});

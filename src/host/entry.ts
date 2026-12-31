@@ -1565,7 +1565,12 @@ export async function registerInterpreterHost(
       }
     },
     onAddActor: async () => {
-      const draft = createActorGenDraft(compiled, { mode: 'pick_mode' });
+      const roles = getActorGeneratorRoles(compiled);
+      const isEmpty = Object.keys(store.actors).length === 0;
+      const draft = createActorGenDraft(compiled, {
+        mode: 'pick_mode',
+        ...(isEmpty && roles.includes('pc') ? { role: 'pc', playerControlled: true } : {}),
+      });
       store.ui.activeTab = 'sheet';
       store.ui.pendingDecision = { kind: 'actor_gen', prompt: 'Actor Studio', draft };
       store.stateRev++;
@@ -1691,6 +1696,8 @@ export async function registerInterpreterHost(
       store.ui.activeTab = 'sheet';
       if (spec.runChargen && (compiled.manifest.chargen?.length || 0) > 0) {
         startChargenWizard(compiled, store, gen.actor.id);
+      } else if (gen.actor.playerControlled || gen.actor.role === 'pc') {
+        gen.actor.flags.chargenComplete = true;
       }
       appendLog(store, gen.summary);
       toast(gen.summary, 'success');
@@ -1711,6 +1718,9 @@ export async function registerInterpreterHost(
       pushSnapshot(store);
       const spec = buildSpecFromDraft(draft);
       const gen = generateActorFromSpec(compiled, store, spec, { commit: true, switchTo });
+      if (gen.actor.playerControlled || gen.actor.role === 'pc') {
+        gen.actor.flags.chargenComplete = true;
+      }
       store.ui.pendingDecision = null;
       store.ui.activeTab = 'sheet';
       appendLog(store, gen.summary);

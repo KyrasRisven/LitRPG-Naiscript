@@ -49,7 +49,7 @@ const TRI_STATE_CORE_MANIFEST = {
   schemaVersion: 19,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.15',
+  version: '1.0.16',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1947,7 +1947,16 @@ const TRI_STATE_CORE_MANIFEST = {
       currencyColumnKey: 'priceMinSp',
     },
     presets: [
-      { id: 'pc_wizard', label: 'New PC (Wizard)', role: 'pc', level: 1, playerControlled: true, runChargen: true },
+      {
+        id: 'pc_starter',
+        label: 'New PC (Lv.1)',
+        role: 'pc',
+        level: 1,
+        playerControlled: true,
+        archetype: 'random',
+        axisValues: { roleTemplate: 'standard', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' },
+        grantItems: ['everyday_top', 'everyday_bottom', 'travel_boots', 'underwear_top', 'underwear_bottom', 'recovery_tonic'],
+      },
       { id: 'companion_std', label: 'Companion', role: 'companion', level: 1, archetype: 'random', axisValues: { roleTemplate: 'standard', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' } },
       { id: 'civilian', label: 'Civilian NPC', role: 'npc', level: 1, axisValues: { roleTemplate: 'civilian', ageCurve: 'adult', size: 'medium', susceptibility: 'standard' } },
       { id: 'minion', label: 'Minion', role: 'creature', level: 1, axisValues: { roleTemplate: 'minion', apexAge: 'none', size: 'medium', susceptibility: 'standard' } },
@@ -2228,38 +2237,6 @@ const TRI_STATE_CORE_MANIFEST = {
       },
     ],
   },
-  chargen: [
-    { id: 'core_path', label: 'Choose Core Path', kind: 'pick_or_roll_archetypes', config: { useClasses: true, count: 1 } },
-    {
-      id: 'attributes',
-      label: 'Assign Attributes',
-      kind: 'roll_attributes',
-      config: {
-        expr: '4d6kh3',
-        standardArray: [14, 13, 12, 11, 10, 8],
-        points: 27,
-        costTable: { '8': 0, '9': 1, '10': 2, '11': 3, '12': 4, '13': 5, '14': 7, '15': 9 },
-        methods: ['standard_array', 'point_buy'],
-      },
-    },
-    { id: 'skills', label: 'Pick 3 Trained Skills', kind: 'pick_skills', config: { count: 3, initialPts: 1 } },
-    {
-      id: 'starting_gear',
-      label: 'Starter Kit',
-      kind: 'grant_items',
-      config: {
-        items: [
-          { key: 'everyday_top', name: 'Fitted Top', slot: 'top', layerId: 'clothing', equipped: true },
-          { key: 'everyday_bottom', name: 'Tailored Bottoms', slot: 'bottom', layerId: 'clothing', equipped: true },
-          { key: 'travel_boots', name: 'Travel Boots', slot: 'footwear', layerId: 'clothing', equipped: true },
-          { key: 'underwear_top', name: 'Fitted Underlayer Top', slot: 'underwear_top', layerId: 'underlayer', equipped: true },
-          { key: 'underwear_bottom', name: 'Fitted Underlayer Bottom', slot: 'underwear_bottom', layerId: 'underlayer', equipped: true },
-          { key: 'recovery_tonic', name: 'Recovery Tonic', equipped: false },
-        ],
-      },
-    },
-    { id: 'finalize', label: 'Finalize Character', kind: 'finalize', config: {} },
-  ],
   hookGuardrails: { maxDepth: 6, defaultOncePerTx: true },
   hooks: [
     // Composure Shield: damage past 0 composure overflows into arousal

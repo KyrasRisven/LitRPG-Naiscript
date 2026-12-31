@@ -62,7 +62,7 @@ function renderActorStudioModal(
     const clsLabel = draft.archetype === 'random' ? 'Random' : clsObj?.label || 'None';
 
     return uiBox([
-      uiText('Actor Studio — Quick NPC / Creature', { fontSize: UI_FONT.lead, fontWeight: '600' }),
+      uiText('Actor Studio — Character Builder', { fontSize: UI_FONT.lead, fontWeight: '600' }),
       uiRow([
         {
           type: 'textInput',
@@ -205,7 +205,7 @@ function renderActorStudioModal(
       ...(hasChargen
         ? [uiBtn('Guided Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' })]
         : []),
-      uiBtn('Quick NPC', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
+      uiBtn('Build Character', () => actions.onActorGenMode?.('npc_builder'), { ...UI_THEME.accentBtn, fontSize: UI_FONT.sm, padding: '2px 5px', flex: '1' }),
     ], { marginTop: '3px' }),
     ...(aiEnabled
       ? [
@@ -233,18 +233,11 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
   }
   const actor = store.actors[store.activeActorId];
   if (!actor) {
-    const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
     return [
       uiBox([
         uiText(`No characters yet for ${compiled.manifest.name}. Create one to get started.`, { fontSize: UI_FONT.body }),
         uiRow([
           uiBtn('Create Character', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.md, padding: '2px 5px' }),
-          ...(hasCg
-            ? [
-                uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
-                uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.md, padding: '2px 5px' }),
-              ]
-            : []),
         ], { marginTop: '3px' }),
       ]),
     ];
@@ -274,19 +267,15 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     }
   );
   const chargenSteps = compiled.manifest.chargen || [];
-  const chargenBtns: any[] =
-    chargenSteps.length > 0
-      ? [
-          uiRow(
-            [
-              uiBtn('Auto-Roll', () => actions.onAutoChargen?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
-              uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
-              pcToggleBtn,
-            ],
-            { marginTop: '3px' }
-          ),
-        ]
-      : [uiRow([pcToggleBtn], { marginTop: '3px' })];
+  const chargenBtns: any[] = [
+    uiRow(
+      [
+        uiBtn('+ Actor Studio', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.base, padding: '2px 6px' }),
+        pcToggleBtn,
+      ],
+      { marginTop: '3px' }
+    ),
+  ];
 
   const flagSummary: string[] = [];
   const f = actor.flags || {};

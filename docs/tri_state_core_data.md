@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.15` · **Schema:** `v19`
+> **ID:** `tri_state_core` · **Version:** `v1.0.16` · **Schema:** `v19`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -364,15 +364,6 @@
 | `steel_nerves` | Steel Nerves | `anytime` | `2 stamina` | +1d6 + max(0, mod.resolve) composure |
 | `catch_breath` | Catch Breath | `anytime` | `2 composure` | +1d6 + max(0, mod.vigor) stamina |
 
-### Character Generation Steps
-
-| Step | ID | Label | Kind |
-| :---: | --- | --- | --- |
-| 1 | `core_path` | Choose Core Path | `pick_or_roll_archetypes` |
-| 2 | `attributes` | Assign Attributes | `roll_attributes` |
-| 3 | `skills` | Pick 3 Trained Skills | `pick_skills` |
-| 4 | `starting_gear` | Starter Kit | `grant_items` |
-| 5 | `finalize` | Finalize Character | `finalize` |
 
 ---
 

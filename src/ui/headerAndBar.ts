@@ -240,11 +240,6 @@ export function renderSidebarHeader(
         uiText('No characters yet — create one to begin.', { fontSize: UI_FONT.xs, flex: '1', opacity: '0.9' }),
         uiBtn('+ Create', () => actions.onAddActor?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
       ];
-      if ((compiled.manifest.chargen?.length || 0) > 0) {
-        emptyBtns.push(
-          uiBtn('Wizard', () => actions.onStartChargen?.(), { ...UI_THEME.primaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' })
-        );
-      }
       out.push(uiRow(emptyBtns, { marginBottom: '4px', alignItems: 'center' }));
     } else {
       const activeTurnActorId = store.turns?.active ? store.turns.order[store.turns.index]?.actorId : undefined;
