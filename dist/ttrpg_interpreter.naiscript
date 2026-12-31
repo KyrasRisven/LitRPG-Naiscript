@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.67
+version: 0.1.71
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798693818800
+updatedAt: 1798694407672
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798693818800
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.67';
+const INTERPRETER_VERSION = '0.1.71';
 const MANIFEST_SCHEMA_VERSION = 16;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -3963,6 +3963,7 @@ function createInitialStore(
       recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
       documentEditMissing: false,
+      lorebookEditMissing: false,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
@@ -4248,6 +4249,7 @@ function deserializeStoreFromStorage(
           recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
           documentEditMissing: false,
+          lorebookEditMissing: false,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,
@@ -15235,11 +15237,11 @@ function clarifyNarrativeTerm(compiled                 , raw        )         {
   if (!hints || !raw) return raw;
   const clean = String(raw).trim();
   if (!clean) return raw;
-  const isSnakeCase = /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(clean);
-  if (hints[clean]) return isSnakeCase ? hints[clean] : `${clean} (${hints[clean]})`;
+  const isEnumKey = /^[a-z0-9_]+$/.test(clean);
+  if (hints[clean]) return isEnumKey ? hints[clean] : `${clean} (${hints[clean]})`;
   const low = clean.toLowerCase();
   for (const [k, v] of Object.entries(hints)) {
-    if (k.toLowerCase() === low && v) return isSnakeCase ? v : `${clean} (${v})`;
+    if (k.toLowerCase() === low && v) return isEnumKey ? v : `${clean} (${v})`;
   }
   return clean;
 }
@@ -15590,11 +15592,11 @@ function buildMemoryBlock(
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
   const omitMeta = ctxCfg?.omitMetaLabelsInMemory === true;
   const fullStats = ctxCfg?.useFullStatLabelsInMemory === true;
-  const useCharLb = Boolean(
-    opts.characterEntriesSynced &&
-      compiled.manifest.characterLorebook?.enabled &&
+  const charLbEnabled = Boolean(
+    compiled.manifest.characterLorebook?.enabled &&
       compiled.manifest.characterLorebook.dedupeFromMemory !== false
   );
+  const useCharLb = Boolean(opts.characterEntriesSynced && charLbEnabled);
 
   const lines                                            = [];
   if (ctxCfg?.genreCue) {
@@ -15713,9 +15715,11 @@ function buildMemoryBlock(
     const includeLoadout = modeCtx?.includeLoadoutInMemory !== false;
     if (includeLoadout) {
       const loadoutParts           = [];
-      const clsFeatures = getActorClassFeatures(compiled, actor);
-      if (clsFeatures.length > 0) {
-        loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+      if (!charLbEnabled) {
+        const clsFeatures = getActorClassFeatures(compiled, actor);
+        if (clsFeatures.length > 0) {
+          loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+        }
       }
       if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
         loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
@@ -15726,11 +15730,13 @@ function buildMemoryBlock(
       if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
         loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
       }
-      const skillDefs = compiled.manifest.skills?.skills || {};
-      const skillKeys = Object.keys(actor.skillState || {});
-      if (skillKeys.length > 0) {
-        const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
-        loadoutParts.push(`Skills: ${labels.join(', ')}`);
+      if (!charLbEnabled) {
+        const skillDefs = compiled.manifest.skills?.skills || {};
+        const skillKeys = Object.keys(actor.skillState || {});
+        if (skillKeys.length > 0) {
+          const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+          loadoutParts.push(`Skills: ${labels.join(', ')}`);
+        }
       }
       const suppressedSlots = new Set        ();
       const intactSummaries           = [];
@@ -15838,7 +15844,7 @@ function buildMemoryBlock(
   }
 
   if (!useCharLb) {
-    if (view.benchmarks.length > 0) {
+    if (!charLbEnabled && view.benchmarks.length > 0) {
       lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
     }
 
@@ -17511,7 +17517,7 @@ function renderPlayTab(compiled                 , store            , actions    
             uiRow(
               [
                 ...(!cur.playerControlled && (compiled.manifest.aiTurnActions?.length || 0) > 0
-                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
+                  ? [uiBtn('AI Action', () => actions.onRunAiPlanner?.(cur.id), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' })]
                   : []),
                 uiBtn('Next Turn', () => actions.onNextTurn?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
                 uiBtn(`Auto: ${info.autoAdvance ? 'On' : 'Off'}`, () => actions.onToggleAutoTurns?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xs, padding: '2px 4px' }),
@@ -19526,11 +19532,22 @@ function renderSystemTab(compiled                 , store            , actions  
       uiBar('Memory', memLen, memMax),
       uiRow(
         [
-          uiText(store.ui.storyEditMissing ? 'Sync: Needs storyEdit permission' : 'Sync: Active', { fontSize: UI_FONT.xs, flex: '1' }),
+          uiText(
+            store.ui.storyEditMissing
+              ? 'Sync: Needs storyEdit permission'
+              : store.ui.lorebookEditMissing
+                ? 'Sync: Needs lorebookEdit permission'
+                : 'Sync: Active',
+            { fontSize: UI_FONT.xs, flex: '1' }
+          ),
           uiBtn(
-            store.ui.storyEditMissing ? 'Allow Memory/AN' : 'Sync Memory & AN',
-            () => actions.onSyncMemoryAndAn?.(true),
-            { ...(store.ui.storyEditMissing ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), fontSize: UI_FONT.xxs, padding: '2px 5px' }
+            store.ui.storyEditMissing
+              ? 'Allow Memory/AN'
+              : store.ui.lorebookEditMissing
+                ? 'Allow Lorebook'
+                : 'Sync Memory & AN',
+            () => (store.ui.lorebookEditMissing && !store.ui.storyEditMissing ? actions.onAllowLorebookEdit?.() : actions.onSyncMemoryAndAn?.(true)),
+            { ...(store.ui.storyEditMissing || store.ui.lorebookEditMissing ? UI_THEME.accentBtn : UI_THEME.secondaryBtn), fontSize: UI_FONT.xxs, padding: '2px 5px' }
           ),
         ],
         { alignItems: 'center', marginTop: '3px' }
@@ -19758,6 +19775,25 @@ function renderSidebarHeader(
             [
               uiText('⚠ Memory/AN sync paused (needs storyEdit)', { fontSize: UI_FONT.xs, flex: '1' }),
               uiBtn('Allow Memory/AN', () => actions.onSyncMemoryAndAn?.(true), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 5px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  } else if (store.ui.lorebookEditMissing) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('⚠ Character Lorebook paused (needs lorebookEdit)', { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Allow Lorebook', () => actions.onAllowLorebookEdit?.(), {
                 ...UI_THEME.accentBtn,
                 fontSize: UI_FONT.xxs,
                 padding: '1px 5px',
@@ -21411,10 +21447,16 @@ async function saveLorebookOverlay(
         enabled: false,
         keys: [],
       });
+      const createdId =
+        typeof created === 'string' && created.trim()
+          ? created
+          : created && typeof created.id === 'string' && created.id.trim()
+            ? created.id
+            : newId;
       return {
         ok: true,
         persistedTo: 'lorebook',
-        entryId: String(created || newId),
+        entryId: createdId,
         message: `Created Lorebook overlay (${OVERLAY_ENTRY_PREFIX} (${opts.rulesetName})).`,
       };
     }
@@ -21681,6 +21723,12 @@ function commentLine(text        )         {
   return `## ${String(text ?? '').replace(/\r?\n/g, ' ').trim()}`;
 }
 
+function extractEntityId(res     , fallback        )         {
+  if (typeof res === 'string' && res.trim()) return res;
+  if (res && typeof res.id === 'string' && res.id.trim()) return res.id;
+  return fallback;
+}
+
 function escapeAttr(val        )         {
   return String(val ?? '').replace(/["\r\n<>]/g, '').trim();
 }
@@ -21887,6 +21935,11 @@ function buildCharacterProse(
     sentences.push(ensurePeriod(`Abilities: ${joinNaturalList(clsFeatures.map((cf) => cf.label))}`));
   }
 
+  const view = projectStorytellerView(compiled, store, { actorId });
+  if (view.benchmarks.length > 0) {
+    sentences.push(ensurePeriod(`Aptitudes: ${view.benchmarks.join('; ')}`));
+  }
+
   if (actor.traits?.length) {
     const clarified = actor.traits.map((t) => clarifyNarrativeTerm(compiled, t));
     sentences.push(ensurePeriod(`Notable traits: ${joinNaturalList(clarified)}`));
@@ -22066,12 +22119,12 @@ async function ensureCategory(
   );
   if (match?.id) return String(match.id);
   if (typeof api?.v1?.lorebook?.createCategory === 'function') {
-    const createdId = await api.v1.lorebook.createCategory({
+    const created = await api.v1.lorebook.createCategory({
       id: catDef.id,
       name: catDef.name,
       enabled: catDef.enabled !== false,
     });
-    const finalId = String(createdId || catDef.id);
+    const finalId = extractEntityId(created, catDef.id);
     existingCats.push({ id: finalId, name: catDef.name, enabled: catDef.enabled !== false });
     return finalId;
   }
@@ -22180,7 +22233,7 @@ async function syncCharacterLorebookEntries(
         syncedCount++;
       } else if (typeof lb.createEntry === 'function') {
         const newId = (typeof api?.v1?.uuid === 'function' ? api.v1.uuid() : '') || `char-${compiled.id}-${actor.id}`;
-        const createdId = await lb.createEntry({
+        const created = await lb.createEntry({
           id: newId,
           displayName,
           keys,
@@ -22195,7 +22248,7 @@ async function syncCharacterLorebookEntries(
           category: catId,
           loreBiasGroups: [],
         });
-        const finalId = String(createdId || newId);
+        const finalId = extractEntityId(created, newId);
         store.actorLorebookIds[actor.id] = finalId;
         cacheMap.set(actor.id, stableSig);
         syncedCount++;
@@ -22376,6 +22429,7 @@ async function registerInterpreterHost(
   let storyStartRunning = false;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
+  let lorebookEditPrompted = false;
   const charLbSyncCache = new Map                ();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -22467,7 +22521,26 @@ async function registerInterpreterHost(
     return true;
   }
 
-  async function syncMemoryAndAn(opts                            = {})                                            {
+  async function ensureLorebookEditPermission(opts                            = {})                   {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('lorebookEdit'));
+      if (!allowed && (opts.interactive || !lorebookEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        lorebookEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'lorebookEdit',
+            'Sync character sheets and custom homebrew entries into the NovelAI Lorebook.'
+          )
+        );
+      }
+      store.ui.lorebookEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.lorebookEditMissing = false;
+    return true;
+  }
+
+  async function syncMemoryAndAn(opts                            = {})                                                                              {
     if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
       return { ok: true };
     }
@@ -22478,8 +22551,14 @@ async function registerInterpreterHost(
     let lastError                    ;
     let characterEntriesSynced = false;
     if (compiled.manifest.characterLorebook?.enabled) {
-      const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
-      characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+      const lbAllowed = await ensureLorebookEditPermission(opts);
+      if (lbAllowed) {
+        const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
+        characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+        if (!charSync.ok) {
+          store.ui.lorebookEditMissing = true;
+        }
+      }
     }
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
@@ -22507,9 +22586,9 @@ async function registerInterpreterHost(
       if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory:', msg);
     }
-    if (lastError) return { ok: false, reason: lastError };
+    if (lastError) return { ok: false, reason: lastError, characterEntriesSynced };
     store.ui.storyEditMissing = false;
-    return { ok: true };
+    return { ok: true, characterEntriesSynced };
   }
 
   function recompileActiveManifestLive(nextOverlay                       )                                    {
@@ -22580,6 +22659,7 @@ async function registerInterpreterHost(
       def,
       typeId
     );
+    await ensureLorebookEditPermission({ interactive: true });
     const saveRes = await saveLorebookOverlay(hostApi, {
       categoryId: activeCategoryId,
       rulesetId: baseManifest.id,
@@ -22608,6 +22688,7 @@ async function registerInterpreterHost(
     if (!activeOverlay) return { ok: false, message: 'No custom overlay entries to remove.' };
     const nextOverlay = removeOverlayEntry(activeOverlay, section, key, tableEntryId);
     if (nextOverlay) {
+      await ensureLorebookEditPermission({ interactive: true });
       const saveRes = await saveLorebookOverlay(hostApi, {
         categoryId: activeCategoryId,
         rulesetId: baseManifest.id,
@@ -23043,9 +23124,13 @@ async function registerInterpreterHost(
     }
   }
 
-  async function runAiPlannerPass(passOpts                                                                 = {})                                            {
+  async function runAiPlannerPass(passOpts                                                                                   = {})                                            {
     if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
-    const actor = store.actors[store.activeActorId];
+    const turnInfo = getCurrentTurnInfo(compiled, store);
+    const targetActorId =
+      passOpts.actorId ||
+      (turnInfo.active && turnInfo.currentActor ? turnInfo.currentActor.id : store.activeActorId);
+    const actor = store.actors[targetActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
     if (actor.playerControlled && !passOpts.forcePlayer) {
       return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
@@ -23132,6 +23217,7 @@ async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await ensureLorebookEditPermission({ interactive: true });
     await clearManagedCharacterEntries(hostApi, compiled, store);
     charLbSyncCache.clear();
     await ensureStoryEditPermission({ interactive: true });
@@ -23219,7 +23305,13 @@ async function registerInterpreterHost(
     },
     onSwitchActor: async (actorId        ) => {
       if (store.actors[actorId]) {
-        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+        const turnInfo = getCurrentTurnInfo(compiled, store);
+        const keepForActiveTurn = Boolean(
+          turnInfo.active &&
+          turnInfo.currentActor &&
+          store.ui.pendingTurnPlan?.actorId === turnInfo.currentActor.id
+        );
+        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId && !keepForActiveTurn) {
           store.ui.pendingTurnPlan = null;
         }
         store.activeActorId = actorId;
@@ -23290,8 +23382,8 @@ async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(false);
     },
-    onRunAiPlanner: async () => {
-      const res = await runAiPlannerPass({ replan: true });
+    onRunAiPlanner: async (actorId         ) => {
+      const res = await runAiPlannerPass({ actorId, replan: true });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -24141,7 +24233,11 @@ async function registerInterpreterHost(
         const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
         const id = `${role || 'actor'}_${Date.now()}`;
         const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
-        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
+        const rolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
+        store.actors[id] = createInitialActor(compiled, id, defaultName, {
+          role,
+          ...(typeof rolePc === 'boolean' ? { playerControlled: rolePc } : {}),
+        });
         store.activeActorId = id;
       }
       pushSnapshot(store);
@@ -24157,7 +24253,11 @@ async function registerInterpreterHost(
         const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
         const id = `${role || 'actor'}_${Date.now()}`;
         const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
-        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
+        const rolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
+        store.actors[id] = createInitialActor(compiled, id, defaultName, {
+          role,
+          ...(typeof rolePc === 'boolean' ? { playerControlled: rolePc } : {}),
+        });
         store.activeActorId = id;
       }
       chargenManualDraft = {};
@@ -24424,6 +24524,18 @@ async function registerInterpreterHost(
       }
       return res;
     },
+    onAllowLorebookEdit: async () => {
+      const res = await syncMemoryAndAn({ interactive: true });
+      await dispatcher.requestUpdate();
+      if (res.characterEntriesSynced) {
+        toast('Character Lorebook sync active!', 'success');
+      } else if (store.ui.lorebookEditMissing) {
+        toast("Character Lorebook needs 'lorebookEdit' permission — click Allow when prompted.", 'warning');
+      } else {
+        toast('Character Lorebook synced.', 'info');
+      }
+      return res;
+    },
     onRunCmd: async () => {
       const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
       cmdDraft = '';
@@ -24473,17 +24585,21 @@ async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
-    const active = store.actors[store.activeActorId];
+    const turnInfo = getCurrentTurnInfo(compiled, store);
+    const turnActor =
+      turnInfo.active && turnInfo.currentActor
+        ? turnInfo.currentActor
+        : store.actors[store.activeActorId];
     const hasMixedOrTurns = Boolean(store.turns?.active) || Object.values(store.actors).some((a) => a.playerControlled);
     if (
       store.ui.aiPlannerEnabled &&
       !plannerRunning &&
       !observerRunning &&
-      active &&
-      !active.playerControlled &&
+      turnActor &&
+      !turnActor.playerControlled &&
       hasMixedOrTurns
     ) {
-      await runAiPlannerPass();
+      await runAiPlannerPass({ actorId: turnActor.id });
       await syncMemoryAndAn();
       await dispatcher.requestUpdate();
       return;

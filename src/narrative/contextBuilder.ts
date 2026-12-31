@@ -108,11 +108,11 @@ export function buildMemoryBlock(
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
   const omitMeta = ctxCfg?.omitMetaLabelsInMemory === true;
   const fullStats = ctxCfg?.useFullStatLabelsInMemory === true;
-  const useCharLb = Boolean(
-    opts.characterEntriesSynced &&
-      compiled.manifest.characterLorebook?.enabled &&
+  const charLbEnabled = Boolean(
+    compiled.manifest.characterLorebook?.enabled &&
       compiled.manifest.characterLorebook.dedupeFromMemory !== false
   );
+  const useCharLb = Boolean(opts.characterEntriesSynced && charLbEnabled);
 
   const lines: Array<{ text: string; priority: number }> = [];
   if (ctxCfg?.genreCue) {
@@ -231,9 +231,11 @@ export function buildMemoryBlock(
     const includeLoadout = modeCtx?.includeLoadoutInMemory !== false;
     if (includeLoadout) {
       const loadoutParts: string[] = [];
-      const clsFeatures = getActorClassFeatures(compiled, actor);
-      if (clsFeatures.length > 0) {
-        loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+      if (!charLbEnabled) {
+        const clsFeatures = getActorClassFeatures(compiled, actor);
+        if (clsFeatures.length > 0) {
+          loadoutParts.push(`Features: ${clsFeatures.map((cf) => cf.label).join(', ')}`);
+        }
       }
       if (!emittedProfileKeys.has('powers') && Array.isArray(f.powers) && f.powers.length) {
         loadoutParts.push(`Powers: ${f.powers.join(', ')}`);
@@ -244,11 +246,13 @@ export function buildMemoryBlock(
       if (!emittedProfileKeys.has('weapons') && Array.isArray(f.weapons) && f.weapons.length) {
         loadoutParts.push(`Weapons: ${f.weapons.join(', ')}`);
       }
-      const skillDefs = compiled.manifest.skills?.skills || {};
-      const skillKeys = Object.keys(actor.skillState || {});
-      if (skillKeys.length > 0) {
-        const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
-        loadoutParts.push(`Skills: ${labels.join(', ')}`);
+      if (!charLbEnabled) {
+        const skillDefs = compiled.manifest.skills?.skills || {};
+        const skillKeys = Object.keys(actor.skillState || {});
+        if (skillKeys.length > 0) {
+          const labels = skillKeys.map((k) => skillDefs[k]?.label || k);
+          loadoutParts.push(`Skills: ${labels.join(', ')}`);
+        }
       }
       const suppressedSlots = new Set<string>();
       const intactSummaries: string[] = [];
@@ -356,7 +360,7 @@ export function buildMemoryBlock(
   }
 
   if (!useCharLb) {
-    if (view.benchmarks.length > 0) {
+    if (!charLbEnabled && view.benchmarks.length > 0) {
       lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
     }
 

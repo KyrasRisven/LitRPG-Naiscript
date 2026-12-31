@@ -193,6 +193,25 @@ export function renderSidebarHeader(
         UI_THEME.warnBox
       )
     );
+  } else if (store.ui.lorebookEditMissing) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('⚠ Character Lorebook paused (needs lorebookEdit)', { fontSize: UI_FONT.xs, flex: '1' }),
+              uiBtn('Allow Lorebook', () => actions.onAllowLorebookEdit?.(), {
+                ...UI_THEME.accentBtn,
+                fontSize: UI_FONT.xxs,
+                padding: '1px 5px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
   }
   return out;
 }

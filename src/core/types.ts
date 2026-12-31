@@ -1863,6 +1863,7 @@ export interface StoreState {
     clearDataConfirmStep?: 0 | 1 | 2;
     storyEditMissing?: boolean;
     documentEditMissing?: boolean;
+    lorebookEditMissing?: boolean;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

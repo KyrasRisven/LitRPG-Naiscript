@@ -23,6 +23,7 @@ import {
   mergeManagedContextBlock,
 } from '../narrative/contextBuilder.ts';
 import { clarifyNarrativeTerm, renderPromptTemplate } from '../narrative/prompts.ts';
+import { projectStorytellerView } from '../narrative/spoilerFirewall.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { normalizeActorState } from '../state/store.ts';
 
@@ -33,6 +34,12 @@ const CHAR_META_RE = /<!--\s*LITRPG_CHAR_META\s+([^>]*?)\s*-->/;
 
 function commentLine(text: string): string {
   return `## ${String(text ?? '').replace(/\r?\n/g, ' ').trim()}`;
+}
+
+function extractEntityId(res: any, fallback: string): string {
+  if (typeof res === 'string' && res.trim()) return res;
+  if (res && typeof res.id === 'string' && res.id.trim()) return res.id;
+  return fallback;
 }
 
 function escapeAttr(val: string): string {
@@ -247,6 +254,11 @@ export function buildCharacterProse(
     sentences.push(ensurePeriod(`Abilities: ${joinNaturalList(clsFeatures.map((cf) => cf.label))}`));
   }
 
+  const view = projectStorytellerView(compiled, store, { actorId });
+  if (view.benchmarks.length > 0) {
+    sentences.push(ensurePeriod(`Aptitudes: ${view.benchmarks.join('; ')}`));
+  }
+
   if (actor.traits?.length) {
     const clarified = actor.traits.map((t) => clarifyNarrativeTerm(compiled, t));
     sentences.push(ensurePeriod(`Notable traits: ${joinNaturalList(clarified)}`));
@@ -427,12 +439,12 @@ async function ensureCategory(
   );
   if (match?.id) return String(match.id);
   if (typeof api?.v1?.lorebook?.createCategory === 'function') {
-    const createdId = await api.v1.lorebook.createCategory({
+    const created = await api.v1.lorebook.createCategory({
       id: catDef.id,
       name: catDef.name,
       enabled: catDef.enabled !== false,
     });
-    const finalId = String(createdId || catDef.id);
+    const finalId = extractEntityId(created, catDef.id);
     existingCats.push({ id: finalId, name: catDef.name, enabled: catDef.enabled !== false });
     return finalId;
   }
@@ -542,7 +554,7 @@ export async function syncCharacterLorebookEntries(
         syncedCount++;
       } else if (typeof lb.createEntry === 'function') {
         const newId = (typeof api?.v1?.uuid === 'function' ? api.v1.uuid() : '') || `char-${compiled.id}-${actor.id}`;
-        const createdId = await lb.createEntry({
+        const created = await lb.createEntry({
           id: newId,
           displayName,
           keys,
@@ -557,7 +569,7 @@ export async function syncCharacterLorebookEntries(
           category: catId,
           loreBiasGroups: [],
         });
-        const finalId = String(createdId || newId);
+        const finalId = extractEntityId(created, newId);
         store.actorLorebookIds[actor.id] = finalId;
         cacheMap.set(actor.id, stableSig);
         syncedCount++;

@@ -90,6 +90,7 @@ test('3-stage AI Turn Planner: plans combat in Stage 1, defers mutations during 
   assert.equal(store.actors[makoto.id].res.stress, 0);
 
   // Player-controlled actor is never planned on onBeforeContextBuild
+  store.turns.active = false;
   store.activeActorId = master.id;
   await mock.triggerHook('onBeforeContextBuild');
   assert.equal(mock.generateCalls.length, 1, 'Planner must not run for player-controlled Master');
@@ -385,4 +386,53 @@ test('AI-controlled turns invoke api.v1.generate via Play tab AI Action button, 
   await mock.triggerHook('onBeforeContextBuild');
   assert.equal(mock.generateCalls.length, 3, 'Next AI actor turn must call api.v1.generate');
   assert.equal(store.ui.pendingTurnPlan?.actorId, store.activeActorId);
+});
+
+test('AI Action and onBeforeContextBuild act on the active turn actor even when viewing another character sheet', async () => {
+  const triPath = path.join(ROOT, 'lorebooks', 'tri_state_core.lorebook');
+  const lb = JSON.parse(fs.readFileSync(triPath, 'utf8'));
+  const mock = createMockApi({
+    categories: lb.categories,
+    entries: lb.entries,
+    onGenerate: async () => JSON.stringify({ actionId: 'ai_strike', targetId: 'pc_kyras', intent: 'lunges forward' }),
+  });
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createInitialActor } = await loadSrc('state/store.ts');
+  const { startTurnTracker, setTurnActor } = await loadSrc('engine/turns.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const { compiled, store } = host.getState();
+
+  const kyras = createInitialActor(compiled, 'pc_kyras', 'Kyras', { role: 'pc', faction: 'party', playerControlled: false, seed: 10 });
+  const raider = createInitialActor(compiled, 'cr_raider_1', 'Raider 1', { role: 'creature', faction: 'hostile', playerControlled: false, seed: 20 });
+  store.actors = { [kyras.id]: kyras, [raider.id]: raider };
+  store.activeActorId = kyras.id;
+  store.stage.mode = 'combat';
+
+  startTurnTracker(compiled, store, { actorIds: [raider.id, kyras.id], rng: createRng(1) });
+  setTurnActor(compiled, store, raider.id, { rng: createRng(1) });
+
+  // User switches sidebar sheet to Kyras (even when Kyras.playerControlled is false!)
+  store.activeActorId = kyras.id;
+  await mock.triggerHook('onBeforeContextBuild');
+
+  assert.equal(store.ui.pendingTurnPlan?.actorId, raider.id, 'onBeforeContextBuild must plan for Raider 1, not Kyras');
+  assert.ok(store.ui.primedCue.startsWith('AI Turn (Raider 1):'), `Expected Raider 1 cue, got: ${store.ui.primedCue}`);
+
+  // Clicking AI Action button on Play tab also targets Raider 1
+  let playNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  const aiBtn = playNodes.find((n) => n.type === 'button' && n.text === 'AI Action');
+  assert.ok(aiBtn, 'Play tab missing AI Action button during Raider 1 turn');
+  await aiBtn.callback();
+  assert.equal(store.ui.pendingTurnPlan?.actorId, raider.id, 'AI Action must plan for Raider 1, not Kyras');
+  assert.ok(store.ui.primedCue.startsWith('AI Turn (Raider 1):'), `Expected Raider 1 cue, got: ${store.ui.primedCue}`);
+
+  // Switching sidebar sheet to Kyras preserves Raider 1's active-turn plan (including when Kyras is playerControlled: true)
+  kyras.playerControlled = true;
+  playNodes = collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+  const kyrasSwitch = playNodes.find((n) => n.type === 'button' && String(n.text || '').includes('Kyras'));
+  if (kyrasSwitch) await kyrasSwitch.callback();
+  assert.equal(store.ui.pendingTurnPlan?.actorId, raider.id, 'Switching sheet should not clear active turn actor plan');
 });

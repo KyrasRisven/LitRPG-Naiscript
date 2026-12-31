@@ -41,6 +41,7 @@ export function createMockApi(opts = {}) {
   let clipboardGranted = false;
   let storyEditGranted = opts.storyEditGranted ?? true;
   let documentEditGranted = opts.documentEditGranted ?? true;
+  let lorebookEditGranted = opts.lorebookEditGranted ?? true;
   let anText = opts.an || '';
   let memoryText = opts.memory || '';
   let docText = opts.document || '';
@@ -114,8 +115,11 @@ export function createMockApi(opts = {}) {
       lorebook: {
         categories: async () => categories.map((c) => ({ ...c })),
         createCategory: async (cat) => {
-          categories.push({ ...cat });
-          return cat.id;
+          if (opts.enforceLorebookEdit && !lorebookEditGranted) throw new Error('Missing required permission: lorebookEdit');
+          const id = cat.id || api.v1.uuid();
+          const saved = { ...cat, id };
+          categories.push(saved);
+          return opts.createCategoryReturnsObject ? { ...saved } : id;
         },
         entries: async () => entries.map((e) => ({ ...e })),
         readEntry: async (name) => {
@@ -123,16 +127,21 @@ export function createMockApi(opts = {}) {
           return entries.find((e) => e.displayName === name) || null;
         },
         createEntry: async (e) => {
-          entries.push({ ...e });
-          return e.id || api.v1.uuid();
+          if (opts.enforceLorebookEdit && !lorebookEditGranted) throw new Error('Missing required permission: lorebookEdit');
+          const id = e.id || api.v1.uuid();
+          const saved = { ...e, id };
+          entries.push(saved);
+          return opts.createEntryReturnsObject ? { id } : id;
         },
         updateEntry: async (id, patch) => {
+          if (opts.enforceLorebookEdit && !lorebookEditGranted) throw new Error('Missing required permission: lorebookEdit');
           const idx = entries.findIndex((e) => e.id === id);
           if (idx >= 0) entries[idx] = { ...entries[idx], ...patch };
         },
         ...(opts.supportDeleteEntry
           ? {
               deleteEntry: async (id) => {
+                if (opts.enforceLorebookEdit && !lorebookEditGranted) throw new Error('Missing required permission: lorebookEdit');
                 const idx = entries.findIndex((e) => e.id === id);
                 if (idx >= 0) entries.splice(idx, 1);
               },
@@ -155,6 +164,7 @@ export function createMockApi(opts = {}) {
           if (perm === 'clipboardWrite') return clipboardGranted;
           if (perm === 'storyEdit') return storyEditGranted;
           if (perm === 'documentEdit') return documentEditGranted;
+          if (perm === 'lorebookEdit') return lorebookEditGranted;
           return false;
         },
         request: async (perm, reason) => {
@@ -169,6 +179,10 @@ export function createMockApi(opts = {}) {
           }
           if (perm === 'documentEdit' && (typeof opts.allowDocumentEdit === 'function' ? opts.allowDocumentEdit() : opts.allowDocumentEdit !== false)) {
             documentEditGranted = true;
+            return true;
+          }
+          if (perm === 'lorebookEdit' && (typeof opts.allowLorebookEdit === 'function' ? opts.allowLorebookEdit() : opts.allowLorebookEdit !== false)) {
+            lorebookEditGranted = true;
             return true;
           }
           return false;

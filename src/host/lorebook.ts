@@ -128,10 +128,16 @@ export async function saveLorebookOverlay(
         enabled: false,
         keys: [],
       });
+      const createdId =
+        typeof created === 'string' && created.trim()
+          ? created
+          : created && typeof created.id === 'string' && created.id.trim()
+            ? created.id
+            : newId;
       return {
         ok: true,
         persistedTo: 'lorebook',
-        entryId: String(created || newId),
+        entryId: createdId,
         message: `Created Lorebook overlay (${OVERLAY_ENTRY_PREFIX} (${opts.rulesetName})).`,
       };
     }

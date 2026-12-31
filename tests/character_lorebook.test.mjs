@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSrc } from './helpers/loadModule.mjs';
-import { createMockApi } from './helpers/mockApi.mjs';
+import { createMockApi, collectUiNodes, VALID_NAISCRIPT_WIDGETS } from './helpers/mockApi.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORE_LB_PATH = path.join(ROOT, 'lorebooks', 'tri_state_core.lorebook');
@@ -96,6 +96,7 @@ test('characterLorebook syncs actors into game-defined categories with ## system
   const aldricProse = stripNovelAiComments(aldricEntry.text);
   assert.ok(!aldricProse.includes('SHOULD NEVER LEAK FOR PLAYER'), 'Player aiBehaviorHint leaked into prose');
   assert.ok(aldricProse.includes('wearing a neat fitted top, tailored bottoms, and sturdy travel boots'), `Expected collapsed wearing prose, got:\n${aldricProse}`);
+  assert.ok(aldricProse.includes('Aptitudes:'), `Expected Aptitudes in Character Lorebook prose, got:\n${aldricProse}`);
 
   const aliceProse = stripNovelAiComments(aliceEntry.text);
   assert.ok(aliceProse.includes('teenager'), `Expected clean teenager label, got:\n${aliceProse}`);
@@ -115,6 +116,26 @@ test('characterLorebook syncs actors into game-defined categories with ## system
   assert.ok(!mem.includes('Tone:'), `Duplicate Tone line should be gone:\n${mem}`);
   assert.ok(!mem.includes('Appearance:'), `Appearance should be deduped from lean Memory:\n${mem}`);
   assert.ok(!mem.includes('Gear: neatly dressed'), `Redundant Gear summary should be gone:\n${mem}`);
+
+  // Fallback Memory (even when characterEntriesSynced is false) strips Features, Skills, Aptitudes, and "street (city street)"
+  pc.archetypes = ['Courtier'];
+  pc.skillState = { persuasion: { pts: 2 }, seduction: { pts: 1 } };
+  store.stage.name = 'Narrow Back Alley';
+  store.stage.fields = { venueType: 'street', privacyLevel: 'private', dressCode: 'casual' };
+  const memFallback = buildMemoryBlock(loaded.compiled, store, { characterEntriesSynced: false });
+  assert.ok(!memFallback.includes('Features:'), `Features should be omitted from Memory when characterLorebook is enabled:\n${memFallback}`);
+  assert.ok(!memFallback.includes('Skills:'), `Skills should be omitted from Memory when characterLorebook is enabled:\n${memFallback}`);
+  assert.ok(!memFallback.includes('Aptitudes:'), `Aptitudes should be omitted from Memory when characterLorebook is enabled:\n${memFallback}`);
+  assert.ok(memFallback.includes('city street'), `Expected clean city street label:\n${memFallback}`);
+  assert.ok(!memFallback.includes('street (city street)'), `Redundant enum clarification leaked:\n${memFallback}`);
+
+  // Verify Aptitudes, Abilities, and Skilled in appear in Character Lorebook prose
+  await syncCharacterLorebookEntries(mock.api, loaded.compiled, store);
+  const aldricUpdated = mock.state.entries.find((e) => e.id === aldricEntry.id);
+  const aldricUpdatedProse = stripNovelAiComments(aldricUpdated.text);
+  assert.ok(aldricUpdatedProse.includes('Abilities:'), `Expected Abilities in Character Lorebook prose:\n${aldricUpdatedProse}`);
+  assert.ok(aldricUpdatedProse.includes('Skilled in Persuasion and Seduction'), `Expected Skilled in line:\n${aldricUpdatedProse}`);
+  assert.ok(aldricUpdatedProse.includes('Aptitudes:'), `Expected Aptitudes line:\n${aldricUpdatedProse}`);
 
   // Toggling Alice offstage disables forceActivation while keeping keyword activation
   alice.inScene = false;
@@ -202,4 +223,55 @@ test('Tri-State Fantasy overrides creature category via extends and keeps fallba
   const roRes = await syncCharacterLorebookEntries(readOnlyApi, loaded.compiled, store);
   assert.equal(roRes.ok, false);
   assert.equal(roRes.fallbackToMemory, true);
+});
+
+test('Live host requests lorebookEdit, handles object createCategory/createEntry returns, and shows Allow Lorebook banner when denied', async () => {
+  const core = JSON.parse(fs.readFileSync(CORE_LB_PATH, 'utf8'));
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { isCharacterEntry } = await loadSrc('host/characterLorebook.ts');
+
+  // 1. Live NovelAI-like API returning objects from createCategory / createEntry
+  const mockObj = createMockApi({
+    categories: core.categories,
+    entries: core.entries,
+    lorebookEditGranted: false,
+    allowLorebookEdit: true,
+    enforceLorebookEdit: true,
+    createCategoryReturnsObject: true,
+    createEntryReturnsObject: true,
+  });
+  const hostObj = await registerInterpreterHost(mockObj.api);
+  await mockObj.triggerHook('onScriptsLoaded');
+  assert.ok(mockObj.permissionRequests.some((r) => r.perm === 'lorebookEdit'), 'Expected lorebookEdit permission request');
+  const charEntries = mockObj.state.entries.filter((e) => isCharacterEntry(e));
+  assert.equal(charEntries.length, 1);
+  assert.notEqual(charEntries[0].category, '[object Object]', 'Category ID must be extracted from object response');
+  assert.notEqual(hostObj.getState().store.actorLorebookIds[hostObj.getState().store.activeActorId], '[object Object]');
+  assert.ok(mockObj.state.memory.includes('In Scene:'), `Expected lean deduped Memory:\n${mockObj.state.memory}`);
+  assert.ok(!mockObj.state.memory.includes('Aptitudes:'), `Aptitudes should live in Character Lorebook:\n${mockObj.state.memory}`);
+
+  // 2. Denied lorebookEdit shows Allow Lorebook banner within 120 nodes, and re-requests on click
+  let allowNow = false;
+  const mockDeny = createMockApi({
+    categories: core.categories,
+    entries: core.entries,
+    lorebookEditGranted: false,
+    allowLorebookEdit: () => allowNow,
+    enforceLorebookEdit: true,
+    createCategoryReturnsObject: true,
+  });
+  const hostDeny = await registerInterpreterHost(mockDeny.api);
+  await mockDeny.triggerHook('onScriptsLoaded');
+  assert.equal(hostDeny.getState().store.ui.lorebookEditMissing, true);
+  const panel = mockDeny.state.uiUpdates.at(-1)[0];
+  const nodes = collectUiNodes(panel);
+  assert.ok(nodes.length <= 120, `Banner exceeded 120 nodes: ${nodes.length}`);
+  for (const n of nodes) assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type));
+  const allowBtn = nodes.find((n) => n.type === 'button' && n.text === 'Allow Lorebook');
+  assert.ok(allowBtn, 'Expected Allow Lorebook button when lorebookEdit is denied');
+
+  allowNow = true;
+  await allowBtn.callback();
+  assert.equal(hostDeny.getState().store.ui.lorebookEditMissing, false);
+  assert.equal(mockDeny.state.entries.filter((e) => isCharacterEntry(e)).length, 1);
 });

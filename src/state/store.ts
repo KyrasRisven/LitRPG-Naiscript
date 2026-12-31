@@ -205,6 +205,7 @@ export function createInitialStore(
       recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
       documentEditMissing: false,
+      lorebookEditMissing: false,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
@@ -494,6 +495,7 @@ export function deserializeStoreFromStorage(
           recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
           documentEditMissing: false,
+          lorebookEditMissing: false,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,

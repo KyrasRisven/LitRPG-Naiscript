@@ -75,7 +75,7 @@ import {
   runAiTurnAction,
   stageAiTurnPlan,
 } from '../engine/aiTurn.ts';
-import { advanceTurn } from '../engine/turns.ts';
+import { advanceTurn, getCurrentTurnInfo } from '../engine/turns.ts';
 import { tickTrack } from '../engine/tracksSocial.ts';
 import { clearDeterministicEvents, executeSpendAction } from '../engine/transactions.ts';
 import { compileRuleset } from '../manifest/compiler.ts';
@@ -176,6 +176,7 @@ export async function registerInterpreterHost(
   let storyStartRunning = false;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
+  let lorebookEditPrompted = false;
   const charLbSyncCache = new Map<string, string>();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -267,7 +268,26 @@ export async function registerInterpreterHost(
     return true;
   }
 
-  async function syncMemoryAndAn(opts: { interactive?: boolean } = {}): Promise<{ ok: boolean; reason?: string }> {
+  async function ensureLorebookEditPermission(opts: { interactive?: boolean } = {}): Promise<boolean> {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('lorebookEdit'));
+      if (!allowed && (opts.interactive || !lorebookEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        lorebookEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'lorebookEdit',
+            'Sync character sheets and custom homebrew entries into the NovelAI Lorebook.'
+          )
+        );
+      }
+      store.ui.lorebookEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.lorebookEditMissing = false;
+    return true;
+  }
+
+  async function syncMemoryAndAn(opts: { interactive?: boolean } = {}): Promise<{ ok: boolean; reason?: string; characterEntriesSynced?: boolean }> {
     if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
       return { ok: true };
     }
@@ -278,8 +298,14 @@ export async function registerInterpreterHost(
     let lastError: string | undefined;
     let characterEntriesSynced = false;
     if (compiled.manifest.characterLorebook?.enabled) {
-      const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
-      characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+      const lbAllowed = await ensureLorebookEditPermission(opts);
+      if (lbAllowed) {
+        const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
+        characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+        if (!charSync.ok) {
+          store.ui.lorebookEditMissing = true;
+        }
+      }
     }
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
@@ -307,9 +333,9 @@ export async function registerInterpreterHost(
       if (/permission|storyEdit|denied/i.test(msg)) store.ui.storyEditMissing = true;
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Memory:', msg);
     }
-    if (lastError) return { ok: false, reason: lastError };
+    if (lastError) return { ok: false, reason: lastError, characterEntriesSynced };
     store.ui.storyEditMissing = false;
-    return { ok: true };
+    return { ok: true, characterEntriesSynced };
   }
 
   function recompileActiveManifestLive(nextOverlay: RulesetOverlay | null): { ok: boolean; errors: string[] } {
@@ -380,6 +406,7 @@ export async function registerInterpreterHost(
       def,
       typeId
     );
+    await ensureLorebookEditPermission({ interactive: true });
     const saveRes = await saveLorebookOverlay(hostApi, {
       categoryId: activeCategoryId,
       rulesetId: baseManifest.id,
@@ -408,6 +435,7 @@ export async function registerInterpreterHost(
     if (!activeOverlay) return { ok: false, message: 'No custom overlay entries to remove.' };
     const nextOverlay = removeOverlayEntry(activeOverlay, section, key, tableEntryId);
     if (nextOverlay) {
+      await ensureLorebookEditPermission({ interactive: true });
       const saveRes = await saveLorebookOverlay(hostApi, {
         categoryId: activeCategoryId,
         rulesetId: baseManifest.id,
@@ -860,9 +888,13 @@ export async function registerInterpreterHost(
     }
   }
 
-  async function runAiPlannerPass(passOpts: { replan?: boolean; forcePlayer?: boolean; actionId?: string } = {}): Promise<{ ok: boolean; message: string }> {
+  async function runAiPlannerPass(passOpts: { actorId?: string; replan?: boolean; forcePlayer?: boolean; actionId?: string } = {}): Promise<{ ok: boolean; message: string }> {
     if (plannerRunning) return { ok: false, message: 'AI Planner already running.' };
-    const actor = store.actors[store.activeActorId];
+    const turnInfo = getCurrentTurnInfo(compiled, store);
+    const targetActorId =
+      passOpts.actorId ||
+      (turnInfo.active && turnInfo.currentActor ? turnInfo.currentActor.id : store.activeActorId);
+    const actor = store.actors[targetActorId];
     if (!actor) return { ok: false, message: 'No active actor.' };
     if (actor.playerControlled && !passOpts.forcePlayer) {
       return { ok: false, message: `${actor.name} is Player-Controlled; AI turn plan skipped.` };
@@ -949,6 +981,7 @@ export async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await ensureLorebookEditPermission({ interactive: true });
     await clearManagedCharacterEntries(hostApi, compiled, store);
     charLbSyncCache.clear();
     await ensureStoryEditPermission({ interactive: true });
@@ -1036,7 +1069,13 @@ export async function registerInterpreterHost(
     },
     onSwitchActor: async (actorId: string) => {
       if (store.actors[actorId]) {
-        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId) {
+        const turnInfo = getCurrentTurnInfo(compiled, store);
+        const keepForActiveTurn = Boolean(
+          turnInfo.active &&
+          turnInfo.currentActor &&
+          store.ui.pendingTurnPlan?.actorId === turnInfo.currentActor.id
+        );
+        if (store.ui.pendingTurnPlan && store.ui.pendingTurnPlan.actorId !== actorId && !keepForActiveTurn) {
           store.ui.pendingTurnPlan = null;
         }
         store.activeActorId = actorId;
@@ -1107,8 +1146,8 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(false);
     },
-    onRunAiPlanner: async () => {
-      const res = await runAiPlannerPass({ replan: true });
+    onRunAiPlanner: async (actorId?: string) => {
+      const res = await runAiPlannerPass({ actorId, replan: true });
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
     },
@@ -1958,7 +1997,11 @@ export async function registerInterpreterHost(
         const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
         const id = `${role || 'actor'}_${Date.now()}`;
         const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
-        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
+        const rolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
+        store.actors[id] = createInitialActor(compiled, id, defaultName, {
+          role,
+          ...(typeof rolePc === 'boolean' ? { playerControlled: rolePc } : {}),
+        });
         store.activeActorId = id;
       }
       pushSnapshot(store);
@@ -1974,7 +2017,11 @@ export async function registerInterpreterHost(
         const role = roles[0] || compiled.manifest.companionSync?.castDefaultRole || Object.keys(compiled.manifest.roles || {})[0] || '';
         const id = `${role || 'actor'}_${Date.now()}`;
         const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
-        store.actors[id] = createInitialActor(compiled, id, defaultName, { role });
+        const rolePc = compiled.manifest.roles?.[role]?.defaultPlayerControlled;
+        store.actors[id] = createInitialActor(compiled, id, defaultName, {
+          role,
+          ...(typeof rolePc === 'boolean' ? { playerControlled: rolePc } : {}),
+        });
         store.activeActorId = id;
       }
       chargenManualDraft = {};
@@ -2241,6 +2288,18 @@ export async function registerInterpreterHost(
       }
       return res;
     },
+    onAllowLorebookEdit: async () => {
+      const res = await syncMemoryAndAn({ interactive: true });
+      await dispatcher.requestUpdate();
+      if (res.characterEntriesSynced) {
+        toast('Character Lorebook sync active!', 'success');
+      } else if (store.ui.lorebookEditMissing) {
+        toast("Character Lorebook needs 'lorebookEdit' permission — click Allow when prompted.", 'warning');
+      } else {
+        toast('Character Lorebook synced.', 'info');
+      }
+      return res;
+    },
     onRunCmd: async () => {
       const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
       cmdDraft = '';
@@ -2290,17 +2349,21 @@ export async function registerInterpreterHost(
   });
 
   hostApi.v1.hooks.register('onBeforeContextBuild', async () => {
-    const active = store.actors[store.activeActorId];
+    const turnInfo = getCurrentTurnInfo(compiled, store);
+    const turnActor =
+      turnInfo.active && turnInfo.currentActor
+        ? turnInfo.currentActor
+        : store.actors[store.activeActorId];
     const hasMixedOrTurns = Boolean(store.turns?.active) || Object.values(store.actors).some((a) => a.playerControlled);
     if (
       store.ui.aiPlannerEnabled &&
       !plannerRunning &&
       !observerRunning &&
-      active &&
-      !active.playerControlled &&
+      turnActor &&
+      !turnActor.playerControlled &&
       hasMixedOrTurns
     ) {
-      await runAiPlannerPass();
+      await runAiPlannerPass({ actorId: turnActor.id });
       await syncMemoryAndAn();
       await dispatcher.requestUpdate();
       return;
