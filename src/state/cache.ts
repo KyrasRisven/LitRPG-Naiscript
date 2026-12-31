@@ -91,6 +91,7 @@ export function getActorComputed(
     const cDef = compiled.conditionMap.get(ac.key);
     for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
   }
+  for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
   const traitDefs = (m as any).traits;
   if (Array.isArray(traitDefs)) {
     for (const tKey of actor.traits || []) {

@@ -689,7 +689,8 @@ export function setItemMode(
   store: StoreState,
   actorId: string,
   keyOrNameOrRoll: string | number,
-  modeId: string
+  modeId: string,
+  opts: { rng?: Rng } = {}
 ): { ok: boolean; message: string } {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
@@ -697,8 +698,39 @@ export function setItemMode(
   if (!def || !def.modes?.length) return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no modes.` };
   const mode = def.modes.find((m) => m.id.toLowerCase() === modeId.toLowerCase() || m.label.toLowerCase() === modeId.toLowerCase());
   if (!mode) return { ok: false, message: `Unknown mode '${modeId}' for ${def.name}. Available: ${def.modes.map((m) => m.id).join(', ')}` };
-  if (!actor.itemModes) actor.itemModes = {};
-  actor.itemModes[def.key] = mode.id;
+  const prevModeId = actor.itemModes?.[def.key] || def.modes[0].id;
+  const prevMode = def.modes.find((m) => m.id === prevModeId);
+  if (prevModeId !== mode.id) {
+    const rng = opts.rng ?? createRng();
+    const computed = getActorComputed(compiled, store, actor.id);
+    const mCtx = {
+      self: actor,
+      actor,
+      target: actor,
+      item: def,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      resMax: actor.resMax,
+      flags: actor.flags || {},
+      world: store.world,
+      stage: store.stage,
+      prevMode: prevModeId,
+      nextMode: mode.id,
+    };
+    if (Array.isArray(prevMode?.onExit) && prevMode.onExit.length > 0) {
+      executeHookActions(compiled, store, prevMode.onExit, mCtx, { rng, applyResourceDelta });
+    }
+    if (!actor.itemModes) actor.itemModes = {};
+    actor.itemModes[def.key] = mode.id;
+    if (Array.isArray(mode.onEnter) && mode.onEnter.length > 0) {
+      executeHookActions(compiled, store, mode.onEnter, mCtx, { rng, applyResourceDelta });
+    }
+  } else {
+    if (!actor.itemModes) actor.itemModes = {};
+    actor.itemModes[def.key] = mode.id;
+  }
   store.stateRev++;
   return { ok: true, message: `${def.name} switched to ${mode.label} mode.` };
 }

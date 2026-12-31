@@ -4,7 +4,7 @@ import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, HookAction, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getActorRoleAndClassHooks } from '../manifest/rolesClasses.ts';
-import { getActorItemAndFacilityHooks } from '../manifest/itemEffects.ts';
+import { getActorItemAndFacilityHooks, getItemDef } from '../manifest/itemEffects.ts';
 import { drawCard, shuffleDeck } from './tablesDecks.ts';
 
 export interface HookDispatchResult {
@@ -817,6 +817,37 @@ export function executeHookActions(
           const tmpArch = a.archetypes; a.archetypes = b.archetypes; b.archetypes = tmpArch;
           const tmpTraits = a.traits; a.traits = b.traits; b.traits = tmpTraits;
           store.stateRev++;
+        }
+        break;
+      }
+      case 'set_item_mode': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey ?? act.key ?? '', ctx) ?? '').trim();
+        const def = itemKey ? getItemDef(compiled, itemKey) : undefined;
+        if (actor && def?.modes?.length) {
+          const prevModeId = actor.itemModes?.[def.key] || def.modes[0].id;
+          const prevMode = def.modes.find((m) => m.id === prevModeId);
+          const rawMode = String(resolveChoiceToken(act.mode ?? act.modeId ?? 'next', ctx) ?? '').trim();
+          const lowMode = rawMode.toLowerCase();
+          const nextMode =
+            !rawMode || lowMode === 'next' || lowMode === 'cycle'
+              ? def.modes[(def.modes.findIndex((m) => m.id === prevModeId) + 1) % def.modes.length]
+              : def.modes.find((m) => m.id.toLowerCase() === lowMode || m.label.toLowerCase() === lowMode);
+          if (nextMode && nextMode.id !== prevModeId) {
+            const mCtx = { ...ctx, actor, self: actor, item: def, prevMode: prevModeId, nextMode: nextMode.id };
+            if (Array.isArray(prevMode?.onExit) && prevMode.onExit.length > 0) {
+              const exRes = executeHookActions(compiled, store, prevMode.onExit, mCtx, { ...deps, depth: depth + 1 });
+              out.cues.push(...exRes.cues);
+            }
+            if (!actor.itemModes) actor.itemModes = {};
+            actor.itemModes[def.key] = nextMode.id;
+            if (Array.isArray(nextMode.onEnter) && nextMode.onEnter.length > 0) {
+              const enRes = executeHookActions(compiled, store, nextMode.onEnter, mCtx, { ...deps, depth: depth + 1 });
+              out.cues.push(...enRes.cues);
+            }
+            store.stateRev++;
+          }
         }
         break;
       }

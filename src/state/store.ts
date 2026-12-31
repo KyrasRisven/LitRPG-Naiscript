@@ -289,6 +289,8 @@ export function deserializeStoreFromStorage(
       achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
       ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
       ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
+      ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
+      ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
       ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
       ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
       ...(Array.isArray(ra.shields) ? { shields: ra.shields.map((s: any) => (s && typeof s === 'object' ? { ...s } : s)) } : {}),

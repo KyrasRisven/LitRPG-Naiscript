@@ -1,6 +1,7 @@
 import type { CompiledRuleset, StoreState } from '../core/types.ts';
 import { getActiveSceneMode, matchesSceneMode } from '../engine/stage.ts';
 import { getEffectiveConditions } from '../engine/timeAndSafety.ts';
+import { getActiveActorItemDefs } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 
 export interface StorytellerLine {
@@ -101,6 +102,19 @@ export function projectStorytellerView(
       view.activeConstraints.push({
         text: cDef.narrative.proseCue,
         priority: prioOv?.constraints ?? cDef.narrative.priority ?? 80,
+      });
+    }
+  }
+
+  // Active item mode narrative cues
+  for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    if (!iDef.modes?.length) continue;
+    const modeId = actor.itemModes?.[iDef.key] || iDef.modes[0].id;
+    const mode = iDef.modes.find((m) => m.id === modeId);
+    if (mode?.narrative?.proseCue && mode.narrative.exposeTo !== 'none' && matchesSceneMode(mode.narrative.modes, modeKey)) {
+      view.activeConstraints.push({
+        text: mode.narrative.proseCue,
+        priority: prioOv?.constraints ?? mode.narrative.priority ?? 78,
       });
     }
   }

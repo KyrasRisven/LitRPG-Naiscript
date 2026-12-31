@@ -188,6 +188,94 @@ export function validateManifest(
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
       validateChoices(`${owner}.action.${aa.id}`, aa.choices);
     }
+    const modeIds = new Set<string>();
+    if (def.modes !== undefined) {
+      if (!Array.isArray(def.modes)) {
+        errors.push(`${owner}.modes must be an array.`);
+      } else {
+        for (let i = 0; i < def.modes.length; i++) {
+          const md = def.modes[i];
+          if (!md || typeof md.id !== 'string' || !md.id.trim()) {
+            errors.push(`${owner}.modes[${i}].id must be a non-empty string.`);
+            continue;
+          }
+          modeIds.add(md.id);
+          if (md.dotResource !== undefined) {
+            if (!md.dotResource || typeof md.dotResource.resource !== 'string' || !md.dotResource.resource.trim()) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.resource must be a non-empty string.`);
+            }
+            if (typeof md.dotResource?.perMinute !== 'number' || !Number.isFinite(md.dotResource.perMinute)) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute must be a finite number.`);
+            }
+          }
+          if (md.narrative?.modes !== undefined) {
+            if (!Array.isArray(md.narrative.modes) || md.narrative.modes.some((mk: any) => typeof mk !== 'string' || !mk.trim())) {
+              errors.push(`${owner}.mode.${md.id}.narrative.modes must be an array of non-empty strings.`);
+            }
+          }
+          for (const hProp of ['onEnter', 'onExit'] as const) {
+            const list = md[hProp];
+            if (list === undefined) continue;
+            if (!Array.isArray(list)) {
+              errors.push(`${owner}.mode.${md.id}.${hProp} must be an array.`);
+            } else {
+              for (let j = 0; j < list.length; j++) {
+                if (!list[j] || typeof list[j].op !== 'string' || !list[j].op.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.${hProp}[${j}].op must be a non-empty string.`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (def.timers !== undefined) {
+      if (!Array.isArray(def.timers)) {
+        errors.push(`${owner}.timers must be an array.`);
+      } else {
+        for (let i = 0; i < def.timers.length; i++) {
+          const tm = def.timers[i];
+          if (!tm || typeof tm.id !== 'string' || !tm.id.trim()) {
+            errors.push(`${owner}.timers[${i}].id must be a non-empty string.`);
+            continue;
+          }
+          const hasIntervalNum = typeof tm.intervalMinutes === 'number' && Number.isFinite(tm.intervalMinutes) && tm.intervalMinutes > 0;
+          const hasIntervalExpr = typeof tm.intervalExpr === 'string' && tm.intervalExpr.trim().length > 0;
+          const hasDelay = typeof tm.delayMinutes === 'number' && Number.isFinite(tm.delayMinutes) && tm.delayMinutes > 0;
+          if (!hasIntervalNum && !hasIntervalExpr && !hasDelay) {
+            errors.push(`${owner}.timer.${tm.id} must define positive intervalMinutes, intervalExpr, or delayMinutes.`);
+          }
+          if (tm.delayMinutes !== undefined && !hasDelay) {
+            errors.push(`${owner}.timer.${tm.id}.delayMinutes must be a positive finite number.`);
+          }
+          if (tm.repeating !== undefined && typeof tm.repeating !== 'boolean') {
+            errors.push(`${owner}.timer.${tm.id}.repeating must be a boolean.`);
+          }
+          checkAst(`${owner}.timer.${tm.id}.intervalExpr`, tm.intervalExpr);
+          checkAst(`${owner}.timer.${tm.id}.when`, tm.when);
+          if (tm.activeModes !== undefined) {
+            if (!Array.isArray(tm.activeModes) || tm.activeModes.some((mk: any) => typeof mk !== 'string' || !mk.trim())) {
+              errors.push(`${owner}.timer.${tm.id}.activeModes must be an array of non-empty strings.`);
+            } else if (modeIds.size > 0) {
+              for (const mk of tm.activeModes) {
+                if (!modeIds.has(mk)) {
+                  errors.push(`${owner}.timer.${tm.id}.activeModes references unknown mode '${mk}'.`);
+                }
+              }
+            }
+          }
+          if (!Array.isArray(tm.actions) || tm.actions.length === 0) {
+            errors.push(`${owner}.timer.${tm.id}.actions must be a non-empty array.`);
+          } else {
+            for (let j = 0; j < tm.actions.length; j++) {
+              if (!tm.actions[j] || typeof tm.actions[j].op !== 'string' || !tm.actions[j].op.trim()) {
+                errors.push(`${owner}.timer.${tm.id}.actions[${j}].op must be a non-empty string.`);
+              }
+            }
+          }
+        }
+      }
+    }
     for (const h of def.hooks || []) {
       checkAst(`${owner}.hook.${h.id}.when`, h.when);
     }
@@ -288,6 +376,11 @@ export function validateManifest(
     validateAppearanceDef(`item.${iKey}.damagedAppearance`, iDef.damagedAppearance);
     validateAppearanceDef(`item.${iKey}.disheveledAppearance`, iDef.disheveledAppearance);
     validateAppearanceDef(`item.${iKey}.shiftedAppearance`, iDef.shiftedAppearance);
+    if (Array.isArray(iDef.modes)) {
+      for (const md of iDef.modes) {
+        if (md?.appearance) validateAppearanceDef(`item.${iKey}.mode.${md.id}.appearance`, md.appearance);
+      }
+    }
     for (const aa of iDef.activeActions || []) {
       for (const act of aa.actions || []) {
         if ((act as any)?.appearance) {

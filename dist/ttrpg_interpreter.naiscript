@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.55
+version: 0.1.56
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798679510051
+updatedAt: 1798682765185
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798679510051
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.55';
-const MANIFEST_SCHEMA_VERSION = 8;
+const INTERPRETER_VERSION = '0.1.56';
+const MANIFEST_SCHEMA_VERSION = 9;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1757,6 +1757,94 @@ function validateManifest(
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
       validateChoices(`${owner}.action.${aa.id}`, aa.choices);
     }
+    const modeIds = new Set        ();
+    if (def.modes !== undefined) {
+      if (!Array.isArray(def.modes)) {
+        errors.push(`${owner}.modes must be an array.`);
+      } else {
+        for (let i = 0; i < def.modes.length; i++) {
+          const md = def.modes[i];
+          if (!md || typeof md.id !== 'string' || !md.id.trim()) {
+            errors.push(`${owner}.modes[${i}].id must be a non-empty string.`);
+            continue;
+          }
+          modeIds.add(md.id);
+          if (md.dotResource !== undefined) {
+            if (!md.dotResource || typeof md.dotResource.resource !== 'string' || !md.dotResource.resource.trim()) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.resource must be a non-empty string.`);
+            }
+            if (typeof md.dotResource?.perMinute !== 'number' || !Number.isFinite(md.dotResource.perMinute)) {
+              errors.push(`${owner}.mode.${md.id}.dotResource.perMinute must be a finite number.`);
+            }
+          }
+          if (md.narrative?.modes !== undefined) {
+            if (!Array.isArray(md.narrative.modes) || md.narrative.modes.some((mk     ) => typeof mk !== 'string' || !mk.trim())) {
+              errors.push(`${owner}.mode.${md.id}.narrative.modes must be an array of non-empty strings.`);
+            }
+          }
+          for (const hProp of ['onEnter', 'onExit']         ) {
+            const list = md[hProp];
+            if (list === undefined) continue;
+            if (!Array.isArray(list)) {
+              errors.push(`${owner}.mode.${md.id}.${hProp} must be an array.`);
+            } else {
+              for (let j = 0; j < list.length; j++) {
+                if (!list[j] || typeof list[j].op !== 'string' || !list[j].op.trim()) {
+                  errors.push(`${owner}.mode.${md.id}.${hProp}[${j}].op must be a non-empty string.`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (def.timers !== undefined) {
+      if (!Array.isArray(def.timers)) {
+        errors.push(`${owner}.timers must be an array.`);
+      } else {
+        for (let i = 0; i < def.timers.length; i++) {
+          const tm = def.timers[i];
+          if (!tm || typeof tm.id !== 'string' || !tm.id.trim()) {
+            errors.push(`${owner}.timers[${i}].id must be a non-empty string.`);
+            continue;
+          }
+          const hasIntervalNum = typeof tm.intervalMinutes === 'number' && Number.isFinite(tm.intervalMinutes) && tm.intervalMinutes > 0;
+          const hasIntervalExpr = typeof tm.intervalExpr === 'string' && tm.intervalExpr.trim().length > 0;
+          const hasDelay = typeof tm.delayMinutes === 'number' && Number.isFinite(tm.delayMinutes) && tm.delayMinutes > 0;
+          if (!hasIntervalNum && !hasIntervalExpr && !hasDelay) {
+            errors.push(`${owner}.timer.${tm.id} must define positive intervalMinutes, intervalExpr, or delayMinutes.`);
+          }
+          if (tm.delayMinutes !== undefined && !hasDelay) {
+            errors.push(`${owner}.timer.${tm.id}.delayMinutes must be a positive finite number.`);
+          }
+          if (tm.repeating !== undefined && typeof tm.repeating !== 'boolean') {
+            errors.push(`${owner}.timer.${tm.id}.repeating must be a boolean.`);
+          }
+          checkAst(`${owner}.timer.${tm.id}.intervalExpr`, tm.intervalExpr);
+          checkAst(`${owner}.timer.${tm.id}.when`, tm.when);
+          if (tm.activeModes !== undefined) {
+            if (!Array.isArray(tm.activeModes) || tm.activeModes.some((mk     ) => typeof mk !== 'string' || !mk.trim())) {
+              errors.push(`${owner}.timer.${tm.id}.activeModes must be an array of non-empty strings.`);
+            } else if (modeIds.size > 0) {
+              for (const mk of tm.activeModes) {
+                if (!modeIds.has(mk)) {
+                  errors.push(`${owner}.timer.${tm.id}.activeModes references unknown mode '${mk}'.`);
+                }
+              }
+            }
+          }
+          if (!Array.isArray(tm.actions) || tm.actions.length === 0) {
+            errors.push(`${owner}.timer.${tm.id}.actions must be a non-empty array.`);
+          } else {
+            for (let j = 0; j < tm.actions.length; j++) {
+              if (!tm.actions[j] || typeof tm.actions[j].op !== 'string' || !tm.actions[j].op.trim()) {
+                errors.push(`${owner}.timer.${tm.id}.actions[${j}].op must be a non-empty string.`);
+              }
+            }
+          }
+        }
+      }
+    }
     for (const h of def.hooks || []) {
       checkAst(`${owner}.hook.${h.id}.when`, h.when);
     }
@@ -1857,6 +1945,11 @@ function validateManifest(
     validateAppearanceDef(`item.${iKey}.damagedAppearance`, iDef.damagedAppearance);
     validateAppearanceDef(`item.${iKey}.disheveledAppearance`, iDef.disheveledAppearance);
     validateAppearanceDef(`item.${iKey}.shiftedAppearance`, iDef.shiftedAppearance);
+    if (Array.isArray(iDef.modes)) {
+      for (const md of iDef.modes) {
+        if (md?.appearance) validateAppearanceDef(`item.${iKey}.mode.${md.id}.appearance`, md.appearance);
+      }
+    }
     for (const aa of iDef.activeActions || []) {
       for (const act of aa.actions || []) {
         if ((act       )?.appearance) {
@@ -2423,6 +2516,10 @@ function compileRuleset(
     for (const aa of iDef.activeActions || []) {
       precompile(astCache, aa.requiresExpr);
       precompile(astCache, aa.costExpr);
+    }
+    for (const tm of iDef.timers || []) {
+      precompile(astCache, tm.when);
+      precompile(astCache, tm.intervalExpr);
     }
     for (const h of iDef.hooks || []) precompile(astCache, h.when);
   }
@@ -3090,6 +3187,7 @@ function applyModifierBundle(
     if (ok) agg.dieMod += bundle.dieMod;
   }
   if (typeof bundle.resultMod === 'number') agg.resultMod += bundle.resultMod;
+  for (const cap of bundle.blocksCapabilities || []) agg.blocksCapabilities.add(cap);
 }
 
 function applyItemOrFacilityMods(
@@ -3155,6 +3253,7 @@ function aggregateActorItemMods(
     statMults: {},
     attrOverrides: {},
     disabledAttrs: new Set        (),
+    blocksCapabilities: new Set        (),
     derivedOverrides: {},
     dieMod: 0,
     resultMod: 0,
@@ -3493,6 +3592,8 @@ function deserializeStoreFromStorage(
       achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
       ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
       ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
+      ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
+      ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
       ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
       ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
       ...(Array.isArray(ra.shields) ? { shields: ra.shields.map((s     ) => (s && typeof s === 'object' ? { ...s } : s)) } : {}),
@@ -3734,6 +3835,7 @@ function getActorComputed(
     const cDef = compiled.conditionMap.get(ac.key);
     for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
   }
+  for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
   const traitDefs = (m       ).traits;
   if (Array.isArray(traitDefs)) {
     for (const tKey of actor.traits || []) {
@@ -4888,6 +4990,37 @@ function executeHookActions(
           const tmpArch = a.archetypes; a.archetypes = b.archetypes; b.archetypes = tmpArch;
           const tmpTraits = a.traits; a.traits = b.traits; b.traits = tmpTraits;
           store.stateRev++;
+        }
+        break;
+      }
+      case 'set_item_mode': {
+        const targetId = resolveTargetActorId(store, act.target, ctx);
+        const actor = store.actors[targetId];
+        const itemKey = String(resolveChoiceToken(act.itemKey ?? act.key ?? '', ctx) ?? '').trim();
+        const def = itemKey ? getItemDef(compiled, itemKey) : undefined;
+        if (actor && def?.modes?.length) {
+          const prevModeId = actor.itemModes?.[def.key] || def.modes[0].id;
+          const prevMode = def.modes.find((m) => m.id === prevModeId);
+          const rawMode = String(resolveChoiceToken(act.mode ?? act.modeId ?? 'next', ctx) ?? '').trim();
+          const lowMode = rawMode.toLowerCase();
+          const nextMode =
+            !rawMode || lowMode === 'next' || lowMode === 'cycle'
+              ? def.modes[(def.modes.findIndex((m) => m.id === prevModeId) + 1) % def.modes.length]
+              : def.modes.find((m) => m.id.toLowerCase() === lowMode || m.label.toLowerCase() === lowMode);
+          if (nextMode && nextMode.id !== prevModeId) {
+            const mCtx = { ...ctx, actor, self: actor, item: def, prevMode: prevModeId, nextMode: nextMode.id };
+            if (Array.isArray(prevMode?.onExit) && prevMode.onExit.length > 0) {
+              const exRes = executeHookActions(compiled, store, prevMode.onExit, mCtx, { ...deps, depth: depth + 1 });
+              out.cues.push(...exRes.cues);
+            }
+            if (!actor.itemModes) actor.itemModes = {};
+            actor.itemModes[def.key] = nextMode.id;
+            if (Array.isArray(nextMode.onEnter) && nextMode.onEnter.length > 0) {
+              const enRes = executeHookActions(compiled, store, nextMode.onEnter, mCtx, { ...deps, depth: depth + 1 });
+              out.cues.push(...enRes.cues);
+            }
+            store.stateRev++;
+          }
         }
         break;
       }
@@ -8448,6 +8581,32 @@ function deriveClockPeriod(
   return { period: 'night', isNight: true };
 }
 
+function tsRunIntervalTimer(
+  nextAtMap                        ,
+  key        ,
+  startTime        ,
+  nowTime        ,
+  interval        ,
+  initialDelay        ,
+  repeating         ,
+  onFire
+)       {
+  const cur = nextAtMap[key];
+  if (cur === -1) return; // Completed one-shot timer
+  let nextAt = typeof cur === 'number' && Number.isFinite(cur) ? cur : startTime + initialDelay;
+  let fires = 0;
+  while (nowTime >= nextAt && fires < 20) {
+    onFire();
+    fires++;
+    if (!repeating || interval <= 0) {
+      nextAtMap[key] = -1;
+      return;
+    }
+    nextAt += interval;
+  }
+  nextAtMap[key] = nextAt;
+}
+
 /**
  * World Handler time progression: updates calendar/period, expires conditions,
  * unlocks timed restraints, ticks resource decay/regen, and dispatches time hooks.
@@ -8459,6 +8618,7 @@ function advanceTimeMinutes(
   opts                                           = {}
 )       {
   const dt = Math.max(0, minutes);
+  const prevTime = store.world.timeMinutes;
   const prevDay = store.world.day;
   const prevHours = Math.floor(store.world.timeMinutes / 60);
   store.world.timeMinutes += dt;
@@ -8587,11 +8747,128 @@ function advanceTimeMinutes(
         }
         actor.timedEffects = surviving;
       }
+
+      // Active item mode DoTs & item timers
+      const activeItems = getActiveActorItemDefs(compiled, store, actor);
+      for (const iDef of activeItems) {
+        const curModeId = iDef.modes?.length ? (actor.itemModes?.[iDef.key] || iDef.modes[0].id) : '';
+        const curMode = iDef.modes?.length ? iDef.modes.find((m) => m.id === curModeId) : undefined;
+        if (curMode?.dotResource && curMode.dotResource.perMinute !== 0) {
+          const delta = Math.trunc(curMode.dotResource.perMinute * dt);
+          if (delta !== 0) {
+            applyResourceDelta(
+              compiled,
+              store,
+              {
+                targetId: actor.id,
+                resource: curMode.dotResource.resource,
+                delta,
+                sourceTag: curMode.dotResource.sourceTag || `${iDef.key}:${curMode.id}`,
+              },
+              { rng }
+            );
+          }
+        }
+        if (Array.isArray(iDef.timers) && iDef.timers.length > 0) {
+          if (!actor.itemTimers) actor.itemTimers = {};
+          for (const tm of iDef.timers) {
+            if (Array.isArray(tm.activeModes) && tm.activeModes.length > 0 && !tm.activeModes.includes(curModeId)) {
+              continue;
+            }
+            const rawInt =
+              typeof tm.intervalMinutes === 'number' && tm.intervalMinutes > 0
+                ? tm.intervalMinutes
+                : tm.intervalExpr
+                  ? Number(evalExpr(compiled.astCache.get(tm.intervalExpr) ?? tm.intervalExpr, ctx, { rng }).value ?? 0)
+                  : 0;
+            const interval = Number.isFinite(rawInt) && rawInt > 0 ? rawInt : 0;
+            const initialDelay = typeof tm.delayMinutes === 'number' && tm.delayMinutes > 0 ? tm.delayMinutes : interval;
+            if (initialDelay <= 0) continue;
+            const repeating = tm.repeating !== undefined ? tm.repeating : interval > 0;
+            tsRunIntervalTimer(
+              actor.itemTimers,
+              `${iDef.key}:${tm.id}`,
+              prevTime,
+              store.world.timeMinutes,
+              interval,
+              initialDelay,
+              repeating,
+              () => {
+                if (tm.when && !evalExpr(compiled.astCache.get(tm.when) ?? tm.when, ctx, { rng }).value) return;
+                executeHookActions(
+                  compiled,
+                  store,
+                  tm.actions,
+                  { ...ctx, item: iDef, timerId: tm.id },
+                  { rng, applyResourceDelta }
+                );
+              }
+            );
+          }
+        }
+      }
+
+      // Condition onTick timers
+      for (const c of actor.conditions || []) {
+        const cDef = compiled.conditionMap.get(c.key);
+        if (!cDef?.tickIntervalExpr || !Array.isArray(cDef.onTick) || cDef.onTick.length === 0) continue;
+        const interval = Number(evalExpr(compiled.astCache.get(cDef.tickIntervalExpr) ?? cDef.tickIntervalExpr, ctx, { rng }).value ?? 0);
+        if (!Number.isFinite(interval) || interval <= 0) continue;
+        if (!actor.tickTimers) actor.tickTimers = {};
+        tsRunIntervalTimer(
+          actor.tickTimers,
+          `cond:${c.key}`,
+          prevTime,
+          store.world.timeMinutes,
+          interval,
+          interval,
+          true,
+          () => {
+            executeHookActions(
+              compiled,
+              store,
+              cDef.onTick ,
+              { ...ctx, condition: c.key },
+              { rng, applyResourceDelta }
+            );
+          }
+        );
+      }
+
+      // Curse onTick timers
+      for (const inv of actor.inventory || []) {
+        if (!inv?.equipped || !inv.curse?.tickIntervalExpr || !Array.isArray(inv.curse.onTick) || inv.curse.onTick.length === 0) continue;
+        const interval = Number(evalExpr(compiled.astCache.get(inv.curse.tickIntervalExpr) ?? inv.curse.tickIntervalExpr, ctx, { rng }).value ?? 0);
+        if (!Number.isFinite(interval) || interval <= 0) continue;
+        if (!actor.tickTimers) actor.tickTimers = {};
+        tsRunIntervalTimer(
+          actor.tickTimers,
+          `curse:${inv.key}`,
+          prevTime,
+          store.world.timeMinutes,
+          interval,
+          interval,
+          true,
+          () => {
+            executeHookActions(
+              compiled,
+              store,
+              inv.curse.onTick,
+              { ...ctx, item: inv },
+              { rng, applyResourceDelta }
+            );
+          }
+        );
+      }
+
+      dispatchHooks(compiled, store, 'onMinuteTick', { ...ctx, minutes: dt }, { rng, applyResourceDelta });
     }
   }
 
   if (dt > 0) {
-    dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    if (Object.keys(store.actors).length === 0) {
+      dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    }
     if (store.world.day > prevDay) {
       dispatchHooks(compiled, store, 'onDayChange', { world: store.world, stage: store.stage, day: store.world.day }, { rng, applyResourceDelta });
     }
@@ -10257,7 +10534,8 @@ function setItemMode(
   store            ,
   actorId        ,
   keyOrNameOrRoll                 ,
-  modeId
+  modeId        ,
+  opts                = {}
 )                                   {
   const actor = store.actors[actorId];
   if (!actor) return { ok: false, message: 'No active actor.' };
@@ -10265,8 +10543,39 @@ function setItemMode(
   if (!def || !def.modes?.length) return { ok: false, message: `${def?.name || keyOrNameOrRoll} has no modes.` };
   const mode = def.modes.find((m) => m.id.toLowerCase() === modeId.toLowerCase() || m.label.toLowerCase() === modeId.toLowerCase());
   if (!mode) return { ok: false, message: `Unknown mode '${modeId}' for ${def.name}. Available: ${def.modes.map((m) => m.id).join(', ')}` };
-  if (!actor.itemModes) actor.itemModes = {};
-  actor.itemModes[def.key] = mode.id;
+  const prevModeId = actor.itemModes?.[def.key] || def.modes[0].id;
+  const prevMode = def.modes.find((m) => m.id === prevModeId);
+  if (prevModeId !== mode.id) {
+    const rng = opts.rng ?? createRng();
+    const computed = getActorComputed(compiled, store, actor.id);
+    const mCtx = {
+      self: actor,
+      actor,
+      target: actor,
+      item: def,
+      attr: computed.attr,
+      mod: computed.mod,
+      derived: computed.derived,
+      res: actor.res,
+      resMax: actor.resMax,
+      flags: actor.flags || {},
+      world: store.world,
+      stage: store.stage,
+      prevMode: prevModeId,
+      nextMode: mode.id,
+    };
+    if (Array.isArray(prevMode?.onExit) && prevMode.onExit.length > 0) {
+      executeHookActions(compiled, store, prevMode.onExit, mCtx, { rng, applyResourceDelta });
+    }
+    if (!actor.itemModes) actor.itemModes = {};
+    actor.itemModes[def.key] = mode.id;
+    if (Array.isArray(mode.onEnter) && mode.onEnter.length > 0) {
+      executeHookActions(compiled, store, mode.onEnter, mCtx, { rng, applyResourceDelta });
+    }
+  } else {
+    if (!actor.itemModes) actor.itemModes = {};
+    actor.itemModes[def.key] = mode.id;
+  }
   store.stateRev++;
   return { ok: true, message: `${def.name} switched to ${mode.label} mode.` };
 }
@@ -11563,6 +11872,19 @@ function projectStorytellerView(
     }
   }
 
+  // Active item mode narrative cues
+  for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    if (!iDef.modes?.length) continue;
+    const modeId = actor.itemModes?.[iDef.key] || iDef.modes[0].id;
+    const mode = iDef.modes.find((m) => m.id === modeId);
+    if (mode?.narrative?.proseCue && mode.narrative.exposeTo !== 'none' && matchesSceneMode(mode.narrative.modes, modeKey)) {
+      view.activeConstraints.push({
+        text: mode.narrative.proseCue,
+        priority: prioOv?.constraints ?? mode.narrative.priority ?? 78,
+      });
+    }
+  }
+
   // Resource stateBands
   for (const rDef of compiled.manifest.resources || []) {
     if (!Array.isArray(rDef.stateBands) || rDef.stateBands.length === 0) continue;
@@ -12180,6 +12502,13 @@ function buildCharacterAppearance(
     if (hideBaseUniform && uniformLayerIds.has(String(inv.layerId || '')) && !itemDef?.actsAsUniform) continue;
     const app = resolveItemApp(inv, itemDef);
     pushApp(`item:${inv.key || inv.name}`, 5, app, 'other', 65);
+    if (itemDef?.modes?.length) {
+      const modeId = actor.itemModes?.[itemDef.key] || itemDef.modes[0].id;
+      const activeMode = itemDef.modes.find((m) => m.id === modeId);
+      if (activeMode?.appearance) {
+        pushApp(`item:${inv.key || inv.name}#mode:${activeMode.id}`, 5, activeMode.appearance, 'other', 68);
+      }
+    }
   }
 
   // 6. Active Restraints (sourceRank 6)
@@ -16719,7 +17048,7 @@ async function runSlashCommand(
 // ---- presets/dnd55.ts ----
 /** Built-in default D&D 5.5 (SRD 5.2.1) RulesetManifest v1.5 fallback. */
 const DEFAULT_DND55_MANIFEST                  = {
-  schemaVersion: 8,
+  schemaVersion: 9,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
   version: '1.5.0',

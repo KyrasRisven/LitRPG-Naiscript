@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `8`
-> **Schema Fingerprint:** `f8e332fa72bd0a63`
+> **Schema Version:** `9`
+> **Schema Fingerprint:** `2aeb932380f3fe43`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -623,7 +623,7 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 
 *(Target actor refs: `'self'`, `'target'`, `'source'`, `'partner'`, or literal actor ID. Choice tokens: `$choice.<key>` and `{{choice.<key>}}`.)*
 
-### All 35 Implemented `HookAction.op` Operations (`src/engine/hooks.ts`)
+### All 37 Implemented `HookAction.op` Operations (`src/engine/hooks.ts`)
 | `op` | Accepted Properties / Notes |
 | --- | --- |
 | `prime_cue` | `textExpr` |
@@ -662,6 +662,21 @@ Properties: `id`, `trigger`, `priority`, `when`, `oncePerTx`, `noCascade`, `acti
 | `delta_all_resource` | `resource` (default `'stress'`), `expr`, `sourceTag` |
 | `arm_check_mod` | `target`, `dieMod` / `dieModExpr`, `attrModExpr`, `resultMod` / `resultModExpr` |
 | `swap_bodies` | `actorA`, `actorB` |
+| `set_item_mode` | `target`, `itemKey`/`key`, `mode`/`modeId` (omit or `'next'`/`'cycle'` to cycle; runs `onExit`/`onEnter`) |
+
+### `ItemTimerDef` (`timers` on `ItemDef`)
+| Property | Type | Status / Notes |
+| --- | --- | --- |
+| `id` | `string` | Active. Timer identifier scoped under `actor.itemTimers[\`${itemKey}:${id}\`]`. |
+| `intervalMinutes` | `number` | Active. Positive repeating interval in game minutes. |
+| `intervalExpr` | `string` | Active. AST expression evaluating to a positive interval in minutes. |
+| `delayMinutes` | `number` | Active. Initial delay before the first firing (or sole delay when `repeating: false`). |
+| `repeating` | `boolean` | Active. Defaults to `true` when an interval is set; `false` fires once then marks completed (`-1`). |
+| `activeModes` | `string[]` | Active. When non-empty, timer advances/fires only while item is in a matching `ItemModeDef.id`. |
+| `when` | `string` | Active. Optional AST guard checked when firing. |
+| `actions` | `HookAction[]` | Active. Non-empty hook actions executed when the timer fires. |
+
+*(Extended `ItemModeDef`: supports `appearance`, `dotResource` (`resource`, `perMinute`, `sourceTag`), `narrative`, `onEnter`, and `onExit` in addition to `ModifierBundle`.)*
 
 ---
 

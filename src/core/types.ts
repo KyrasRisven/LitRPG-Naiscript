@@ -638,9 +638,25 @@ export interface ItemCombatModDef extends CheckModCore {
   bonusResultExpr?: string;
 }
 
+export interface ItemTimerDef {
+  id: string;
+  intervalMinutes?: number;
+  intervalExpr?: string;
+  delayMinutes?: number;
+  repeating?: boolean;
+  activeModes?: string[];
+  when?: string;
+  actions: HookAction[];
+}
+
 export interface ItemModeDef extends ModifierBundle {
   id: string;
   label: string;
+  appearance?: AppearanceDef;
+  dotResource?: { resource: string; perMinute: number; sourceTag?: string };
+  narrative?: NarrativeHook;
+  onEnter?: HookAction[];
+  onExit?: HookAction[];
 }
 
 export interface ItemChoiceOptionDef {
@@ -716,6 +732,7 @@ export interface ItemDef extends ModifierBundle {
   petTemplate?: { name: string; role?: string; attrs?: Record<string, number>; traits?: string[]; spirit?: number };
   combat?: ItemCombatModDef;
   modes?: ItemModeDef[];
+  timers?: ItemTimerDef[];
   activeActions?: ItemActiveActionDef[];
   onEquip?: HookAction[];
   onUnequip?: HookAction[];
@@ -1477,6 +1494,8 @@ export interface ActorRuntimeState {
   itemCharges?: Record<string, number>;
   itemCooldowns?: Record<string, number>;
   itemModes?: Record<string, string>;
+  itemTimers?: Record<string, number>;
+  tickTimers?: Record<string, number>;
   shields?: Record<string, { cur: number; max: number; sourceKey: string }>;
   mirrorTargets?: Array<{ resource: string; targetId: string; sourceKey: string }>;
   achievements?: UnlockedAchievement[];

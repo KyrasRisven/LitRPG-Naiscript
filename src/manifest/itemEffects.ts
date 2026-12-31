@@ -16,6 +16,7 @@ export interface AggregatedItemMods {
   statMults: Record<string, number>;
   attrOverrides: Record<string, { min?: number; max?: number; set?: number; disable?: boolean; defaultValue?: number; modExpr?: string }>;
   disabledAttrs: Set<string>;
+  blocksCapabilities: Set<string>;
   derivedOverrides: Record<string, { formulaExpr?: string; min?: number; max?: number }>;
   dieMod: number;
   resultMod: number;
@@ -239,6 +240,7 @@ function applyModifierBundle(
     if (ok) agg.dieMod += bundle.dieMod;
   }
   if (typeof bundle.resultMod === 'number') agg.resultMod += bundle.resultMod;
+  for (const cap of bundle.blocksCapabilities || []) agg.blocksCapabilities.add(cap);
 }
 
 function applyItemOrFacilityMods(
@@ -305,6 +307,7 @@ export function aggregateActorItemMods(
     statMults: {},
     attrOverrides: {},
     disabledAttrs: new Set<string>(),
+    blocksCapabilities: new Set<string>(),
     derivedOverrides: {},
     dieMod: 0,
     resultMod: 0,

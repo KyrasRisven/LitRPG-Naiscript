@@ -575,6 +575,13 @@ export function buildCharacterAppearance(
     if (hideBaseUniform && uniformLayerIds.has(String(inv.layerId || '')) && !itemDef?.actsAsUniform) continue;
     const app = resolveItemApp(inv, itemDef);
     pushApp(`item:${inv.key || inv.name}`, 5, app, 'other', 65);
+    if (itemDef?.modes?.length) {
+      const modeId = actor.itemModes?.[itemDef.key] || itemDef.modes[0].id;
+      const activeMode = itemDef.modes.find((m) => m.id === modeId);
+      if (activeMode?.appearance) {
+        pushApp(`item:${inv.key || inv.name}#mode:${activeMode.id}`, 5, activeMode.appearance, 'other', 68);
+      }
+    }
   }
 
   // 6. Active Restraints (sourceRank 6)

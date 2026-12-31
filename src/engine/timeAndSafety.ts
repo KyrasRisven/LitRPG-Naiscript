@@ -1,7 +1,7 @@
 import { createRng } from '../core/rng.ts';
 import type { CompiledRuleset, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
-import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
+import { aggregateActorItemMods, getActiveActorItemDefs } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { dispatchHooks, executeHookActions } from './hooks.ts';
 import { rollTable } from './tablesDecks.ts';
@@ -79,6 +79,32 @@ function deriveClockPeriod(
   return { period: 'night', isNight: true };
 }
 
+function tsRunIntervalTimer(
+  nextAtMap: Record<string, number>,
+  key: string,
+  startTime: number,
+  nowTime: number,
+  interval: number,
+  initialDelay: number,
+  repeating: boolean,
+  onFire: () => void
+): void {
+  const cur = nextAtMap[key];
+  if (cur === -1) return; // Completed one-shot timer
+  let nextAt = typeof cur === 'number' && Number.isFinite(cur) ? cur : startTime + initialDelay;
+  let fires = 0;
+  while (nowTime >= nextAt && fires < 20) {
+    onFire();
+    fires++;
+    if (!repeating || interval <= 0) {
+      nextAtMap[key] = -1;
+      return;
+    }
+    nextAt += interval;
+  }
+  nextAtMap[key] = nextAt;
+}
+
 /**
  * World Handler time progression: updates calendar/period, expires conditions,
  * unlocks timed restraints, ticks resource decay/regen, and dispatches time hooks.
@@ -90,6 +116,7 @@ export function advanceTimeMinutes(
   opts: { skipClockDerive?: boolean; rng?: Rng } = {}
 ): void {
   const dt = Math.max(0, minutes);
+  const prevTime = store.world.timeMinutes;
   const prevDay = store.world.day;
   const prevHours = Math.floor(store.world.timeMinutes / 60);
   store.world.timeMinutes += dt;
@@ -218,11 +245,128 @@ export function advanceTimeMinutes(
         }
         actor.timedEffects = surviving;
       }
+
+      // Active item mode DoTs & item timers
+      const activeItems = getActiveActorItemDefs(compiled, store, actor);
+      for (const iDef of activeItems) {
+        const curModeId = iDef.modes?.length ? (actor.itemModes?.[iDef.key] || iDef.modes[0].id) : '';
+        const curMode = iDef.modes?.length ? iDef.modes.find((m) => m.id === curModeId) : undefined;
+        if (curMode?.dotResource && curMode.dotResource.perMinute !== 0) {
+          const delta = Math.trunc(curMode.dotResource.perMinute * dt);
+          if (delta !== 0) {
+            applyResourceDelta(
+              compiled,
+              store,
+              {
+                targetId: actor.id,
+                resource: curMode.dotResource.resource,
+                delta,
+                sourceTag: curMode.dotResource.sourceTag || `${iDef.key}:${curMode.id}`,
+              },
+              { rng }
+            );
+          }
+        }
+        if (Array.isArray(iDef.timers) && iDef.timers.length > 0) {
+          if (!actor.itemTimers) actor.itemTimers = {};
+          for (const tm of iDef.timers) {
+            if (Array.isArray(tm.activeModes) && tm.activeModes.length > 0 && !tm.activeModes.includes(curModeId)) {
+              continue;
+            }
+            const rawInt =
+              typeof tm.intervalMinutes === 'number' && tm.intervalMinutes > 0
+                ? tm.intervalMinutes
+                : tm.intervalExpr
+                  ? Number(evalExpr(compiled.astCache.get(tm.intervalExpr) ?? tm.intervalExpr, ctx, { rng }).value ?? 0)
+                  : 0;
+            const interval = Number.isFinite(rawInt) && rawInt > 0 ? rawInt : 0;
+            const initialDelay = typeof tm.delayMinutes === 'number' && tm.delayMinutes > 0 ? tm.delayMinutes : interval;
+            if (initialDelay <= 0) continue;
+            const repeating = tm.repeating !== undefined ? tm.repeating : interval > 0;
+            tsRunIntervalTimer(
+              actor.itemTimers,
+              `${iDef.key}:${tm.id}`,
+              prevTime,
+              store.world.timeMinutes,
+              interval,
+              initialDelay,
+              repeating,
+              () => {
+                if (tm.when && !evalExpr(compiled.astCache.get(tm.when) ?? tm.when, ctx, { rng }).value) return;
+                executeHookActions(
+                  compiled,
+                  store,
+                  tm.actions,
+                  { ...ctx, item: iDef, timerId: tm.id },
+                  { rng, applyResourceDelta }
+                );
+              }
+            );
+          }
+        }
+      }
+
+      // Condition onTick timers
+      for (const c of actor.conditions || []) {
+        const cDef = compiled.conditionMap.get(c.key);
+        if (!cDef?.tickIntervalExpr || !Array.isArray(cDef.onTick) || cDef.onTick.length === 0) continue;
+        const interval = Number(evalExpr(compiled.astCache.get(cDef.tickIntervalExpr) ?? cDef.tickIntervalExpr, ctx, { rng }).value ?? 0);
+        if (!Number.isFinite(interval) || interval <= 0) continue;
+        if (!actor.tickTimers) actor.tickTimers = {};
+        tsRunIntervalTimer(
+          actor.tickTimers,
+          `cond:${c.key}`,
+          prevTime,
+          store.world.timeMinutes,
+          interval,
+          interval,
+          true,
+          () => {
+            executeHookActions(
+              compiled,
+              store,
+              cDef.onTick!,
+              { ...ctx, condition: c.key },
+              { rng, applyResourceDelta }
+            );
+          }
+        );
+      }
+
+      // Curse onTick timers
+      for (const inv of actor.inventory || []) {
+        if (!inv?.equipped || !inv.curse?.tickIntervalExpr || !Array.isArray(inv.curse.onTick) || inv.curse.onTick.length === 0) continue;
+        const interval = Number(evalExpr(compiled.astCache.get(inv.curse.tickIntervalExpr) ?? inv.curse.tickIntervalExpr, ctx, { rng }).value ?? 0);
+        if (!Number.isFinite(interval) || interval <= 0) continue;
+        if (!actor.tickTimers) actor.tickTimers = {};
+        tsRunIntervalTimer(
+          actor.tickTimers,
+          `curse:${inv.key}`,
+          prevTime,
+          store.world.timeMinutes,
+          interval,
+          interval,
+          true,
+          () => {
+            executeHookActions(
+              compiled,
+              store,
+              inv.curse.onTick,
+              { ...ctx, item: inv },
+              { rng, applyResourceDelta }
+            );
+          }
+        );
+      }
+
+      dispatchHooks(compiled, store, 'onMinuteTick', { ...ctx, minutes: dt }, { rng, applyResourceDelta });
     }
   }
 
   if (dt > 0) {
-    dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    if (Object.keys(store.actors).length === 0) {
+      dispatchHooks(compiled, store, 'onMinuteTick', { world: store.world, stage: store.stage, minutes: dt }, { rng, applyResourceDelta });
+    }
     if (store.world.day > prevDay) {
       dispatchHooks(compiled, store, 'onDayChange', { world: store.world, stage: store.stage, day: store.world.day }, { rng, applyResourceDelta });
     }
