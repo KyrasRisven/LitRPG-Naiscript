@@ -25,10 +25,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const DND55_FULL_MANIFEST = {
-  schemaVersion: 15,
+  schemaVersion: 16,
   id: 'dnd55_srd',
   name: 'D&D 5.5 (SRD 5.2.1)',
-  version: '1.5.31',
+  version: '1.5.32',
   description: 'Complete D&D 5.5 / SRD 5.2.1 RulesetManifest v1.5 (CC-BY-4.0).',
   lorebookModeDefault: 'merge',
   attributes: [
@@ -812,6 +812,42 @@ const DND55_FULL_MANIFEST = {
       { key: 'dangerTier', label: 'Danger Tier', kind: 'enum', options: ['Tier 1 (Local)', 'Tier 2 (Realm)', 'Tier 3 (Masters)', 'Tier 4 (Planar)'], defaultValue: 'Tier 1 (Local)', narrative: { exposeTo: 'memory', priority: 70 } },
       { key: 'restSafety', label: 'Rest Safety', kind: 'enum', options: ['Safe Haven', 'Guarded Camp', 'Hostile Wilds', 'Deadly Dungeon'], defaultValue: 'Hostile Wilds', narrative: { exposeTo: 'memory', priority: 65 } },
       { key: 'features', label: 'Features', kind: 'list', rollTableId: 'dnd_location_features', rollCount: 2, narrative: { exposeTo: 'memory', priority: 75 } },
+    ],
+  },
+  storyStart: {
+    enabled: true,
+    autoRollStage: true,
+    autoRollWeather: true,
+    defaultLaunchMode: 'ai_scene',
+    defaultScenarioId: 'dungeon_entrance',
+    scenarios: [
+      {
+        id: 'dungeon_entrance',
+        label: 'Dungeon Entrance',
+        summary: 'Stand before the half-collapsed stone archway of the Sunken Threshold as cool air drifts from below.',
+        stageName: 'Sunken Threshold',
+        stageOverrides: { biome: 'Dungeon', lighting: 'Dim Light', terrain: 'Normal', dangerTier: 'Tier 1 (Local)', restSafety: 'Deadly Dungeon' },
+        primedCue: '{{actor.name}} stands at the threshold of the Sunken Threshold, lantern-dim stone stairs descending into the dark.',
+        openingPrompt: 'Describe the weathered stone threshold, damp air, and an immediate sign of recent passage or danger leading inside.',
+      },
+      {
+        id: 'tavern_job',
+        label: 'Tavern Patron',
+        summary: 'A hooded patron inside The Lantern & Flagon beckons you over with a sealed contract and a warning.',
+        stageName: 'The Lantern & Flagon',
+        stageOverrides: { biome: 'Urban', lighting: 'Bright Light', terrain: 'Normal', dangerTier: 'Tier 1 (Local)', restSafety: 'Safe Haven' },
+        primedCue: '{{actor.name}} sits in The Lantern & Flagon as a hooded stranger slides a wax-sealed contract across the table.',
+        openingPrompt: 'Establish the lively tavern warmth, murmured rumors, and the stranger presenting an urgent job hook.',
+      },
+      {
+        id: 'wilderness_ambush',
+        label: 'Roadside Ambush',
+        summary: 'A felled oak blocks the Old King\'s Road ahead, and shadowed figures shift among the roadside brush.',
+        stageName: "Old King's Road",
+        stageOverrides: { biome: 'Wilderness', lighting: 'Dim Light', terrain: 'Difficult Terrain', dangerTier: 'Tier 1 (Local)', restSafety: 'Hostile Wilds' },
+        primedCue: '{{actor.name}} halts before a felled oak blocking the Old King\'s Road as tension builds in the brush.',
+        openingPrompt: 'Set the uneasy hush along the forest road, broken twigs in the undergrowth, and the looming threat ahead.',
+      },
     ],
   },
   equipment: {

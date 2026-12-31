@@ -97,6 +97,13 @@ import {
   parseAndClampObserverJson,
   resolveEffectiveObserverConfig,
 } from '../narrative/observer.ts';
+import {
+  buildOpeningScenePrompt,
+  cleanOpeningSceneOutput,
+  createStoryStartDraft,
+  getStoryStartScenarioById,
+  prepareStoryWorldAndCast,
+} from '../engine/storyStart.ts';
 import { resolveAiPrompt } from '../narrative/prompts.ts';
 import { EMPTY_SHELL_MANIFEST } from '../presets/emptyShell.ts';
 import { pushSnapshot, undoSnapshot } from '../state/snapshots.ts';
@@ -166,7 +173,9 @@ export async function registerInterpreterHost(
   let plannerRunning = false;
   let homebrewRunning = false;
   let actorGenRunning = false;
+  let storyStartRunning = false;
   let storyEditPrompted = false;
+  let documentEditPrompted = false;
   const charLbSyncCache = new Map<string, string>();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -476,8 +485,8 @@ export async function registerInterpreterHost(
     actorGenRunning = true;
     try {
       let storyExcerpt = '';
-      if (opts.extractFromStory && typeof hostApi?.v1?.document?.get === 'function') {
-        const docText = String((await hostApi.v1.document.get()) || '');
+      if (opts.extractFromStory) {
+        const docText = await readDocumentText();
         storyExcerpt = docText.slice(-1500).trim();
       }
       if (!opts.concept?.trim() && !storyExcerpt) {
@@ -537,6 +546,221 @@ export async function registerInterpreterHost(
     }
   }
 
+  async function readDocumentText(): Promise<string> {
+    try {
+      if (typeof hostApi?.v1?.document?.scan === 'function') {
+        const sections = await hostApi.v1.document.scan();
+        if (Array.isArray(sections)) {
+          return sections.map((s: any) => String(s?.text ?? '')).join('\n');
+        }
+      }
+      if (typeof hostApi?.v1?.document?.get === 'function') {
+        return String((await hostApi.v1.document.get()) || '');
+      }
+    } catch (e: any) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to read document:', e?.message || e);
+    }
+    return '';
+  }
+
+  async function ensureDocumentEditPermission(opts: { interactive?: boolean } = {}): Promise<boolean> {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('documentEdit'));
+      if (!allowed && (opts.interactive || !documentEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        documentEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'documentEdit',
+            'Append the generated opening scene directly into your story document.'
+          )
+        );
+      }
+      store.ui.documentEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.documentEditMissing = false;
+    return true;
+  }
+
+  async function appendToStoryDocument(text: string): Promise<{ ok: boolean; reason?: string }> {
+    const clean = String(text ?? '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    const allowed = await ensureDocumentEditPermission({ interactive: true });
+    if (!allowed) return { ok: false, reason: 'permission_denied' };
+    try {
+      if (typeof hostApi?.v1?.document?.append === 'function') {
+        await hostApi.v1.document.append(clean);
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      if (typeof hostApi?.v1?.document?.appendParagraph === 'function') {
+        await hostApi.v1.document.appendParagraph({ text: clean });
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      if (typeof hostApi?.v1?.document?.set === 'function') {
+        const cur = await readDocumentText();
+        await hostApi.v1.document.set(cur.trim() ? `${cur.trimEnd()}\n\n${clean}` : clean);
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      return { ok: false, reason: 'unavailable' };
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      if (/permission|documentEdit|denied/i.test(msg)) store.ui.documentEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to append to document:', msg);
+      return { ok: false, reason: msg };
+    }
+  }
+
+  async function triggerEditorGenerate(): Promise<{ ok: boolean; reason?: string }> {
+    if (typeof hostApi?.v1?.editor?.generate === 'function') {
+      try {
+        await hostApi.v1.editor.generate();
+        return { ok: true };
+      } catch (e: any) {
+        const msg = e?.message || String(e);
+        hostApi.v1.error?.('[LitRPG-Naiscript] Failed to trigger editor.generate:', msg);
+        return { ok: false, reason: msg };
+      }
+    }
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  async function runStoryStartAiDraft(opts: {
+    scenarioId?: string;
+    premise?: string;
+    autoRollStage?: boolean;
+    autoRollWeather?: boolean;
+    spawnCast?: boolean;
+  }): Promise<{ ok: boolean; message: string }> {
+    if (storyStartRunning) return { ok: false, message: 'Opening scene draft already running.' };
+    storyStartRunning = true;
+    try {
+      pushSnapshot(store);
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        ...opts,
+        launchMode: 'ai_scene',
+        readShard,
+      });
+      await persistStore();
+      await syncMemoryAndAn({ interactive: true });
+      const { systemPrompt, userPrompt, fallbackStarter } = buildOpeningScenePrompt(compiled, store, {
+        scenarioId: opts.scenarioId,
+        premise: opts.premise,
+      });
+      let draftProse = fallbackStarter;
+      let usedFallback = true;
+      if (typeof hostApi?.v1?.generate === 'function') {
+        try {
+          const cfg = compiled.manifest.storyStart;
+          const model = cfg?.aiModel || compiled.manifest.observer?.model || 'glm-4-6';
+          const resp = await hostApi.v1.generate(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            {
+              model,
+              temperature: cfg?.aiTemperature ?? 0.75,
+              max_tokens: cfg?.aiMaxTokens ?? 420,
+            }
+          );
+          const cleaned = cleanOpeningSceneOutput(extractGenerateText(resp));
+          if (cleaned) {
+            draftProse = cleaned;
+            usedFallback = false;
+          }
+        } catch (e: any) {
+          hostApi.v1.error?.('[LitRPG-Naiscript] Story Start AI draft error (using fallback):', e?.message || e);
+        }
+      }
+      const nextDraft = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      nextDraft.step = 'preview';
+      nextDraft.scenarioId = opts.scenarioId || store.story?.scenarioId || nextDraft.scenarioId;
+      nextDraft.premise = opts.premise ?? nextDraft.premise;
+      nextDraft.draftProse = draftProse;
+      nextDraft.usedFallback = usedFallback;
+      nextDraft.error = '';
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = { kind: 'story_start', prompt: 'Opening Scene Preview', draft: nextDraft };
+      store.stateRev++;
+      appendLog(store, prep.summary);
+      await persistStore();
+      await dispatcher.requestUpdate();
+      return {
+        ok: true,
+        message: usedFallback
+          ? `${prep.summary} — prepared starter preview (AI unavailable, using template).`
+          : `${prep.summary} — AI opening scene ready to review!`,
+      };
+    } finally {
+      storyStartRunning = false;
+    }
+  }
+
+  async function runStoryStartEditorGenerate(opts: {
+    scenarioId?: string;
+    premise?: string;
+    autoRollStage?: boolean;
+    autoRollWeather?: boolean;
+    spawnCast?: boolean;
+  }): Promise<{ ok: boolean; message: string }> {
+    pushSnapshot(store);
+    const prep = await prepareStoryWorldAndCast(compiled, store, {
+      ...opts,
+      launchMode: 'editor_generate',
+      readShard,
+    });
+    store.ui.pendingDecision = null;
+    store.ui.activeTab = 'play';
+    appendLog(store, prep.summary);
+    await persistStore();
+    await syncMemoryAndAn({ interactive: true });
+    await dispatcher.requestUpdate();
+    const genRes = await triggerEditorGenerate();
+    if (genRes.ok) {
+      return { ok: true, message: `${prep.summary} — generating opening in editor!` };
+    }
+    return {
+      ok: true,
+      message: `${prep.summary} — Memory & Author's Note primed; click Send in the editor to begin.`,
+    };
+  }
+
+  async function runStoryStartManual(opts: {
+    scenarioId?: string;
+    premise?: string;
+    autoRollStage?: boolean;
+    autoRollWeather?: boolean;
+    spawnCast?: boolean;
+    copyPrompt?: boolean;
+  }): Promise<{ ok: boolean; message: string }> {
+    pushSnapshot(store);
+    const prep = await prepareStoryWorldAndCast(compiled, store, {
+      ...opts,
+      launchMode: 'manual',
+      readShard,
+    });
+    store.ui.pendingDecision = null;
+    store.ui.activeTab = 'play';
+    appendLog(store, prep.summary);
+    await persistStore();
+    await syncMemoryAndAn({ interactive: true });
+    await dispatcher.requestUpdate();
+    if (opts.copyPrompt) {
+      const built = buildOpeningScenePrompt(compiled, store, {
+        scenarioId: opts.scenarioId,
+        premise: opts.premise,
+      });
+      await copyTextWithPermission(built.fallbackStarter, 'Starter opening');
+      return { ok: true, message: `${prep.summary} — Memory/AN synced & starter copied!` };
+    }
+    return { ok: true, message: `${prep.summary} — Memory & Author's Note synced.` };
+  }
+
   async function copyTextWithPermission(text: string, label: string): Promise<{ ok: boolean; message: string }> {
     try {
       if (typeof hostApi?.v1?.permissions?.has === 'function') {
@@ -574,8 +798,8 @@ export async function registerInterpreterHost(
     try {
       let passage = typeof passageOverride === 'string' ? passageOverride.trim() : '';
       let prevContext = '';
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        const docText = String((await hostApi.v1.document.get()) || '');
+      const docText = await readDocumentText();
+      if (docText) {
         if (!passage) {
           passage = docText.slice(-1200).trim();
           prevContext = docText.slice(-2400, -1200).trim();
@@ -661,10 +885,7 @@ export async function registerInterpreterHost(
     }
     plannerRunning = true;
     try {
-      let recentStory = '';
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        recentStory = String((await hostApi.v1.document.get()) || '').slice(-1200).trim();
-      }
+      const recentStory = (await readDocumentText()).slice(-1200).trim();
       if (typeof hostApi?.v1?.generate === 'function') {
         const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
         if (eligible.length > 0 || lockInfo.forceActionId) {
@@ -1833,6 +2054,148 @@ export async function registerInterpreterHost(
       cancelChargenWizard(store);
       await commitMutation(false);
     },
+    onOpenStoryStart: async () => {
+      const draft = createStoryStartDraft(compiled, store);
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = { kind: 'story_start', prompt: 'Start Story', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onDismissStoryStart: async () => {
+      store.story = { ...(store.story || { started: false }), dismissed: true };
+      if (store.ui.pendingDecision?.kind === 'story_start') {
+        store.ui.pendingDecision = null;
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartSelectScenario: async (scenarioId: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft.scenarioId = scenarioId;
+      const sc = getStoryStartScenarioById(compiled, scenarioId);
+      pd.draft.spawnCast = Boolean(sc && ((sc.spawnPresetIds?.length || 0) > 0 || sc.encounterTemplateId));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartField: async (key: string, value: any) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft[key] = value;
+      if (key !== 'premise') {
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onStoryStartDraftAi: async () => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartAiDraft({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartEditorGenerate: async () => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartEditorGenerate({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartManual: async (copyPrompt = false) => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartManual({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+        copyPrompt: Boolean(copyPrompt),
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onQuickStartStory: async () => {
+      const d = createStoryStartDraft(compiled, store);
+      const res = await runStoryStartManual({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartAppend: async (andGenerate = false) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      const prose = String(pd.draft.draftProse || '').trim();
+      if (!prose) {
+        toast('Nothing to append yet.', 'warning');
+        return;
+      }
+      const appRes = await appendToStoryDocument(prose);
+      if (!appRes.ok) {
+        await copyTextWithPermission(prose, 'Opening scene');
+        toast(
+          appRes.reason === 'permission_denied'
+            ? "Copied opening scene (grant 'documentEdit' to append directly)."
+            : 'Copied opening scene to clipboard (document append unavailable).',
+          'warning'
+        );
+        await commitMutation(true);
+        return;
+      }
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'play';
+      appendLog(store, 'Appended opening scene to story.');
+      await commitMutation(true);
+      if (andGenerate) {
+        const genRes = await triggerEditorGenerate();
+        toast(
+          genRes.ok ? 'Appended opening & started generation!' : 'Appended opening to story! Click Send to continue.',
+          'success'
+        );
+      } else {
+        toast('Appended opening scene to story!', 'success');
+      }
+    },
+    onStoryStartCopyDraft: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      const text = String(pd.draft.draftProse || '').trim() || buildOpeningScenePrompt(compiled, store, {
+        scenarioId: pd.draft.scenarioId,
+        premise: pd.draft.premise,
+      }).fallbackStarter;
+      const res = await copyTextWithPermission(text, 'Opening scene');
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartBack: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft.step = 'setup';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartCancel: async () => {
+      if (store.ui.pendingDecision?.kind === 'story_start') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
@@ -1859,7 +2222,7 @@ export async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -1879,7 +2242,7 @@ export async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');

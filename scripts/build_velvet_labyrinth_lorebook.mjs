@@ -133,10 +133,10 @@ const DEFAULT_DELVER_OUTFIT = [
 ];
 
 const VELVET_LABYRINTH_MANIFEST = {
-  schemaVersion: 15,
+  schemaVersion: 16,
   id: 'velvet_labyrinth',
   name: 'The Velvet Labyrinth',
-  version: '1.5.21',
+  version: '1.5.22',
   description:
     'Non-lethal adult fantasy ero-trap dungeon crawler focused on escalating status ladders, cross-compounding afflictions, edging/denial locks, cursed costume swaps, paralysis openers, Lewd Crest progression, and gag/blindfold sensory deprivation.',
   lorebookModeDefault: 'overwrite',
@@ -2059,6 +2059,42 @@ const VELVET_LABYRINTH_MANIFEST = {
       },
       { key: 'lighting', label: 'Lighting', kind: 'enum', options: ['Torchlit', 'Candle-Dim', 'Bioluminescent Mist', 'Pitch Dark'], defaultValue: 'Candle-Dim', narrative: { exposeTo: 'an', priority: 68 } },
       { key: 'room_state', label: 'Room State', kind: 'enum', options: ['Untouched', 'Sprung', 'Secured', 'Holding Cell', 'Encased Alcove'], defaultValue: 'Untouched', narrative: { exposeTo: 'an', priority: 74 } },
+    ],
+  },
+  storyStart: {
+    enabled: true,
+    autoRollStage: true,
+    autoRollWeather: false,
+    defaultLaunchMode: 'ai_scene',
+    defaultScenarioId: 'silk_conservatory',
+    scenarios: [
+      {
+        id: 'silk_conservatory',
+        label: 'Silk Conservatory',
+        summary: 'Step past the iron entry grate into candlelit halls draped in crimson silk and sweet floral mist.',
+        stageName: 'Silk Conservatory',
+        stageOverrides: { wing: 'Silk Conservatory', lighting: 'Candle-Dim', room_state: 'Untouched' },
+        primedCue: '{{actor.name}} enters the Silk Conservatory as swaying ribbons and faintly sweet mist brush the air.',
+        openingPrompt: 'Describe the candlelit arches, swaying crimson ribbons, and subtle first warning of traps awaiting inside the conservatory.',
+      },
+      {
+        id: 'sunken_baths',
+        label: 'Sunken Baths',
+        summary: 'Warm bioluminescent steam curls across marble cisterns echoing with distant droplets.',
+        stageName: 'Sunken Baths',
+        stageOverrides: { wing: 'Sunken Baths', lighting: 'Bioluminescent Mist', room_state: 'Untouched' },
+        primedCue: '{{actor.name}} descends into the humid glow of the Sunken Baths, flagstones glistening underfoot.',
+        openingPrompt: 'Capture the glowing mist, warm echoing stone, and shimmering ripples concealing hidden hazards.',
+      },
+      {
+        id: 'clockwork_vaults',
+        label: 'Clockwork Vaults',
+        summary: 'Brass gears tick steadily beneath torchlit arches where gilded chests and locks await.',
+        stageName: 'Clockwork Vaults',
+        stageOverrides: { wing: 'Clockwork Vaults', lighting: 'Torchlit', room_state: 'Untouched' },
+        primedCue: '{{actor.name}} steps into the rhythmic ticking of the Clockwork Vaults beneath flickering torches.',
+        openingPrompt: 'Open on rhythmic brass mechanisms, flickering torchlight, and the tempting silhouette of an untouched vault door.',
+      },
     ],
   },
   safetyOverride: {

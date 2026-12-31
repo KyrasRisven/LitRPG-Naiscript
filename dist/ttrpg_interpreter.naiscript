@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.66
+version: 0.1.67
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798693623666
+updatedAt: 1798693818800
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798693623666
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.66';
-const MANIFEST_SCHEMA_VERSION = 15;
+const INTERPRETER_VERSION = '0.1.67';
+const MANIFEST_SCHEMA_VERSION = 16;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1441,6 +1441,18 @@ function mergeManifestPair(base                 , overlay                       
       };
       continue;
     }
+    if (k === 'storyStart') {
+      const bs = out.storyStart || {};
+      const os = v       ;
+      out.storyStart = {
+        ...bs,
+        ...cloneValue(os),
+        ...(Array.isArray(os.scenarios)
+          ? { scenarios: mergeKeyedArray(bs.scenarios || [], os.scenarios, 'id') }
+          : {}),
+      };
+      continue;
+    }
     if (k === 'observer') {
       const bo = out.observer || { trackedResources: [], extraJsonFields: {}, promptRules: [], doIntentCategories: [] };
       const oo = v       ;
@@ -2611,6 +2623,47 @@ function validateManifest(
     errors.push(e?.message || String(e));
   }
 
+  if (m.storyStart !== undefined) {
+    const ss = m.storyStart       ;
+    if (!ss || typeof ss !== 'object' || Array.isArray(ss)) {
+      errors.push('storyStart must be a plain object.');
+    } else {
+      const validModes = new Set(['ai_scene', 'editor_generate', 'manual']);
+      if (ss.defaultLaunchMode !== undefined && !validModes.has(ss.defaultLaunchMode)) {
+        errors.push(`storyStart.defaultLaunchMode '${ss.defaultLaunchMode}' must be one of ai_scene, editor_generate, manual.`);
+      }
+      const presetIds = new Set((m.actorGenerator?.presets || []).map((p) => p.id));
+      const encIds = new Set((m.actorGenerator?.encounterTemplates || []).map((e) => e.id));
+      const scenarios = Array.isArray(ss.scenarios) ? ss.scenarios : [];
+      const scenarioIds = new Set        ();
+      for (const sc of scenarios) {
+        if (!sc || typeof sc !== 'object' || !sc.id || typeof sc.id !== 'string' || !sc.id.trim()) {
+          errors.push('storyStart scenario must have a non-empty string id.');
+          continue;
+        }
+        if (!sc.label || typeof sc.label !== 'string' || !sc.label.trim()) {
+          errors.push(`storyStart scenario '${sc.id}' must have a non-empty string label.`);
+        }
+        scenarioIds.add(sc.id);
+        if (sc.sceneMode && m.sceneModes && Object.keys(m.sceneModes).length > 0 && !(sc.sceneMode in m.sceneModes)) {
+          errors.push(`storyStart scenario '${sc.id}' references unknown sceneMode '${sc.sceneMode}'.`);
+        }
+        if (Array.isArray(sc.spawnPresetIds) && presetIds.size > 0) {
+          for (const pid of sc.spawnPresetIds) {
+            if (!presetIds.has(pid)) {
+              errors.push(`storyStart scenario '${sc.id}' references unknown spawnPresetId '${pid}'.`);
+            }
+          }
+        }
+        if (sc.encounterTemplateId && encIds.size > 0 && !encIds.has(sc.encounterTemplateId)) {
+          errors.push(`storyStart scenario '${sc.id}' references unknown encounterTemplateId '${sc.encounterTemplateId}'.`);
+        }
+      }
+      if (ss.defaultScenarioId && scenarios.length > 0 && !scenarioIds.has(ss.defaultScenarioId)) {
+        errors.push(`storyStart.defaultScenarioId '${ss.defaultScenarioId}' not found in storyStart.scenarios.`);
+      }
+    }
+  }
   if (m.context && typeof m.context === 'object') {
     for (const bKey of ['omitMetaLabelsInMemory', 'useFullStatLabelsInMemory']         ) {
       if ((m.context       )[bKey] !== undefined && typeof (m.context       )[bKey] !== 'boolean') {
@@ -3890,6 +3943,7 @@ function createInitialStore(
         vars: {},
       };
     })(),
+    story: { started: false, dismissed: false },
     stage: {
       name: '',
       roundScale: compiled.manifest.resolution?.defaultRoundScale || Object.keys(compiled.manifest.resolution?.roundScales || {})[0] || '',
@@ -3908,6 +3962,7 @@ function createInitialStore(
       suggestedSceneMode: null,
       recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
+      documentEditMissing: false,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
@@ -3943,6 +3998,7 @@ function serializeStoreForStorage(store            )         {
     relationships: store.relationships,
     decks: store.decks,
     world: store.world,
+    story: store.story,
     stage: store.stage,
     ui: store.ui,
     log: store.log,
@@ -4148,6 +4204,19 @@ function deserializeStoreFromStorage(
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
     world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
+    story: parsed.story && typeof parsed.story === 'object'
+      ? {
+          started: Boolean(parsed.story.started),
+          dismissed: Boolean(parsed.story.dismissed),
+          ...(typeof parsed.story.scenarioId === 'string' ? { scenarioId: parsed.story.scenarioId } : {}),
+          ...(typeof parsed.story.scenarioLabel === 'string' ? { scenarioLabel: parsed.story.scenarioLabel } : {}),
+          ...(typeof parsed.story.premise === 'string' ? { premise: parsed.story.premise } : {}),
+          ...(parsed.story.launchMode === 'ai_scene' || parsed.story.launchMode === 'editor_generate' || parsed.story.launchMode === 'manual'
+            ? { launchMode: parsed.story.launchMode }
+            : {}),
+          ...(typeof parsed.story.startedAtMinutes === 'number' ? { startedAtMinutes: parsed.story.startedAtMinutes } : {}),
+        }
+      : { started: false, dismissed: false },
     stage: parsed.stage && typeof parsed.stage === 'object'
       ? {
           ...base.stage,
@@ -4178,6 +4247,7 @@ function deserializeStoreFromStorage(
               : null,
           recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
+          documentEditMissing: false,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,
@@ -16659,6 +16729,380 @@ function createAutoStopGuard(compiled                 )                         
   };
 }
 
+// ---- engine/storyStart.ts ----
+const FREEFORM_SCENARIO_ID = '__freeform__';
+function isStageRolled(compiled                 , store            )          {
+  if (!compiled.manifest.stage) return true;
+  if (store.stage.name && store.stage.name.trim().length > 0) return true;
+  for (const [k, v] of Object.entries(store.stage.fields || {})) {
+    if (k.startsWith('_')) continue;
+    if (v !== undefined && v !== null && String(v).trim() !== '' && !(Array.isArray(v) && v.length === 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+function getStoryStartScenarios(compiled                 )                          {
+  const list = compiled.manifest.storyStart?.scenarios;
+  return Array.isArray(list) ? list : [];
+}
+function getStoryStartScenarioById(
+  compiled                 ,
+  scenarioId
+)                                    {
+  if (!scenarioId || scenarioId === FREEFORM_SCENARIO_ID) return undefined;
+  const q = String(scenarioId).trim().toLowerCase();
+  const list = getStoryStartScenarios(compiled);
+  return list.find((s) => s.id.toLowerCase() === q || s.label.toLowerCase() === q);
+}
+function getStoryStartReadiness(
+  compiled                 ,
+  store
+)                      {
+  const actor = store.actors[store.activeActorId];
+  const chargenSteps = compiled.manifest.chargen || [];
+  const scenarios = getStoryStartScenarios(compiled);
+  return {
+    hasActor: Boolean(actor),
+    chargenDone: Boolean(actor && (actor.flags?.chargenComplete || chargenSteps.length === 0)),
+    stageRolled: isStageRolled(compiled, store),
+    castCount: Object.keys(store.actors).length,
+    hasStage: Boolean(compiled.manifest.stage),
+    hasWeather: Boolean(compiled.manifest.stage?.worldWeatherTableId),
+    hasScenarios: scenarios.length > 0,
+  };
+}
+function createStoryStartDraft(
+  compiled                 ,
+  _store            ,
+  overrides                           = {}
+)                  {
+  const cfg = compiled.manifest.storyStart;
+  const scenarios = getStoryStartScenarios(compiled);
+  const defaultScenarioId =
+    (cfg?.defaultScenarioId && scenarios.some((s) => s.id === cfg.defaultScenarioId)
+      ? cfg.defaultScenarioId
+      : scenarios[0]?.id) || FREEFORM_SCENARIO_ID;
+  const chosenScenario = getStoryStartScenarioById(compiled, overrides.scenarioId || defaultScenarioId);
+  const hasCastSpawn = Boolean(
+    chosenScenario && ((chosenScenario.spawnPresetIds?.length || 0) > 0 || chosenScenario.encounterTemplateId)
+  );
+  return {
+    step: 'setup',
+    scenarioId: defaultScenarioId,
+    launchMode: cfg?.defaultLaunchMode || 'ai_scene',
+    premise: '',
+    autoRollStage: cfg?.autoRollStage !== false,
+    autoRollWeather: cfg?.autoRollWeather !== false,
+    spawnCast: hasCastSpawn,
+    scenarioPage: 0,
+    draftProse: '',
+    usedFallback: false,
+    error: '',
+    ...overrides,
+  };
+}
+async function prepareStoryWorldAndCast(
+  compiled                 ,
+  store            ,
+  opts
+
+    = {}
+)
+
+   {
+  const rng = opts.rng ?? createRng();
+
+  // 1. Ensure active actor exists
+  if (!store.actors[store.activeActorId]) {
+    const roles = compiled.manifest.ui?.actorCreateRoles || [];
+    const role =
+      roles[0] ||
+      compiled.manifest.companionSync?.castDefaultRole ||
+      Object.keys(compiled.manifest.roles || {})[0] ||
+      '';
+    const id = `${role || 'actor'}_1`;
+    const defaultName = compiled.manifest.roles?.[role]?.defaultName || 'Character';
+    store.actors[id] = createInitialActor(compiled, id, defaultName, { role, playerControlled: true });
+    store.activeActorId = id;
+  }
+
+  const scenario = getStoryStartScenarioById(compiled, opts.scenarioId);
+  const spawnedNames           = [];
+
+  // 2. Stage roll / overrides
+  if (compiled.manifest.stage) {
+    const shouldRollStage =
+      Boolean(scenario?.stageOverrides) ||
+      scenario?.rollStage === true ||
+      (opts.autoRollStage !== false && !isStageRolled(compiled, store));
+    if (shouldRollStage) {
+      await generateStage(compiled, store, {
+        name: scenario?.stageName,
+        overrides: scenario?.stageOverrides,
+        resetTracks: false,
+        rng,
+        readShard: opts.readShard,
+      });
+    } else if (scenario?.stageName) {
+      setStageName(store, scenario.stageName);
+    }
+  }
+
+  // 3. World & weather overrides / roll
+  if (scenario?.worldOverrides) {
+    const wo = scenario.worldOverrides;
+    if (typeof wo.day === 'number') store.world.day = wo.day;
+    if (typeof wo.month === 'number') store.world.month = wo.month;
+    if (typeof wo.timeMinutes === 'number') store.world.timeMinutes = wo.timeMinutes;
+    if (typeof wo.period === 'string' && wo.period.trim()) store.world.period = wo.period.trim();
+    if (typeof wo.weather === 'string' && wo.weather.trim()) store.world.weather = wo.weather.trim();
+  }
+  if (scenario?.weather) {
+    store.world.weather = scenario.weather;
+  } else if (compiled.manifest.stage?.worldWeatherTableId) {
+    const initWeather = compiled.manifest.stage.initialWorld?.weather;
+    const isDefaultWeather =
+      !store.world.weather ||
+      store.world.weather === 'clear' ||
+      (initWeather !== undefined && store.world.weather === initWeather);
+    const shouldRollWeather =
+      scenario?.rollWeather === true ||
+      (opts.autoRollWeather !== false && isDefaultWeather);
+    if (shouldRollWeather) {
+      await rollWorldWeather(compiled, store, { rng, readShard: opts.readShard });
+    }
+  }
+
+  // 4. Supporting cast / encounter spawns (idempotent per scenarioId)
+  if (opts.spawnCast !== false && scenario) {
+    const alreadyStartedThis =
+      Boolean(store.story?.started) && store.story?.scenarioId === scenario.id;
+    if (scenario.encounterTemplateId && !alreadyStartedThis) {
+      const enc = spawnEncounter(compiled, store, scenario.encounterTemplateId, { rng });
+      if (enc.ok) {
+        for (const a of enc.spawned) {
+          a.flags.storyStartScenarioId = scenario.id;
+          spawnedNames.push(a.name);
+        }
+      }
+    }
+    if (Array.isArray(scenario.spawnPresetIds) && scenario.spawnPresetIds.length > 0) {
+      const presets = compiled.manifest.actorGenerator?.presets || [];
+      for (const presetId of scenario.spawnPresetIds) {
+        const exists = Object.values(store.actors).some(
+          (a) =>
+            a.flags?.storyStartScenarioId === scenario.id &&
+            a.flags?.spawnedFromPreset === presetId
+        );
+        if (exists) continue;
+        const preset = presets.find((p) => p.id === presetId);
+        if (!preset) continue;
+        const gen = generateActorFromSpec(compiled, store, applyPresetToSpec(preset), {
+          rng,
+          commit: true,
+          switchTo: false,
+        });
+        gen.actor.flags.storyStartScenarioId = scenario.id;
+        gen.actor.flags.spawnedFromPreset = presetId;
+        spawnedNames.push(gen.actor.name);
+      }
+    }
+  }
+
+  // 5. Scene mode & turn tracker
+  if (scenario?.sceneMode && compiled.manifest.sceneModes?.[scenario.sceneMode]) {
+    setSceneMode(compiled, store, scenario.sceneMode, { rng });
+  }
+  if (scenario?.startTurns === true && !store.turns?.active && Object.keys(store.actors).length > 0) {
+    startTurnTracker(compiled, store, { rng });
+  }
+
+  // 6. Scenario onStart actions & onStoryStart global hook
+  const activeActor = store.actors[store.activeActorId];
+  const computed = activeActor ? getActorComputed(compiled, store, activeActor.id) : null;
+  const hookCtx                      = {
+    actor: activeActor,
+    self: activeActor,
+    attr: computed?.attr || {},
+    mod: computed?.mod || {},
+    derived: computed?.derived || {},
+    res: activeActor?.res || {},
+    resMax: activeActor?.resMax || {},
+    world: store.world,
+    stage: store.stage,
+    scenarioId: scenario?.id || FREEFORM_SCENARIO_ID,
+  };
+  if (Array.isArray(scenario?.onStart) && scenario .onStart.length > 0) {
+    executeHookActions(compiled, store, scenario .onStart, hookCtx, { rng, applyResourceDelta });
+  }
+  dispatchHooks(compiled, store, 'onStoryStart', hookCtx, { rng, applyResourceDelta });
+
+  // 7. Primed opening cue
+  const tplCtx = buildPromptTemplateContext(compiled, store, {
+    vars: {
+      scenario: {
+        id: scenario?.id || FREEFORM_SCENARIO_ID,
+        label: scenario?.label || 'Freeform',
+        summary: scenario?.summary || '',
+      },
+      premise: String(opts.premise || '').trim(),
+    },
+  });
+  const stageSummary = formatStageSummary(compiled, store);
+  const rawCue =
+    String(opts.premise || '').trim() ||
+    scenario?.primedCue ||
+    scenario?.summary ||
+    (activeActor
+      ? `Opening scene in ${store.stage.name || compiled.manifest.stage?.label || 'the scene'} with ${activeActor.name}.`
+      : '');
+  const primedCue = rawCue ? renderPromptTemplate(rawCue, tplCtx).trim() : '';
+  if (primedCue) store.ui.primedCue = primedCue;
+
+  // 8. Persist story started flag
+  store.story = {
+    started: true,
+    dismissed: false,
+    scenarioId: scenario?.id || FREEFORM_SCENARIO_ID,
+    scenarioLabel: scenario?.label || 'Freeform',
+    premise: String(opts.premise || '').trim(),
+    launchMode: opts.launchMode || 'manual',
+    startedAtMinutes: store.world.timeMinutes,
+  };
+  store.stateRev++;
+
+  const parts = [`Started: ${store.story.scenarioLabel}`];
+  if (compiled.manifest.stage && store.stage.name) parts.push(`Stage: ${store.stage.name}`);
+  if (spawnedNames.length > 0) parts.push(`Cast: +${spawnedNames.join(', ')}`);
+  return {
+    ok: true,
+    scenario,
+    spawnedNames,
+    stageSummary,
+    primedCue,
+    summary: parts.join(' · '),
+  };
+}
+function buildOpeningScenePrompt(
+  compiled                 ,
+  store            ,
+  opts                                            = {}
+)                                                                        {
+  const cfg = compiled.manifest.storyStart;
+  const scenario = getStoryStartScenarioById(compiled, opts.scenarioId || store.story?.scenarioId);
+  const actor = store.actors[store.activeActorId];
+  const view = projectStorytellerView(compiled, store);
+  const tplCtx = buildPromptTemplateContext(compiled, store, {
+    vars: {
+      scenario: {
+        id: scenario?.id || FREEFORM_SCENARIO_ID,
+        label: scenario?.label || 'Freeform',
+        summary: scenario?.summary || '',
+        openingPrompt: scenario?.openingPrompt || '',
+      },
+      premise: String(opts.premise ?? store.story?.premise ?? '').trim(),
+    },
+  });
+
+  let systemPrompt = '';
+  if (cfg?.openingSystemPrompt?.trim()) {
+    systemPrompt = renderPromptTemplate(cfg.openingSystemPrompt, tplCtx).trim();
+  } else {
+    const ssPrompt = resolveAiPrompt(compiled, store, 'story_start');
+    if (ssPrompt.found) {
+      systemPrompt = ssPrompt.systemPrompt;
+    } else {
+      const stPrompt = resolveAiPrompt(compiled, store, 'storyteller');
+      systemPrompt = stPrompt.found
+        ? `${stPrompt.systemPrompt}\n\nWrite a vivid 2-3 paragraph opening scene to begin the story.`
+        : 'You are an immersive interactive-fiction storyteller. Write a vivid 2-3 paragraph opening scene to begin the story.';
+    }
+  }
+
+  const guardrails           = [
+    'Pure immersive prose only. Do NOT include stat numbers, dice rolls, markdown headings, JSON, or [System: ...] boxes.',
+  ];
+  if (actor?.playerControlled) {
+    guardrails.push(
+      `Do NOT write actions, decisions, or dialogue for ${actor.name} (player-controlled); end on an inviting hook for the player to act.`
+    );
+  }
+  if (view.safetyLines.length > 0) {
+    guardrails.push(`Hard Lines (NEVER depict): ${view.safetyLines.join('; ')}.`);
+  }
+  if (view.safetyVeils.length > 0) {
+    guardrails.push(`Veils (fade-to-black): ${view.safetyVeils.join('; ')}.`);
+  }
+  systemPrompt = `${systemPrompt}\n${guardrails.join(' ')}`.trim();
+
+  const userLines           = [`Ruleset: ${compiled.manifest.name}`];
+  if (compiled.manifest.context?.genreCue) userLines.push(`Tone: ${compiled.manifest.context.genreCue}`);
+  const activeMode = getActiveSceneMode(compiled, store);
+  if (activeMode) userLines.push(`Scene Mode: ${activeMode.def.label}`);
+  if (actor) {
+    userLines.push(`Protagonist: ${summarizeActor(actor, compiled, store)}`);
+    const app = buildCharacterAppearance(compiled, store, { actorId: actor.id });
+    if (app.prose) userLines.push(`Appearance: ${app.prose}`);
+  }
+  const others = Object.values(store.actors).filter((a) => a.id !== actor?.id && a.inScene);
+  if (others.length > 0) {
+    userLines.push(
+      `Other Characters Present: ${others
+        .slice(0, 6)
+        .map((a) => `${a.name} (${getRoleLabel(compiled, a.role)})`)
+        .join(', ')}`
+    );
+  }
+  if (compiled.manifest.stage) {
+    userLines.push(`Stage: ${formatStageSummary(compiled, store)}`);
+  }
+  userLines.push(`World: Day ${store.world.day}, ${store.world.period}, Weather: ${store.world.weather}`);
+  if (scenario) {
+    userLines.push(`Scenario: ${scenario.label}${scenario.summary ? ` — ${scenario.summary}` : ''}`);
+    if (scenario.openingPrompt) {
+      userLines.push(`Opening Beat: ${renderPromptTemplate(scenario.openingPrompt, tplCtx)}`);
+    }
+  }
+  const premise = String(opts.premise ?? store.story?.premise ?? '').trim();
+  if (premise) {
+    userLines.push(`Custom Premise: ${premise}`);
+  }
+
+  const userPrompt = cfg?.openingUserPromptTemplate?.trim()
+    ? renderPromptTemplate(cfg.openingUserPromptTemplate, tplCtx).trim()
+    : userLines.join('\n');
+
+  let fallbackStarter = '';
+  if (scenario?.openingProseTemplate?.trim()) {
+    fallbackStarter = renderPromptTemplate(scenario.openingProseTemplate, tplCtx).trim();
+  } else {
+    const place = store.stage.name || compiled.manifest.stage?.label || 'the scene';
+    const who = actor?.name || 'The traveler';
+    const weatherBit = store.world.weather ? ` under ${store.world.weather.toLowerCase()} skies` : '';
+    const castBit =
+      others.length > 0
+        ? ` Nearby, ${others.map((o) => o.name).join(' and ')} ${others.length === 1 ? 'waits' : 'wait'} in the unfolding moment.`
+        : '';
+    const hookBit = premise
+      ? ` ${premise}`
+      : scenario?.summary
+        ? ` ${scenario.summary}`
+        : ' The quiet hangs taut, waiting for the first move.';
+    fallbackStarter = `Day ${store.world.day}, ${store.world.period}${weatherBit}: ${who} arrives at ${place}.${castBit}${hookBit}`;
+  }
+
+  return { systemPrompt, userPrompt, fallbackStarter };
+}
+function cleanOpeningSceneOutput(rawText        )         {
+  let s = String(rawText ?? '').trim();
+  if (!s) return '';
+  s = s.replace(/^```(?:[a-zA-Z0-9_-]+)?\s*\r?\n?/, '').replace(/\r?\n?```\s*$/, '').trim();
+  s = s.replace(/^\*{0,2}opening\s+scene\s*:?\*{0,2}\s*\r?\n+/i, '').trim();
+  s = s.replace(/\[System:[^\]]*\]/gi, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return s;
+}
+
 // ---- ui/primitives.ts ----
 const UI_THEME = {
   primaryBtn: { backgroundColor: 'textHeadings', color: 'bg0', fontWeight: '600', borderRadius: '4px' },
@@ -16835,7 +17279,161 @@ function renderCostumePicker(
     ),
   ];
 }
+function renderStoryStartModal(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)        {
+  const pd = store.ui.pendingDecision;
+  const draft = pd?.draft || {};
+  const actor = store.actors[store.activeActorId];
+  const readiness = getStoryStartReadiness(compiled, store);
+
+  if (draft.step === 'preview') {
+    const title = draft.usedFallback ? 'OPENING SCENE PREVIEW (Template)' : 'OPENING SCENE PREVIEW';
+    return [
+      uiBox(
+        [
+          uiText(title, { fontSize: UI_FONT.base, fontWeight: '600' }),
+          uiText(String(draft.draftProse || '(Empty preview)'), { fontSize: UI_FONT.xs, marginTop: '2px' }),
+          uiRow(
+            [
+              uiBtn('Append to Story', () => actions.onStoryStartAppend?.(false), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+              uiBtn('Append & Send', () => actions.onStoryStartAppend?.(true), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+            ],
+            { marginTop: '4px' }
+          ),
+          uiRow(
+            [
+              uiBtn('Reroll', () => actions.onStoryStartDraftAi?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }),
+              uiBtn('Copy', () => actions.onStoryStartCopyDraft?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Back', () => actions.onStoryStartBack?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Close', () => actions.onStoryStartCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      ),
+    ];
+  }
+
+  const scenarios = getStoryStartScenarios(compiled);
+  const allChoices                                                         = [
+    ...scenarios.map((s) => ({ id: s.id, label: s.label, summary: s.summary })),
+    { id: FREEFORM_SCENARIO_ID, label: 'Freeform', summary: 'Open-ended start using your own premise.' },
+  ];
+  const pageSize = 4;
+  const totalPages = Math.max(1, Math.ceil(allChoices.length / pageSize));
+  const curPage = Math.max(0, Math.min(Number(draft.scenarioPage) || 0, totalPages - 1));
+  const pageItems = allChoices.slice(curPage * pageSize, (curPage + 1) * pageSize);
+  const selectedId = draft.scenarioId || allChoices[0]?.id || FREEFORM_SCENARIO_ID;
+  const selectedSc = getStoryStartScenarioById(compiled, selectedId);
+  const selectedMeta = allChoices.find((c) => c.id === selectedId) || allChoices[0];
+  const hasSpawn = Boolean(selectedSc && ((selectedSc.spawnPresetIds?.length || 0) > 0 || selectedSc.encounterTemplateId));
+
+  const scBtns = pageItems.map((c) =>
+    uiBtn(c.label.slice(0, 18), () => actions.onStoryStartSelectScenario?.(c.id), {
+      ...(c.id === selectedId ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      flex: '1',
+      fontSize: UI_FONT.xxs,
+      padding: '2px 4px',
+    })
+  );
+
+  const toggleBtns        = [];
+  if (readiness.hasStage) {
+    toggleBtns.push(
+      uiBtn(`Stage:${draft.autoRollStage !== false ? 'Auto' : 'Keep'}`, () => actions.onStoryStartField?.('autoRollStage', draft.autoRollStage === false), {
+        ...(draft.autoRollStage !== false ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  if (readiness.hasWeather) {
+    toggleBtns.push(
+      uiBtn(`Wth:${draft.autoRollWeather !== false ? 'Auto' : 'Keep'}`, () => actions.onStoryStartField?.('autoRollWeather', draft.autoRollWeather === false), {
+        ...(draft.autoRollWeather !== false ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  if (hasSpawn) {
+    toggleBtns.push(
+      uiBtn(`Cast:${draft.spawnCast !== false ? 'Spawn' : 'Solo'}`, () => actions.onStoryStartField?.('spawnCast', draft.spawnCast === false), {
+        ...(draft.spawnCast !== false ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  toggleBtns.push(
+    uiBtn(`Obs:${store.ui.observerEnabled ? 'On' : 'Off'}`, () => actions.onToggleObserver?.(), {
+      ...(store.ui.observerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      flex: '1',
+      fontSize: UI_FONT.xxs,
+      padding: '1px 3px',
+    })
+  );
+
+  return [
+    uiBox(
+      [
+        uiText(`START STORY · ${compiled.manifest.name}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText(
+          `Char: ${actor ? `${actor.name} ✓` : 'Auto'} · Stage: ${readiness.stageRolled ? `${store.stage.name || 'Rolled'} ✓` : 'Auto-roll'} · Cast: ${readiness.castCount}`,
+          { fontSize: UI_FONT.xxs, opacity: '0.88' }
+        ),
+        ...chunkRows(scBtns, 2),
+        ...(totalPages > 1
+          ? [
+              uiRow(
+                [
+                  uiBtn('◀', () => actions.onStoryStartField?.('scenarioPage', Math.max(0, curPage - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+                  uiText(`${curPage + 1}/${totalPages}`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+                  uiBtn('▶', () => actions.onStoryStartField?.('scenarioPage', Math.min(totalPages - 1, curPage + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+                ],
+                { alignItems: 'center', marginTop: '1px' }
+              ),
+            ]
+          : []),
+        ...(selectedMeta?.summary ? [uiText(selectedMeta.summary, { fontSize: UI_FONT.xxs, opacity: '0.9', marginTop: '1px' })] : []),
+        {
+          type: 'textInput',
+          placeholder: 'Optional opening hook or custom premise...',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v        ) => actions.onStoryStartField?.('premise', v),
+        },
+        uiRow(toggleBtns, { marginTop: '2px' }),
+        uiRow(
+          [
+            uiBtn('Draft AI Opening', () => actions.onStoryStartDraftAi?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+            uiBtn('Prime & Send', () => actions.onStoryStartEditorGenerate?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+        uiRow(
+          [
+            uiBtn('Manual Start', () => actions.onStoryStartManual?.(false), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            uiBtn('Copy Starter', () => actions.onStoryStartManual?.(true), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            uiBtn('Cancel', () => actions.onStoryStartCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+          ],
+          { marginTop: '2px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
+}
 function renderPlayTab(compiled                 , store            , actions                      = {})        {
+  if (store.ui.pendingDecision?.kind === 'story_start') {
+    return renderStoryStartModal(compiled, store, actions);
+  }
   const actor = store.actors[store.activeActorId];
   if (!actor) {
     const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
@@ -17295,8 +17893,40 @@ function renderPlayTab(compiled                 , store            , actions    
     return recent.length > 0 ? [uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: UI_FONT.base, opacity: '0.85' })))] : [];
   };
 
+  const renderStartStoryBanner = ()        => {
+    if (
+      compiled.id === 'unloaded' ||
+      compiled.manifest.storyStart?.enabled === false ||
+      store.story?.started ||
+      store.story?.dismissed ||
+      store.ui.pendingDecision
+    ) {
+      return [];
+    }
+    const rd = getStoryStartReadiness(compiled, store);
+    return [
+      uiBox(
+        [
+          uiText(
+            `Start Story · ${actor.name} · Stage ${rd.stageRolled ? '✓' : 'Unrolled'} · Cast ${rd.castCount}`,
+            { fontSize: UI_FONT.xs, fontWeight: '600' }
+          ),
+          uiRow(
+            [
+              uiBtn('Start Story', () => actions.onOpenStoryStart?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Quick Start', () => actions.onQuickStartStory?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Skip', () => actions.onDismissStoryStart?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      ),
+    ];
+  };
+
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out        = [...renderCostumePicker(compiled, store, actions)];
+  const out        = [...renderCostumePicker(compiled, store, actions), ...renderStartStoryBanner()];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
@@ -17834,6 +18464,34 @@ function renderSheetTab(compiled                 , store            , actions   
       ...chargenBtns,
     ])
   );
+
+  if (
+    compiled.id !== 'unloaded' &&
+    compiled.manifest.storyStart?.enabled !== false &&
+    !store.story?.started &&
+    !store.story?.dismissed &&
+    !store.ui.pendingDecision &&
+    (actor.flags?.chargenComplete || (compiled.manifest.chargen?.length || 0) === 0)
+  ) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('Character ready! Start your story →', { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+              uiBtn('Start Story', () => actions.onOpenStoryStart?.(), {
+                ...UI_THEME.primaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '2px 6px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
 
   // Active Chargen Wizard Card (paginated options + bounded manual numeric inputs + multi-pick)
   const pd = store.ui.pendingDecision;
@@ -18856,6 +19514,9 @@ function renderSystemTab(compiled                 , store            , actions  
         uiBtn('Plan AI Turn', () => actions.onRunAiPlanner?.(), UI_THEME.accentBtn),
       ], { marginTop: '3px' }),
       uiRow([
+        ...(compiled.id !== 'unloaded' && compiled.manifest.storyStart?.enabled !== false
+          ? [uiBtn('Start Story', () => actions.onOpenStoryStart?.(), { ...UI_THEME.primaryBtn, flex: '1' })]
+          : []),
         uiBtn(`Homebrew Studio (${customCount})`, () => actions.onHomebrewOpen?.(), { ...UI_THEME.accentBtn, flex: '1' }),
       ], { marginTop: '3px' }),
     ]),
@@ -19489,6 +20150,86 @@ async function runSlashCommand(
       return { ok: false, message: 'AI Story Extract unavailable in this context.' };
     }
     return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
+  }
+
+  if (low === '/start' || low.startsWith('/start ')) {
+    const rest = cmd.slice(6).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = {
+        kind: 'story_start',
+        prompt: 'Start Story',
+        draft: createStoryStartDraft(compiled, store),
+      };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Start Story setup card.' };
+    }
+    if (restLow === 'list') {
+      const sc = getStoryStartScenarios(compiled);
+      const list = sc.length > 0
+        ? sc.map((s) => `${s.id} (${s.label})`).join(', ') + ', freeform'
+        : 'freeform (no manifest scenarios configured)';
+      return { ok: true, message: `Story start scenarios: ${list}` };
+    }
+    if (restLow === 'skip') {
+      store.story = { ...(store.story || { started: false }), dismissed: true };
+      if (store.ui.pendingDecision?.kind === 'story_start') store.ui.pendingDecision = null;
+      store.stateRev++;
+      return { ok: true, message: 'Dismissed Start Story banner.' };
+    }
+    if (restLow.startsWith('quick')) {
+      const scId = rest.slice(5).trim() || undefined;
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'manual',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      store.ui.activeTab = 'play';
+      return { ok: prep.ok, message: prep.summary };
+    }
+    if (restLow.startsWith('ai')) {
+      const tail = rest.slice(2).trim();
+      const firstSp = tail.indexOf(' ');
+      const scId = firstSp > 0 ? tail.slice(0, firstSp).trim() : (tail || undefined);
+      const premise = firstSp > 0 ? tail.slice(firstSp + 1).trim() : '';
+      if (typeof deps.onStartStoryAi === 'function') {
+        return await deps.onStartStoryAi({ scenarioId: scId, premise, autoRollStage: true, autoRollWeather: true, spawnCast: true });
+      }
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        premise,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'ai_scene',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      const built = buildOpeningScenePrompt(compiled, store, { scenarioId: scId, premise });
+      return { ok: prep.ok, message: `${prep.summary} — ${built.fallbackStarter}` };
+    }
+    if (restLow.startsWith('generate')) {
+      const scId = rest.slice(8).trim() || undefined;
+      if (typeof deps.onStartStoryEditorGenerate === 'function') {
+        return await deps.onStartStoryEditorGenerate({ scenarioId: scId, autoRollStage: true, autoRollWeather: true, spawnCast: true });
+      }
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'editor_generate',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      return { ok: prep.ok, message: `${prep.summary} — Memory & Author's Note primed.` };
+    }
+    return { ok: false, message: 'Usage: /start [list|quick [scenarioId]|ai [scenarioId] [premise]|generate [scenarioId]|skip]' };
   }
 
   if (low === '/chargen' || low.startsWith('/chargen ')) {
@@ -21632,7 +22373,9 @@ async function registerInterpreterHost(
   let plannerRunning = false;
   let homebrewRunning = false;
   let actorGenRunning = false;
+  let storyStartRunning = false;
   let storyEditPrompted = false;
+  let documentEditPrompted = false;
   const charLbSyncCache = new Map                ();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
@@ -21938,8 +22681,8 @@ async function registerInterpreterHost(
     actorGenRunning = true;
     try {
       let storyExcerpt = '';
-      if (opts.extractFromStory && typeof hostApi?.v1?.document?.get === 'function') {
-        const docText = String((await hostApi.v1.document.get()) || '');
+      if (opts.extractFromStory) {
+        const docText = await readDocumentText();
         storyExcerpt = docText.slice(-1500).trim();
       }
       if (!opts.concept?.trim() && !storyExcerpt) {
@@ -21999,6 +22742,208 @@ async function registerInterpreterHost(
     }
   }
 
+  async function readDocumentText()                  {
+    try {
+      if (typeof hostApi?.v1?.document?.scan === 'function') {
+        const sections = await hostApi.v1.document.scan();
+        if (Array.isArray(sections)) {
+          return sections.map((s     ) => String(s?.text ?? '')).join('\n');
+        }
+      }
+      if (typeof hostApi?.v1?.document?.get === 'function') {
+        return String((await hostApi.v1.document.get()) || '');
+      }
+    } catch (e     ) {
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to read document:', e?.message || e);
+    }
+    return '';
+  }
+
+  async function ensureDocumentEditPermission(opts                            = {})                   {
+    if (typeof hostApi?.v1?.permissions?.has === 'function') {
+      let allowed = Boolean(await hostApi.v1.permissions.has('documentEdit'));
+      if (!allowed && (opts.interactive || !documentEditPrompted) && typeof hostApi?.v1?.permissions?.request === 'function') {
+        documentEditPrompted = true;
+        allowed = Boolean(
+          await hostApi.v1.permissions.request(
+            'documentEdit',
+            'Append the generated opening scene directly into your story document.'
+          )
+        );
+      }
+      store.ui.documentEditMissing = !allowed;
+      return allowed;
+    }
+    store.ui.documentEditMissing = false;
+    return true;
+  }
+
+  async function appendToStoryDocument(text        )                                            {
+    const clean = String(text ?? '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    const allowed = await ensureDocumentEditPermission({ interactive: true });
+    if (!allowed) return { ok: false, reason: 'permission_denied' };
+    try {
+      if (typeof hostApi?.v1?.document?.append === 'function') {
+        await hostApi.v1.document.append(clean);
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      if (typeof hostApi?.v1?.document?.appendParagraph === 'function') {
+        await hostApi.v1.document.appendParagraph({ text: clean });
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      if (typeof hostApi?.v1?.document?.set === 'function') {
+        const cur = await readDocumentText();
+        await hostApi.v1.document.set(cur.trim() ? `${cur.trimEnd()}\n\n${clean}` : clean);
+        store.ui.documentEditMissing = false;
+        return { ok: true };
+      }
+      return { ok: false, reason: 'unavailable' };
+    } catch (e     ) {
+      const msg = e?.message || String(e);
+      if (/permission|documentEdit|denied/i.test(msg)) store.ui.documentEditMissing = true;
+      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to append to document:', msg);
+      return { ok: false, reason: msg };
+    }
+  }
+
+  async function triggerEditorGenerate()                                            {
+    if (typeof hostApi?.v1?.editor?.generate === 'function') {
+      try {
+        await hostApi.v1.editor.generate();
+        return { ok: true };
+      } catch (e     ) {
+        const msg = e?.message || String(e);
+        hostApi.v1.error?.('[LitRPG-Naiscript] Failed to trigger editor.generate:', msg);
+        return { ok: false, reason: msg };
+      }
+    }
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  async function runStoryStartAiDraft(opts
+
+   )                                            {
+    if (storyStartRunning) return { ok: false, message: 'Opening scene draft already running.' };
+    storyStartRunning = true;
+    try {
+      pushSnapshot(store);
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        ...opts,
+        launchMode: 'ai_scene',
+        readShard,
+      });
+      await persistStore();
+      await syncMemoryAndAn({ interactive: true });
+      const { systemPrompt, userPrompt, fallbackStarter } = buildOpeningScenePrompt(compiled, store, {
+        scenarioId: opts.scenarioId,
+        premise: opts.premise,
+      });
+      let draftProse = fallbackStarter;
+      let usedFallback = true;
+      if (typeof hostApi?.v1?.generate === 'function') {
+        try {
+          const cfg = compiled.manifest.storyStart;
+          const model = cfg?.aiModel || compiled.manifest.observer?.model || 'glm-4-6';
+          const resp = await hostApi.v1.generate(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            {
+              model,
+              temperature: cfg?.aiTemperature ?? 0.75,
+              max_tokens: cfg?.aiMaxTokens ?? 420,
+            }
+          );
+          const cleaned = cleanOpeningSceneOutput(extractGenerateText(resp));
+          if (cleaned) {
+            draftProse = cleaned;
+            usedFallback = false;
+          }
+        } catch (e     ) {
+          hostApi.v1.error?.('[LitRPG-Naiscript] Story Start AI draft error (using fallback):', e?.message || e);
+        }
+      }
+      const nextDraft = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      nextDraft.step = 'preview';
+      nextDraft.scenarioId = opts.scenarioId || store.story?.scenarioId || nextDraft.scenarioId;
+      nextDraft.premise = opts.premise ?? nextDraft.premise;
+      nextDraft.draftProse = draftProse;
+      nextDraft.usedFallback = usedFallback;
+      nextDraft.error = '';
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = { kind: 'story_start', prompt: 'Opening Scene Preview', draft: nextDraft };
+      store.stateRev++;
+      appendLog(store, prep.summary);
+      await persistStore();
+      await dispatcher.requestUpdate();
+      return {
+        ok: true,
+        message: usedFallback
+          ? `${prep.summary} — prepared starter preview (AI unavailable, using template).`
+          : `${prep.summary} — AI opening scene ready to review!`,
+      };
+    } finally {
+      storyStartRunning = false;
+    }
+  }
+
+  async function runStoryStartEditorGenerate(opts
+
+   )                                            {
+    pushSnapshot(store);
+    const prep = await prepareStoryWorldAndCast(compiled, store, {
+      ...opts,
+      launchMode: 'editor_generate',
+      readShard,
+    });
+    store.ui.pendingDecision = null;
+    store.ui.activeTab = 'play';
+    appendLog(store, prep.summary);
+    await persistStore();
+    await syncMemoryAndAn({ interactive: true });
+    await dispatcher.requestUpdate();
+    const genRes = await triggerEditorGenerate();
+    if (genRes.ok) {
+      return { ok: true, message: `${prep.summary} — generating opening in editor!` };
+    }
+    return {
+      ok: true,
+      message: `${prep.summary} — Memory & Author's Note primed; click Send in the editor to begin.`,
+    };
+  }
+
+  async function runStoryStartManual(opts
+
+   )                                            {
+    pushSnapshot(store);
+    const prep = await prepareStoryWorldAndCast(compiled, store, {
+      ...opts,
+      launchMode: 'manual',
+      readShard,
+    });
+    store.ui.pendingDecision = null;
+    store.ui.activeTab = 'play';
+    appendLog(store, prep.summary);
+    await persistStore();
+    await syncMemoryAndAn({ interactive: true });
+    await dispatcher.requestUpdate();
+    if (opts.copyPrompt) {
+      const built = buildOpeningScenePrompt(compiled, store, {
+        scenarioId: opts.scenarioId,
+        premise: opts.premise,
+      });
+      await copyTextWithPermission(built.fallbackStarter, 'Starter opening');
+      return { ok: true, message: `${prep.summary} — Memory/AN synced & starter copied!` };
+    }
+    return { ok: true, message: `${prep.summary} — Memory & Author's Note synced.` };
+  }
+
   async function copyTextWithPermission(text        , label        )                                            {
     try {
       if (typeof hostApi?.v1?.permissions?.has === 'function') {
@@ -22036,8 +22981,8 @@ async function registerInterpreterHost(
     try {
       let passage = typeof passageOverride === 'string' ? passageOverride.trim() : '';
       let prevContext = '';
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        const docText = String((await hostApi.v1.document.get()) || '');
+      const docText = await readDocumentText();
+      if (docText) {
         if (!passage) {
           passage = docText.slice(-1200).trim();
           prevContext = docText.slice(-2400, -1200).trim();
@@ -22123,10 +23068,7 @@ async function registerInterpreterHost(
     }
     plannerRunning = true;
     try {
-      let recentStory = '';
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        recentStory = String((await hostApi.v1.document.get()) || '').slice(-1200).trim();
-      }
+      const recentStory = (await readDocumentText()).slice(-1200).trim();
       if (typeof hostApi?.v1?.generate === 'function') {
         const { systemPrompt, userPrompt, eligible } = buildAiPlannerPrompt(compiled, store, actor.id, recentStory);
         if (eligible.length > 0 || lockInfo.forceActionId) {
@@ -23295,6 +24237,148 @@ async function registerInterpreterHost(
       cancelChargenWizard(store);
       await commitMutation(false);
     },
+    onOpenStoryStart: async () => {
+      const draft = createStoryStartDraft(compiled, store);
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = { kind: 'story_start', prompt: 'Start Story', draft };
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onDismissStoryStart: async () => {
+      store.story = { ...(store.story || { started: false }), dismissed: true };
+      if (store.ui.pendingDecision?.kind === 'story_start') {
+        store.ui.pendingDecision = null;
+      }
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartSelectScenario: async (scenarioId        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft.scenarioId = scenarioId;
+      const sc = getStoryStartScenarioById(compiled, scenarioId);
+      pd.draft.spawnCast = Boolean(sc && ((sc.spawnPresetIds?.length || 0) > 0 || sc.encounterTemplateId));
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartField: async (key        , value     ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft[key] = value;
+      if (key !== 'premise') {
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
+    onStoryStartDraftAi: async () => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartAiDraft({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartEditorGenerate: async () => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartEditorGenerate({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartManual: async (copyPrompt = false) => {
+      const d = store.ui.pendingDecision?.kind === 'story_start'
+        ? store.ui.pendingDecision.draft
+        : createStoryStartDraft(compiled, store);
+      const res = await runStoryStartManual({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: d.autoRollStage,
+        autoRollWeather: d.autoRollWeather,
+        spawnCast: d.spawnCast,
+        copyPrompt: Boolean(copyPrompt),
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onQuickStartStory: async () => {
+      const d = createStoryStartDraft(compiled, store);
+      const res = await runStoryStartManual({
+        scenarioId: d.scenarioId,
+        premise: d.premise,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: d.spawnCast,
+      });
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartAppend: async (andGenerate = false) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      const prose = String(pd.draft.draftProse || '').trim();
+      if (!prose) {
+        toast('Nothing to append yet.', 'warning');
+        return;
+      }
+      const appRes = await appendToStoryDocument(prose);
+      if (!appRes.ok) {
+        await copyTextWithPermission(prose, 'Opening scene');
+        toast(
+          appRes.reason === 'permission_denied'
+            ? "Copied opening scene (grant 'documentEdit' to append directly)."
+            : 'Copied opening scene to clipboard (document append unavailable).',
+          'warning'
+        );
+        await commitMutation(true);
+        return;
+      }
+      store.ui.pendingDecision = null;
+      store.ui.activeTab = 'play';
+      appendLog(store, 'Appended opening scene to story.');
+      await commitMutation(true);
+      if (andGenerate) {
+        const genRes = await triggerEditorGenerate();
+        toast(
+          genRes.ok ? 'Appended opening & started generation!' : 'Appended opening to story! Click Send to continue.',
+          'success'
+        );
+      } else {
+        toast('Appended opening scene to story!', 'success');
+      }
+    },
+    onStoryStartCopyDraft: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      const text = String(pd.draft.draftProse || '').trim() || buildOpeningScenePrompt(compiled, store, {
+        scenarioId: pd.draft.scenarioId,
+        premise: pd.draft.premise,
+      }).fallbackStarter;
+      const res = await copyTextWithPermission(text, 'Opening scene');
+      toast(res.message, res.ok ? 'success' : 'warning');
+    },
+    onStoryStartBack: async () => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'story_start') return;
+      pd.draft.step = 'setup';
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onStoryStartCancel: async () => {
+      if (store.ui.pendingDecision?.kind === 'story_start') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
+    },
     onSafetyOverride: async () => {
       pushSnapshot(store);
       invokeSafetyOverride(compiled, store, store.activeActorId);
@@ -23321,7 +24405,7 @@ async function registerInterpreterHost(
         ) {
           pushSnapshot(store);
         }
-        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
+        const res = await runSlashCommand(compiled, store, qa.command, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
         appendLog(store, res.message);
         toast(res.message, res.ok ? 'info' : 'warning');
         await commitMutation(true);
@@ -23341,7 +24425,7 @@ async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');

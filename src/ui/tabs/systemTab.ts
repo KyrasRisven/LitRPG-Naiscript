@@ -380,6 +380,9 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
         uiBtn('Plan AI Turn', () => actions.onRunAiPlanner?.(), UI_THEME.accentBtn),
       ], { marginTop: '3px' }),
       uiRow([
+        ...(compiled.id !== 'unloaded' && compiled.manifest.storyStart?.enabled !== false
+          ? [uiBtn('Start Story', () => actions.onOpenStoryStart?.(), { ...UI_THEME.primaryBtn, flex: '1' })]
+          : []),
         uiBtn(`Homebrew Studio (${customCount})`, () => actions.onHomebrewOpen?.(), { ...UI_THEME.accentBtn, flex: '1' }),
       ], { marginTop: '3px' }),
     ]),

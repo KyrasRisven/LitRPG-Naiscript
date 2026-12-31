@@ -34,6 +34,12 @@ import {
   spawnEncounter,
 } from '../engine/actorGenerator.ts';
 import { runChargen, startChargenWizard } from '../engine/chargen.ts';
+import {
+  buildOpeningScenePrompt,
+  createStoryStartDraft,
+  getStoryStartScenarios,
+  prepareStoryWorldAndCast,
+} from '../engine/storyStart.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
   formatStageSummary,
@@ -386,6 +392,86 @@ export async function runSlashCommand(
       return { ok: false, message: 'AI Story Extract unavailable in this context.' };
     }
     return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
+  }
+
+  if (low === '/start' || low.startsWith('/start ')) {
+    const rest = cmd.slice(6).trim();
+    const restLow = rest.toLowerCase();
+    if (!rest) {
+      store.ui.activeTab = 'play';
+      store.ui.pendingDecision = {
+        kind: 'story_start',
+        prompt: 'Start Story',
+        draft: createStoryStartDraft(compiled, store),
+      };
+      store.stateRev++;
+      return { ok: true, message: 'Opened Start Story setup card.' };
+    }
+    if (restLow === 'list') {
+      const sc = getStoryStartScenarios(compiled);
+      const list = sc.length > 0
+        ? sc.map((s) => `${s.id} (${s.label})`).join(', ') + ', freeform'
+        : 'freeform (no manifest scenarios configured)';
+      return { ok: true, message: `Story start scenarios: ${list}` };
+    }
+    if (restLow === 'skip') {
+      store.story = { ...(store.story || { started: false }), dismissed: true };
+      if (store.ui.pendingDecision?.kind === 'story_start') store.ui.pendingDecision = null;
+      store.stateRev++;
+      return { ok: true, message: 'Dismissed Start Story banner.' };
+    }
+    if (restLow.startsWith('quick')) {
+      const scId = rest.slice(5).trim() || undefined;
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'manual',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      store.ui.activeTab = 'play';
+      return { ok: prep.ok, message: prep.summary };
+    }
+    if (restLow.startsWith('ai')) {
+      const tail = rest.slice(2).trim();
+      const firstSp = tail.indexOf(' ');
+      const scId = firstSp > 0 ? tail.slice(0, firstSp).trim() : (tail || undefined);
+      const premise = firstSp > 0 ? tail.slice(firstSp + 1).trim() : '';
+      if (typeof deps.onStartStoryAi === 'function') {
+        return await deps.onStartStoryAi({ scenarioId: scId, premise, autoRollStage: true, autoRollWeather: true, spawnCast: true });
+      }
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        premise,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'ai_scene',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      const built = buildOpeningScenePrompt(compiled, store, { scenarioId: scId, premise });
+      return { ok: prep.ok, message: `${prep.summary} — ${built.fallbackStarter}` };
+    }
+    if (restLow.startsWith('generate')) {
+      const scId = rest.slice(8).trim() || undefined;
+      if (typeof deps.onStartStoryEditorGenerate === 'function') {
+        return await deps.onStartStoryEditorGenerate({ scenarioId: scId, autoRollStage: true, autoRollWeather: true, spawnCast: true });
+      }
+      const prep = await prepareStoryWorldAndCast(compiled, store, {
+        scenarioId: scId,
+        autoRollStage: true,
+        autoRollWeather: true,
+        spawnCast: true,
+        launchMode: 'editor_generate',
+        rng: deps.rng,
+        readShard: deps.readShard,
+      });
+      return { ok: prep.ok, message: `${prep.summary} — Memory & Author's Note primed.` };
+    }
+    return { ok: false, message: 'Usage: /start [list|quick [scenarioId]|ai [scenarioId] [premise]|generate [scenarioId]|skip]' };
   }
 
   if (low === '/chargen' || low.startsWith('/chargen ')) {

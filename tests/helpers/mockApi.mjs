@@ -37,8 +37,10 @@ export function createMockApi(opts = {}) {
   const clipboardWrites = [];
   const permissionRequests = [];
   const generateCalls = [];
+  let editorGenerateCalls = 0;
   let clipboardGranted = false;
   let storyEditGranted = opts.storyEditGranted ?? true;
+  let documentEditGranted = opts.documentEditGranted ?? true;
   let anText = opts.an || '';
   let memoryText = opts.memory || '';
   let docText = opts.document || '';
@@ -71,8 +73,44 @@ export function createMockApi(opts = {}) {
       },
       document: {
         get: async () => docText,
-        set: async (v) => { docText = String(v ?? ''); },
+        set: async (v) => {
+          if (opts.enforceDocumentEdit && !documentEditGranted) throw new Error('Missing required permission: documentEdit');
+          docText = String(v ?? '');
+        },
+        scan: async (cb) => {
+          const parts = docText ? docText.split('\n') : [];
+          const sections = parts.map((text, idx) => ({
+            text,
+            origin: [],
+            formatting: [],
+            source: undefined,
+            id: idx + 1,
+          }));
+          if (typeof cb === 'function') {
+            for (let i = 0; i < sections.length; i++) cb(sections[i].id, sections[i], i);
+          }
+          return sections;
+        },
+        append: async (text) => {
+          if (opts.enforceDocumentEdit && !documentEditGranted) throw new Error('Missing required permission: documentEdit');
+          const chunk = String(text ?? '');
+          docText = docText.trim() ? `${docText.trimEnd()}\n\n${chunk}` : chunk;
+        },
+        appendParagraph: async (sec) => {
+          if (opts.enforceDocumentEdit && !documentEditGranted) throw new Error('Missing required permission: documentEdit');
+          const chunk = String(sec?.text ?? '');
+          docText = docText.trim() ? `${docText.trimEnd()}\n\n${chunk}` : chunk;
+        },
       },
+      ...(opts.disableEditorGenerate
+        ? {}
+        : {
+            editor: {
+              generate: async () => {
+                editorGenerateCalls++;
+              },
+            },
+          }),
       lorebook: {
         categories: async () => categories.map((c) => ({ ...c })),
         createCategory: async (cat) => {
@@ -116,6 +154,7 @@ export function createMockApi(opts = {}) {
         has: async (perm) => {
           if (perm === 'clipboardWrite') return clipboardGranted;
           if (perm === 'storyEdit') return storyEditGranted;
+          if (perm === 'documentEdit') return documentEditGranted;
           return false;
         },
         request: async (perm, reason) => {
@@ -126,6 +165,10 @@ export function createMockApi(opts = {}) {
           }
           if (perm === 'storyEdit' && (typeof opts.allowStoryEdit === 'function' ? opts.allowStoryEdit() : opts.allowStoryEdit !== false)) {
             storyEditGranted = true;
+            return true;
+          }
+          if (perm === 'documentEdit' && (typeof opts.allowDocumentEdit === 'function' ? opts.allowDocumentEdit() : opts.allowDocumentEdit !== false)) {
+            documentEditGranted = true;
             return true;
           }
           return false;
@@ -182,6 +225,7 @@ export function createMockApi(opts = {}) {
       get memory() { return memoryText; },
       get document() { return docText; },
       set document(v) { docText = v; },
+      get editorGenerateCalls() { return editorGenerateCalls; },
       get shardReadCount() { return shardReadCount; },
       resetShardReadCount() { shardReadCount = 0; },
     },

@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `15`
-> **Schema Fingerprint:** `854361b166812682`
+> **Schema Version:** `16`
+> **Schema Fingerprint:** `791ff730d086bf0a`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -72,6 +72,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `contentCreator` | No | `ContentCreatorConfigDef` | Declarative Homebrew Studio templates (`enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`) | Active |
 | `actorGenerator` | No | `ActorGeneratorConfigDef` | Declarative Actor & NPC Studio compositional scaling axes, level scaling, presets, and AI draft config | Active |
 | `characterLorebook` | No | `CharacterLorebookConfigDef` | Per-character Lorebook entry sync (`## ` commented system data + AI-visible prose) across game-defined categories | Active |
+| `storyStart` | No | `StoryStartConfigDef` | Declarative Session Zero / Story Start scenarios, auto-roll defaults, and opening-scene prompt templates | Active |
 
 *(Note: `TraitDef` is defined in `src/core/types.ts` and read loosely via `(manifest as any).traits`, though not yet a typed top-level key on `RulesetManifest`.)*
 
@@ -898,6 +899,18 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 - **`ClassDef` & `SkillSystemDef`:** `startingSkillPts`, `defaultStartingPts`.
 - **`EquipmentDef`:** `defaultLayerId`, `slotGroups[].clothingStateEnabled`, `slotGroups[].tidyActionLabel`, `slotGroups[].slots[].skipPenaltyWhen`.
 - **`CurseDef`:** `removalRules[].proseCue`.
+
+---
+
+## 17. Schema v15 Additions (Character Lorebook & Story Start)
+
+- **`ContextTemplateDef`:** `omitMetaLabelsInMemory`, `useFullStatLabelsInMemory`.
+- **Canonical Appearance Slot:** `age` (base age descriptor slot).
+- **`CharacterLorebookCategoryDef`:** `id`, `name`, `roles`, `when`, `default`, `enabled`.
+- **`CharacterLorebookConfigDef`:** `enabled`, `categories`, `defaultCategoryName`, `forceActivateInScene`, `keywordActivateOffstage`, `dedupeFromMemory`, `includeReadableSystemLines`, `entryNameTemplate`.
+- **`StoryStartConfigDef`:** `enabled`, `autoRollStage`, `autoRollWeather`, `defaultLaunchMode` (`'ai_scene' | 'editor_generate' | 'manual'`), `defaultScenarioId`, `aiModel`, `aiMaxTokens`, `aiTemperature`, `openingSystemPrompt`, `openingUserPromptTemplate`, `scenarios`.
+- **`StoryStartScenarioDef`:** `id`, `label`, `summary`, `sceneMode`, `stageName`, `stageOverrides`, `rollStage`, `rollWeather`, `weather`, `worldOverrides`, `spawnPresetIds`, `encounterTemplateId`, `startTurns`, `primedCue`, `openingPrompt`, `openingProseTemplate`, `onStart`.
+- **Fired Hook Trigger:** `onStoryStart` (dispatched by `prepareStoryWorldAndCast` when starting a story).
 - **`RelationshipDef`:** `edgeTypes[].conflictResourceKey`.
 - **`TableDef`:** `shardSuffix`, `rollTabPriority`.
 - **`StageDef`:** `weatherTables`, `defaultEventTableId`, `calendar` (`minutesPerHour`, `hoursPerDay`, `daysPerWeek`, `daysPerMonth`, `monthsPerYear`), `initialWorld`.

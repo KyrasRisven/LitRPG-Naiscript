@@ -104,6 +104,18 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       };
       continue;
     }
+    if (k === 'storyStart') {
+      const bs = out.storyStart || {};
+      const os = v as any;
+      out.storyStart = {
+        ...bs,
+        ...cloneValue(os),
+        ...(Array.isArray(os.scenarios)
+          ? { scenarios: mergeKeyedArray(bs.scenarios || [], os.scenarios, 'id') }
+          : {}),
+      };
+      continue;
+    }
     if (k === 'observer') {
       const bo = out.observer || { trackedResources: [], extraJsonFields: {}, promptRules: [], doIntentCategories: [] };
       const oo = v as any;

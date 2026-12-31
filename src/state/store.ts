@@ -185,6 +185,7 @@ export function createInitialStore(
         vars: {},
       };
     })(),
+    story: { started: false, dismissed: false },
     stage: {
       name: '',
       roundScale: compiled.manifest.resolution?.defaultRoundScale || Object.keys(compiled.manifest.resolution?.roundScales || {})[0] || '',
@@ -203,6 +204,7 @@ export function createInitialStore(
       suggestedSceneMode: null,
       recentDeterministicEvents: [],
       clearDataConfirmStep: 0,
+      documentEditMissing: false,
       rollDraft: {
         attr: compiled.manifest.attributes?.[0]?.key || '',
         dc: compiled.manifest.resolution?.defaultDc ?? compiled.manifest.resolution?.checks?.[compiled.manifest.resolution?.defaultCheckId]?.defaultDc ?? 10,
@@ -239,6 +241,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     relationships: store.relationships,
     decks: store.decks,
     world: store.world,
+    story: store.story,
     stage: store.stage,
     ui: store.ui,
     log: store.log,
@@ -447,6 +450,19 @@ export function deserializeStoreFromStorage(
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
     decks: parsed.decks && typeof parsed.decks === 'object' ? { ...base.decks, ...parsed.decks } : base.decks,
     world: parsed.world && typeof parsed.world === 'object' ? { ...base.world, ...parsed.world, vars: { ...(parsed.world.vars || {}) } } : base.world,
+    story: parsed.story && typeof parsed.story === 'object'
+      ? {
+          started: Boolean(parsed.story.started),
+          dismissed: Boolean(parsed.story.dismissed),
+          ...(typeof parsed.story.scenarioId === 'string' ? { scenarioId: parsed.story.scenarioId } : {}),
+          ...(typeof parsed.story.scenarioLabel === 'string' ? { scenarioLabel: parsed.story.scenarioLabel } : {}),
+          ...(typeof parsed.story.premise === 'string' ? { premise: parsed.story.premise } : {}),
+          ...(parsed.story.launchMode === 'ai_scene' || parsed.story.launchMode === 'editor_generate' || parsed.story.launchMode === 'manual'
+            ? { launchMode: parsed.story.launchMode }
+            : {}),
+          ...(typeof parsed.story.startedAtMinutes === 'number' ? { startedAtMinutes: parsed.story.startedAtMinutes } : {}),
+        }
+      : { started: false, dismissed: false },
     stage: parsed.stage && typeof parsed.stage === 'object'
       ? {
           ...base.stage,
@@ -477,6 +493,7 @@ export function deserializeStoreFromStorage(
               : null,
           recentDeterministicEvents: [],
           clearDataConfirmStep: 0,
+          documentEditMissing: false,
           rollDraft: parsed.ui.rollDraft && typeof parsed.ui.rollDraft === 'object'
             ? { ...base.ui.rollDraft, ...parsed.ui.rollDraft }
             : base.ui.rollDraft,

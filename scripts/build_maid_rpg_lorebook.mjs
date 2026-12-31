@@ -106,10 +106,10 @@ const BASIC_BUTLER_SUIT = [
 ];
 
 const MAID_RPG_MANIFEST = {
-  schemaVersion: 15,
+  schemaVersion: 16,
   id: 'maid_rpg',
   name: 'Maid: The Role-Playing Game',
-  version: '1.5.53',
+  version: '1.5.54',
   description:
     'Complete in-tabletop Maid RPG RulesetManifest v1.5 (Core + Optional rules). Off-the-board/IRL activities (GM-swapping, physical table stunts, real-time wall-clock stopwatches) are excluded or converted to in-game minutes.',
   lorebookModeDefault: 'overwrite',
@@ -1531,6 +1531,42 @@ const MAID_RPG_MANIFEST = {
       { key: 'facilities', label: 'Special Facilities', kind: 'list', rollTableId: 'mansion_facilities', rollCount: 2, syncToFacilities: true, narrative: { exposeTo: 'memory', priority: 75 } },
       { key: 'age', label: 'Mansion Age (Years)', kind: 'number', rollExpr: 'd66 + 10', narrative: { exposeTo: 'memory', priority: 50 } },
       { key: 'playStyle', label: 'Play Style', kind: 'enum', options: ['Completely Random', 'Favor Race', 'Scenario-Based'], defaultValue: 'Favor Race', narrative: { exposeTo: 'none' } },
+    ],
+  },
+  storyStart: {
+    enabled: true,
+    autoRollStage: true,
+    autoRollWeather: true,
+    defaultLaunchMode: 'ai_scene',
+    defaultScenarioId: 'morning_duty',
+    scenarios: [
+      {
+        id: 'morning_duty',
+        label: 'Morning Duties',
+        summary: 'Morning light filters into the freshly rolled mansion as the day\'s duties and quirks begin.',
+        rollStage: true,
+        rollWeather: true,
+        primedCue: 'Morning bells chime across {{stage.name}}; the day\'s service and household chaos are about to begin.',
+        openingPrompt: 'Open with brisk morning service inside the mansion, showcasing its rolled world, mood, and a charmingly awkward household task.',
+      },
+      {
+        id: 'surprise_visitor',
+        label: 'Unannounced Guest',
+        summary: 'An eccentric visitor knocks at the mansion gates bearing an unexpected request.',
+        rollStage: true,
+        rollWeather: true,
+        primedCue: 'An unannounced visitor arrives at the front entrance of {{stage.name}} demanding an audience.',
+        openingPrompt: 'Describe the sudden arrival at the foyer and the hurried scramble to receive the eccentric guest properly.',
+      },
+      {
+        id: 'mansion_incident',
+        label: 'Mansion Crisis',
+        summary: 'Something has gone hilariously wrong in one of the mansion\'s special facilities!',
+        rollStage: true,
+        rollWeather: true,
+        primedCue: 'A sudden commotion echoes through {{stage.name}} as an unexpected incident erupts in the estate.',
+        openingPrompt: 'Start in media res with a lively, comedic mansion mishap demanding quick thinking and loyalty.',
+      },
     ],
   },
   tables: {

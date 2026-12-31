@@ -932,6 +932,47 @@ export function validateManifest(
     errors.push(e?.message || String(e));
   }
 
+  if (m.storyStart !== undefined) {
+    const ss = m.storyStart as any;
+    if (!ss || typeof ss !== 'object' || Array.isArray(ss)) {
+      errors.push('storyStart must be a plain object.');
+    } else {
+      const validModes = new Set(['ai_scene', 'editor_generate', 'manual']);
+      if (ss.defaultLaunchMode !== undefined && !validModes.has(ss.defaultLaunchMode)) {
+        errors.push(`storyStart.defaultLaunchMode '${ss.defaultLaunchMode}' must be one of ai_scene, editor_generate, manual.`);
+      }
+      const presetIds = new Set((m.actorGenerator?.presets || []).map((p) => p.id));
+      const encIds = new Set((m.actorGenerator?.encounterTemplates || []).map((e) => e.id));
+      const scenarios = Array.isArray(ss.scenarios) ? ss.scenarios : [];
+      const scenarioIds = new Set<string>();
+      for (const sc of scenarios) {
+        if (!sc || typeof sc !== 'object' || !sc.id || typeof sc.id !== 'string' || !sc.id.trim()) {
+          errors.push('storyStart scenario must have a non-empty string id.');
+          continue;
+        }
+        if (!sc.label || typeof sc.label !== 'string' || !sc.label.trim()) {
+          errors.push(`storyStart scenario '${sc.id}' must have a non-empty string label.`);
+        }
+        scenarioIds.add(sc.id);
+        if (sc.sceneMode && m.sceneModes && Object.keys(m.sceneModes).length > 0 && !(sc.sceneMode in m.sceneModes)) {
+          errors.push(`storyStart scenario '${sc.id}' references unknown sceneMode '${sc.sceneMode}'.`);
+        }
+        if (Array.isArray(sc.spawnPresetIds) && presetIds.size > 0) {
+          for (const pid of sc.spawnPresetIds) {
+            if (!presetIds.has(pid)) {
+              errors.push(`storyStart scenario '${sc.id}' references unknown spawnPresetId '${pid}'.`);
+            }
+          }
+        }
+        if (sc.encounterTemplateId && encIds.size > 0 && !encIds.has(sc.encounterTemplateId)) {
+          errors.push(`storyStart scenario '${sc.id}' references unknown encounterTemplateId '${sc.encounterTemplateId}'.`);
+        }
+      }
+      if (ss.defaultScenarioId && scenarios.length > 0 && !scenarioIds.has(ss.defaultScenarioId)) {
+        errors.push(`storyStart.defaultScenarioId '${ss.defaultScenarioId}' not found in storyStart.scenarios.`);
+      }
+    }
+  }
   if (m.context && typeof m.context === 'object') {
     for (const bKey of ['omitMetaLabelsInMemory', 'useFullStatLabelsInMemory'] as const) {
       if ((m.context as any)[bKey] !== undefined && typeof (m.context as any)[bKey] !== 'boolean') {

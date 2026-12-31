@@ -269,6 +269,41 @@ export interface RulesetManifest {
   contentCreator?: ContentCreatorConfigDef;
   actorGenerator?: ActorGeneratorConfigDef;
   characterLorebook?: CharacterLorebookConfigDef;
+  storyStart?: StoryStartConfigDef;
+}
+
+export interface StoryStartScenarioDef {
+  id: string;
+  label: string;
+  summary?: string;
+  sceneMode?: string;
+  stageName?: string;
+  stageOverrides?: Record<string, any>;
+  rollStage?: boolean;
+  rollWeather?: boolean;
+  weather?: string;
+  worldOverrides?: Partial<{ day: number; month: number; timeMinutes: number; period: string; weather: string }>;
+  spawnPresetIds?: string[];
+  encounterTemplateId?: string;
+  startTurns?: boolean;
+  primedCue?: string;
+  openingPrompt?: string;
+  openingProseTemplate?: string;
+  onStart?: HookAction[];
+}
+
+export interface StoryStartConfigDef {
+  enabled?: boolean;
+  autoRollStage?: boolean;
+  autoRollWeather?: boolean;
+  defaultLaunchMode?: 'ai_scene' | 'editor_generate' | 'manual';
+  defaultScenarioId?: string;
+  aiModel?: string;
+  aiMaxTokens?: number;
+  aiTemperature?: number;
+  openingSystemPrompt?: string;
+  openingUserPromptTemplate?: string;
+  scenarios?: StoryStartScenarioDef[];
 }
 
 export type HomebrewTargetSection =
@@ -1775,6 +1810,16 @@ export interface TurnState {
   autoAdvance?: boolean;
 }
 
+export interface StoryStartState {
+  started: boolean;
+  dismissed?: boolean;
+  scenarioId?: string;
+  scenarioLabel?: string;
+  premise?: string;
+  launchMode?: 'ai_scene' | 'editor_generate' | 'manual';
+  startedAtMinutes?: number;
+}
+
 export interface StoreState {
   schemaVersion: 1;
   rulesetId: string;
@@ -1787,6 +1832,7 @@ export interface StoreState {
   relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;
   decks: Record<string, { drawPile: string[]; discardPile: string[] }>;
   world: { timeMinutes: number; period: string; day: number; month: number; isNight: boolean; weather: string; vars: Record<string, any> };
+  story?: StoryStartState;
   stage: {
     name: string;
     ownerFaction?: string;
@@ -1816,6 +1862,7 @@ export interface StoreState {
     }>;
     clearDataConfirmStep?: 0 | 1 | 2;
     storyEditMissing?: boolean;
+    documentEditMissing?: boolean;
     rollDraft?: { attr?: string; dc?: number; boostDie?: number; boostAttr?: number };
   };
   log: string[];

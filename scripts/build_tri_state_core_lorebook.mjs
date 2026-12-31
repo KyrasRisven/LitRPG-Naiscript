@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 15,
+  schemaVersion: 16,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.8',
+  version: '1.0.9',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -1987,6 +1987,49 @@ const TRI_STATE_CORE_MANIFEST = {
       { key: 'dressCode', label: 'Dress Code', kind: 'enum', options: ['any', 'casual', 'formal', 'risque', 'restricted'], defaultValue: 'casual', narrative: { exposeTo: 'memory', priority: 85 } },
       { key: 'lighting', label: 'Lighting', kind: 'enum', options: ['bright', 'dim', 'dark'], defaultValue: 'bright', narrative: { exposeTo: 'an', priority: 72 } },
       { key: 'combatRules', label: 'Combat Stance', kind: 'enum', options: ['lethal', 'subdual', 'sensual_grapple'], defaultValue: 'lethal', narrative: { exposeTo: 'an', priority: 74, modes: ['combat'] } },
+    ],
+  },
+  storyStart: {
+    enabled: true,
+    autoRollStage: true,
+    autoRollWeather: true,
+    defaultLaunchMode: 'ai_scene',
+    defaultScenarioId: 'social_crossroads',
+    scenarios: [
+      {
+        id: 'social_crossroads',
+        label: 'Social Crossroads',
+        summary: 'A charged meeting in a semi-private hall where a new companion trades glances and veiled leverage.',
+        sceneMode: 'social',
+        stageName: 'Crossroads Hall',
+        stageOverrides: { venueType: 'public_venue', privacyLevel: 'semi_private', dressCode: 'casual', lighting: 'bright' },
+        spawnPresetIds: ['companion_std'],
+        primedCue: '{{actor.name}} enters the Crossroads Hall where a potential companion waits among murmured conversations.',
+        openingPrompt: 'Set up an atmospheric social opening with subtle tension, sharp observation, and an open invitation to speak or observe.',
+      },
+      {
+        id: 'sudden_ambush',
+        label: 'Sudden Ambush',
+        summary: 'Raiders close off a narrow back alley, kicking off a tactical combat encounter.',
+        sceneMode: 'combat',
+        stageName: 'Narrow Back Alley',
+        stageOverrides: { venueType: 'street', privacyLevel: 'private', dressCode: 'casual', lighting: 'dim' },
+        encounterTemplateId: 'skirmish_minions',
+        startTurns: true,
+        primedCue: 'Hostile raiders block both ends of the alley around {{actor.name}} — steel flashes in the dim light.',
+        openingPrompt: 'Open at the instant raiders seal the alley exits, establishing footing, distance, and immediate stakes without taking the player\'s action.',
+      },
+      {
+        id: 'private_audience',
+        label: 'Private Audience',
+        summary: 'A secluded parlor invitation where composure, attire, and unspoken tension dominate the air.',
+        sceneMode: 'intimate',
+        stageName: 'Candlelit Parlor',
+        stageOverrides: { venueType: 'private_room', privacyLevel: 'private', dressCode: 'formal', lighting: 'dim' },
+        spawnPresetIds: ['civilian'],
+        primedCue: '{{actor.name}} steps into the secluded candlelit parlor as the door latches softly behind them.',
+        openingPrompt: 'Create a quiet, high-tension intimate parlor opening grounded in sensory warmth, candlelight, and guarded words.',
+      },
     ],
   },
   chargen: [

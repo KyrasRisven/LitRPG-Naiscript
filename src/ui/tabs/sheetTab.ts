@@ -373,6 +373,34 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     ])
   );
 
+  if (
+    compiled.id !== 'unloaded' &&
+    compiled.manifest.storyStart?.enabled !== false &&
+    !store.story?.started &&
+    !store.story?.dismissed &&
+    !store.ui.pendingDecision &&
+    (actor.flags?.chargenComplete || (compiled.manifest.chargen?.length || 0) === 0)
+  ) {
+    out.push(
+      uiBox(
+        [
+          uiRow(
+            [
+              uiText('Character ready! Start your story →', { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+              uiBtn('Start Story', () => actions.onOpenStoryStart?.(), {
+                ...UI_THEME.primaryBtn,
+                fontSize: UI_FONT.xs,
+                padding: '2px 6px',
+              }),
+            ],
+            { alignItems: 'center' }
+          ),
+        ],
+        UI_THEME.warnBox
+      )
+    );
+  }
+
   // Active Chargen Wizard Card (paginated options + bounded manual numeric inputs + multi-pick)
   const pd = store.ui.pendingDecision;
   if (pd?.kind === 'chargen' && pd.stepIndex < chargenSteps.length) {

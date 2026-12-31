@@ -62,6 +62,7 @@ const MODULE_ORDER = [
   'narrative/prompts.ts',
   'narrative/contextBuilder.ts',
   'narrative/observer.ts',
+  'engine/storyStart.ts',
   'ui/primitives.ts',
   'ui/tabs/playTab.ts',
   'ui/tabs/rollTab.ts',

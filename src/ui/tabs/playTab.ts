@@ -4,6 +4,12 @@ import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getActiveActorPowerDefs, getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
+import {
+  FREEFORM_SCENARIO_ID,
+  getStoryStartReadiness,
+  getStoryStartScenarioById,
+  getStoryStartScenarios,
+} from '../../engine/storyStart.ts';
 import { getCurrentTurnInfo } from '../../engine/turns.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
 import {
@@ -125,7 +131,162 @@ export function renderCostumePicker(
   ];
 }
 
+export function renderStoryStartModal(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actions: Record<string, any> = {}
+): any[] {
+  const pd = store.ui.pendingDecision;
+  const draft = pd?.draft || {};
+  const actor = store.actors[store.activeActorId];
+  const readiness = getStoryStartReadiness(compiled, store);
+
+  if (draft.step === 'preview') {
+    const title = draft.usedFallback ? 'OPENING SCENE PREVIEW (Template)' : 'OPENING SCENE PREVIEW';
+    return [
+      uiBox(
+        [
+          uiText(title, { fontSize: UI_FONT.base, fontWeight: '600' }),
+          uiText(String(draft.draftProse || '(Empty preview)'), { fontSize: UI_FONT.xs, marginTop: '2px' }),
+          uiRow(
+            [
+              uiBtn('Append to Story', () => actions.onStoryStartAppend?.(false), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+              uiBtn('Append & Send', () => actions.onStoryStartAppend?.(true), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+            ],
+            { marginTop: '4px' }
+          ),
+          uiRow(
+            [
+              uiBtn('Reroll', () => actions.onStoryStartDraftAi?.(), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }),
+              uiBtn('Copy', () => actions.onStoryStartCopyDraft?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Back', () => actions.onStoryStartBack?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Close', () => actions.onStoryStartCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      ),
+    ];
+  }
+
+  const scenarios = getStoryStartScenarios(compiled);
+  const allChoices: Array<{ id: string; label: string; summary?: string }> = [
+    ...scenarios.map((s) => ({ id: s.id, label: s.label, summary: s.summary })),
+    { id: FREEFORM_SCENARIO_ID, label: 'Freeform', summary: 'Open-ended start using your own premise.' },
+  ];
+  const pageSize = 4;
+  const totalPages = Math.max(1, Math.ceil(allChoices.length / pageSize));
+  const curPage = Math.max(0, Math.min(Number(draft.scenarioPage) || 0, totalPages - 1));
+  const pageItems = allChoices.slice(curPage * pageSize, (curPage + 1) * pageSize);
+  const selectedId = draft.scenarioId || allChoices[0]?.id || FREEFORM_SCENARIO_ID;
+  const selectedSc = getStoryStartScenarioById(compiled, selectedId);
+  const selectedMeta = allChoices.find((c) => c.id === selectedId) || allChoices[0];
+  const hasSpawn = Boolean(selectedSc && ((selectedSc.spawnPresetIds?.length || 0) > 0 || selectedSc.encounterTemplateId));
+
+  const scBtns = pageItems.map((c) =>
+    uiBtn(c.label.slice(0, 18), () => actions.onStoryStartSelectScenario?.(c.id), {
+      ...(c.id === selectedId ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      flex: '1',
+      fontSize: UI_FONT.xxs,
+      padding: '2px 4px',
+    })
+  );
+
+  const toggleBtns: any[] = [];
+  if (readiness.hasStage) {
+    toggleBtns.push(
+      uiBtn(`Stage:${draft.autoRollStage !== false ? 'Auto' : 'Keep'}`, () => actions.onStoryStartField?.('autoRollStage', draft.autoRollStage === false), {
+        ...(draft.autoRollStage !== false ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  if (readiness.hasWeather) {
+    toggleBtns.push(
+      uiBtn(`Wth:${draft.autoRollWeather !== false ? 'Auto' : 'Keep'}`, () => actions.onStoryStartField?.('autoRollWeather', draft.autoRollWeather === false), {
+        ...(draft.autoRollWeather !== false ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  if (hasSpawn) {
+    toggleBtns.push(
+      uiBtn(`Cast:${draft.spawnCast !== false ? 'Spawn' : 'Solo'}`, () => actions.onStoryStartField?.('spawnCast', draft.spawnCast === false), {
+        ...(draft.spawnCast !== false ? UI_THEME.accentBtn : UI_THEME.secondaryBtn),
+        flex: '1',
+        fontSize: UI_FONT.xxs,
+        padding: '1px 3px',
+      })
+    );
+  }
+  toggleBtns.push(
+    uiBtn(`Obs:${store.ui.observerEnabled ? 'On' : 'Off'}`, () => actions.onToggleObserver?.(), {
+      ...(store.ui.observerEnabled ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn),
+      flex: '1',
+      fontSize: UI_FONT.xxs,
+      padding: '1px 3px',
+    })
+  );
+
+  return [
+    uiBox(
+      [
+        uiText(`START STORY · ${compiled.manifest.name}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        uiText(
+          `Char: ${actor ? `${actor.name} ✓` : 'Auto'} · Stage: ${readiness.stageRolled ? `${store.stage.name || 'Rolled'} ✓` : 'Auto-roll'} · Cast: ${readiness.castCount}`,
+          { fontSize: UI_FONT.xxs, opacity: '0.88' }
+        ),
+        ...chunkRows(scBtns, 2),
+        ...(totalPages > 1
+          ? [
+              uiRow(
+                [
+                  uiBtn('◀', () => actions.onStoryStartField?.('scenarioPage', Math.max(0, curPage - 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+                  uiText(`${curPage + 1}/${totalPages}`, { fontSize: UI_FONT.xxs, flex: '1', textAlign: 'center' }),
+                  uiBtn('▶', () => actions.onStoryStartField?.('scenarioPage', Math.min(totalPages - 1, curPage + 1)), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 5px' }),
+                ],
+                { alignItems: 'center', marginTop: '1px' }
+              ),
+            ]
+          : []),
+        ...(selectedMeta?.summary ? [uiText(selectedMeta.summary, { fontSize: UI_FONT.xxs, opacity: '0.9', marginTop: '1px' })] : []),
+        {
+          type: 'textInput',
+          placeholder: 'Optional opening hook or custom premise...',
+          style: { width: '100%', fontSize: UI_FONT.xs, marginTop: '2px' },
+          onChange: (v: string) => actions.onStoryStartField?.('premise', v),
+        },
+        uiRow(toggleBtns, { marginTop: '2px' }),
+        uiRow(
+          [
+            uiBtn('Draft AI Opening', () => actions.onStoryStartDraftAi?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+            uiBtn('Prime & Send', () => actions.onStoryStartEditorGenerate?.(), { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+        uiRow(
+          [
+            uiBtn('Manual Start', () => actions.onStoryStartManual?.(false), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            uiBtn('Copy Starter', () => actions.onStoryStartManual?.(true), { ...UI_THEME.secondaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            uiBtn('Cancel', () => actions.onStoryStartCancel?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+          ],
+          { marginTop: '2px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
+}
+
 export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
+  if (store.ui.pendingDecision?.kind === 'story_start') {
+    return renderStoryStartModal(compiled, store, actions);
+  }
   const actor = store.actors[store.activeActorId];
   if (!actor) {
     const hasCg = (compiled.manifest.chargen?.length || 0) > 0;
@@ -585,8 +746,40 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
     return recent.length > 0 ? [uiCol(recent.map((line) => uiText(`• ${line}`, { fontSize: UI_FONT.base, opacity: '0.85' })))] : [];
   };
 
+  const renderStartStoryBanner = (): any[] => {
+    if (
+      compiled.id === 'unloaded' ||
+      compiled.manifest.storyStart?.enabled === false ||
+      store.story?.started ||
+      store.story?.dismissed ||
+      store.ui.pendingDecision
+    ) {
+      return [];
+    }
+    const rd = getStoryStartReadiness(compiled, store);
+    return [
+      uiBox(
+        [
+          uiText(
+            `Start Story · ${actor.name} · Stage ${rd.stageRolled ? '✓' : 'Unrolled'} · Cast ${rd.castCount}`,
+            { fontSize: UI_FONT.xs, fontWeight: '600' }
+          ),
+          uiRow(
+            [
+              uiBtn('Start Story', () => actions.onOpenStoryStart?.(), { ...UI_THEME.primaryBtn, flex: '1', fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Quick Start', () => actions.onQuickStartStory?.(), { ...UI_THEME.accentBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+              uiBtn('Skip', () => actions.onDismissStoryStart?.(), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '2px 4px' }),
+            ],
+            { marginTop: '2px' }
+          ),
+        ],
+        UI_THEME.warnBox
+      ),
+    ];
+  };
+
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out: any[] = [...renderCostumePicker(compiled, store, actions)];
+  const out: any[] = [...renderCostumePicker(compiled, store, actions), ...renderStartStoryBanner()];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
