@@ -214,6 +214,27 @@ test('Tri-State Core renders valid UI under 120 nodes across all 3 scene modes a
       assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget type: ${n.type}`);
     }
   }
+
+  // Every configured tab uses a valid dispatcher tab ID and renders distinct content within node budget
+  const validTabIds = ['play', 'roll', 'sheet', 'body', 'system'];
+  const configuredTabs = loaded.compiled.manifest.ui?.tabs || [];
+  assert.deepEqual(configuredTabs.map((t) => t.id), validTabIds);
+
+  const renderedByTab = new Map();
+  for (const tab of configuredTabs) {
+    store.ui.activeTab = tab.id;
+    const tree = renderSidebarPanel(loaded.compiled, store, { onAction: noop, onTab: noop, onCommand: noop });
+    const nodes = collectUiNodes(tree);
+    assert.ok(nodes.length <= 120, `Tab '${tab.id}' exceeded 120 UI nodes (${nodes.length})`);
+    for (const n of nodes) {
+      assert.ok(VALID_NAISCRIPT_WIDGETS.has(n.type), `Invalid widget type on tab '${tab.id}': ${n.type}`);
+    }
+    const sig = JSON.stringify(nodes.map((n) => [n.type, n.text ?? n.placeholder ?? '']));
+    for (const [otherTab, otherSig] of renderedByTab.entries()) {
+      assert.notEqual(sig, otherSig, `Tab '${tab.id}' rendered identically to '${otherTab}'`);
+    }
+    renderedByTab.set(tab.id, sig);
+  }
 });
 
 test('Tri-State Core supports 5-layer occlusion and GarmentState shifting/tidying', async () => {

@@ -2,6 +2,7 @@ import type { CompiledRuleset, RulesetManifest, RulesetOverlay } from '../core/t
 import { compileRuleset } from '../manifest/compiler.ts';
 import { applyManifestOverlay, resolveManifestExtends } from '../manifest/merge.ts';
 import { validateManifest } from '../manifest/validator.ts';
+import { isCharacterEntry } from './characterLorebook.ts';
 
 const MANIFEST_ENTRY_NAME = 'LitRPG: Ruleset Manifest';
 const MANIFEST_MARKER = '##<!-- LITRPG_LB_RULESET_MANIFEST -->';
@@ -231,7 +232,12 @@ export async function getCategoryScopedEntries(
   categoryIds.forEach((cid, idx) => orderMap.set(cid, idx));
 
   const scoped = all.filter(
-    (e: any) => !isManifestEntry(e) && !isOverlayEntry(e) && typeof e?.category === 'string' && orderMap.has(e.category)
+    (e: any) =>
+      !isManifestEntry(e) &&
+      !isOverlayEntry(e) &&
+      !isCharacterEntry(e) &&
+      typeof e?.category === 'string' &&
+      orderMap.has(e.category)
   );
   scoped.sort((a: any, b: any) => (orderMap.get(a.category) ?? 0) - (orderMap.get(b.category) ?? 0));
   return scoped;

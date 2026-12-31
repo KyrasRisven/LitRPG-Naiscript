@@ -20,10 +20,11 @@ export function clarifyNarrativeTerm(compiled: CompiledRuleset, raw: string): st
   if (!hints || !raw) return raw;
   const clean = String(raw).trim();
   if (!clean) return raw;
-  if (hints[clean]) return `${clean} (${hints[clean]})`;
+  const isSnakeCase = /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(clean);
+  if (hints[clean]) return isSnakeCase ? hints[clean] : `${clean} (${hints[clean]})`;
   const low = clean.toLowerCase();
   for (const [k, v] of Object.entries(hints)) {
-    if (k.toLowerCase() === low && v) return `${clean} (${v})`;
+    if (k.toLowerCase() === low && v) return isSnakeCase ? v : `${clean} (${v})`;
   }
   return clean;
 }

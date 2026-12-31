@@ -14,7 +14,7 @@ test('checkManifestReference passes on the live repository with expected counts'
   assert.equal(res.errors.length, 0);
   assert.ok(res.summary.schemaVersion >= 2);
   assert.match(res.summary.schemaFingerprint, /^[a-f0-9]{16}$/);
-  assert.equal(res.summary.appearanceSlots, 67);
+  assert.equal(res.summary.appearanceSlots, 68);
   assert.equal(res.summary.hookOps, 37);
   assert.equal(res.summary.firedTriggers, 12);
   assert.equal(res.summary.chargenKinds, 12);

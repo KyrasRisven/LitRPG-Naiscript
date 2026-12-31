@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.64
+version: 0.1.66
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798693196963
+updatedAt: 1798693623666
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798693196963
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.64';
-const MANIFEST_SCHEMA_VERSION = 14;
+const INTERPRETER_VERSION = '0.1.66';
+const MANIFEST_SCHEMA_VERSION = 15;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -52,6 +52,7 @@ const APPEARANCE_SLOT_DEFS                               = [
   // Identity, Anatomy & Pose (order 10-160)
   { id: 'style', order: 10, exclusive: true, occlusionDepth: 0 },
   { id: 'subject', order: 20, exclusive: true, occlusionDepth: 0 },
+  { id: 'age', order: 25, exclusive: true, occlusionDepth: 0 },
   { id: 'species', order: 30, exclusive: true, occlusionDepth: 0 },
   { id: 'size', order: 40, exclusive: true, occlusionDepth: 0 },
   { id: 'build', order: 50, exclusive: true, occlusionDepth: 0 },
@@ -84,15 +85,15 @@ const APPEARANCE_SLOT_DEFS                               = [
     occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'],
   },
 
-  // Legs & Feet (order 210-235)
-  { id: 'legwear', order: 210, exclusive: true, occlusionDepth: 0 },
-  { id: 'ankles', order: 215, exclusive: true, occlusionDepth: 0 },
-  { id: 'footwear', order: 225, exclusive: true, occlusionDepth: 2, occludes: ['ankles'] },
-  { id: 'bottom', order: 230, exclusive: true, occlusionDepth: 3, occludes: ['pelvis_gear', 'underwear_bottom'] },
-  { id: 'legs_armor', order: 235, exclusive: true, occlusionDepth: 3, occludes: ['legwear'] },
+  // Legs & Feet (order 210-235; clothing ordered top-to-bottom for natural prose)
+  { id: 'top', order: 220, exclusive: true, occlusionDepth: 2, occludes: ['underwear_top'] },
+  { id: 'bottom', order: 225, exclusive: true, occlusionDepth: 3, occludes: ['pelvis_gear', 'underwear_bottom'] },
+  { id: 'legs_armor', order: 228, exclusive: true, occlusionDepth: 3, occludes: ['legwear'] },
+  { id: 'legwear', order: 230, exclusive: true, occlusionDepth: 0 },
+  { id: 'ankles', order: 232, exclusive: true, occlusionDepth: 0 },
+  { id: 'footwear', order: 235, exclusive: true, occlusionDepth: 2, occludes: ['ankles'] },
 
   // Upper Body, Torso, Full Outfit, Outerwear, Full Enclosure & Colors (order 245-292)
-  { id: 'top', order: 245, exclusive: true, occlusionDepth: 2, occludes: ['underwear_top'] },
   { id: 'shoulders', order: 248, exclusive: true, occlusionDepth: 0 },
   { id: 'arms', order: 250, exclusive: true, occlusionDepth: 0 },
   { id: 'forearms', order: 252, exclusive: true, occlusionDepth: 0 },
@@ -1522,6 +1523,18 @@ function mergeManifestPair(base                 , overlay                       
       };
       continue;
     }
+    if (k === 'characterLorebook') {
+      const bcl = out.characterLorebook || { enabled: false, categories: [] };
+      const ocl = v       ;
+      out.characterLorebook = {
+        ...bcl,
+        ...cloneValue(ocl),
+        categories: Array.isArray(ocl.categories)
+          ? mergeKeyedArray(bcl.categories || [], ocl.categories, 'id')
+          : bcl.categories,
+      };
+      continue;
+    }
     out[k] = cloneValue(v);
   }
   return out                   ;
@@ -2596,6 +2609,79 @@ function validateManifest(
     }
   } catch (e     ) {
     errors.push(e?.message || String(e));
+  }
+
+  if (m.context && typeof m.context === 'object') {
+    for (const bKey of ['omitMetaLabelsInMemory', 'useFullStatLabelsInMemory']         ) {
+      if ((m.context       )[bKey] !== undefined && typeof (m.context       )[bKey] !== 'boolean') {
+        errors.push(`context.${bKey} must be a boolean.`);
+      }
+    }
+  }
+  if (m.characterLorebook !== undefined) {
+    const cl = m.characterLorebook       ;
+    if (!cl || typeof cl !== 'object' || Array.isArray(cl)) {
+      errors.push('characterLorebook must be a plain object.');
+    } else {
+      if (typeof cl.enabled !== 'boolean') {
+        errors.push('characterLorebook.enabled must be a boolean.');
+      }
+      for (const bKey of [
+        'forceActivateInScene',
+        'keywordActivateOffstage',
+        'dedupeFromMemory',
+        'includeReadableSystemLines',
+      ]         ) {
+        if (cl[bKey] !== undefined && typeof cl[bKey] !== 'boolean') {
+          errors.push(`characterLorebook.${bKey} must be a boolean.`);
+        }
+      }
+      for (const sKey of ['defaultCategoryName', 'entryNameTemplate']         ) {
+        if (cl[sKey] !== undefined && (typeof cl[sKey] !== 'string' || !cl[sKey].trim())) {
+          errors.push(`characterLorebook.${sKey} must be a non-empty string.`);
+        }
+      }
+      if (!Array.isArray(cl.categories)) {
+        errors.push('characterLorebook.categories must be an array.');
+      } else {
+        for (let i = 0; i < cl.categories.length; i++) {
+          const cat = cl.categories[i];
+          if (!cat || typeof cat !== 'object' || Array.isArray(cat)) {
+            errors.push(`characterLorebook.categories[${i}] must be an object.`);
+            continue;
+          }
+          if (typeof cat.id !== 'string' || !cat.id.trim()) {
+            errors.push(`characterLorebook.categories[${i}].id must be a non-empty string.`);
+          }
+          if (typeof cat.name !== 'string' || !cat.name.trim()) {
+            errors.push(`characterLorebook.categories[${i}].name must be a non-empty string.`);
+          }
+          if (cat.roles !== undefined && (!Array.isArray(cat.roles) || cat.roles.some((r     ) => typeof r !== 'string' || !r.trim()))) {
+            errors.push(`characterLorebook.categories[${i}].roles must be an array of non-empty strings.`);
+          }
+          if (cat.when !== undefined) {
+            checkAst(`characterLorebook.categories[${i}].when`, cat.when);
+          }
+          for (const bKey of ['default', 'enabled']         ) {
+            if (cat[bKey] !== undefined && typeof cat[bKey] !== 'boolean') {
+              errors.push(`characterLorebook.categories[${i}].${bKey} must be a boolean.`);
+            }
+          }
+        }
+      }
+    }
+  }
+  const checkProfileFields = (owner        , pfs     ) => {
+    if (!Array.isArray(pfs)) return;
+    for (let i = 0; i < pfs.length; i++) {
+      if (pfs[i]?.exposeToMemory !== undefined && typeof pfs[i].exposeToMemory !== 'boolean') {
+        errors.push(`${owner}[${i}].exposeToMemory must be a boolean.`);
+      }
+    }
+  };
+  checkProfileFields('ui.profileFields', m.ui?.profileFields);
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    checkProfileFields(`roles.${rKey}.profileFields`, rDef?.profileFields);
   }
 
   return { ok: errors.length === 0, errors, warnings };
@@ -3851,6 +3937,7 @@ function serializeStoreForStorage(store            )         {
     stateRev: store.stateRev,
     activeActorId: store.activeActorId,
     actors: store.actors,
+    ...(store.actorLorebookIds ? { actorLorebookIds: store.actorLorebookIds } : {}),
     turns: store.turns,
     tracks: store.tracks,
     relationships: store.relationships,
@@ -3891,6 +3978,54 @@ function peekStoredRuleset(
       typeof parsed.activeCategoryId === 'string' ? parsed.activeCategoryId : null,
   };
 }
+function normalizeActorState(
+  id        ,
+  ra
+)                    {
+  const actor                    = {
+    id: typeof ra.id === 'string' ? ra.id : id,
+    name: typeof ra.name === 'string' ? ra.name : id,
+    role: typeof ra.role === 'string' ? ra.role : 'pc',
+    ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
+    inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+    playerControlled: Boolean(ra.playerControlled),
+    level: typeof ra.level === 'number' ? ra.level : 1,
+    archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
+    archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
+    archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
+    traits: Array.isArray(ra.traits) ? ra.traits : [],
+    attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
+    res: ra.res && typeof ra.res === 'object' ? ra.res : {},
+    resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
+    bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
+    disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
+    skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
+    conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
+    activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
+    revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
+    knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
+    inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
+    flags: ra.flags && typeof ra.flags === 'object' ? { ...ra.flags } : {},
+    memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
+    biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
+    hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+    achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
+    ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
+    ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
+    ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
+    ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
+    ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
+    ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
+    ...(Array.isArray(ra.shields)
+      ? { shields: ra.shields.map((s     ) => (s && typeof s === 'object' ? { ...s } : s)) }
+      : ra.shields && typeof ra.shields === 'object'
+        ? { shields: JSON.parse(JSON.stringify(ra.shields)) }
+        : {}),
+    ...(Array.isArray(ra.mirrorTargets) ? { mirrorTargets: ra.mirrorTargets.map((m     ) => (m && typeof m === 'object' ? { ...m } : m)) } : {}),
+    ...(ra.profileMods && typeof ra.profileMods === 'object' ? { profileMods: JSON.parse(JSON.stringify(ra.profileMods)) } : {}),
+  };
+  return actor;
+}
 function deserializeStoreFromStorage(
   compiled                 ,
   raw
@@ -3906,44 +4041,7 @@ function deserializeStoreFromStorage(
 
   for (const [id, a] of Object.entries(rawActors)) {
     if (!a || typeof a !== 'object') continue;
-    const ra = a                       ;
-    actors[id] = {
-      id: typeof ra.id === 'string' ? ra.id : id,
-      name: typeof ra.name === 'string' ? ra.name : id,
-      role: typeof ra.role === 'string' ? ra.role : 'pc',
-      ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
-      inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
-      playerControlled: Boolean(ra.playerControlled),
-      level: typeof ra.level === 'number' ? ra.level : 1,
-      archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
-      archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
-      archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
-      traits: Array.isArray(ra.traits) ? ra.traits : [],
-      attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
-      res: ra.res && typeof ra.res === 'object' ? ra.res : {},
-      resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
-      bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
-      disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
-      skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
-      conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
-      activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
-      revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
-      knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
-      inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
-      flags: ra.flags && typeof ra.flags === 'object' ? { ...ra.flags } : {},
-      memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
-      biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
-      hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
-      achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
-      ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
-      ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
-      ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
-      ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
-      ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
-      ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
-      ...(Array.isArray(ra.shields) ? { shields: ra.shields.map((s     ) => (s && typeof s === 'object' ? { ...s } : s)) } : {}),
-      ...(Array.isArray(ra.mirrorTargets) ? { mirrorTargets: ra.mirrorTargets.map((m     ) => (m && typeof m === 'object' ? { ...m } : m)) } : {}),
-    };
+    actors[id] = normalizeActorState(id, a                       );
   }
 
   // Auto-migrate legacy "(Age <expr>)" archetype labels and backfill missing age flags
@@ -4042,6 +4140,9 @@ function deserializeStoreFromStorage(
     stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
     activeActorId,
     actors,
+    ...(parsed.actorLorebookIds && typeof parsed.actorLorebookIds === 'object' && !Array.isArray(parsed.actorLorebookIds)
+      ? { actorLorebookIds: { ...parsed.actorLorebookIds } }
+      : {}),
     turns: restoredTurns,
     tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
@@ -14962,7 +15063,7 @@ function buildCharacterAppearance(
   }
 
   const proseSeen = new Set        ();
-  const proseParts           = [];
+  const proseItems                                                = [];
   const tagSeen = new Set        ();
   const tags           = [];
   let bestRating                         ;
@@ -14981,7 +15082,7 @@ function buildCharacterAppearance(
       const pLow = pClean.toLowerCase();
       if (pClean && !proseSeen.has(pLow)) {
         proseSeen.add(pLow);
-        proseParts.push(pClean);
+        proseItems.push({ slot: e.slot, text: pClean });
       }
     }
     if (e.imageTags) {
@@ -14999,6 +15100,51 @@ function buildCharacterAppearance(
         }
       }
     }
+  }
+
+  // Smooth hair color + style combinations without altering imageTags
+  const mergedHair           = [];
+  const hairParticipleRe = /^(?:worn|woven|gathered|tied|cropped|cut|falling|in|styled|pulled)\s+/i;
+  for (let i = 0; i < proseItems.length; i++) {
+    const cur = proseItems[i];
+    const next = proseItems[i + 1];
+    if (cur.slot === 'hair_color' && next?.slot === 'hair_style') {
+      const styleText = next.text;
+      if (/\s+hair$/i.test(styleText)) {
+        mergedHair.push(`${styleText.replace(/\s+hair$/i, '').trim()} ${cur.text}`);
+        i++;
+        continue;
+      }
+      if (hairParticipleRe.test(styleText)) {
+        mergedHair.push(`${cur.text} ${styleText}`);
+        i++;
+        continue;
+      }
+    }
+    mergedHair.push(cur.text);
+  }
+
+  // Collapse consecutive "wearing X", "wearing Y", "wearing Z" clauses
+  const proseParts           = [];
+  for (let i = 0; i < mergedHair.length; i++) {
+    if (/^wearing\s+/i.test(mergedHair[i])) {
+      const worn           = [];
+      let j = i;
+      while (j < mergedHair.length && /^wearing\s+/i.test(mergedHair[j])) {
+        worn.push(mergedHair[j].replace(/^wearing\s+/i, '').trim());
+        j++;
+      }
+      if (worn.length === 1) {
+        proseParts.push(`wearing ${worn[0]}`);
+      } else if (worn.length === 2) {
+        proseParts.push(`wearing ${worn[0]} and ${worn[1]}`);
+      } else {
+        proseParts.push(`wearing ${worn.slice(0, -1).join(', ')}, and ${worn[worn.length - 1]}`);
+      }
+      i = j - 1;
+      continue;
+    }
+    proseParts.push(mergedHair[i]);
   }
 
   if (bestRating) {
@@ -15019,10 +15165,11 @@ function clarifyNarrativeTerm(compiled                 , raw        )         {
   if (!hints || !raw) return raw;
   const clean = String(raw).trim();
   if (!clean) return raw;
-  if (hints[clean]) return `${clean} (${hints[clean]})`;
+  const isSnakeCase = /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(clean);
+  if (hints[clean]) return isSnakeCase ? hints[clean] : `${clean} (${hints[clean]})`;
   const low = clean.toLowerCase();
   for (const [k, v] of Object.entries(hints)) {
-    if (k.toLowerCase() === low && v) return `${clean} (${v})`;
+    if (k.toLowerCase() === low && v) return isSnakeCase ? v : `${clean} (${v})`;
   }
   return clean;
 }
@@ -15299,14 +15446,33 @@ function packLines(lines                                           , maxChars   
   }
   return kept.join('\n');
 }
-const MEMORY_BLOCK_START = '<!-- LITRPG_MEMORY_START -->';
-const MEMORY_BLOCK_END = '<!-- LITRPG_MEMORY_END -->';
-const AN_BLOCK_START = '<!-- LITRPG_AN_START -->';
-const AN_BLOCK_END = '<!-- LITRPG_AN_END -->';
+const MEMORY_BLOCK_START = '## <!-- LITRPG_MEMORY_START -->';
+const MEMORY_BLOCK_END = '## <!-- LITRPG_MEMORY_END -->';
+const AN_BLOCK_START = '## <!-- LITRPG_AN_START -->';
+const AN_BLOCK_END = '## <!-- LITRPG_AN_END -->';
+const CHAR_BLOCK_START = '## <!-- LITRPG_CHAR_START -->';
+const CHAR_BLOCK_END = '## <!-- LITRPG_CHAR_END -->';
+
+function findMarkerSpan(text        , startMarker        , endMarker        )                                        {
+  const tryPair = (s        , e        )                                        => {
+    const sIdx = text.indexOf(s);
+    if (sIdx === -1) return null;
+    const eIdx = text.indexOf(e, sIdx + s.length);
+    if (eIdx === -1) return null;
+    return { sIdx, eEnd: eIdx + e.length };
+  };
+  const exact = tryPair(startMarker, endMarker);
+  if (exact) return exact;
+  if (startMarker.startsWith('## ') && endMarker.startsWith('## ')) {
+    return tryPair(startMarker.slice(3), endMarker.slice(3));
+  }
+  return null;
+}
 
 /**
- * Splices a managed LitRPG block into existing NovelAI Memory/AN text without
+ * Splices a managed LitRPG block into existing NovelAI Memory/AN/Lorebook text without
  * overwriting any user-written notes outside the delimiter markers.
+ * Also upgrades legacy unprefixed `<!-- ... -->` markers in place to `## <!-- ... -->`.
  */
 function mergeManagedContextBlock(
   existingText        ,
@@ -15318,11 +15484,10 @@ function mergeManagedContextBlock(
   const trimmedNew = String(newBlock ?? '').trim();
   const wrapped = trimmedNew ? `${startMarker}\n${trimmedNew}\n${endMarker}` : '';
 
-  const sIdx = existing.indexOf(startMarker);
-  const eIdx = existing.indexOf(endMarker);
-  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
-    const before = existing.slice(0, sIdx).trimEnd();
-    const after = existing.slice(eIdx + endMarker.length).trimStart();
+  const span = findMarkerSpan(existing, startMarker, endMarker);
+  if (span) {
+    const before = existing.slice(0, span.sIdx).trimEnd();
+    const after = existing.slice(span.eEnd).trimStart();
     return [before, wrapped, after].filter(Boolean).join('\n\n');
   }
   if (!wrapped) return existing;
@@ -15341,7 +15506,7 @@ function formatStageVal(val     )         {
 function buildMemoryBlock(
   compiled                 ,
   store            ,
-  opts                       = {}
+  opts                                                         = {}
 )         {
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
@@ -15353,6 +15518,13 @@ function buildMemoryBlock(
   const maxChars = modeCtx?.maxMemoryChars ?? ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+  const omitMeta = ctxCfg?.omitMetaLabelsInMemory === true;
+  const fullStats = ctxCfg?.useFullStatLabelsInMemory === true;
+  const useCharLb = Boolean(
+    opts.characterEntriesSynced &&
+      compiled.manifest.characterLorebook?.enabled &&
+      compiled.manifest.characterLorebook.dedupeFromMemory !== false
+  );
 
   const lines                                            = [];
   if (ctxCfg?.genreCue) {
@@ -15362,13 +15534,44 @@ function buildMemoryBlock(
   if (storytellerPrompt.found) {
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
-  if (actor) {
-    const showLevel = compiled.manifest.progression?.mode === 'xp_levels';
+
+  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
+  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
+  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
+
+  if (useCharLb) {
+    // Lean cast-presence line: full character prose & commented stats live in individual Lorebook entries
+    const inSceneList = Object.values(store.actors)
+      .filter((a) => a.inScene)
+      .sort((a, b) => {
+        if (a.id === actorId) return -1;
+        if (b.id === actorId) return 1;
+        const pa = a.playerControlled ? 0 : 1;
+        const pb = b.playerControlled ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const na = a.id === nextTurnId ? 0 : 1;
+        const nb = b.id === nextTurnId ? 0 : 1;
+        return na - nb;
+      })
+      .slice(0, maxOther + 1);
+    if (inSceneList.length > 0) {
+      const castTokens = inSceneList.map((a) => {
+        const rLow = String(a.role || '').toLowerCase();
+        const roleLabel = a.role ? getRoleLabel(compiled, a.role) : '';
+        if (roleLabel && rLow !== 'npc' && (a.id === actorId || rLow !== 'pc')) {
+          return `${a.name} (${roleLabel})`;
+        }
+        return a.name;
+      });
+      lines.push({ text: `In Scene: ${castTokens.join(', ')}`, priority: 890 });
+    }
+  } else if (actor) {
+    const showLevel = !omitMeta && compiled.manifest.progression?.mode === 'xp_levels';
     const lvlLabel = `${compiled.manifest.progression?.levelLabel || 'Lv.'}${actor.level}`;
     const charDetails           = [];
     if (actor.role) charDetails.push(getRoleLabel(compiled, actor.role));
     if (actor.archetypes?.length) charDetails.push(actor.archetypes.join(' / '));
-    if (actor.playerControlled) charDetails.push('Player');
+    if (!omitMeta && actor.playerControlled) charDetails.push('Player');
     if (showLevel) charDetails.push(lvlLabel);
     const meta = charDetails.length > 0 ? ` (${charDetails.join(' · ')})` : '';
     lines.push({ text: `Character: ${actor.name}${meta}`, priority: 950 });
@@ -15383,6 +15586,7 @@ function buildMemoryBlock(
     }
     if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
       for (const pf of effProfileFields) {
+        if (pf.exposeToMemory === false) continue;
         const val = f[pf.key];
         if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
         const formatted = formatProfileFieldVal(val, pf.itemLabels);
@@ -15400,11 +15604,14 @@ function buildMemoryBlock(
     if (computed && effAttrs.length > 0 && includeNumericStats) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
+        if (fullStats) {
+          return `${a.label} ${val}`;
+        }
         const m = computed.mod[a.key] ?? val;
         const lbl = a.shortLabel || a.label;
         return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
       });
-      const scaleNote = ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
+      const scaleNote = !fullStats && ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
       lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: prioOv?.stats ?? 890 });
     }
 
@@ -15519,11 +15726,14 @@ function buildMemoryBlock(
       const sLabel = String(stageDef.label || '').trim();
       const sNameLow = sName.toLowerCase();
       const sLabelLow = sLabel.toLowerCase();
+      const sDefaultLow = String(stageDef.defaultName || '').trim().toLowerCase();
       const head = !sName
         ? sLabel
         : sNameLow === sLabelLow || sNameLow === `the ${sLabelLow}`
           ? sName
-          : `${sLabel} (${sName})`;
+          : Boolean(sDefaultLow) && sNameLow === sDefaultLow && sNameLow.endsWith(` ${sLabelLow}`)
+            ? sLabel
+            : `${sLabel} (${sName})`;
       if (stageDef.memoryTemplate) {
         const rendered = renderPromptTemplate(stageDef.memoryTemplate, {
           stage: {
@@ -15557,32 +15767,34 @@ function buildMemoryBlock(
     });
   }
 
-  if (view.benchmarks.length > 0) {
-    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
-  }
+  if (!useCharLb) {
+    if (view.benchmarks.length > 0) {
+      lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
+    }
 
-  // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
-  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
-  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
-  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
-  const otherCast = Object.values(store.actors)
-    .filter((a) => a.id !== actorId && a.inScene)
-    .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
-    .sort((a, b) => {
-      const pa = a.playerControlled ? 0 : 1;
-      const pb = b.playerControlled ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      const na = a.id === nextTurnId ? 0 : 1;
-      const nb = b.id === nextTurnId ? 0 : 1;
-      return na - nb;
-    })
-    .slice(0, maxOther);
-  const compactOther = otherCast.length >= 3;
-  for (const a of otherCast) {
-    lines.push({
-      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
-      priority: 840,
-    });
+    // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
+    const otherCast = Object.values(store.actors)
+      .filter((a) => a.id !== actorId && a.inScene)
+      .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
+      .sort((a, b) => {
+        const pa = a.playerControlled ? 0 : 1;
+        const pb = b.playerControlled ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const na = a.id === nextTurnId ? 0 : 1;
+        const nb = b.id === nextTurnId ? 0 : 1;
+        return na - nb;
+      })
+      .slice(0, maxOther);
+    const compactOther = otherCast.length >= 3;
+    for (const a of otherCast) {
+      const rLow = String(a.role || '').toLowerCase();
+      const hideRoleTag = omitMeta && (rLow === 'npc' || rLow === 'pc');
+      const prefix = hideRoleTag ? 'In Scene' : `In Scene (${getRoleLabel(compiled, a.role)})`;
+      lines.push({
+        text: `${prefix}: ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
+        priority: 840,
+      });
+    }
   }
   if (compiled.featureFlags?.relationships !== false && modeCtx?.includeRelationsInMemory !== false) {
     for (const rel of view.inSceneRelations) {
@@ -20562,7 +20774,12 @@ async function getCategoryScopedEntries(
   categoryIds.forEach((cid, idx) => orderMap.set(cid, idx));
 
   const scoped = all.filter(
-    (e     ) => !isManifestEntry(e) && !isOverlayEntry(e) && typeof e?.category === 'string' && orderMap.has(e.category)
+    (e     ) =>
+      !isManifestEntry(e) &&
+      !isOverlayEntry(e) &&
+      !isCharacterEntry(e) &&
+      typeof e?.category === 'string' &&
+      orderMap.has(e.category)
   );
   scoped.sort((a     , b     ) => (orderMap.get(a.category) ?? 0) - (orderMap.get(b.category) ?? 0));
   return scoped;
@@ -20713,6 +20930,626 @@ async function loadManifestFromLorebook(
   };
 }
 
+// ---- host/characterLorebook.ts ----
+const CHAR_DATA_START = '## <!-- LITRPG_CHAR_DATA_START -->';
+const CHAR_DATA_END = '## <!-- LITRPG_CHAR_DATA_END -->';
+
+const CHAR_META_RE = /<!--\s*LITRPG_CHAR_META\s+([^>]*?)\s*-->/;
+
+function commentLine(text        )         {
+  return `## ${String(text ?? '').replace(/\r?\n/g, ' ').trim()}`;
+}
+
+function escapeAttr(val        )         {
+  return String(val ?? '').replace(/["\r\n<>]/g, '').trim();
+}
+
+function parseMetaAttrs(raw        )                         {
+  const out                         = {};
+  for (const m of raw.matchAll(/(\w+)="([^"]*)"/g)) {
+    out[m[1]] = m[2];
+  }
+  return out;
+}
+function isCharacterEntry(entry     )          {
+  if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string') return false;
+  return entry.text.includes('LITRPG_CHAR_START') || entry.text.includes('LITRPG_CHAR_META');
+}
+function parseCharacterEntry(entry     )
+
+         {
+  if (!isCharacterEntry(entry)) return null;
+  const text = String(entry.text || '');
+  const metaMatch = CHAR_META_RE.exec(text);
+  const attrs = metaMatch ? parseMetaAttrs(metaMatch[1]) : {};
+  let actor                             = null;
+  let updatedAt = 0;
+
+  const sIdx = text.indexOf(CHAR_DATA_START);
+  const eIdx = text.indexOf(CHAR_DATA_END);
+  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+    const rawBlock = text.slice(sIdx + CHAR_DATA_START.length, eIdx);
+    const cleaned = rawBlock
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^##\s?/, ''))
+      .join('')
+      .trim();
+    if (cleaned) {
+      try {
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.actor && typeof parsed.actor === 'object') actor = parsed.actor;
+          if (typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)) {
+            updatedAt = parsed.updatedAt;
+          }
+          if (!attrs.ruleset && typeof parsed.rulesetId === 'string') attrs.ruleset = parsed.rulesetId;
+          if (!attrs.id && typeof parsed.actor?.id === 'string') attrs.id = parsed.actor.id;
+          if (!attrs.role && typeof parsed.actor?.role === 'string') attrs.role = parsed.actor.role;
+        }
+      } catch {
+        actor = null;
+      }
+    }
+  }
+
+  if (!attrs.id && !actor?.id) return null;
+  return {
+    meta: {
+      id: attrs.id || String(actor?.id || ''),
+      ruleset: attrs.ruleset || '',
+      role: attrs.role || String(actor?.role || ''),
+    },
+    updatedAt,
+    actor,
+  };
+}
+function resolveActorCategoryDef(
+  compiled                 ,
+  store            ,
+  actor
+)                               {
+  const cfg = compiled.manifest.characterLorebook;
+  const cats = Array.isArray(cfg?.categories) ? cfg .categories : [];
+  for (const cat of cats) {
+    if (!cat || !cat.id || !cat.name) continue;
+    if (Array.isArray(cat.roles) && cat.roles.length > 0 && !cat.roles.includes(actor.role)) {
+      continue;
+    }
+    if (cat.when) {
+      const ok = Boolean(
+        evalExpr(cat.when, {
+          actor,
+          self: actor,
+          stage: store.stage,
+          world: store.world,
+        }).value
+      );
+      if (!ok) continue;
+    }
+    return cat;
+  }
+  const fallbackCat = cats.find((c) => c?.default && c.id && c.name);
+  if (fallbackCat) return fallbackCat;
+  return {
+    id: 'cat-litrpg-characters',
+    name: cfg?.defaultCategoryName || 'Characters',
+    enabled: true,
+  };
+}
+function buildCharacterKeys(actor                   )           {
+  const keys           = [];
+  const seen = new Set        ();
+  const pushKey = (k        ) => {
+    const clean = k.trim();
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    if (seen.has(low)) return;
+    seen.add(low);
+    keys.push(clean);
+  };
+  pushKey(actor.name);
+  const parts = actor.name.trim().split(/\s+/);
+  if (parts.length > 1 && parts[0].length >= 3) {
+    pushKey(parts[0]);
+  }
+  return keys;
+}
+
+function joinNaturalList(items          )         {
+  const clean = items.map((s) => s.trim()).filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')}, and ${clean[clean.length - 1]}`;
+}
+
+function ensurePeriod(text        )         {
+  const t = text.trim();
+  if (!t) return '';
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+/**
+ * Natural AI-visible character prose (strictly zero `## ` comments, zero HTML tags,
+ * zero hidden curses or lock DCs, and zero aiBehaviorHint for playerControlled actors).
+ */
+function buildCharacterProse(
+  compiled                 ,
+  store            ,
+  actorId
+)         {
+  const actor = store.actors[actorId];
+  if (!actor) return '';
+
+  const sentences           = [];
+  const app = buildCharacterAppearance(compiled, store, { actorId });
+  const appProse = String(app.prose || '').trim();
+
+  if (appProse) {
+    const startsWithArticle = /^(?:a|an|the)\s+/i.test(appProse);
+    const startsWithDesc = /^(?:wearing|dressed|clad|draped|small|tall|tiny|slender|lean|broad|sturdy|wiry|curvy|average|fair|pale|golden|olive|bronze|umber)\b/i.test(appProse);
+    const startsWithAgeOrNoun = /^(?:child|teenager|teen|middle-aged|elderly|human|elf|half-elf|dwarf|fiend-blooded|beastkin|fae-touched|dragon-blooded|graceful|agile|luminous|man|woman|boy|girl)\b/i.test(appProse);
+    if (startsWithArticle) {
+      sentences.push(ensurePeriod(`${actor.name} is ${appProse}`));
+    } else if (startsWithAgeOrNoun) {
+      const article = /^[aeiou]/i.test(appProse) ? 'an' : 'a';
+      sentences.push(ensurePeriod(`${actor.name} is ${article} ${appProse}`));
+    } else if (startsWithDesc && /^wearing\b/i.test(appProse)) {
+      sentences.push(ensurePeriod(`${actor.name} is ${appProse}`));
+    } else if (startsWithDesc) {
+      const firstComma = appProse.indexOf(',');
+      const firstPart = firstComma > 0 ? appProse.slice(0, firstComma).trim() : appProse;
+      const rest = firstComma > 0 ? appProse.slice(firstComma + 1).trim() : '';
+      const article = /^[aeiou]/i.test(firstPart) ? 'an' : 'a';
+      sentences.push(ensurePeriod(rest ? `${actor.name} is ${article} ${firstPart} figure, ${rest}` : `${actor.name} is ${article} ${firstPart} figure`));
+    } else {
+      sentences.push(ensurePeriod(`${actor.name}: ${appProse}`));
+    }
+  } else {
+    const roleLabel = actor.role ? getRoleLabel(compiled, actor.role) : '';
+    const rLow = String(actor.role || '').toLowerCase();
+    if (roleLabel && rLow !== 'npc' && rLow !== 'pc') {
+      const article = /^[aeiou]/i.test(roleLabel) ? 'an' : 'a';
+      sentences.push(ensurePeriod(`${actor.name} is ${article} ${roleLabel.toLowerCase()}`));
+    } else {
+      sentences.push(ensurePeriod(actor.name));
+    }
+  }
+
+  if (actor.archetypes?.length) {
+    const archLabel = compiled.manifest.collections?.archetypes?.label || 'Path';
+    sentences.push(ensurePeriod(`${archLabel}: ${actor.archetypes.join(', ')}`));
+  }
+
+  if (compiled.featureFlags?.achievements) {
+    const achCatalog = compiled.manifest.achievements || {};
+    const titles = getActorUnlockedAchievements(store, actorId)
+      .filter((u) => achCatalog[u.key]?.exposeTitleInMemory === true)
+      .sort((a, b) => (b.unlockedAtMinutes || 0) - (a.unlockedAtMinutes || 0))
+      .slice(0, 3)
+      .map((u) => u.title);
+    if (titles.length > 0) {
+      sentences.push(ensurePeriod(`Known as ${joinNaturalList(titles)}`));
+    }
+  }
+
+  const skillDefs = compiled.manifest.skills?.skills || {};
+  const trainedSkillLabels = Object.entries(actor.skillState || {})
+    .filter(([, st]) => (st?.pts ?? 0) > 0)
+    .map(([k]) => skillDefs[k]?.label || k);
+  if (trainedSkillLabels.length > 0) {
+    sentences.push(ensurePeriod(`Skilled in ${joinNaturalList(trainedSkillLabels)}`));
+  }
+
+  const clsFeatures = getActorClassFeatures(compiled, actor);
+  if (clsFeatures.length > 0) {
+    sentences.push(ensurePeriod(`Abilities: ${joinNaturalList(clsFeatures.map((cf) => cf.label))}`));
+  }
+
+  if (actor.traits?.length) {
+    const clarified = actor.traits.map((t) => clarifyNarrativeTerm(compiled, t));
+    sentences.push(ensurePeriod(`Notable traits: ${joinNaturalList(clarified)}`));
+  }
+
+  const behavior = typeof actor.flags?.aiBehaviorHint === 'string' ? actor.flags.aiBehaviorHint.trim() : '';
+  if (!actor.playerControlled && behavior) {
+    sentences.push(ensurePeriod(behavior));
+  }
+
+  // Safety guarantee: strip any accidental comment prefix or HTML comments from AI-visible prose
+  return sentences
+    .filter(Boolean)
+    .join(' ')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/^##\s*/gm, '')
+    .trim();
+}
+
+/**
+ * Generates strictly `## `-prefixed system lines + single-line JSON snapshot
+ * so NovelAI strips every mechanical/JSON line before sending context to the AI.
+ */
+function buildCharacterSystemLines(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  updatedAt = Date.now()
+)           {
+  const actor = store.actors[actorId];
+  if (!actor) return [];
+
+  const cfg = compiled.manifest.characterLorebook;
+  const computed = getActorComputed(compiled, store, actorId);
+  const lines           = [];
+
+  lines.push(
+    commentLine(
+      `<!-- LITRPG_CHAR_META id="${escapeAttr(actor.id)}" ruleset="${escapeAttr(compiled.id)}" role="${escapeAttr(actor.role)}" -->`
+    )
+  );
+
+  if (cfg?.includeReadableSystemLines !== false) {
+    const roleLabel = actor.role ? getRoleLabel(compiled, actor.role) : 'Character';
+    const metaParts = [`Name: ${actor.name}`, `Role: ${roleLabel}`];
+    if (actor.archetypes?.length) metaParts.push(`Path: ${actor.archetypes.join(' / ')}`);
+    if (actor.playerControlled) metaParts.push('Player-Controlled');
+    if (compiled.manifest.progression?.mode === 'xp_levels') {
+      metaParts.push(`${compiled.manifest.progression?.levelLabel || 'Lv.'}${actor.level}`);
+    }
+    lines.push(commentLine(metaParts.join(' | ')));
+
+    const f = actor.flags || {};
+    const effProfileFields = getEffectiveProfileFields(compiled, actor);
+    if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
+      const profileParts           = [];
+      for (const pf of effProfileFields) {
+        const val = f[pf.key];
+        if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
+        const formatted = formatProfileFieldVal(val, pf.itemLabels);
+        profileParts.push(`${pf.label}: ${pf.memoryPrefix || ''}${formatted}${pf.memorySuffix || ''}`);
+      }
+      if (profileParts.length > 0) {
+        lines.push(commentLine(`Profile: ${profileParts.join(' · ')}`));
+      }
+    }
+
+    const effAttrs = getEffectiveAttributes(compiled, actor);
+    if (effAttrs.length > 0) {
+      const statParts = effAttrs.map((a) => {
+        const val = computed.attr[a.key] ?? a.defaultValue;
+        const m = computed.mod[a.key] ?? val;
+        const lbl = a.shortLabel || a.label;
+        return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
+      });
+      lines.push(commentLine(`Stats: ${statParts.join(', ')}`));
+    }
+
+    const effRes = getEffectiveResources(compiled, actor).filter((r) => r.showInHud !== false || r.kind === 'pool');
+    const poolParts = effRes
+      .filter((r) => actor.res[r.key] !== undefined)
+      .map((r) => {
+        const cur = actor.res[r.key] ?? 0;
+        const max = actor.resMax[r.key] ?? 0;
+        return max > 0 ? `${r.label} ${cur}/${max}` : `${r.label} ${cur}`;
+      });
+    if (poolParts.length > 0) {
+      lines.push(commentLine(`Pools: ${poolParts.join(' · ')}`));
+    }
+
+    const skillDefs = compiled.manifest.skills?.skills || {};
+    const skillParts = Object.entries(actor.skillState || {})
+      .filter(([, st]) => (st?.pts ?? 0) > 0)
+      .map(([k]) => {
+        const modVal = computeSkillMod(compiled, store, actorId, k);
+        return `${skillDefs[k]?.label || k} (${modVal >= 0 ? `+${modVal}` : modVal})`;
+      });
+    if (skillParts.length > 0) {
+      lines.push(commentLine(`Skills: ${skillParts.join(', ')}`));
+    }
+
+    const gearParts = (actor.inventory || [])
+      .filter((i) => i?.equipped)
+      .map((i) => {
+        const name = String(i.name || i.key || '').trim();
+        if (!name) return '';
+        const gs = getItemGarmentState(i);
+        return gs && gs !== 'intact' ? `${name} (${gs})` : name;
+      })
+      .filter(Boolean);
+    if (gearParts.length > 0) {
+      lines.push(commentLine(`Gear: ${gearParts.join(', ')}`));
+    }
+  }
+
+  lines.push(CHAR_DATA_START);
+  const payload = JSON.stringify({
+    schema: 1,
+    rulesetId: compiled.id,
+    updatedAt,
+    actor,
+  });
+  lines.push(commentLine(payload));
+  lines.push(CHAR_DATA_END);
+
+  return lines;
+}
+function buildCharacterEntryBlock(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  updatedAt = Date.now()
+)         {
+  const sysLines = buildCharacterSystemLines(compiled, store, actorId, updatedAt);
+  const prose = buildCharacterProse(compiled, store, actorId);
+  return prose ? [...sysLines, prose].join('\n') : sysLines.join('\n');
+}
+
+function buildStableSignature(
+  displayName        ,
+  category        ,
+  keys          ,
+  enabled         ,
+  forceActivation         ,
+  blockWithoutTimestamp
+)         {
+  return JSON.stringify([displayName, category, keys, enabled, forceActivation, blockWithoutTimestamp]);
+}
+
+function stripTimestampFromBlock(block        )         {
+  return block.replace(/"updatedAt":\d+/, '"updatedAt":0');
+}
+
+function resolveEntryName(compiled                 , actor                   )         {
+  const tpl = compiled.manifest.characterLorebook?.entryNameTemplate;
+  if (!tpl) return actor.name;
+  const rendered = renderPromptTemplate(tpl, {
+    actor: {
+      name: actor.name,
+      role: actor.role,
+      roleLabel: getRoleLabel(compiled, actor.role),
+      level: actor.level,
+    },
+  }).trim();
+  return rendered || actor.name;
+}
+
+async function ensureCategory(
+  api     ,
+  catDef                              ,
+  existingCats
+)                  {
+  const match = existingCats.find(
+    (c) =>
+      c?.id === catDef.id ||
+      (typeof c?.name === 'string' && c.name.trim().toLowerCase() === catDef.name.trim().toLowerCase())
+  );
+  if (match?.id) return String(match.id);
+  if (typeof api?.v1?.lorebook?.createCategory === 'function') {
+    const createdId = await api.v1.lorebook.createCategory({
+      id: catDef.id,
+      name: catDef.name,
+      enabled: catDef.enabled !== false,
+    });
+    const finalId = String(createdId || catDef.id);
+    existingCats.push({ id: finalId, name: catDef.name, enabled: catDef.enabled !== false });
+    return finalId;
+  }
+  return catDef.id;
+}
+
+async function cleanupOrphanEntry(api     , entry     )                {
+  const lb = api?.v1?.lorebook;
+  const cleaned = mergeManagedContextBlock(String(entry.text || ''), '', CHAR_BLOCK_START, CHAR_BLOCK_END).trim();
+  if (!cleaned && typeof lb?.deleteEntry === 'function') {
+    await lb.deleteEntry(entry.id);
+    return;
+  }
+  if (!cleaned && typeof lb?.removeEntry === 'function') {
+    await lb.removeEntry(entry.id);
+    return;
+  }
+  if (typeof lb?.updateEntry === 'function') {
+    await lb.updateEntry(entry.id, {
+      text: cleaned,
+      enabled: false,
+      forceActivation: false,
+    });
+  }
+}
+async function syncCharacterLorebookEntries(
+  api     ,
+  compiled                 ,
+  store            ,
+  cacheMap                      = new Map()
+)                                                                           {
+  const cfg = compiled.manifest.characterLorebook;
+  if (!cfg?.enabled) {
+    return { ok: true, syncedCount: 0, fallbackToMemory: true };
+  }
+  const lb = api?.v1?.lorebook;
+  if (!lb || typeof lb.entries !== 'function' || (typeof lb.createEntry !== 'function' && typeof lb.updateEntry !== 'function')) {
+    return { ok: false, syncedCount: 0, fallbackToMemory: true };
+  }
+
+  try {
+    const existingCats = typeof lb.categories === 'function' ? [...((await lb.categories()) || [])] : [];
+    const existingEntries = [...((await lb.entries()) || [])];
+    const entriesById = new Map             ();
+    const entriesByActorId = new Map             ();
+
+    for (const e of existingEntries) {
+      if (!e || !e.id) continue;
+      entriesById.set(String(e.id), e);
+      const parsed = parseCharacterEntry(e);
+      if (parsed && (!parsed.meta.ruleset || parsed.meta.ruleset === compiled.id)) {
+        entriesByActorId.set(parsed.meta.id, e);
+      }
+    }
+
+    if (!store.actorLorebookIds) store.actorLorebookIds = {};
+    const liveIds = new Set        ();
+    let syncedCount = 0;
+
+    for (const actor of Object.values(store.actors)) {
+      liveIds.add(actor.id);
+      const catDef = resolveActorCategoryDef(compiled, store, actor);
+      const catId = await ensureCategory(api, catDef, existingCats);
+      const displayName = resolveEntryName(compiled, actor);
+      const keys = buildCharacterKeys(actor);
+      const forceActivation = actor.inScene ? cfg.forceActivateInScene !== false : false;
+      const enabled = actor.inScene ? true : cfg.keywordActivateOffstage !== false;
+
+      const mappedId = store.actorLorebookIds[actor.id];
+      const existing = (mappedId && entriesById.get(mappedId)) || entriesByActorId.get(actor.id) || null;
+      const now = Date.now();
+      const rawBlock = buildCharacterEntryBlock(compiled, store, actor.id, now);
+      const stableSig = buildStableSignature(
+        displayName,
+        catId,
+        keys,
+        enabled,
+        forceActivation,
+        stripTimestampFromBlock(rawBlock)
+      );
+
+      if (existing && cacheMap.get(actor.id) === stableSig) {
+        store.actorLorebookIds[actor.id] = String(existing.id);
+        syncedCount++;
+        continue;
+      }
+
+      const nextText = mergeManagedContextBlock(
+        existing?.text || '',
+        rawBlock,
+        CHAR_BLOCK_START,
+        CHAR_BLOCK_END
+      );
+
+      if (existing && typeof lb.updateEntry === 'function') {
+        await lb.updateEntry(existing.id, {
+          displayName,
+          category: catId,
+          keys,
+          enabled,
+          forceActivation,
+          text: nextText,
+        });
+        store.actorLorebookIds[actor.id] = String(existing.id);
+        cacheMap.set(actor.id, stableSig);
+        syncedCount++;
+      } else if (typeof lb.createEntry === 'function') {
+        const newId = (typeof api?.v1?.uuid === 'function' ? api.v1.uuid() : '') || `char-${compiled.id}-${actor.id}`;
+        const createdId = await lb.createEntry({
+          id: newId,
+          displayName,
+          keys,
+          comment: `Managed character entry for ${actor.name} (${compiled.id}).`,
+          text: nextText,
+          caseSensitive: false,
+          searchRange: 1000,
+          enabled,
+          forceActivation,
+          nonStoryActivatable: false,
+          keyRelative: false,
+          category: catId,
+          loreBiasGroups: [],
+        });
+        const finalId = String(createdId || newId);
+        store.actorLorebookIds[actor.id] = finalId;
+        cacheMap.set(actor.id, stableSig);
+        syncedCount++;
+      }
+    }
+
+    // Clean up orphaned character entries for this ruleset whose actors were removed
+    for (const [actorId, entry] of entriesByActorId.entries()) {
+      if (!liveIds.has(actorId)) {
+        await cleanupOrphanEntry(api, entry);
+        delete store.actorLorebookIds[actorId];
+        cacheMap.delete(actorId);
+      }
+    }
+
+    return { ok: true, syncedCount, fallbackToMemory: false };
+  } catch (e     ) {
+    api?.v1?.error?.('[LitRPG-Naiscript] Character Lorebook sync failed:', e?.message || e);
+    return { ok: false, syncedCount: 0, fallbackToMemory: true };
+  }
+}
+async function hydrateActorsFromLorebook(
+  api     ,
+  compiled                 ,
+  store
+)                                                 {
+  if (!compiled.manifest.characterLorebook?.enabled) {
+    return { imported: 0, updated: 0 };
+  }
+  const lb = api?.v1?.lorebook;
+  if (!lb || typeof lb.entries !== 'function') {
+    return { imported: 0, updated: 0 };
+  }
+
+  let imported = 0;
+  let updated = 0;
+  const entries = (await lb.entries()) || [];
+  if (!store.actorLorebookIds) store.actorLorebookIds = {};
+
+  for (const entry of entries) {
+    const parsed = parseCharacterEntry(entry);
+    if (!parsed || !parsed.actor) continue;
+    if (parsed.meta.ruleset && parsed.meta.ruleset !== compiled.id) continue;
+
+    const actorId = parsed.meta.id || String(parsed.actor.id || '');
+    if (!actorId) continue;
+
+    const normalized = normalizeActorState(actorId, parsed.actor);
+    const existing = store.actors[actorId];
+    store.actorLorebookIds[actorId] = String(entry.id || '');
+
+    if (!existing) {
+      store.actors[actorId] = normalized;
+      imported++;
+    } else {
+      const existingTs = Number(existing.flags?._updatedAt || 0);
+      if (parsed.updatedAt > existingTs) {
+        store.actors[actorId] = normalized;
+        updated++;
+      }
+    }
+  }
+
+  if (imported > 0 || updated > 0) {
+    if (!store.actors[store.activeActorId]) {
+      store.activeActorId = Object.keys(store.actors)[0] || '';
+    }
+    store.stateRev++;
+  }
+  return { imported, updated };
+}
+async function clearManagedCharacterEntries(
+  api     ,
+  compiled                 ,
+  store
+)                  {
+  const lb = api?.v1?.lorebook;
+  if (!lb || typeof lb.entries !== 'function') return 0;
+  let count = 0;
+  try {
+    const entries = (await lb.entries()) || [];
+    for (const entry of entries) {
+      const parsed = parseCharacterEntry(entry);
+      if (!parsed) continue;
+      if (parsed.meta.ruleset && parsed.meta.ruleset !== compiled.id) continue;
+      await cleanupOrphanEntry(api, entry);
+      count++;
+    }
+    store.actorLorebookIds = {};
+  } catch (e     ) {
+    api?.v1?.error?.('[LitRPG-Naiscript] Failed to clear character Lorebook entries:', e?.message || e);
+  }
+  return count;
+}
+
 // ---- host/companions.ts ----
 function handleCompanionMessage(
   compiled                 ,
@@ -20796,6 +21633,7 @@ async function registerInterpreterHost(
   let homebrewRunning = false;
   let actorGenRunning = false;
   let storyEditPrompted = false;
+  const charLbSyncCache = new Map                ();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg        , type = 'info') => {
@@ -20895,6 +21733,11 @@ async function registerInterpreterHost(
       return { ok: false, reason: 'permission_denied' };
     }
     let lastError                    ;
+    let characterEntriesSynced = false;
+    if (compiled.manifest.characterLorebook?.enabled) {
+      const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
+      characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+    }
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
       if (hostApi?.v1?.an?.set) {
@@ -20909,7 +21752,7 @@ async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Author\'s Note:', msg);
     }
     try {
-      const memBlock = buildMemoryBlock(compiled, store);
+      const memBlock = buildMemoryBlock(compiled, store, { characterEntriesSynced });
       if (hostApi?.v1?.memory?.set) {
         const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
@@ -21347,6 +22190,8 @@ async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await clearManagedCharacterEntries(hostApi, compiled, store);
+    charLbSyncCache.clear();
     await ensureStoryEditPermission({ interactive: true });
     try {
       if (hostApi?.v1?.memory?.set) {
@@ -22534,6 +23379,9 @@ async function registerInterpreterHost(
         store.activeActorId = '';
         store.stateRev++;
       }
+    }
+    if (compiled.id !== EMPTY_SHELL_MANIFEST.id) {
+      await hydrateActorsFromLorebook(hostApi, compiled, store);
     }
     store.ui.storyEditMissing = false;
     await syncMemoryAndAn({ interactive: false });

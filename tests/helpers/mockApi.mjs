@@ -92,6 +92,14 @@ export function createMockApi(opts = {}) {
           const idx = entries.findIndex((e) => e.id === id);
           if (idx >= 0) entries[idx] = { ...entries[idx], ...patch };
         },
+        ...(opts.supportDeleteEntry
+          ? {
+              deleteEntry: async (id) => {
+                const idx = entries.findIndex((e) => e.id === id);
+                if (idx >= 0) entries.splice(idx, 1);
+              },
+            }
+          : {}),
       },
       ui: {
         update: async (extensions) => {

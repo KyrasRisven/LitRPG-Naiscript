@@ -1,0 +1,196 @@
+{
+  "fantasy_species": {
+    "id": "fantasy_species",
+    "label": "Fantasy Species / Lineage",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["key", "might", "grace", "vigor", "wits", "resolve", "allure", "defaultSize"],
+    "entries": [
+      {
+        "range": "1",
+        "label": "Human",
+        "values": { "key": "human", "might": 0, "grace": 0, "vigor": 0, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium" },
+        "proseCue": "Versatile mortal baseline."
+      },
+      {
+        "range": "2",
+        "label": "High / Wood Elf",
+        "values": { "key": "elf", "might": 0, "grace": 1, "vigor": -1, "wits": 0, "resolve": 0, "allure": 1, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "graceful elf with pointed ears", "imageTags": "elf, pointy ears" }
+      },
+      {
+        "range": "3",
+        "label": "Half-Elf",
+        "values": { "key": "half_elf", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": 0, "allure": 1, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "half-elf with delicately tapered ears", "imageTags": "half-elf, pointy ears" }
+      },
+      {
+        "range": "4",
+        "label": "Mountain Dwarf",
+        "values": { "key": "dwarf", "might": 1, "grace": -1, "vigor": 2, "wits": 0, "resolve": 0, "allure": 0, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "sturdy mountain dwarf", "imageTags": "dwarf, sturdy build" }
+      },
+      {
+        "range": "5",
+        "label": "Fiend-Blooded (Tiefling)",
+        "values": { "key": "tiefling", "might": 0, "grace": 0, "vigor": 0, "wits": 1, "resolve": -1, "allure": 2, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "fiend-blooded with curved dark horns and slender tail", "imageTags": "demon horns, demon tail, tiefling" }
+      },
+      {
+        "range": "6",
+        "label": "Beastkin",
+        "values": { "key": "beastkin", "might": 0, "grace": 2, "vigor": 0, "wits": 1, "resolve": -1, "allure": 0, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "agile beastkin with expressive ears and swaying tail", "imageTags": "animal ears, tail, kemonomimi" }
+      },
+      {
+        "range": "7",
+        "label": "Sylvan Fae-Touched",
+        "values": { "key": "fae_touched", "might": -2, "grace": 1, "vigor": 0, "wits": 0, "resolve": 0, "allure": 2, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "luminous fae-touched with an ethereal woodland shimmer", "imageTags": "fairy, glowing eyes, ethereal" }
+      },
+      {
+        "range": "8",
+        "label": "Dragon-Blooded",
+        "values": { "key": "dragonkin", "might": 2, "grace": -1, "vigor": 0, "wits": 0, "resolve": 1, "allure": 0, "defaultSize": "medium" },
+        "appearance": { "slot": "species", "priority": 32, "prose": "dragon-blooded with iridescent collarbone scales and horned brow", "imageTags": "dragon horns, scales, dragon girl" }
+      }
+    ]
+  },
+  "fantasy_names": {
+    "id": "fantasy_names",
+    "label": "Fantasy Character Names",
+    "kind": "list_1d",
+    "dice": "1d16",
+    "entries": [
+      { "range": "1", "label": "Aldric" },
+      { "range": "2", "label": "Seraphina" },
+      { "range": "3", "label": "Corvus" },
+      { "range": "4", "label": "Elara" },
+      { "range": "5", "label": "Theron" },
+      { "range": "6", "label": "Isolde" },
+      { "range": "7", "label": "Kaelen" },
+      { "range": "8", "label": "Veyra" },
+      { "range": "9", "label": "Garrick" },
+      { "range": "10", "label": "Sylvie" },
+      { "range": "11", "label": "Lucian" },
+      { "range": "12", "label": "Aurelia" },
+      { "range": "13", "label": "Bram" },
+      { "range": "14", "label": "Nyxia" },
+      { "range": "15", "label": "Cassian" },
+      { "range": "16", "label": "Rowena" }
+    ]
+  },
+  "fantasy_creature_names": {
+    "id": "fantasy_creature_names",
+    "label": "Fantasy Creature Names",
+    "kind": "list_1d",
+    "dice": "1d10",
+    "entries": [
+      { "range": "1", "label": "Briarwhisper" },
+      { "range": "2", "label": "Mirecoil" },
+      { "range": "3", "label": "Silkfang" },
+      { "range": "4", "label": "Ashwing" },
+      { "range": "5", "label": "Thornmaw" },
+      { "range": "6", "label": "Velvetshade" },
+      { "range": "7", "label": "Gloomweaver" },
+      { "range": "8", "label": "Cindercrest" },
+      { "range": "9", "label": "Nightbloom" },
+      { "range": "10", "label": "Crystallis" }
+    ]
+  },
+  "fantasy_bestiary": {
+    "id": "fantasy_bestiary",
+    "label": "Fantasy Starter Bestiary (Lv. 1–19)",
+    "kind": "list_1d",
+    "dice": "1d10",
+    "columns": ["key", "type", "tier", "level", "size", "roleTemplate", "susceptibility", "xp", "coinMinSp", "coinMaxSp"],
+    "entries": [
+      { "range": "1", "label": "Back-Alley Cutpurse", "values": { "key": "cutpurse", "type": "human", "tier": "T0", "level": 1, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 35, "coinMinSp": 25, "coinMaxSp": 45 }, "proseCue": "Quick mugger who panics when bound and yields to bribes or blades." },
+      { "range": "2", "label": "Mire Slime", "values": { "key": "mire_slime", "type": "monster", "tier": "T0", "level": 2, "size": "medium", "roleTemplate": "minion", "susceptibility": "immune", "xp": 45, "coinMinSp": 35, "coinMaxSp": 35 }, "proseCue": "Mindless engulfing ooze that wears down outer attire." },
+      { "range": "3", "label": "Corrupt City Watchman", "values": { "key": "watchman", "type": "human", "tier": "T1", "level": 4, "size": "medium", "roleTemplate": "standard", "susceptibility": "standard", "xp": 75, "coinMinSp": 100, "coinMaxSp": 200 }, "proseCue": "Carries iron wrist cuffs, a watch whistle, and a price for looking away." },
+      { "range": "4", "label": "Briar Dryad", "values": { "key": "briar_dryad", "type": "monster", "tier": "T1", "level": 5, "size": "medium", "roleTemplate": "standard", "susceptibility": "vulnerable", "xp": 95, "coinMinSp": 100, "coinMaxSp": 200 }, "proseCue": "Territorial grove spirit favoring snaring vines and perfumed mist." },
+      { "range": "5", "label": "Velvet Duelist", "values": { "key": "velvet_duelist", "type": "human", "tier": "T2", "level": 7, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 150, "coinMinSp": 500, "coinMaxSp": 800 }, "proseCue": "Flamboyant fencer drawn to wagers, whip snares, and breathless rivalries." },
+      { "range": "6", "label": "Incubus / Succubus Infiltrator", "values": { "key": "fiend_infiltrator", "type": "monster", "tier": "T2", "level": 8, "size": "medium", "roleTemplate": "elite", "susceptibility": "standard", "xp": 180, "coinMinSp": 600, "coinMaxSp": 1000 }, "proseCue": "Courtly fiend favoring subtle touches, glamour, and sensual contests." },
+      { "range": "7", "label": "Iron Warden / Inquisitor Captain", "values": { "key": "iron_warden", "type": "human", "tier": "T3", "level": 11, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 280, "coinMinSp": 2000, "coinMaxSp": 3000 }, "proseCue": "Armored enforcer wielding runic halberd and cut-resistant manacles." },
+      { "range": "8", "label": "Arachne Weaver / Silk Matriarch", "values": { "key": "arachne_weaver", "type": "monster", "tier": "T3", "level": 13, "size": "large", "roleTemplate": "boss", "susceptibility": "standard", "xp": 350, "coinMinSp": 2500, "coinMaxSp": 4000 }, "proseCue": "Calculating silk predator who wraps intruders in living cocoons." },
+      { "range": "9", "label": "Grand Court Archmage / Velvet Sovereign", "values": { "key": "velvet_sovereign", "type": "human", "tier": "T4", "level": 16, "size": "medium", "roleTemplate": "boss", "susceptibility": "stoic", "xp": 500, "coinMinSp": 6000, "coinMaxSp": 10000 }, "proseCue": "Master manipulator commanding arcane lances, glamour, and bonded collars." },
+      { "range": "10", "label": "Abyssal Dragon / Crystalline Empress", "values": { "key": "abyssal_dragon", "type": "monster", "tier": "T4", "level": 19, "size": "gargantuan", "roleTemplate": "boss", "susceptibility": "imperious", "xp": 750, "coinMinSp": 10000, "coinMaxSp": 20000 }, "proseCue": "Apex sovereign who shifts between gargantuan wyrm and commanding humanoid." }
+    ]
+  },
+  "fantasy_encounters_wilds": {
+    "id": "fantasy_encounters_wilds",
+    "label": "Fantasy Encounters — Wilds",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["tier", "suggestedMode"],
+    "entries": [
+      { "range": "1", "label": "Briar Dryad Clearing", "values": { "tier": "T1", "suggestedMode": "social" }, "proseCue": "Blossoms drift across sunlit moss as a slender silhouette watches from the thorns." },
+      { "range": "2", "label": "Mire Slime Bog", "values": { "tier": "T0", "suggestedMode": "combat" }, "proseCue": "Translucent ripples shiver beneath shallow black water along the stepping stones." },
+      { "range": "3", "label": "Roving Border Scouts", "values": { "tier": "T1", "suggestedMode": "social" }, "proseCue": "Cloaked riders emerge on the ridge, bows resting loose across their saddles." },
+      { "range": "4", "label": "Ruined Roadside Shrine", "values": { "tier": "T0", "suggestedMode": "social" }, "proseCue": "Vines cling to a weathered altar faintly warm with lingering protective wards." },
+      { "range": "5", "label": "Web-Choked Ravine", "values": { "tier": "T3", "suggestedMode": "combat" }, "proseCue": "Thick silvery strands span the chasm overhead, trembling in a faint draft." },
+      { "range": "6", "label": "Distant Wyrm Shadow", "values": { "tier": "T4", "suggestedMode": "social" }, "proseCue": "A vast silhouette glides between the clouds, leaving glittering frost on the stones." }
+    ]
+  },
+  "fantasy_encounters_city": {
+    "id": "fantasy_encounters_city",
+    "label": "Fantasy Encounters — City Streets",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["tier", "suggestedMode"],
+    "entries": [
+      { "range": "1", "label": "Back-Alley Cutpurse", "values": { "tier": "T0", "suggestedMode": "combat" }, "proseCue": "Boots scrape behind rain barrels as a hooded figure steps into the narrow lane." },
+      { "range": "2", "label": "Watchman Shakedown", "values": { "tier": "T1", "suggestedMode": "social" }, "proseCue": "A corrupt watchman taps an iron baton against his palm, eyeing your purse." },
+      { "range": "3", "label": "Black-Market Locksmith", "values": { "tier": "T1", "suggestedMode": "social" }, "proseCue": "A lantern hangs crookedly above a basement door promising discreet keys and repairs." },
+      { "range": "4", "label": "Tavern Duelist Wager", "values": { "tier": "T2", "suggestedMode": "social" }, "proseCue": "A velvet-clad duelist raises a goblet across the hearth and proposes high stakes." },
+      { "range": "5", "label": "Alleyway Courier Drop", "values": { "tier": "T1", "suggestedMode": "social" }, "proseCue": "A wax-sealed satchel lies tucked beneath a loose cobblestone near the market arch." },
+      { "range": "6", "label": "Masked Informant", "values": { "tier": "T2", "suggestedMode": "social" }, "proseCue": "A figure in a silk half-mask leans beside the fountain, murmuring rumors for favor." }
+    ]
+  },
+  "fantasy_encounters_court": {
+    "id": "fantasy_encounters_court",
+    "label": "Fantasy Encounters — Gilded Court",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "columns": ["tier", "suggestedMode"],
+    "entries": [
+      { "range": "1", "label": "Velvet Duelist Challenge", "values": { "tier": "T2", "suggestedMode": "social" }, "proseCue": "A silk glove lands neatly beside your boots amid hushed, delighted murmurs." },
+      { "range": "2", "label": "Fiend in the Salon", "values": { "tier": "T2", "suggestedMode": "intimate" }, "proseCue": "A smiling noble lingers a fraction too close, perfume warm with faint glamour." },
+      { "range": "3", "label": "Archmage's Parlor Summons", "values": { "tier": "T4", "suggestedMode": "social" }, "proseCue": "A gilded page extends an embossed invitation sealed with shimmering blue wax." },
+      { "range": "4", "label": "Iron Warden Inspection", "values": { "tier": "T3", "suggestedMode": "social" }, "proseCue": "Heavy plate rings against the marble as the Inquisitor Captain surveys the room." },
+      { "range": "5", "label": "Rival House Rumor-Mill", "values": { "tier": "T2", "suggestedMode": "social" }, "proseCue": "Fans flutter behind lowered voices as gossip shifts dangerously toward your name." },
+      { "range": "6", "label": "Conservatory Rendezvous", "values": { "tier": "T2", "suggestedMode": "intimate" }, "proseCue": "Lanternlight filters through glass ferns in a quiet alcove just off the ballroom." }
+    ]
+  },
+  "fantasy_loot_trinkets": {
+    "id": "fantasy_loot_trinkets",
+    "label": "Fantasy Loot & Reagents",
+    "kind": "list_1d",
+    "dice": "1d8",
+    "columns": ["tier", "valueSp"],
+    "entries": [
+      { "range": "1", "label": "Clarified Slime Gel", "values": { "tier": "T0", "valueSp": 35 }, "proseCue": "Cool translucent gel valued by alchemists and cobblers alike." },
+      { "range": "2", "label": "Silver Signet Scrap", "values": { "tier": "T0", "valueSp": 50 }, "proseCue": "Stamped with a minor noble crest long rubbed smooth." },
+      { "range": "3", "label": "Sweet Briar Pollen", "values": { "tier": "T1", "valueSp": 120 }, "proseCue": "Fragrant golden dust sealed inside a stoppered glass vial." },
+      { "range": "4", "label": "Runed Brass Key", "values": { "tier": "T1", "valueSp": 180 }, "proseCue": "Warm to the touch and etched with tiny ward glyphs." },
+      { "range": "5", "label": "Spider-Silk Spool", "values": { "tier": "T2", "valueSp": 450 }, "proseCue": "Featherlight thread shimmering pale violet in dim light." },
+      { "range": "6", "label": "Velvet Court Token", "values": { "tier": "T2", "valueSp": 600 }, "proseCue": "Grants discreet passage to private salons and late-night parlors." },
+      { "range": "7", "label": "Warden's Seal Fragment", "values": { "tier": "T3", "valueSp": 1500 }, "proseCue": "Heavy etched iron prized for breaking high-security arcane clasps." },
+      { "range": "8", "label": "Crystalline Wyrm Scale", "values": { "tier": "T4", "valueSp": 5000 }, "proseCue": "Translucent prism-edged scale radiating calm ancient presence." }
+    ]
+  },
+  "fantasy_weather": {
+    "id": "fantasy_weather",
+    "label": "Fantasy Weather",
+    "kind": "list_1d",
+    "dice": "1d6",
+    "entries": [
+      { "range": "1", "label": "Sunlit Sky" },
+      { "range": "2", "label": "Crisp Breeze" },
+      { "range": "3", "label": "Drifting Mist" },
+      { "range": "4", "label": "Steady Rain" },
+      { "range": "5", "label": "Arcane Squall" },
+      { "range": "6", "label": "Moonlit Calm" }
+    ]
+  }
+}

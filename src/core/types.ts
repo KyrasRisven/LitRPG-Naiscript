@@ -7,6 +7,7 @@ export type GarmentState = 'intact' | 'disheveled' | 'shifted' | 'removed';
 export type CanonicalAppearanceSlot =
   | 'style'
   | 'subject'
+  | 'age'
   | 'species'
   | 'size'
   | 'build'
@@ -123,6 +124,7 @@ export interface ProfileFieldDef {
   memoryPrefix?: string;
   memorySuffix?: string;
   includeInSummary?: boolean;
+  exposeToMemory?: boolean;
 }
 
 export interface AttributeOverrideDef {
@@ -266,6 +268,7 @@ export interface RulesetManifest {
   aiTurnPlanner?: AiTurnPlannerConfigDef;
   contentCreator?: ContentCreatorConfigDef;
   actorGenerator?: ActorGeneratorConfigDef;
+  characterLorebook?: CharacterLorebookConfigDef;
 }
 
 export type HomebrewTargetSection =
@@ -1594,6 +1597,8 @@ export interface ContextTemplateDef {
   includeAppearanceInMemory?: boolean;
   includeImageTagsInMemory?: boolean;
   includeNumericStatsInMemory?: boolean;
+  omitMetaLabelsInMemory?: boolean;
+  useFullStatLabelsInMemory?: boolean;
   statScaleNote?: string;
   narrativeTermHints?: Record<string, string>;
   weatherLabelExpr?: string;
@@ -1628,6 +1633,26 @@ export interface ObserverConfigDef {
   extraJsonFields: Record<string, { type: 'number' | 'string' | 'boolean' | 'string[]' | 'object[]'; default: any; instruction: string }>;
   promptRules: string[];
   doIntentCategories: Array<{ key: string; description: string; routeToCheckId?: string }>;
+}
+
+export interface CharacterLorebookCategoryDef {
+  id: string;
+  name: string;
+  roles?: string[];
+  when?: string;
+  default?: boolean;
+  enabled?: boolean;
+}
+
+export interface CharacterLorebookConfigDef {
+  enabled: boolean;
+  categories: CharacterLorebookCategoryDef[];
+  defaultCategoryName?: string;
+  forceActivateInScene?: boolean;
+  keywordActivateOffstage?: boolean;
+  dedupeFromMemory?: boolean;
+  includeReadableSystemLines?: boolean;
+  entryNameTemplate?: string;
 }
 
 // ---- Runtime Types ----
@@ -1756,6 +1781,7 @@ export interface StoreState {
   stateRev: number;
   activeActorId: string;
   actors: Record<string, ActorRuntimeState>;
+  actorLorebookIds?: Record<string, string>;
   turns?: TurnState;
   tracks: Record<string, number>;
   relationships: Array<{ edgeType: string; from: string; to: string; value: number }>;

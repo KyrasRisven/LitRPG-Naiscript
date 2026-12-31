@@ -932,6 +932,79 @@ export function validateManifest(
     errors.push(e?.message || String(e));
   }
 
+  if (m.context && typeof m.context === 'object') {
+    for (const bKey of ['omitMetaLabelsInMemory', 'useFullStatLabelsInMemory'] as const) {
+      if ((m.context as any)[bKey] !== undefined && typeof (m.context as any)[bKey] !== 'boolean') {
+        errors.push(`context.${bKey} must be a boolean.`);
+      }
+    }
+  }
+  if (m.characterLorebook !== undefined) {
+    const cl = m.characterLorebook as any;
+    if (!cl || typeof cl !== 'object' || Array.isArray(cl)) {
+      errors.push('characterLorebook must be a plain object.');
+    } else {
+      if (typeof cl.enabled !== 'boolean') {
+        errors.push('characterLorebook.enabled must be a boolean.');
+      }
+      for (const bKey of [
+        'forceActivateInScene',
+        'keywordActivateOffstage',
+        'dedupeFromMemory',
+        'includeReadableSystemLines',
+      ] as const) {
+        if (cl[bKey] !== undefined && typeof cl[bKey] !== 'boolean') {
+          errors.push(`characterLorebook.${bKey} must be a boolean.`);
+        }
+      }
+      for (const sKey of ['defaultCategoryName', 'entryNameTemplate'] as const) {
+        if (cl[sKey] !== undefined && (typeof cl[sKey] !== 'string' || !cl[sKey].trim())) {
+          errors.push(`characterLorebook.${sKey} must be a non-empty string.`);
+        }
+      }
+      if (!Array.isArray(cl.categories)) {
+        errors.push('characterLorebook.categories must be an array.');
+      } else {
+        for (let i = 0; i < cl.categories.length; i++) {
+          const cat = cl.categories[i];
+          if (!cat || typeof cat !== 'object' || Array.isArray(cat)) {
+            errors.push(`characterLorebook.categories[${i}] must be an object.`);
+            continue;
+          }
+          if (typeof cat.id !== 'string' || !cat.id.trim()) {
+            errors.push(`characterLorebook.categories[${i}].id must be a non-empty string.`);
+          }
+          if (typeof cat.name !== 'string' || !cat.name.trim()) {
+            errors.push(`characterLorebook.categories[${i}].name must be a non-empty string.`);
+          }
+          if (cat.roles !== undefined && (!Array.isArray(cat.roles) || cat.roles.some((r: any) => typeof r !== 'string' || !r.trim()))) {
+            errors.push(`characterLorebook.categories[${i}].roles must be an array of non-empty strings.`);
+          }
+          if (cat.when !== undefined) {
+            checkAst(`characterLorebook.categories[${i}].when`, cat.when);
+          }
+          for (const bKey of ['default', 'enabled'] as const) {
+            if (cat[bKey] !== undefined && typeof cat[bKey] !== 'boolean') {
+              errors.push(`characterLorebook.categories[${i}].${bKey} must be a boolean.`);
+            }
+          }
+        }
+      }
+    }
+  }
+  const checkProfileFields = (owner: string, pfs: any) => {
+    if (!Array.isArray(pfs)) return;
+    for (let i = 0; i < pfs.length; i++) {
+      if (pfs[i]?.exposeToMemory !== undefined && typeof pfs[i].exposeToMemory !== 'boolean') {
+        errors.push(`${owner}[${i}].exposeToMemory must be a boolean.`);
+      }
+    }
+  };
+  checkProfileFields('ui.profileFields', m.ui?.profileFields);
+  for (const [rKey, rDef] of Object.entries(m.roles || {})) {
+    checkProfileFields(`roles.${rKey}.profileFields`, rDef?.profileFields);
+  }
+
   return { ok: errors.length === 0, errors, warnings };
 }
 

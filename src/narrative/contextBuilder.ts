@@ -32,14 +32,33 @@ function packLines(lines: Array<{ text: string; priority: number }>, maxChars: n
   return kept.join('\n');
 }
 
-export const MEMORY_BLOCK_START = '<!-- LITRPG_MEMORY_START -->';
-export const MEMORY_BLOCK_END = '<!-- LITRPG_MEMORY_END -->';
-export const AN_BLOCK_START = '<!-- LITRPG_AN_START -->';
-export const AN_BLOCK_END = '<!-- LITRPG_AN_END -->';
+export const MEMORY_BLOCK_START = '## <!-- LITRPG_MEMORY_START -->';
+export const MEMORY_BLOCK_END = '## <!-- LITRPG_MEMORY_END -->';
+export const AN_BLOCK_START = '## <!-- LITRPG_AN_START -->';
+export const AN_BLOCK_END = '## <!-- LITRPG_AN_END -->';
+export const CHAR_BLOCK_START = '## <!-- LITRPG_CHAR_START -->';
+export const CHAR_BLOCK_END = '## <!-- LITRPG_CHAR_END -->';
+
+function findMarkerSpan(text: string, startMarker: string, endMarker: string): { sIdx: number; eEnd: number } | null {
+  const tryPair = (s: string, e: string): { sIdx: number; eEnd: number } | null => {
+    const sIdx = text.indexOf(s);
+    if (sIdx === -1) return null;
+    const eIdx = text.indexOf(e, sIdx + s.length);
+    if (eIdx === -1) return null;
+    return { sIdx, eEnd: eIdx + e.length };
+  };
+  const exact = tryPair(startMarker, endMarker);
+  if (exact) return exact;
+  if (startMarker.startsWith('## ') && endMarker.startsWith('## ')) {
+    return tryPair(startMarker.slice(3), endMarker.slice(3));
+  }
+  return null;
+}
 
 /**
- * Splices a managed LitRPG block into existing NovelAI Memory/AN text without
+ * Splices a managed LitRPG block into existing NovelAI Memory/AN/Lorebook text without
  * overwriting any user-written notes outside the delimiter markers.
+ * Also upgrades legacy unprefixed `<!-- ... -->` markers in place to `## <!-- ... -->`.
  */
 export function mergeManagedContextBlock(
   existingText: string,
@@ -51,11 +70,10 @@ export function mergeManagedContextBlock(
   const trimmedNew = String(newBlock ?? '').trim();
   const wrapped = trimmedNew ? `${startMarker}\n${trimmedNew}\n${endMarker}` : '';
 
-  const sIdx = existing.indexOf(startMarker);
-  const eIdx = existing.indexOf(endMarker);
-  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
-    const before = existing.slice(0, sIdx).trimEnd();
-    const after = existing.slice(eIdx + endMarker.length).trimStart();
+  const span = findMarkerSpan(existing, startMarker, endMarker);
+  if (span) {
+    const before = existing.slice(0, span.sIdx).trimEnd();
+    const after = existing.slice(span.eEnd).trimStart();
     return [before, wrapped, after].filter(Boolean).join('\n\n');
   }
   if (!wrapped) return existing;
@@ -76,7 +94,7 @@ function formatStageVal(val: any): string {
 export function buildMemoryBlock(
   compiled: CompiledRuleset,
   store: StoreState,
-  opts: { actorId?: string } = {}
+  opts: { actorId?: string; characterEntriesSynced?: boolean } = {}
 ): string {
   const actorId = opts.actorId || store.activeActorId;
   const actor = store.actors[actorId];
@@ -88,6 +106,13 @@ export function buildMemoryBlock(
   const maxChars = modeCtx?.maxMemoryChars ?? ctxCfg?.maxMemoryChars ?? LIMITS.maxMemoryCharsDefault;
   const view = projectStorytellerView(compiled, store, { actorId });
   const computed = actor ? getActorComputed(compiled, store, actorId) : null;
+  const omitMeta = ctxCfg?.omitMetaLabelsInMemory === true;
+  const fullStats = ctxCfg?.useFullStatLabelsInMemory === true;
+  const useCharLb = Boolean(
+    opts.characterEntriesSynced &&
+      compiled.manifest.characterLorebook?.enabled &&
+      compiled.manifest.characterLorebook.dedupeFromMemory !== false
+  );
 
   const lines: Array<{ text: string; priority: number }> = [];
   if (ctxCfg?.genreCue) {
@@ -97,13 +122,44 @@ export function buildMemoryBlock(
   if (storytellerPrompt.found) {
     lines.push({ text: storytellerPrompt.systemPrompt, priority: storytellerPrompt.priority });
   }
-  if (actor) {
-    const showLevel = compiled.manifest.progression?.mode === 'xp_levels';
+
+  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
+  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
+  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
+
+  if (useCharLb) {
+    // Lean cast-presence line: full character prose & commented stats live in individual Lorebook entries
+    const inSceneList = Object.values(store.actors)
+      .filter((a) => a.inScene)
+      .sort((a, b) => {
+        if (a.id === actorId) return -1;
+        if (b.id === actorId) return 1;
+        const pa = a.playerControlled ? 0 : 1;
+        const pb = b.playerControlled ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const na = a.id === nextTurnId ? 0 : 1;
+        const nb = b.id === nextTurnId ? 0 : 1;
+        return na - nb;
+      })
+      .slice(0, maxOther + 1);
+    if (inSceneList.length > 0) {
+      const castTokens = inSceneList.map((a) => {
+        const rLow = String(a.role || '').toLowerCase();
+        const roleLabel = a.role ? getRoleLabel(compiled, a.role) : '';
+        if (roleLabel && rLow !== 'npc' && (a.id === actorId || rLow !== 'pc')) {
+          return `${a.name} (${roleLabel})`;
+        }
+        return a.name;
+      });
+      lines.push({ text: `In Scene: ${castTokens.join(', ')}`, priority: 890 });
+    }
+  } else if (actor) {
+    const showLevel = !omitMeta && compiled.manifest.progression?.mode === 'xp_levels';
     const lvlLabel = `${compiled.manifest.progression?.levelLabel || 'Lv.'}${actor.level}`;
     const charDetails: string[] = [];
     if (actor.role) charDetails.push(getRoleLabel(compiled, actor.role));
     if (actor.archetypes?.length) charDetails.push(actor.archetypes.join(' / '));
-    if (actor.playerControlled) charDetails.push('Player');
+    if (!omitMeta && actor.playerControlled) charDetails.push('Player');
     if (showLevel) charDetails.push(lvlLabel);
     const meta = charDetails.length > 0 ? ` (${charDetails.join(' · ')})` : '';
     lines.push({ text: `Character: ${actor.name}${meta}`, priority: 950 });
@@ -118,6 +174,7 @@ export function buildMemoryBlock(
     }
     if (Array.isArray(effProfileFields) && effProfileFields.length > 0) {
       for (const pf of effProfileFields) {
+        if (pf.exposeToMemory === false) continue;
         const val = f[pf.key];
         if (val === undefined || val === '' || (Array.isArray(val) && val.length === 0)) continue;
         const formatted = formatProfileFieldVal(val, pf.itemLabels);
@@ -135,11 +192,14 @@ export function buildMemoryBlock(
     if (computed && effAttrs.length > 0 && includeNumericStats) {
       const statParts = effAttrs.map((a) => {
         const val = computed.attr[a.key] ?? a.defaultValue;
+        if (fullStats) {
+          return `${a.label} ${val}`;
+        }
         const m = computed.mod[a.key] ?? val;
         const lbl = a.shortLabel || a.label;
         return m !== val ? `${lbl} ${val} (${m >= 0 ? `+${m}` : m})` : `${lbl} ${val}`;
       });
-      const scaleNote = ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
+      const scaleNote = !fullStats && ctxCfg?.statScaleNote ? ` (${ctxCfg.statScaleNote})` : '';
       lines.push({ text: `Stats: ${statParts.join(', ')}${scaleNote}`, priority: prioOv?.stats ?? 890 });
     }
 
@@ -254,11 +314,14 @@ export function buildMemoryBlock(
       const sLabel = String(stageDef.label || '').trim();
       const sNameLow = sName.toLowerCase();
       const sLabelLow = sLabel.toLowerCase();
+      const sDefaultLow = String(stageDef.defaultName || '').trim().toLowerCase();
       const head = !sName
         ? sLabel
         : sNameLow === sLabelLow || sNameLow === `the ${sLabelLow}`
           ? sName
-          : `${sLabel} (${sName})`;
+          : Boolean(sDefaultLow) && sNameLow === sDefaultLow && sNameLow.endsWith(` ${sLabelLow}`)
+            ? sLabel
+            : `${sLabel} (${sName})`;
       if (stageDef.memoryTemplate) {
         const rendered = renderPromptTemplate(stageDef.memoryTemplate, {
           stage: {
@@ -292,32 +355,34 @@ export function buildMemoryBlock(
     });
   }
 
-  if (view.benchmarks.length > 0) {
-    lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
-  }
+  if (!useCharLb) {
+    if (view.benchmarks.length > 0) {
+      lines.push({ text: `Aptitudes: ${view.benchmarks.join(' · ')}`, priority: prioOv?.benchmarks ?? 70 });
+    }
 
-  // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
-  const turnInfoForMem = getCurrentTurnInfo(compiled, store);
-  const nextTurnId = turnInfoForMem.active ? turnInfoForMem.nextActor?.id : undefined;
-  const maxOther = ctxCfg?.maxInSceneActors ?? 6;
-  const otherCast = Object.values(store.actors)
-    .filter((a) => a.id !== actorId && a.inScene)
-    .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
-    .sort((a, b) => {
-      const pa = a.playerControlled ? 0 : 1;
-      const pb = b.playerControlled ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      const na = a.id === nextTurnId ? 0 : 1;
-      const nb = b.id === nextTurnId ? 0 : 1;
-      return na - nb;
-    })
-    .slice(0, maxOther);
-  const compactOther = otherCast.length >= 3;
-  for (const a of otherCast) {
-    lines.push({
-      text: `In Scene (${getRoleLabel(compiled, a.role)}): ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
-      priority: 840,
-    });
+    // Other in-scene cast (rivals, allies, NPCs) not already summarized inside storytellerPrompt
+    const otherCast = Object.values(store.actors)
+      .filter((a) => a.id !== actorId && a.inScene)
+      .filter((a) => !storytellerPrompt.found || !a.name || !storytellerPrompt.systemPrompt.includes(a.name))
+      .sort((a, b) => {
+        const pa = a.playerControlled ? 0 : 1;
+        const pb = b.playerControlled ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const na = a.id === nextTurnId ? 0 : 1;
+        const nb = b.id === nextTurnId ? 0 : 1;
+        return na - nb;
+      })
+      .slice(0, maxOther);
+    const compactOther = otherCast.length >= 3;
+    for (const a of otherCast) {
+      const rLow = String(a.role || '').toLowerCase();
+      const hideRoleTag = omitMeta && (rLow === 'npc' || rLow === 'pc');
+      const prefix = hideRoleTag ? 'In Scene' : `In Scene (${getRoleLabel(compiled, a.role)})`;
+      lines.push({
+        text: `${prefix}: ${summarizeActor(a, compiled, store, { compact: compactOther })}`,
+        priority: 840,
+      });
+    }
   }
   if (compiled.featureFlags?.relationships !== false && modeCtx?.includeRelationsInMemory !== false) {
     for (const rel of view.inSceneRelations) {

@@ -233,6 +233,7 @@ export function serializeStoreForStorage(store: StoreState): string {
     stateRev: store.stateRev,
     activeActorId: store.activeActorId,
     actors: store.actors,
+    ...(store.actorLorebookIds ? { actorLorebookIds: store.actorLorebookIds } : {}),
     turns: store.turns,
     tracks: store.tracks,
     relationships: store.relationships,
@@ -275,6 +276,55 @@ export function peekStoredRuleset(
   };
 }
 
+export function normalizeActorState(
+  id: string,
+  ra: Record<string, any>
+): ActorRuntimeState {
+  const actor: ActorRuntimeState = {
+    id: typeof ra.id === 'string' ? ra.id : id,
+    name: typeof ra.name === 'string' ? ra.name : id,
+    role: typeof ra.role === 'string' ? ra.role : 'pc',
+    ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
+    inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
+    playerControlled: Boolean(ra.playerControlled),
+    level: typeof ra.level === 'number' ? ra.level : 1,
+    archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
+    archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
+    archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
+    traits: Array.isArray(ra.traits) ? ra.traits : [],
+    attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
+    res: ra.res && typeof ra.res === 'object' ? ra.res : {},
+    resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
+    bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
+    disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
+    skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
+    conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
+    activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
+    revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
+    knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
+    inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
+    flags: ra.flags && typeof ra.flags === 'object' ? { ...ra.flags } : {},
+    memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
+    biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
+    hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
+    achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
+    ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
+    ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
+    ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
+    ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
+    ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
+    ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
+    ...(Array.isArray(ra.shields)
+      ? { shields: ra.shields.map((s: any) => (s && typeof s === 'object' ? { ...s } : s)) }
+      : ra.shields && typeof ra.shields === 'object'
+        ? { shields: JSON.parse(JSON.stringify(ra.shields)) }
+        : {}),
+    ...(Array.isArray(ra.mirrorTargets) ? { mirrorTargets: ra.mirrorTargets.map((m: any) => (m && typeof m === 'object' ? { ...m } : m)) } : {}),
+    ...(ra.profileMods && typeof ra.profileMods === 'object' ? { profileMods: JSON.parse(JSON.stringify(ra.profileMods)) } : {}),
+  };
+  return actor;
+}
+
 export function deserializeStoreFromStorage(
   compiled: CompiledRuleset,
   raw: unknown
@@ -290,44 +340,7 @@ export function deserializeStoreFromStorage(
 
   for (const [id, a] of Object.entries(rawActors)) {
     if (!a || typeof a !== 'object') continue;
-    const ra = a as Record<string, any>;
-    actors[id] = {
-      id: typeof ra.id === 'string' ? ra.id : id,
-      name: typeof ra.name === 'string' ? ra.name : id,
-      role: typeof ra.role === 'string' ? ra.role : 'pc',
-      ...(typeof ra.faction === 'string' ? { faction: ra.faction } : {}),
-      inScene: typeof ra.inScene === 'boolean' ? ra.inScene : true,
-      playerControlled: Boolean(ra.playerControlled),
-      level: typeof ra.level === 'number' ? ra.level : 1,
-      archetypes: Array.isArray(ra.archetypes) ? ra.archetypes : [],
-      archetypeLevels: ra.archetypeLevels && typeof ra.archetypeLevels === 'object' ? ra.archetypeLevels : {},
-      archetypeXp: ra.archetypeXp && typeof ra.archetypeXp === 'object' ? ra.archetypeXp : {},
-      traits: Array.isArray(ra.traits) ? ra.traits : [],
-      attr: ra.attr && typeof ra.attr === 'object' ? ra.attr : {},
-      res: ra.res && typeof ra.res === 'object' ? ra.res : {},
-      resMax: ra.resMax && typeof ra.resMax === 'object' ? ra.resMax : {},
-      bodyPartHp: ra.bodyPartHp && typeof ra.bodyPartHp === 'object' ? ra.bodyPartHp : {},
-      disabledZones: Array.isArray(ra.disabledZones) ? ra.disabledZones : [],
-      skillState: ra.skillState && typeof ra.skillState === 'object' ? ra.skillState : {},
-      conditions: Array.isArray(ra.conditions) ? ra.conditions : [],
-      activeRestraints: Array.isArray(ra.activeRestraints) ? ra.activeRestraints : [],
-      revealedCurses: Array.isArray(ra.revealedCurses) ? ra.revealedCurses : [],
-      knownCurseRemovals: Array.isArray(ra.knownCurseRemovals) ? ra.knownCurseRemovals : [],
-      inventory: Array.isArray(ra.inventory) ? ra.inventory : [],
-      flags: ra.flags && typeof ra.flags === 'object' ? { ...ra.flags } : {},
-      memoizedRolls: ra.memoizedRolls && typeof ra.memoizedRolls === 'object' ? ra.memoizedRolls : {},
-      biometrics: ra.biometrics && typeof ra.biometrics === 'object' ? ra.biometrics : {},
-      hands: ra.hands && typeof ra.hands === 'object' ? ra.hands : {},
-      achievements: Array.isArray(ra.achievements) ? ra.achievements : [],
-      ...(Array.isArray(ra.timedEffects) ? { timedEffects: ra.timedEffects } : {}),
-      ...(ra.itemModes && typeof ra.itemModes === 'object' ? { itemModes: ra.itemModes } : {}),
-      ...(ra.itemTimers && typeof ra.itemTimers === 'object' ? { itemTimers: { ...ra.itemTimers } } : {}),
-      ...(ra.tickTimers && typeof ra.tickTimers === 'object' ? { tickTimers: { ...ra.tickTimers } } : {}),
-      ...(ra.itemCharges && typeof ra.itemCharges === 'object' ? { itemCharges: { ...ra.itemCharges } } : {}),
-      ...(ra.itemCooldowns && typeof ra.itemCooldowns === 'object' ? { itemCooldowns: { ...ra.itemCooldowns } } : {}),
-      ...(Array.isArray(ra.shields) ? { shields: ra.shields.map((s: any) => (s && typeof s === 'object' ? { ...s } : s)) } : {}),
-      ...(Array.isArray(ra.mirrorTargets) ? { mirrorTargets: ra.mirrorTargets.map((m: any) => (m && typeof m === 'object' ? { ...m } : m)) } : {}),
-    };
+    actors[id] = normalizeActorState(id, a as Record<string, any>);
   }
 
   // Auto-migrate legacy "(Age <expr>)" archetype labels and backfill missing age flags
@@ -426,6 +439,9 @@ export function deserializeStoreFromStorage(
     stateRev: typeof parsed.stateRev === 'number' ? parsed.stateRev : 1,
     activeActorId,
     actors,
+    ...(parsed.actorLorebookIds && typeof parsed.actorLorebookIds === 'object' && !Array.isArray(parsed.actorLorebookIds)
+      ? { actorLorebookIds: { ...parsed.actorLorebookIds } }
+      : {}),
     turns: restoredTurns,
     tracks: parsed.tracks && typeof parsed.tracks === 'object' ? { ...base.tracks, ...parsed.tracks } : base.tracks,
     relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],

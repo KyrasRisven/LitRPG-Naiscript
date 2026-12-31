@@ -186,6 +186,18 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       };
       continue;
     }
+    if (k === 'characterLorebook') {
+      const bcl = out.characterLorebook || { enabled: false, categories: [] };
+      const ocl = v as any;
+      out.characterLorebook = {
+        ...bcl,
+        ...cloneValue(ocl),
+        categories: Array.isArray(ocl.categories)
+          ? mergeKeyedArray(bcl.categories || [], ocl.categories, 'id')
+          : bcl.categories,
+      };
+      continue;
+    }
     out[k] = cloneValue(v);
   }
   return out as RulesetManifest;

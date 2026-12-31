@@ -1,6 +1,6 @@
 # Tri-State LitRPG Core — Lorebook Data Reference
 
-> **ID:** `tri_state_core` · **Version:** `v1.0.7` · **Schema:** `v14`
+> **ID:** `tri_state_core` · **Version:** `v1.0.8` · **Schema:** `v15`
 > Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.
 > *Auto-generated from `lorebooks/tri_state_core.lorebook` via `scripts/build_tri_state_core_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -173,7 +173,7 @@
 
 | ID | Label | Slots | Summary When Intact |
 | --- | --- | --- | --- |
-| `everyday_attire` | Attire | `top`, `bottom`, `footwear` | neatly dressed |
+| `everyday_attire` | Attire | `top`, `bottom`, `footwear` | — |
 | `pony_tack` | Pony Tack | `intimate_rear`, `pelvis_gear`, `footwear`, `hands`, `restraints_waist`, `headwear`, `mouth_inner` | wearing full pony-gear tack |
 
 ### Default Wear Model

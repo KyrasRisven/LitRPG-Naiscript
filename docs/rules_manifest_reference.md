@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `14`
-> **Schema Fingerprint:** `c31ed00e75f14f4d`
+> **Schema Version:** `15`
+> **Schema Fingerprint:** `854361b166812682`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -71,6 +71,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 | `aiTurnPlanner` | No | `AiTurnPlannerConfigDef` | 3-stage AI turn planner config | Active |
 | `contentCreator` | No | `ContentCreatorConfigDef` | Declarative Homebrew Studio templates (`enabled`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `types`) | Active |
 | `actorGenerator` | No | `ActorGeneratorConfigDef` | Declarative Actor & NPC Studio compositional scaling axes, level scaling, presets, and AI draft config | Active |
+| `characterLorebook` | No | `CharacterLorebookConfigDef` | Per-character Lorebook entry sync (`## ` commented system data + AI-visible prose) across game-defined categories | Active |
 
 *(Note: `TraitDef` is defined in `src/core/types.ts` and read loosely via `(manifest as any).traits`, though not yet a typed top-level key on `RulesetManifest`.)*
 
@@ -80,7 +81,7 @@ This file is the canonical, machine-checked reference for every rule type, accep
 
 These reusable interfaces eliminate duplication across `RoleDef`, `ClassDef`, `ItemDef`, `FacilityDef`, `ItemModeDef`, `ConditionDef`, `TimedEffectRuntime`, `CheckModifierDef`, `ItemCombatModDef`, `SpendActionDef`, `ItemActiveActionDef`, and `UiConfigDef`.
 
-- **`ProfileFieldDef`:** `key`, `label`, `itemLabels`, `memoryPrefix`, `memorySuffix`, `includeInSummary` (used by `RoleDef.profileFields` and `UiConfigDef.profileFields`).
+- **`ProfileFieldDef`:** `key`, `label`, `itemLabels`, `memoryPrefix`, `memorySuffix`, `includeInSummary`, `exposeToMemory` (used by `RoleDef.profileFields` and `UiConfigDef.profileFields`).
 - **`AttributeOverrideDef`:** `min`, `max`, `set`, `disable`, `defaultValue`, `modExpr`.
 - **`DerivedStatOverrideDef`:** `formulaExpr`, `min`, `max`.
 - **`ResourceOverrideDef`:** `maxExpr`, `startExpr`, `label`.
@@ -739,6 +740,7 @@ Properties: `id`, `order`, `exclusive`, `occlusionDepth`, `occludes`.
 | --- | ---: | :---: | ---: | --- |
 | `style` | 10 | Yes | 0 | — |
 | `subject` | 20 | Yes | 0 | — |
+| `age` | 25 | Yes | 0 | — |
 | `species` | 30 | Yes | 0 | — |
 | `size` | 40 | Yes | 0 | — |
 | `build` | 50 | Yes | 0 | — |
@@ -816,7 +818,11 @@ Properties: `exposeTo` (`'none' \| 'memory' \| 'an' \| 'event' \| 'observer'`), 
 Properties: `castDefaultRole`, `timeTickOnWthMinutes` (Declared-Only), `exposeWthWeatherAndDate`.
 
 ### `ContextTemplateDef`
-Properties: `boxPrefix`, `genreCue`, `maxAnChars`, `maxMemoryChars`, `maxInSceneActors`, `compactBodyAndRestraints` (Declared-Only), `includeAppearanceInMemory`, `includeImageTagsInMemory`, `includeNumericStatsInMemory`, `statScaleNote`, `narrativeTermHints`, `weatherLabelExpr`, `inSceneSummaryLines`, `anLines`, `memoryLines`.
+Properties: `boxPrefix`, `genreCue`, `maxAnChars`, `maxMemoryChars`, `maxInSceneActors`, `compactBodyAndRestraints` (Declared-Only), `includeAppearanceInMemory`, `includeImageTagsInMemory`, `includeNumericStatsInMemory`, `omitMetaLabelsInMemory`, `useFullStatLabelsInMemory`, `statScaleNote`, `narrativeTermHints`, `weatherLabelExpr`, `inSceneSummaryLines`, `anLines`, `memoryLines`.
+
+### `CharacterLorebookConfigDef` & `CharacterLorebookCategoryDef`
+- `CharacterLorebookCategoryDef`: `id`, `name`, `roles`, `when`, `default`, `enabled`.
+- `CharacterLorebookConfigDef`: `enabled`, `categories`, `defaultCategoryName`, `forceActivateInScene`, `keywordActivateOffstage`, `dedupeFromMemory`, `includeReadableSystemLines`, `entryNameTemplate`.
 
 ### `ObserverConfigDef`
 Properties: `trackedResources`, `model`, `temperature`, `maxTokens`, `autoStopMarkers`, `maxDeltaPerTurn`, `maxExtraJsonFields`, `trackConditions`, `trackSlotDamage`, `trackRelationships`, `trackedTracks`, `maxRelationshipDeltaPerTurn`, `maxTrackDeltaPerTurn`, `suggestSceneMode`, `autoSwitchMode`, `suggestNewNpcs`, `dedupeDeterministicEvents`, `autoRollIntent`, `extraJsonFields` (`type`, `default`, `instruction` — parsed `extras` currently unused), `promptRules`, `doIntentCategories` (`key`, `description`, `routeToCheckId`).

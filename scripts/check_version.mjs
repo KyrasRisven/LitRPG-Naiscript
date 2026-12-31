@@ -139,6 +139,7 @@ if (CHECK_STAGED) {
     ['scripts/build_dnd_srd_lorebook.mjs', 'lorebooks/dnd55_srd.lorebook', 'D&D 5.5 SRD'],
     ['scripts/build_velvet_labyrinth_lorebook.mjs', 'lorebooks/velvet_labyrinth.lorebook', 'Velvet Labyrinth'],
     ['scripts/build_tri_state_core_lorebook.mjs', 'lorebooks/tri_state_core.lorebook', 'Tri-State Core'],
+    ['scripts/build_tri_state_fantasy_lorebook.mjs', 'lorebooks/tri_state_fantasy.lorebook', 'Tri-State Fantasy'],
   ]) {
     if (!staged.includes(builderRel) && !staged.includes(lbRel)) continue;
     const lbFull = path.join(ROOT, lbRel);

@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 14,
+  schemaVersion: 15,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.7',
+  version: '1.0.8',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -476,7 +476,6 @@ const TRI_STATE_CORE_MANIFEST = {
         label: 'Attire',
         clothingStateEnabled: true,
         penaltiesApplyTo: 'none',
-        memorySummaryWhenIntact: 'neatly dressed',
         slots: [
           { key: 'top', label: 'Top' },
           { key: 'bottom', label: 'Bottom' },
@@ -1760,7 +1759,7 @@ const TRI_STATE_CORE_MANIFEST = {
           attrDeltas: ['might', 'grace', 'vigor', 'wits', 'resolve', 'allure'],
           derivedMods: { poise: 'statusPoiseBonus' },
           flagKeys: ['allowIntimate', 'ageSpan', 'defaultSize'],
-          appearanceSlot: 'other',
+          appearanceSlot: 'age',
         },
       },
       {
@@ -1981,7 +1980,7 @@ const TRI_STATE_CORE_MANIFEST = {
     label: 'Scene',
     defaultName: 'Current Scene',
     memoryTemplate:
-      '{{stage.head}}: {{stage.fields.venueType | public setting}} ({{stage.fields.privacyLevel | semi-private}}, {{stage.fields.dressCode | casual}} attire).',
+      '{{stage.head}}: {{stage.fields.venueType | public setting}} — {{stage.fields.privacyLevel | semi-private}}; {{stage.fields.dressCode | casual}} attire.',
     fields: [
       { key: 'venueType', label: 'Venue', kind: 'enum', options: ['wilds', 'street', 'public_venue', 'high_society', 'private_room', 'hostile_zone'], defaultValue: 'public_venue', narrative: { exposeTo: 'memory', priority: 85 } },
       { key: 'privacyLevel', label: 'Privacy', kind: 'enum', options: ['public', 'semi_private', 'private'], defaultValue: 'semi_private', narrative: { exposeTo: 'memory', priority: 85 } },
@@ -2169,12 +2168,26 @@ const TRI_STATE_CORE_MANIFEST = {
     ],
     nodeBudget: { maxVisibleListRows: 10, maxLogEntries: 3 },
     profileFields: [
-      { key: 'roleTemplateLabel', label: 'Template' },
-      { key: 'ageCurveLabel', label: 'Age' },
-      { key: 'apexAgeLabel', label: 'Apex Growth' },
-      { key: 'sizeLabel', label: 'Size' },
-      { key: 'susceptibilityLabel', label: 'Susceptibility' },
-      { key: 'gearTier', label: 'Gear Tier' },
+      { key: 'roleTemplateLabel', label: 'Template', exposeToMemory: false },
+      { key: 'ageCurveLabel', label: 'Age', exposeToMemory: false },
+      { key: 'apexAgeLabel', label: 'Apex Growth', exposeToMemory: false },
+      { key: 'sizeLabel', label: 'Size', exposeToMemory: false },
+      { key: 'susceptibilityLabel', label: 'Susceptibility', exposeToMemory: false },
+      { key: 'gearTier', label: 'Gear Tier', exposeToMemory: false },
+    ],
+  },
+  characterLorebook: {
+    enabled: true,
+    defaultCategoryName: 'Characters',
+    forceActivateInScene: true,
+    keywordActivateOffstage: true,
+    dedupeFromMemory: true,
+    includeReadableSystemLines: true,
+    categories: [
+      { id: 'cat-tri-state-protagonists', name: 'Protagonists', roles: ['pc'] },
+      { id: 'cat-tri-state-companions', name: 'Companions', roles: ['companion'] },
+      { id: 'cat-tri-state-npcs', name: 'NPCs', roles: ['npc'], default: true },
+      { id: 'cat-tri-state-creatures', name: 'Creatures', roles: ['creature'] },
     ],
   },
   appearanceConfig: {
@@ -2195,8 +2208,6 @@ const TRI_STATE_CORE_MANIFEST = {
   },
   context: {
     boxPrefix: '[System:',
-    genreCue:
-      'Interactive tri-state LitRPG seamlessly shifting between tactical combat, nuanced social drama, and high-continuity intimate tension.',
     statScaleNote: '1-20 scale',
     maxAnChars: 750,
     maxMemoryChars: 1400,
@@ -2204,6 +2215,8 @@ const TRI_STATE_CORE_MANIFEST = {
     compactBodyAndRestraints: true,
     includeAppearanceInMemory: true,
     includeImageTagsInMemory: false,
+    omitMetaLabelsInMemory: true,
+    useFullStatLabelsInMemory: true,
     narrativeTermHints: {
       wilds: 'open wilderness',
       street: 'city street',
@@ -2212,6 +2225,7 @@ const TRI_STATE_CORE_MANIFEST = {
       private_room: 'secluded private room',
       hostile_zone: 'dangerous hostile territory',
       semi_private: 'partially sheltered, not fully private',
+      any: 'everyday',
       sensual_grapple: 'close-quarters sensual wrestling',
       subdual: 'non-lethal capture and restraint',
       lethal: 'full lethal combat',
@@ -2316,8 +2330,8 @@ const TRI_STATE_CORE_MANIFEST = {
   aiPrompts: {
     storyteller: {
       systemPrompt:
-        'Style: Vivid, grounded interactive fiction shifting naturally between tactical combat, social intrigue, and high-continuity intimate tension. Express physical restraints, layered clothing states, composure, and consequences purely through sensory prose.',
-      priority: 920,
+        'Style: Vivid, grounded prose focusing on physical detail, body language, and natural consequences.',
+      priority: 980,
     },
     author_note: [
       {

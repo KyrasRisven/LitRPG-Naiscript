@@ -6,6 +6,7 @@ export const APPEARANCE_SLOT_DEFS: readonly AppearanceSlotDef[] = [
   // Identity, Anatomy & Pose (order 10-160)
   { id: 'style', order: 10, exclusive: true, occlusionDepth: 0 },
   { id: 'subject', order: 20, exclusive: true, occlusionDepth: 0 },
+  { id: 'age', order: 25, exclusive: true, occlusionDepth: 0 },
   { id: 'species', order: 30, exclusive: true, occlusionDepth: 0 },
   { id: 'size', order: 40, exclusive: true, occlusionDepth: 0 },
   { id: 'build', order: 50, exclusive: true, occlusionDepth: 0 },
@@ -38,15 +39,15 @@ export const APPEARANCE_SLOT_DEFS: readonly AppearanceSlotDef[] = [
     occludes: ['underwear_bottom', 'intimate_front', 'intimate_rear', 'anatomy_front', 'anatomy_rear'],
   },
 
-  // Legs & Feet (order 210-235)
-  { id: 'legwear', order: 210, exclusive: true, occlusionDepth: 0 },
-  { id: 'ankles', order: 215, exclusive: true, occlusionDepth: 0 },
-  { id: 'footwear', order: 225, exclusive: true, occlusionDepth: 2, occludes: ['ankles'] },
-  { id: 'bottom', order: 230, exclusive: true, occlusionDepth: 3, occludes: ['pelvis_gear', 'underwear_bottom'] },
-  { id: 'legs_armor', order: 235, exclusive: true, occlusionDepth: 3, occludes: ['legwear'] },
+  // Legs & Feet (order 210-235; clothing ordered top-to-bottom for natural prose)
+  { id: 'top', order: 220, exclusive: true, occlusionDepth: 2, occludes: ['underwear_top'] },
+  { id: 'bottom', order: 225, exclusive: true, occlusionDepth: 3, occludes: ['pelvis_gear', 'underwear_bottom'] },
+  { id: 'legs_armor', order: 228, exclusive: true, occlusionDepth: 3, occludes: ['legwear'] },
+  { id: 'legwear', order: 230, exclusive: true, occlusionDepth: 0 },
+  { id: 'ankles', order: 232, exclusive: true, occlusionDepth: 0 },
+  { id: 'footwear', order: 235, exclusive: true, occlusionDepth: 2, occludes: ['ankles'] },
 
   // Upper Body, Torso, Full Outfit, Outerwear, Full Enclosure & Colors (order 245-292)
-  { id: 'top', order: 245, exclusive: true, occlusionDepth: 2, occludes: ['underwear_top'] },
   { id: 'shoulders', order: 248, exclusive: true, occlusionDepth: 0 },
   { id: 'arms', order: 250, exclusive: true, occlusionDepth: 0 },
   { id: 'forearms', order: 252, exclusive: true, occlusionDepth: 0 },

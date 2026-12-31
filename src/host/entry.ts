@@ -111,6 +111,7 @@ import {
 import { createUiDispatcher, runSlashCommand } from '../ui/dispatcher.ts';
 import { handleCompanionMessage } from './companions.ts';
 import { createLorebookShardReader, discoverLorebookManifests, formatOverlayEntryText, loadManifestFromLorebook, saveLorebookOverlay } from './lorebook.ts';
+import { clearManagedCharacterEntries, hydrateActorsFromLorebook, syncCharacterLorebookEntries } from './characterLorebook.ts';
 
 declare const api: any;
 
@@ -166,6 +167,7 @@ export async function registerInterpreterHost(
   let homebrewRunning = false;
   let actorGenRunning = false;
   let storyEditPrompted = false;
+  const charLbSyncCache = new Map<string, string>();
 
   let readShard = createLorebookShardReader(hostApi, activeCategoryId);
   const toast = (msg: string, type = 'info') => {
@@ -265,6 +267,11 @@ export async function registerInterpreterHost(
       return { ok: false, reason: 'permission_denied' };
     }
     let lastError: string | undefined;
+    let characterEntriesSynced = false;
+    if (compiled.manifest.characterLorebook?.enabled) {
+      const charSync = await syncCharacterLorebookEntries(hostApi, compiled, store, charLbSyncCache);
+      characterEntriesSynced = charSync.ok && !charSync.fallbackToMemory;
+    }
     try {
       const anBlock = buildAuthorNoteBlock(compiled, store);
       if (hostApi?.v1?.an?.set) {
@@ -279,7 +286,7 @@ export async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to sync Author\'s Note:', msg);
     }
     try {
-      const memBlock = buildMemoryBlock(compiled, store);
+      const memBlock = buildMemoryBlock(compiled, store, { characterEntriesSynced });
       if (hostApi?.v1?.memory?.set) {
         const curMem = typeof hostApi.v1.memory.get === 'function' ? coerceContextText(await hostApi.v1.memory.get()) : '';
         const nextMem = mergeManagedContextBlock(curMem, memBlock, MEMORY_BLOCK_START, MEMORY_BLOCK_END);
@@ -721,6 +728,8 @@ export async function registerInterpreterHost(
       hostApi.v1.error?.('[LitRPG-Naiscript] Failed to remove storyStorage:', e?.message || e);
     }
     clearShardCache();
+    await clearManagedCharacterEntries(hostApi, compiled, store);
+    charLbSyncCache.clear();
     await ensureStoryEditPermission({ interactive: true });
     try {
       if (hostApi?.v1?.memory?.set) {
@@ -1908,6 +1917,9 @@ export async function registerInterpreterHost(
         store.activeActorId = '';
         store.stateRev++;
       }
+    }
+    if (compiled.id !== EMPTY_SHELL_MANIFEST.id) {
+      await hydrateActorsFromLorebook(hostApi, compiled, store);
     }
     store.ui.storyEditMissing = false;
     await syncMemoryAndAn({ interactive: false });

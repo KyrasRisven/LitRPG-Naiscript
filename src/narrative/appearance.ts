@@ -741,7 +741,7 @@ export function buildCharacterAppearance(
   }
 
   const proseSeen = new Set<string>();
-  const proseParts: string[] = [];
+  const proseItems: Array<{ slot: AppearanceSlot; text: string }> = [];
   const tagSeen = new Set<string>();
   const tags: string[] = [];
   let bestRating: ImageRating | undefined;
@@ -760,7 +760,7 @@ export function buildCharacterAppearance(
       const pLow = pClean.toLowerCase();
       if (pClean && !proseSeen.has(pLow)) {
         proseSeen.add(pLow);
-        proseParts.push(pClean);
+        proseItems.push({ slot: e.slot, text: pClean });
       }
     }
     if (e.imageTags) {
@@ -778,6 +778,51 @@ export function buildCharacterAppearance(
         }
       }
     }
+  }
+
+  // Smooth hair color + style combinations without altering imageTags
+  const mergedHair: string[] = [];
+  const hairParticipleRe = /^(?:worn|woven|gathered|tied|cropped|cut|falling|in|styled|pulled)\s+/i;
+  for (let i = 0; i < proseItems.length; i++) {
+    const cur = proseItems[i];
+    const next = proseItems[i + 1];
+    if (cur.slot === 'hair_color' && next?.slot === 'hair_style') {
+      const styleText = next.text;
+      if (/\s+hair$/i.test(styleText)) {
+        mergedHair.push(`${styleText.replace(/\s+hair$/i, '').trim()} ${cur.text}`);
+        i++;
+        continue;
+      }
+      if (hairParticipleRe.test(styleText)) {
+        mergedHair.push(`${cur.text} ${styleText}`);
+        i++;
+        continue;
+      }
+    }
+    mergedHair.push(cur.text);
+  }
+
+  // Collapse consecutive "wearing X", "wearing Y", "wearing Z" clauses
+  const proseParts: string[] = [];
+  for (let i = 0; i < mergedHair.length; i++) {
+    if (/^wearing\s+/i.test(mergedHair[i])) {
+      const worn: string[] = [];
+      let j = i;
+      while (j < mergedHair.length && /^wearing\s+/i.test(mergedHair[j])) {
+        worn.push(mergedHair[j].replace(/^wearing\s+/i, '').trim());
+        j++;
+      }
+      if (worn.length === 1) {
+        proseParts.push(`wearing ${worn[0]}`);
+      } else if (worn.length === 2) {
+        proseParts.push(`wearing ${worn[0]} and ${worn[1]}`);
+      } else {
+        proseParts.push(`wearing ${worn.slice(0, -1).join(', ')}, and ${worn[worn.length - 1]}`);
+      }
+      i = j - 1;
+      continue;
+    }
+    proseParts.push(mergedHair[i]);
   }
 
   if (bestRating) {

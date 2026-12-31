@@ -75,9 +75,19 @@ test('memory & AN: managed block splicing preserves user-written notes with zero
   } = await loadSrc('narrative/contextBuilder.ts');
 
   const userNotes = 'My custom story premise.\nKeep prose cozy.';
+  assert.equal(MEMORY_BLOCK_START, '## <!-- LITRPG_MEMORY_START -->');
+  assert.equal(MEMORY_BLOCK_END, '## <!-- LITRPG_MEMORY_END -->');
   const once = mergeManagedContextBlock(userNotes, 'Character: Lyra\nStats: STR 10', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
   assert.ok(once.startsWith(userNotes));
   assert.ok(once.includes(MEMORY_BLOCK_START) && once.includes(MEMORY_BLOCK_END));
+  // Legacy unprefixed delimiters upgrade cleanly in place without duplication
+  const legacyText = `${userNotes}\n\n<!-- LITRPG_MEMORY_START -->\nOld line\n<!-- LITRPG_MEMORY_END -->\n\nTail note.`;
+  const upgraded = mergeManagedContextBlock(legacyText, 'Character: Lyra', MEMORY_BLOCK_START, MEMORY_BLOCK_END);
+  assert.ok(upgraded.startsWith(userNotes));
+  assert.ok(upgraded.endsWith('Tail note.'));
+  assert.equal((upgraded.match(/LITRPG_MEMORY_START/g) || []).length, 1);
+  assert.ok(upgraded.includes('## <!-- LITRPG_MEMORY_START -->'));
+  assert.ok(!upgraded.includes('Old line'));
   assert.ok(once.includes('Character: Lyra'));
 
   const twice = mergeManagedContextBlock(once, 'Character: Lyra\nStats: STR 12', MEMORY_BLOCK_START, MEMORY_BLOCK_END);

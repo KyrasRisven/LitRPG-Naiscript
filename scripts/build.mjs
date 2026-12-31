@@ -72,6 +72,7 @@ const MODULE_ORDER = [
   'ui/dispatcher.ts',
   'presets/emptyShell.ts',
   'host/lorebook.ts',
+  'host/characterLorebook.ts',
   'host/companions.ts',
   'host/entry.ts',
 ];
