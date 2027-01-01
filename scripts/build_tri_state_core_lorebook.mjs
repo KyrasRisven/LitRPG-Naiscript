@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 25,
+  schemaVersion: 26,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.24',
+  version: '1.0.25',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -689,6 +689,8 @@ const TRI_STATE_CORE_MANIFEST = {
         maxTightness: 3,
         wear: 40,
         blocksCapabilities: ['clear_speech', 'verbal_focus'],
+        gagLevel: 5,
+        gagStyle: 'bit',
         escapeMethods: [
           { method: 'slip', checkId: 'escape_restraint', dcExpr: '13', costResource: 'stamina', costExpr: '2' },
           { method: 'ally_rescue' },
@@ -703,6 +705,8 @@ const TRI_STATE_CORE_MANIFEST = {
         maxTightness: 3,
         wear: 45,
         blocksCapabilities: ['speech', 'clear_speech', 'verbal_focus'],
+        gagLevel: 13,
+        gagStyle: 'muffled',
         escapeMethods: [
           { method: 'slip', checkId: 'escape_restraint', dcExpr: '14', costResource: 'stamina', costExpr: '2' },
           { method: 'ally_rescue' },
@@ -717,6 +721,8 @@ const TRI_STATE_CORE_MANIFEST = {
         maxTightness: 3,
         wear: 45,
         blocksCapabilities: ['clear_speech', 'verbal_focus'],
+        gagLevel: 6,
+        gagStyle: 'ring',
         escapeMethods: [
           { method: 'slip', checkId: 'escape_restraint', dcExpr: '13', costResource: 'stamina', costExpr: '2' },
           { method: 'ally_rescue' },
@@ -731,6 +737,8 @@ const TRI_STATE_CORE_MANIFEST = {
         maxTightness: 3,
         wear: 50,
         blocksCapabilities: ['speech', 'clear_speech', 'verbal_focus'],
+        gagLevel: 17,
+        gagStyle: 'sealed',
         escapeMethods: [
           { method: 'slip', checkId: 'escape_restraint', dcExpr: '15', costResource: 'stamina', costExpr: '2' },
           { method: 'ally_rescue' },
@@ -745,6 +753,8 @@ const TRI_STATE_CORE_MANIFEST = {
         maxTightness: 3,
         wear: 45,
         blocksCapabilities: ['clear_speech', 'verbal_focus'],
+        gagLevel: 4,
+        gagStyle: 'muzzle',
         escapeMethods: [
           { method: 'slip', checkId: 'escape_restraint', dcExpr: '13', costResource: 'stamina', costExpr: '2' },
           { method: 'ally_rescue' },
@@ -2324,6 +2334,19 @@ const TRI_STATE_CORE_MANIFEST = {
       type: 'boolean',
       default: true,
       group: 'Combat',
+    },
+    {
+      key: 'gagSpeech',
+      label: 'Gag Speech Filter',
+      description: 'Automatically muffle Say dialogue when the speaking character is gagged (partial or full).',
+      type: 'enum',
+      default: 'say_only',
+      options: [
+        { value: 'say_only', label: 'Say Only' },
+        { value: 'say_and_do_quotes', label: 'Say + Do Quotes' },
+        { value: 'off', label: 'Off' },
+      ],
+      group: 'Roleplay',
     },
   ],
   stage: {

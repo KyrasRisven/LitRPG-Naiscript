@@ -49,7 +49,15 @@ import {
   resetSettings,
   resolveSettingsMap,
   setSettingValue,
+  evalConditionFlag,
+  buildSettingsEvalContext,
 } from '../engine/settings.ts';
+import {
+  buildPartialGagAnHint,
+  garbleSpeechText,
+  resolveActorGagState,
+  resolveSpeakingPlayerActor,
+} from '../engine/speechGag.ts';
 import { dispatchHooks } from '../engine/hooks.ts';
 import { runCheck } from '../engine/resolution.ts';
 import {
@@ -413,6 +421,46 @@ export async function runSlashCommand(
     return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
   }
 
+  if (low === '/say' || low.startsWith('/say ')) {
+    const spoken = cmd.slice(4).trim();
+    const speaker = resolveSpeakingPlayerActor(compiled, store) || store.actors[store.activeActorId];
+    if (!speaker) return { ok: false, message: 'No active character.' };
+    const gag = resolveActorGagState(compiled, store, speaker.id);
+    if (!spoken) {
+      const status = gag.state === 'none'
+        ? 'ungagged'
+        : `${gag.state} gag (Lv.${gag.level}, ${gag.style}${gag.primarySource ? `: ${gag.primarySource}` : ''})`;
+      return { ok: true, message: `Usage: /say <text> — ${speaker.name} is ${status}.` };
+    }
+    if (gag.state === 'none') {
+      return { ok: true, message: `${speaker.name} says: "${spoken}" (ungagged)` };
+    }
+    const cfg = compiled.manifest.speechGag;
+    const garbled = garbleSpeechText(spoken, gag, {
+      preserveEmotes: cfg?.preserveEmotes !== false,
+      preserveOoc: cfg?.preserveOoc !== false,
+    });
+    const srcLabel = gag.primarySource || (gag.state === 'full' ? 'Full Gag' : 'Partial Gag');
+    if (gag.state === 'partial') {
+      const flagCtx = buildSettingsEvalContext(compiled, store);
+      const wantsHint = evalConditionFlag(cfg?.partialHintInAn, flagCtx, true);
+      if (wantsHint) {
+        const hint = buildPartialGagAnHint(speaker.name, gag, spoken);
+        if (hint) {
+          store.ui.gagSpeechHint = hint;
+          store.stateRev++;
+        }
+        return { ok: true, message: `${speaker.name} (${srcLabel}) says: "${garbled}" [AN partial-gag hint primed]` };
+      }
+      return { ok: true, message: `${speaker.name} (${srcLabel}) says: "${garbled}"` };
+    }
+    if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
+      store.stateRev++;
+    }
+    return { ok: true, message: `${speaker.name} (${srcLabel}) tries to speak: "${garbled}"` };
+  }
+
   if (low === '/start' || low.startsWith('/start ')) {
     const rest = cmd.slice(6).trim();
     const restLow = rest.toLowerCase();
@@ -652,6 +700,16 @@ export async function runSlashCommand(
     if (!first) return { ok: false, message: 'No active restraint.' };
     const methodArg = cmd.slice(9).trim().toLowerCase();
     const method = methodArg || first.def?.escapeMethods?.[0]?.method || 'struggle';
+    if (method === 'ally_rescue') {
+      if (typeof deps.onAllyRescue === 'function') {
+        return await deps.onAllyRescue(first.key);
+      }
+      const res = attemptEscape(compiled, store, actor.id, first.key, method);
+      if (res.reason === 'no_allies') {
+        return { ok: false, message: 'No allies available for rescue.' };
+      }
+      return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
+    }
     const res = attemptEscape(compiled, store, actor.id, first.key, method);
     return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }

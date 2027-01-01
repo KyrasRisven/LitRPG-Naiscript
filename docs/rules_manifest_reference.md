@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `25`
-> **Schema Fingerprint:** `8e657f1b4151ccf5`
+> **Schema Version:** `26`
+> **Schema Fingerprint:** `42ce73bcceaadda6`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -950,3 +950,13 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 - **`UiConfigDef`:** `hudSections[].kind` adds `'inventory'`; `rollBuilder` adds `dcLabel`, `boostCommand`.
 - **`ContentCreatorConfigDef`:** `appearanceSlots`.
 - **`ActorGeneratorConfigDef` / `ActorGeneratorAxisDef` / `ActorGeneratorLevelScalingDef`:** `defaultRole`, `trainedSkillPts`, `juvenileWhenExpr`, `suppressAdultAppearanceWhenExpr`, `cliAliases`, `neutralEntryKeys`, `appearancePriority`, `shieldPool.key`, `asiStep`, `tierFlagKey`, `currencyResourceKey`, `currencyColumnKey`.
+
+---
+
+## 20. Schema v26 Additions (Gag Speech Filter)
+
+- **`SpeechGagStyle`:** `'default' | 'muffled' | 'ring' | 'bit' | 'muzzle' | 'heavy' | 'sealed'`.
+- **`SpeechGagConfigDef` (`RulesetManifest.speechGag`):** `enabled` (`ConditionalFlag`), `fullCapabilities` (`string[]`, default `['speech']`), `partialCapabilities` (`string[]`, default `['clear_speech']`), `partialBaseLevel` (`number`, `0..20`), `fullBaseLevel` (`number`, `0..20`), `tightnessStep` (`number`, `0..10`), `stackingBonus` (`number`, `0..10`), `preserveEmotes` (`boolean`), `preserveOoc` (`boolean`), `garbleActionQuotes` (`ConditionalFlag`), `partialHintInAn` (`ConditionalFlag`).
+- **`RestraintDef`, `ItemRestraintConfigDef`, `ItemDef`, & `ConditionDef`:** `gagLevel` (`number`, `0..20`) and `gagStyle` (`SpeechGagStyle`).
+- **Built-in Setting:** `gagSpeech` (`say_only` [default] / `say_and_do_quotes` / `off`, auto-surfaced whenever a ruleset supports speech/gag capabilities or defines `speechGag`).
+- **Host Hook & CLI:** Registers `onTextAdventureInput` to muffle **Say** dialogue (and optional quoted **Do** dialogue), primes a one-turn Author's Note `Speech Note:` hint for **partial** gags only (never full gags), and adds `/say <text>`.

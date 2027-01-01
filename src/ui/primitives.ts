@@ -23,8 +23,21 @@ export function uiText(text: string, style: Record<string, any> = {}): any {
   return { type: 'text', text, style };
 }
 
-export function uiBtn(text: string, callback: (() => any) | undefined, style: Record<string, any> = UI_THEME.secondaryBtn): any {
-  return { type: 'button', text, style, ...(callback ? { callback } : {}) };
+export function uiBtn(
+  text: string,
+  callback: (() => any) | undefined,
+  style: Record<string, any> = UI_THEME.secondaryBtn,
+  opts?: { disabled?: boolean; disableWhileCallbackRunning?: boolean }
+): any {
+  const isDisabled = Boolean(opts?.disabled);
+  return {
+    type: 'button',
+    text,
+    style,
+    ...(isDisabled ? { disabled: true } : {}),
+    ...(opts?.disableWhileCallbackRunning ? { disableWhileCallbackRunning: true } : {}),
+    ...(!isDisabled && callback ? { callback } : {}),
+  };
 }
 
 export function uiRow(content: any[], style: Record<string, any> = {}): any {

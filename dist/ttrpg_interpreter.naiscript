@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.111
+version: 0.1.113
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798777943963
+updatedAt: 1798779003217
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798777943963
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.111';
-const MANIFEST_SCHEMA_VERSION = 25;
+const INTERPRETER_VERSION = '0.1.113';
+const MANIFEST_SCHEMA_VERSION = 26;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1504,6 +1504,10 @@ function mergeManifestPair(base                 , overlay                       
       };
       continue;
     }
+    if (k === 'speechGag') {
+      out.speechGag = { ...(out.speechGag || {}), ...cloneValue(v) };
+      continue;
+    }
     if (k === 'ui') {
       const bu = out.ui || {};
       const ou = v       ;
@@ -2732,8 +2736,26 @@ function validateManifest(
   }
 
   // Layer cross-refs for restraints
+  const VALID_GAG_STYLES = new Set(['default', 'muffled', 'ring', 'bit', 'muzzle', 'heavy', 'sealed']);
+  const checkGagMeta = (label        , obj     ) => {
+    if (!obj || typeof obj !== 'object') return;
+    if (obj.gagLevel !== undefined && (typeof obj.gagLevel !== 'number' || !Number.isFinite(obj.gagLevel) || obj.gagLevel < 0 || obj.gagLevel > 20)) {
+      errors.push(`${label}.gagLevel must be a finite number between 0 and 20.`);
+    }
+    if (obj.gagStyle !== undefined && !VALID_GAG_STYLES.has(obj.gagStyle)) {
+      errors.push(`${label}.gagStyle '${String(obj.gagStyle)}' must be one of: ${Array.from(VALID_GAG_STYLES).join(', ')}.`);
+    }
+  };
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkGagMeta(`items.${iKey}`, iDef);
+    if (iDef?.restraint) checkGagMeta(`items.${iKey}.restraint`, iDef.restraint);
+  }
+  for (const [cKey, cDef] of Object.entries(m.conditions || {})) {
+    checkGagMeta(`conditions.${cKey}`, cDef);
+  }
   const layerIds = new Set((m.equipment?.layers || []).map((l) => l.id));
   for (const [rKey, rDef] of Object.entries(m.restraints?.restraints || {})) {
+    checkGagMeta(`restraints.${rKey}`, rDef);
     if (layerIds.size > 0 && !layerIds.has(rDef.layerId)) {
       errors.push(`Restraint '${rKey}' references unknown layerId '${rDef.layerId}'.`);
     }
@@ -2961,6 +2983,37 @@ function validateManifest(
           errors.push(`settings.${s.key}.type '${String(s.type)}' must be boolean, enum, or number.`);
         }
         if (s.when !== undefined) checkAst(`settings.${s.key}.when`, s.when);
+      }
+    }
+  }
+
+  if (m.speechGag !== undefined) {
+    const sg = m.speechGag       ;
+    if (!sg || typeof sg !== 'object' || Array.isArray(sg)) {
+      errors.push('speechGag must be an object.');
+    } else {
+      for (const k of ['enabled', 'garbleActionQuotes', 'partialHintInAn']         ) {
+        checkConditionalFlag(`speechGag.${k}`, sg[k]);
+      }
+      for (const k of ['fullCapabilities', 'partialCapabilities']         ) {
+        if (sg[k] !== undefined && (!Array.isArray(sg[k]) || sg[k].some((s     ) => typeof s !== 'string' || !s.trim()))) {
+          errors.push(`speechGag.${k} must be an array of non-empty strings.`);
+        }
+      }
+      for (const [k, min, max] of [
+        ['partialBaseLevel', 0, 20],
+        ['fullBaseLevel', 0, 20],
+        ['tightnessStep', 0, 10],
+        ['stackingBonus', 0, 10],
+      ]         ) {
+        if (sg[k] !== undefined && (typeof sg[k] !== 'number' || !Number.isFinite(sg[k]) || sg[k] < min || sg[k] > max)) {
+          errors.push(`speechGag.${k} must be a finite number between ${min} and ${max}.`);
+        }
+      }
+      for (const k of ['preserveEmotes', 'preserveOoc']         ) {
+        if (sg[k] !== undefined && typeof sg[k] !== 'boolean') {
+          errors.push(`speechGag.${k} must be a boolean.`);
+        }
       }
     }
   }
@@ -5026,10 +5079,34 @@ function normalizeOptions(options                                   )           
     )
     .filter((o) => o.value.length > 0);
 }
+function hasSpeechGagSupport(compiled                 )          {
+  const m = compiled.manifest;
+  if (m.speechGag) return true;
+  const caps = m.equipment?.capabilities || [];
+  if (caps.includes('speech') || caps.includes('clear_speech')) return true;
+  const isGagCaps = (arr           ) => Array.isArray(arr) && arr.some((c) => c === 'speech' || c === 'clear_speech');
+  for (const rDef of Object.values(m.restraints?.restraints || {})) {
+    if (rDef?.gagLevel !== undefined || rDef?.gagStyle !== undefined || isGagCaps(rDef?.blocksCapabilities)) return true;
+  }
+  for (const iDef of Object.values(m.items || {})) {
+    if (
+      iDef?.gagLevel !== undefined ||
+      iDef?.gagStyle !== undefined ||
+      iDef?.restraint?.gagLevel !== undefined ||
+      iDef?.restraint?.gagStyle !== undefined ||
+      isGagCaps(iDef?.blocksCapabilities)
+    ) {
+      return true;
+    }
+  }
+  for (const cDef of Object.values(m.conditions || {})) {
+    if (cDef?.gagLevel !== undefined || cDef?.gagStyle !== undefined || isGagCaps(cDef?.blocksCapabilities)) return true;
+  }
+  return false;
+}
 
 /**
- * Returns manifest-defined settings plus a built-in `autoApplyStage` toggle
- * whenever a stage is configured and the manifest did not already declare it.
+ * Returns manifest-defined settings plus built-in toggles when applicable.
  */
 function getEffectiveSettingDefs(compiled                 )               {
   const defs               = [...(compiled.manifest.settings || [])];
@@ -5062,6 +5139,21 @@ function getEffectiveSettingDefs(compiled                 )               {
       type: 'boolean',
       default: true,
       group: 'Combat',
+    });
+  }
+  if (hasSpeechGagSupport(compiled) && !defs.some((d) => d.key === 'gagSpeech')) {
+    defs.push({
+      key: 'gagSpeech',
+      label: 'Gag Speech Filter',
+      description: 'Automatically muffle Say dialogue when the speaking character is gagged (partial or full).',
+      type: 'enum',
+      default: 'say_only',
+      options: [
+        { value: 'say_only', label: 'Say Only' },
+        { value: 'say_and_do_quotes', label: 'Say + Do Quotes' },
+        { value: 'off', label: 'Off' },
+      ],
+      group: 'Roleplay',
     });
   }
   return defs;
@@ -8187,15 +8279,184 @@ function unlockItem(
   }
   return { ok: false, reason: 'locked' };
 }
+
+const FRIENDLY_EDGE_TYPES = new Set(['trust', 'affection', 'loyalty', 'ally', 'bond', 'friendship']);
+function getEligibleRescueAllies(
+  _compiled                 ,
+  store            ,
+  actorId
+)                      {
+  const actor = store.actors[actorId];
+  if (!actor) return [];
+  const actorFac = String(actor.faction || '').trim().toLowerCase();
+  const actorIsHostile = actorFac === 'hostile' || actorFac === 'enemy';
+  const actorNeutral = !actorFac || actorFac === 'neutral';
+
+  const friendlyIds = new Set        ();
+  for (const rel of store.relationships || []) {
+    const et = String(rel.edgeType || '').trim().toLowerCase();
+    if (!FRIENDLY_EDGE_TYPES.has(et)) continue;
+    if (Number(rel.value ?? 0) < 1) continue;
+    if (rel.from === actorId) friendlyIds.add(rel.to);
+    if (rel.to === actorId) friendlyIds.add(rel.from);
+  }
+
+  const allies = Object.values(store.actors).filter((cand) => {
+    if (!cand || cand.id === actorId || !cand.inScene) return false;
+    const candFac = String(cand.faction || '').trim().toLowerCase();
+    if (candFac === 'hostile' || candFac === 'enemy') return false;
+    if (!actorNeutral && !actorIsHostile && candFac === actorFac) return true;
+    if (!actorIsHostile && (candFac === 'party' || candFac === 'ally')) return true;
+    if (String(cand.role || '').trim().toLowerCase() === 'companion') return true;
+    if (actor.playerControlled && cand.playerControlled) return true;
+    if (friendlyIds.has(cand.id)) return true;
+    return false;
+  });
+
+  return allies.sort((a, b) => {
+    const aDown = (a.res?.hp ?? 1) <= 0 ? 1 : 0;
+    const bDown = (b.res?.hp ?? 1) <= 0 ? 1 : 0;
+    if (aDown !== bDown) return aDown - bDown;
+    const aBound = (a.activeRestraints?.length || 0) > 0 ? 1 : 0;
+    const bBound = (b.activeRestraints?.length || 0) > 0 ? 1 : 0;
+    return aBound - bBound;
+  });
+}
+function buildAllyRescuePrompt(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  restraintKey        ,
+  recentStory
+)                                                                            {
+  const actor = store.actors[actorId];
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  const allies = getEligibleRescueAllies(compiled, store, actorId);
+  const coverLock = actor && view ? getLockingCoverItem(compiled, actor, view.raw) : undefined;
+  const stageName = store.stage?.name || 'Current Scene';
+  const stageMode = store.stage?.mode || '';
+
+  const allyLines = allies.map((cand) => {
+    const hp = cand.res?.hp;
+    const hpMax = cand.resMax?.hp;
+    const hpStr = typeof hp === 'number' ? (hpMax ? `HP ${hp}/${hpMax}` : `HP ${hp}`) : 'HP ?';
+    const downed = typeof hp === 'number' && hp <= 0 ? ' [DOWNED]' : '';
+    const candRestraints = getActiveRestraints(compiled, cand).map((r) => r.label);
+    const conds = (cand.conditions || []).map((c) => c.key);
+    let capsNote = '';
+    try {
+      const cc = getActorComputed(compiled, store, cand.id);
+      const baseCaps = compiled.manifest.equipment?.capabilities || [];
+      const blocked = baseCaps.filter((cap) => !cc.capabilities.has(cap));
+      if (blocked.length > 0) capsNote = ` blocked:[${blocked.join(',')}]`;
+    } catch {
+      capsNote = '';
+    }
+    const rels = (store.relationships || [])
+      .filter((r) => (r.from === cand.id && r.to === actorId) || (r.from === actorId && r.to === cand.id))
+      .map((r) => `${r.edgeType}:${r.value}`);
+    const hint = typeof cand.flags?.aiBehaviorHint === 'string' && cand.flags.aiBehaviorHint.trim()
+      ? ` hint:"${cand.flags.aiBehaviorHint.trim()}"`
+      : '';
+    return `- id="${cand.id}" name="${cand.name}" role=${cand.role} faction=${cand.faction || 'none'} ${hpStr}${downed}`
+      + (candRestraints.length ? ` restraints:[${candRestraints.join(', ')}]` : ' unrestrained')
+      + (conds.length ? ` conds:[${conds.join(', ')}]` : '')
+      + capsNote
+      + (rels.length ? ` rels:[${rels.join(', ')}]` : '')
+      + hint;
+  });
+
+  const lockBits           = [];
+  if (view?.lockState?.locked) lockBits.push(`locked (${view.lockState.lockType || 'simple'})`);
+  if (view?.lockState?.keyholder) lockBits.push(`keyholder: ${view.lockState.keyholder}`);
+  if (coverLock) lockBits.push(`covered by locked ${coverLock.name || coverLock.key}`);
+
+  const storyExcerpt = String(recentStory || '').trim().slice(-1400);
+  const systemPrompt = [
+    'You are an impartial TTRPG referee judging an Ally Rescue attempt.',
+    'Determine if ANY listed ally is currently: (1) present/nearby in the scene, (2) physically able to unlock or free the bound character (not downed, unconscious, pinned, or too heavily bound), and (3) willing right now given the recent story, relationships, and personality.',
+    'Return STRICT JSON ONLY with no prose outside the JSON:',
+    '{"canRescue":boolean,"rescuerId":"string","rescuerName":"string","present":boolean,"able":boolean,"willing":boolean,"reason":"short reason","cue":"1 concise narrative cue sentence"}',
+  ].join(' ');
+
+  const userPrompt = [
+    `Scene: ${stageName}${stageMode ? ` (${stageMode})` : ''}`,
+    `Bound character: ${actor?.name || actorId}`,
+    `Restraint: ${view?.label || restraintKey}${lockBits.length ? ` [${lockBits.join('; ')}]` : ''}`,
+    `Eligible allies:\n${allyLines.length ? allyLines.join('\n') : '(none)'}`,
+    `Recent story:\n${storyExcerpt || '(No recent story text available; judge from live ally state and relationships.)'}`,
+  ].join('\n\n');
+
+  return { systemPrompt, userPrompt, allies };
+}
+function parseAllyRescueJson(
+  rawText        ,
+  allies
+)                       {
+  const fallback                       = {
+    canRescue: false,
+    present: false,
+    able: false,
+    willing: false,
+    reason: 'Could not verify ally rescue response.',
+    cue: '',
+  };
+  const stripped = String(rawText || '')
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start < 0 || end <= start) return fallback;
+  let obj     ;
+  try {
+    obj = JSON.parse(stripped.slice(start, end + 1));
+  } catch {
+    return fallback;
+  }
+  const present = obj.present !== false;
+  const able = obj.able !== false;
+  const willing = obj.willing !== false;
+  const canRescue = Boolean(obj.canRescue) && present && able && willing;
+
+  let matched                               ;
+  const rawId = typeof obj.rescuerId === 'string' ? obj.rescuerId.trim().toLowerCase() : '';
+  const rawName = typeof obj.rescuerName === 'string' ? obj.rescuerName.trim().toLowerCase() : '';
+  if (rawId) matched = allies.find((a) => a.id.toLowerCase() === rawId);
+  if (!matched && rawName) {
+    matched = allies.find((a) => a.name.toLowerCase() === rawName)
+      || allies.find((a) => a.name.toLowerCase().includes(rawName) || rawName.includes(a.name.toLowerCase()));
+  }
+  if (!matched && canRescue && allies.length > 0) matched = allies[0];
+
+  const reason = String(obj.reason || (canRescue ? 'An ally is able and willing to help.' : 'No ally is able and willing to help right now.'))
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  const cue = String(obj.cue || '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 240);
+
+  return {
+    canRescue,
+    ...(matched ? { rescuerId: matched.id, rescuerName: matched.name } : {}),
+    present,
+    able,
+    willing,
+    reason,
+    cue,
+  };
+}
 function attemptEscape(
   compiled                 ,
   store            ,
   actorId        ,
   restraintKey        ,
   method        ,
-  opts                         = {},
+  opts                                                                       = {},
   deps                = {}
-)                                                 {
+)                                                                  {
   const rng = deps.rng ?? createRng();
   const actor = store.actors[actorId];
   const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
@@ -8203,6 +8464,10 @@ function attemptEscape(
   const rDef = view?.def;
   const em = rDef?.escapeMethods.find((m) => m.method === method);
   if (!actor || !view || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
+
+  if (method === 'ally_rescue' && getEligibleRescueAllies(compiled, store, actorId).length === 0) {
+    return { escaped: false, roll: 0, dc: 0, reason: 'no_allies' };
+  }
 
   const computed = getActorComputed(compiled, store, actorId);
   const ctx = {
@@ -8222,6 +8487,9 @@ function attemptEscape(
   }
 
   const rs = compiled.manifest.restraints;
+  const hasExplicitDcOrCheck = Boolean(
+    em.dcExpr || em.checkId || (method === 'ally_rescue' && rs?.defaultAllyRescueCheckId)
+  );
   const dc = Number(em.dcExpr ? evalExpr(em.dcExpr, ctx, { rng }).value : (rs?.defaultEscapeDc ?? 12));
   const tightnessPen = rs?.tightnessPenaltyPerStep
     ? -Math.max(0, (ar.tightness || 1) - 1) * rs.tightnessPenaltyPerStep
@@ -8240,15 +8508,21 @@ function attemptEscape(
     compiled.manifest.resolution?.defaultCheckId;
   let roll        ;
   let succeeded         ;
-  if (typeof opts.fixedRoll === 'number') {
+  if (method === 'ally_rescue' && opts.rescueApproved && !hasExplicitDcOrCheck && typeof opts.fixedRoll !== 'number') {
+    roll = dc;
+    succeeded = true;
+  } else if (typeof opts.fixedRoll === 'number') {
     roll = opts.fixedRoll + tightnessPen;
     succeeded = roll >= dc;
   } else if (checkId && compiled.manifest.resolution?.checks?.[checkId]) {
+    const checkerId = method === 'ally_rescue' && opts.rescuerId && store.actors[opts.rescuerId]
+      ? opts.rescuerId
+      : actorId;
     const chk = runCheck(
       compiled,
       store,
       checkId,
-      { actorId, dc, resultMod: tightnessPen, silent: true },
+      { actorId: checkerId, dc, resultMod: tightnessPen, silent: true },
       { rng }
     );
     roll = chk.total;
@@ -8614,6 +8888,446 @@ function tidyActorClothing(
         ? `Nothing tidied${skipNote}.`
         : 'Clothing is already neat.';
   return { ok: true, tidied, skipped, message };
+}
+
+// ---- engine/speechGag.ts ----
+function resolveSpeakingPlayerActor(
+  _compiled                 ,
+  store
+)                                {
+  const active = store.actors[store.activeActorId];
+  if (active?.playerControlled) return active;
+
+  if (store.turns?.active && Array.isArray(store.turns.order)) {
+    const entry = store.turns.order[store.turns.index];
+    const turnActor = entry?.actorId ? store.actors[entry.actorId] : undefined;
+    if (turnActor?.playerControlled) return turnActor;
+  }
+
+  const all = Object.values(store.actors);
+  const inScenePc = all.find((a) => a.inScene && a.playerControlled);
+  if (inScenePc) return inScenePc;
+  const anyPc = all.find((a) => a.playerControlled);
+  if (anyPc) return anyPc;
+  return active;
+}
+
+function clampInt(n        , min        , max        )         {
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function humanizeSourceKey(key        )         {
+  return String(key || '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+function resolveActorGagState(
+  compiled                 ,
+  store            ,
+  actorId
+)                   {
+  const actor = store.actors[actorId];
+  if (!actor) {
+    return { state: 'none', level: 0, style: 'default', sources: [], primarySource: '' };
+  }
+
+  const cfg = compiled.manifest.speechGag;
+  const fullCaps = cfg?.fullCapabilities?.length ? cfg.fullCapabilities : ['speech'];
+  const partialCaps = cfg?.partialCapabilities?.length ? cfg.partialCapabilities : ['clear_speech'];
+  const computed = getActorComputed(compiled, store, actorId);
+  const baseCaps = new Set        (compiled.manifest.equipment?.capabilities || []);
+
+  const hasAny = (list                      , targets          ) =>
+    Array.isArray(list) && list.some((c) => targets.includes(c));
+
+  let rawFullBlocked = false;
+  let rawPartialBlocked = false;
+  let maxTightness = 1;
+  let explicitLevel = -1;
+  let explicitStyle                 = 'default';
+  const sources           = [];
+  const seenSources = new Set        ();
+
+  const registerSource = (
+    label        ,
+    gagLevel         ,
+    gagStyle                 ,
+    tightness = 1,
+    blocks
+  ) => {
+    const blocksFull = hasAny(blocks, fullCaps);
+    const blocksPartial = hasAny(blocks, partialCaps);
+    const hasExplicit = typeof gagLevel === 'number' && Number.isFinite(gagLevel) && gagLevel > 0;
+    const isGagSource = blocksFull || blocksPartial || hasExplicit || (gagStyle !== undefined && gagStyle !== 'default');
+    if (!isGagSource) return;
+
+    if (blocksFull) rawFullBlocked = true;
+    if (blocksPartial) rawPartialBlocked = true;
+    if (tightness > maxTightness) maxTightness = tightness;
+
+    const cleanLabel = label.trim();
+    if (cleanLabel && !seenSources.has(cleanLabel.toLowerCase())) {
+      seenSources.add(cleanLabel.toLowerCase());
+      sources.push(cleanLabel);
+    }
+
+    if (hasExplicit) {
+      const withTightness = clampInt(
+        gagLevel  + Math.max(0, tightness - 1) * (cfg?.tightnessStep ?? 2),
+        0,
+        20
+      );
+      if (withTightness > explicitLevel) {
+        explicitLevel = withTightness;
+        explicitStyle = gagStyle || 'default';
+      }
+    } else if (gagStyle && gagStyle !== 'default' && explicitStyle === 'default') {
+      explicitStyle = gagStyle;
+    }
+  };
+
+  for (const ar of getActiveRestraints(compiled, actor)) {
+    const label = ar.source === 'item' ? ar.label : humanizeSourceKey(ar.key);
+    registerSource(
+      label,
+      ar.def.gagLevel,
+      ar.def.gagStyle,
+      Math.max(1, ar.tightness || 1),
+      ar.def.blocksCapabilities
+    );
+  }
+
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    const iDef = compiled.manifest.items?.[inv.key];
+    if (!iDef) continue;
+    if (inv.bound && iDef.restraint) continue; // Already counted via getActiveRestraints
+    const gagLevel = iDef.gagLevel ?? iDef.restraint?.gagLevel;
+    const gagStyle = iDef.gagStyle ?? iDef.restraint?.gagStyle;
+    const tightness = typeof inv.tightness === 'number' ? Math.max(1, inv.tightness) : 1;
+    registerSource(
+      String(inv.name || iDef.name || humanizeSourceKey(iDef.key)),
+      gagLevel,
+      gagStyle,
+      tightness,
+      iDef.blocksCapabilities
+    );
+  }
+
+  for (const ac of actor.conditions || []) {
+    const cDef = compiled.conditionMap.get(ac.key);
+    if (!cDef) continue;
+    registerSource(
+      cDef.label || humanizeSourceKey(cDef.key),
+      cDef.gagLevel,
+      cDef.gagStyle,
+      1,
+      cDef.blocksCapabilities
+    );
+  }
+
+  // Respect traits with bypassCapabilities restoring speech/clear_speech
+  const fullBlocked = fullCaps.some((cap) => (rawFullBlocked || baseCaps.has(cap)) && !computed.capabilities.has(cap));
+  const partialBlocked = partialCaps.some((cap) => (rawPartialBlocked || baseCaps.has(cap)) && !computed.capabilities.has(cap));
+
+  // If a trait restored ALL speech capabilities that were blocked, don't force garbling
+  const allRestoredByTrait =
+    (rawFullBlocked || rawPartialBlocked) &&
+    !fullBlocked &&
+    !partialBlocked &&
+    fullCaps.every((c) => computed.capabilities.has(c)) &&
+    partialCaps.every((c) => computed.capabilities.has(c));
+
+  if (allRestoredByTrait) {
+    return { state: 'none', level: 0, style: 'default', sources: [], primarySource: '' };
+  }
+
+  let level = 0;
+  if (explicitLevel > 0) {
+    level = explicitLevel;
+  } else if (fullBlocked) {
+    level = (cfg?.fullBaseLevel ?? 12) + Math.max(0, maxTightness - 1) * (cfg?.tightnessStep ?? 3);
+  } else if (partialBlocked) {
+    level = (cfg?.partialBaseLevel ?? 4) + Math.max(0, maxTightness - 1) * (cfg?.tightnessStep ?? 2);
+  }
+
+  if (level <= 0) {
+    return { state: 'none', level: 0, style: 'default', sources: [], primarySource: '' };
+  }
+
+  if (sources.length >= 2) {
+    level += (sources.length - 1) * (cfg?.stackingBonus ?? 3);
+  }
+  level = clampInt(level, 1, 20);
+
+  const state                     = fullBlocked || level >= 10 ? 'full' : 'partial';
+  const style                 =
+    explicitStyle !== 'default'
+      ? explicitStyle
+      : level >= 15
+        ? 'sealed'
+        : state === 'full'
+          ? 'muffled'
+          : 'bit';
+
+  return {
+    state,
+    level,
+    style,
+    sources,
+    primarySource: sources[0] || '',
+  };
+}
+
+function hashWord(word        , seed = 0)         {
+  let h = (2166136261 ^ seed) >>> 0;
+  for (let i = 0; i < word.length; i++) {
+    h ^= word.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function pick(options          , hash        )         {
+  return options[hash % options.length];
+}
+
+function applyCasePattern(original        , transformed        )         {
+  if (!original || !transformed) return transformed;
+  const isAllUpper = original.length > 1 && original === original.toUpperCase() && original !== original.toLowerCase();
+  if (isAllUpper) return transformed.toUpperCase();
+  if (original[0] === original[0].toUpperCase() && original[0] !== original[0].toLowerCase()) {
+    return transformed[0].toUpperCase() + transformed.slice(1);
+  }
+  return transformed;
+}
+
+function collapseExcessRuns(s        , style                )         {
+  return s.replace(/([a-z])\1{2,}/gi, (match, ch) => {
+    const lower = ch.toLowerCase();
+    if (style === 'ring') {
+      return lower === 'a' ? `${ch}${ch}h` : `${ch}${ch}g`;
+    }
+    if (lower === 'm') return match.length >= 4 ? 'mmph' : 'mmh';
+    if (lower === 'n') return 'nnh';
+    if (lower === 'h') return 'hhn';
+    return `${ch}${ch}`;
+  });
+}
+
+function garbleWord(word        , gag                  )         {
+  const low = word.toLowerCase();
+  const baseHash = hashWord(low, gag.level * 17);
+  const { level, style } = gag;
+
+  // Deep / sealed gag (15..20) unless open-jaw ring style
+  if (level >= 15 && style !== 'ring') {
+    const shortUnits = ['mm', 'hn', 'mh'];
+    const medUnits = ['mmph', 'mngh', 'hnnm', 'mmhn'];
+    const longUnits = ['mmph', 'mngh', 'hnnm', 'mmf', 'nhh'];
+    let out = '';
+    if (low.length <= 2) {
+      out = pick(shortUnits, baseHash);
+    } else if (low.length <= 5) {
+      out = pick(medUnits, baseHash).slice(0, Math.max(3, low.length));
+    } else {
+      let idx = 0;
+      while (out.length < low.length) {
+        out += pick(longUnits, baseHash + idx * 31);
+        idx++;
+      }
+      out = out.slice(0, low.length);
+    }
+    return applyCasePattern(word, collapseExcessRuns(out, style));
+  }
+
+  let out = '';
+  for (let i = 0; i < low.length; i++) {
+    const ch = low[i];
+    const h = (baseHash + i * 31 + ch.charCodeAt(0) * 13) >>> 0;
+
+    if (style === 'ring') {
+      // Open-jaw O-ring gag: no closed-lip m/b/p sounds
+      if ('bmp'.includes(ch)) {
+        out += level >= 10 ? pick(['h', 'g', 'a'], h) : pick(['h', 'g', 'n'], h);
+      } else if ('fv'.includes(ch)) {
+        out += level >= 10 ? pick(['h', 'a'], h) : pick(['h', 'w'], h);
+      } else if ('aeiouy'.includes(ch)) {
+        out += level >= 10 ? pick(['a', 'o', 'e', 'h'], h) : ch;
+      } else if ('ckqszx'.includes(ch)) {
+        out += level >= 10 ? pick(['h', 'g', 'a'], h) : pick(['h', 'g', 'k'], h);
+      } else if ('dtlrn'.includes(ch)) {
+        out += level >= 10 ? pick(['n', 'h', 'g', 'a'], h) : pick(['n', 'r', 'h', 'g'], h);
+      } else {
+        out += ch;
+      }
+      continue;
+    }
+
+    if (level <= 4) {
+      // Light partial (muzzle / loose bit): vowels & soft continuants mostly intact
+      if ('bp'.includes(ch)) out += pick(['m', 'f', 'p'], h);
+      else if ('fv'.includes(ch)) out += pick(['f', 'h', 'v'], h);
+      else if ('ckq'.includes(ch)) out += pick(['h', 'g', 'k'], h);
+      else if ('dt'.includes(ch)) out += pick(['d', 'n', 'h'], h);
+      else if ('szx'.includes(ch)) out += pick(['s', 'h', 'f'], h);
+      else out += ch;
+    } else if (level <= 8) {
+      // Moderate partial (bit gag / tightened muzzle): heavier consonant slurring
+      if ('aeiouy'.includes(ch)) {
+        out += h % 4 === 0 ? pick(['u', 'a', 'e'], h) : ch;
+      } else if ('bpfvw'.includes(ch)) {
+        out += pick(['m', 'f', 'h', 'p'], h);
+      } else if ('cgkqx'.includes(ch)) {
+        out += pick(['g', 'h', 'n'], h);
+      } else if ('dlrstz'.includes(ch)) {
+        out += pick(['n', 'h', 'r', 'm'], h);
+      } else {
+        out += ch;
+      }
+    } else {
+      // Full gag (9..14): Bondage Club-style muffled phoneme collapse
+      if ('aeiouy'.includes(ch)) out += pick(['m', 'h', 'a', 'u', 'n'], h);
+      else if ('bpfvw'.includes(ch)) out += pick(['m', 'p', 'f', 'm'], h);
+      else if ('cgkqx'.includes(ch)) out += pick(['g', 'h', 'n', 'm'], h);
+      else if ('dlnrstz'.includes(ch)) out += pick(['n', 'm', 'h', 'f'], h);
+      else out += pick(['h', 'm'], h);
+    }
+  }
+
+  return applyCasePattern(word, collapseExcessRuns(out, style));
+}
+function garbleSpeechText(
+  text        ,
+  gag                  ,
+  opts                                                      = {}
+)         {
+  if (!text || gag.state === 'none' || gag.level <= 0) return text;
+  const preserveEmotes = opts.preserveEmotes !== false;
+  const preserveOoc = opts.preserveOoc !== false;
+
+  const patterns           = [];
+  if (preserveOoc) patterns.push('\\(\\([^)]*\\)\\)');
+  if (preserveEmotes) patterns.push('\\*[^*]+\\*');
+
+  const garbleSpan = (span        ) => span.replace(/[A-Za-z]+/g, (w) => garbleWord(w, gag));
+
+  if (patterns.length === 0) return garbleSpan(text);
+  const re = new RegExp(`(${patterns.join('|')})`, 'g');
+  const parts = text.split(re);
+  return parts
+    .map((part) => {
+      if (!part) return part;
+      if (preserveOoc && part.startsWith('((') && part.endsWith('))')) return part;
+      if (preserveEmotes && part.startsWith('*') && part.endsWith('*') && part.length >= 2) return part;
+      return garbleSpan(part);
+    })
+    .join('');
+}
+function buildPartialGagAnHint(
+  speakerName        ,
+  gag                  ,
+  originalSpoken
+)         {
+  if (gag.state !== 'partial') return '';
+  const cleaned = String(originalSpoken || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/["“”]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const clipped = cleaned.length > 160 ? `${cleaned.slice(0, 157)}...` : cleaned;
+  return `Through a partial gag (${gag.primarySource || 'mouth restraint'}), ${speakerName} is trying to say: "${clipped}" — words emerge slurred and strained.`;
+}
+function transformTextAdventureSayInput(
+  compiled                 ,
+  store            ,
+  params
+)                     {
+  const inputText = String(params?.inputText ?? '');
+  if (!inputText.trim()) return { changed: false };
+
+  const cfg = compiled.manifest.speechGag;
+  if (!hasSpeechGagSupport(compiled)) return { changed: false };
+
+  const settingsMap = resolveSettingsMap(compiled, store);
+  const flagCtx = buildSettingsEvalContext(compiled, store);
+  const gagSetting = String(settingsMap.gagSpeech ?? 'say_only').toLowerCase();
+  if (gagSetting === 'off') return { changed: false };
+  if (!evalConditionFlag(cfg?.enabled, flagCtx, true)) return { changed: false };
+
+  const mode = String(params?.mode || '').toLowerCase();
+  const isDialogue = mode === 'dialogue' || (!mode && /^\s*>?\s*you\s+say\b/i.test(inputText));
+  const isAction = mode === 'action';
+  const garbleActionQuotes =
+    gagSetting === 'say_and_do_quotes' || evalConditionFlag(cfg?.garbleActionQuotes, flagCtx, false);
+
+  if (!isDialogue && !(isAction && garbleActionQuotes)) {
+    return { changed: false };
+  }
+
+  const speaker = resolveSpeakingPlayerActor(compiled, store);
+  if (!speaker) return { changed: false };
+  const gag = resolveActorGagState(compiled, store, speaker.id);
+  if (gag.state === 'none') return { changed: false };
+
+  const gOpts = {
+    preserveEmotes: cfg?.preserveEmotes !== false,
+    preserveOoc: cfg?.preserveOoc !== false,
+  };
+
+  let nextText = inputText;
+  const originalSegments           = [];
+  const garbledSegments           = [];
+
+  const quoteRe = /(["“])([^"”]+)(["”])/g;
+  if (quoteRe.test(inputText)) {
+    quoteRe.lastIndex = 0;
+    nextText = inputText.replace(quoteRe, (_m, open, inner, close) => {
+      const g = garbleSpeechText(inner, gag, gOpts);
+      originalSegments.push(inner);
+      garbledSegments.push(g);
+      return `${open}${g}${close}`;
+    });
+  } else if (isDialogue) {
+    const prefixMatch = /^(\s*>?\s*you\s+say[,:\s]+)(.+)$/i.exec(inputText);
+    if (prefixMatch) {
+      const prefix = prefixMatch[1];
+      const body = prefixMatch[2];
+      const g = garbleSpeechText(body, gag, gOpts);
+      originalSegments.push(body);
+      garbledSegments.push(g);
+      nextText = `${prefix}${g}`;
+    } else {
+      const g = garbleSpeechText(inputText, gag, gOpts);
+      originalSegments.push(inputText);
+      garbledSegments.push(g);
+      nextText = g;
+    }
+  } else {
+    return { changed: false };
+  }
+
+  const originalSpoken = originalSegments.join(' ').trim();
+  const garbledSpoken = garbledSegments.join(' ').trim();
+  if (nextText === inputText) return { changed: false };
+
+  const wantsPartialHint =
+    gag.state === 'partial' && evalConditionFlag(cfg?.partialHintInAn, flagCtx, true);
+  const partialHint = wantsPartialHint
+    ? buildPartialGagAnHint(speaker.name, gag, originalSpoken)
+    : '';
+
+  return {
+    changed: true,
+    inputText: nextText,
+    originalSpoken,
+    garbledSpoken,
+    speaker,
+    gag,
+    partialHint,
+  };
 }
 
 // ---- engine/tracksSocial.ts ----
@@ -18881,6 +19595,9 @@ function buildAuthorNoteBlock(
   if (store.ui.primedCue?.trim()) {
     lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
   }
+  if (store.ui.gagSpeechHint?.trim()) {
+    lines.push({ text: `Speech Note: ${store.ui.gagSpeechHint.trim()}`, priority: 935 });
+  }
   const turnInfo = getCurrentTurnInfo(compiled, store);
   if (turnInfo.active && turnInfo.currentActor) {
     const cur = turnInfo.currentActor;
@@ -20320,8 +21037,21 @@ const UI_FONT = {
 function uiText(text        , style                      = {})      {
   return { type: 'text', text, style };
 }
-function uiBtn(text        , callback                         , style                      = UI_THEME.secondaryBtn)      {
-  return { type: 'button', text, style, ...(callback ? { callback } : {}) };
+function uiBtn(
+  text        ,
+  callback                         ,
+  style                      = UI_THEME.secondaryBtn,
+  opts
+)      {
+  const isDisabled = Boolean(opts?.disabled);
+  return {
+    type: 'button',
+    text,
+    style,
+    ...(isDisabled ? { disabled: true } : {}),
+    ...(opts?.disableWhileCallbackRunning ? { disableWhileCallbackRunning: true } : {}),
+    ...(!isDisabled && callback ? { callback } : {}),
+  };
 }
 function uiRow(content       , style                      = {})      {
   return { type: 'row', style, content };
@@ -22509,6 +23239,7 @@ function renderBodyTab(compiled                 , store            , actions    
 
   if (compiled.featureFlags?.restraints !== false) {
     const activeRestraints = getActiveRestraints(compiled, actor);
+    const rescueAllies = activeRestraints.length > 0 ? getEligibleRescueAllies(compiled, store, actor.id) : [];
     const restraintRows = activeRestraints.slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
       const rDef = ar.def;
@@ -22517,6 +23248,22 @@ function renderBodyTab(compiled                 , store            , actions    
         : [{ method: 'struggle' }];
       const escBtns = methods.map((em) => {
         const label = em.method.charAt(0).toUpperCase() + em.method.slice(1).replace(/_/g, ' ');
+        if (em.method === 'ally_rescue' && rescueAllies.length === 0) {
+          return uiBtn(
+            label,
+            undefined,
+            { ...UI_THEME.secondaryBtn, opacity: '0.45', fontSize: UI_FONT.md, padding: '1px 5px' },
+            { disabled: true }
+          );
+        }
+        if (em.method === 'ally_rescue') {
+          return uiBtn(
+            label,
+            () => actions.onEscape?.(ar.key, em.method),
+            { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' },
+            { disableWhileCallbackRunning: true }
+          );
+        }
         return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
       });
       return uiBox([
@@ -23935,6 +24682,46 @@ async function runSlashCommand(
     return { ok: false, message: 'Usage: /npc [preset <id> [name]|gen <role> [lv=N] [template=...] [age=...] [size=...] [susc=...] [class=...] [name=...]|ai <concept>|extract]' };
   }
 
+  if (low === '/say' || low.startsWith('/say ')) {
+    const spoken = cmd.slice(4).trim();
+    const speaker = resolveSpeakingPlayerActor(compiled, store) || store.actors[store.activeActorId];
+    if (!speaker) return { ok: false, message: 'No active character.' };
+    const gag = resolveActorGagState(compiled, store, speaker.id);
+    if (!spoken) {
+      const status = gag.state === 'none'
+        ? 'ungagged'
+        : `${gag.state} gag (Lv.${gag.level}, ${gag.style}${gag.primarySource ? `: ${gag.primarySource}` : ''})`;
+      return { ok: true, message: `Usage: /say <text> — ${speaker.name} is ${status}.` };
+    }
+    if (gag.state === 'none') {
+      return { ok: true, message: `${speaker.name} says: "${spoken}" (ungagged)` };
+    }
+    const cfg = compiled.manifest.speechGag;
+    const garbled = garbleSpeechText(spoken, gag, {
+      preserveEmotes: cfg?.preserveEmotes !== false,
+      preserveOoc: cfg?.preserveOoc !== false,
+    });
+    const srcLabel = gag.primarySource || (gag.state === 'full' ? 'Full Gag' : 'Partial Gag');
+    if (gag.state === 'partial') {
+      const flagCtx = buildSettingsEvalContext(compiled, store);
+      const wantsHint = evalConditionFlag(cfg?.partialHintInAn, flagCtx, true);
+      if (wantsHint) {
+        const hint = buildPartialGagAnHint(speaker.name, gag, spoken);
+        if (hint) {
+          store.ui.gagSpeechHint = hint;
+          store.stateRev++;
+        }
+        return { ok: true, message: `${speaker.name} (${srcLabel}) says: "${garbled}" [AN partial-gag hint primed]` };
+      }
+      return { ok: true, message: `${speaker.name} (${srcLabel}) says: "${garbled}"` };
+    }
+    if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
+      store.stateRev++;
+    }
+    return { ok: true, message: `${speaker.name} (${srcLabel}) tries to speak: "${garbled}"` };
+  }
+
   if (low === '/start' || low.startsWith('/start ')) {
     const rest = cmd.slice(6).trim();
     const restLow = rest.toLowerCase();
@@ -24174,6 +24961,16 @@ async function runSlashCommand(
     if (!first) return { ok: false, message: 'No active restraint.' };
     const methodArg = cmd.slice(9).trim().toLowerCase();
     const method = methodArg || first.def?.escapeMethods?.[0]?.method || 'struggle';
+    if (method === 'ally_rescue') {
+      if (typeof deps.onAllyRescue === 'function') {
+        return await deps.onAllyRescue(first.key);
+      }
+      const res = attemptEscape(compiled, store, actor.id, first.key, method);
+      if (res.reason === 'no_allies') {
+        return { ok: false, message: 'No allies available for rescue.' };
+      }
+      return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
+    }
     const res = attemptEscape(compiled, store, actor.id, first.key, method);
     return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }
@@ -26266,6 +27063,7 @@ async function registerInterpreterHost(
   let actorGenRunning = false;
   let storyStartRunning = false;
   let stageExtractRunning = false;
+  let allyRescueRunning = false;
   let autoContinueAiTurnsRemaining = 0;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
@@ -26955,6 +27753,82 @@ async function registerInterpreterHost(
       return { ok: false, message: 'Clipboard API unavailable.' };
     } catch (e     ) {
       return { ok: false, message: `Copy failed: ${e?.message || e}` };
+    }
+  }
+
+  async function runAllyRescuePass(restraintKey        )                                                              {
+    if (allyRescueRunning) return { ok: false, rescued: false, message: 'Ally Rescue check already running.' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, rescued: false, message: 'No active character.' };
+    const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+    if (!view) return { ok: false, rescued: false, message: `Restraint '${restraintKey}' not active.` };
+    const hasMethod = (view.def?.escapeMethods || []).some((m) => m.method === 'ally_rescue');
+    if (!hasMethod) return { ok: false, rescued: false, message: `${view.label} does not allow Ally Rescue.` };
+    const allies = getEligibleRescueAllies(compiled, store, actor.id);
+    if (allies.length === 0) {
+      const msg = 'No allies available for rescue.';
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    }
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      const msg = 'Ally Rescue requires AI generation (api.v1.generate unavailable).';
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    }
+    allyRescueRunning = true;
+    try {
+      const docText = await readDocumentText();
+      const { systemPrompt, userPrompt } = buildAllyRescuePrompt(
+        compiled,
+        store,
+        actor.id,
+        restraintKey,
+        docText.slice(-1400).trim()
+      );
+      const model = compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: 0.2, max_tokens: 220 }
+      );
+      const parsed = parseAllyRescueJson(extractGenerateText(resp), allies);
+      if (!parsed.canRescue) {
+        const msg = `Ally Rescue denied: ${parsed.reason}`;
+        store.ui.primedCue = parsed.cue || `${actor.name} seeks help with ${view.label}, but ${parsed.reason}`;
+        store.stateRev++;
+        appendLog(store, msg);
+        toast(msg, 'warning');
+        await commitMutation(true);
+        return { ok: true, rescued: false, message: msg };
+      }
+      pushSnapshot(store);
+      const esc = attemptEscape(compiled, store, actor.id, restraintKey, 'ally_rescue', {
+        rescueApproved: true,
+        rescuerId: parsed.rescuerId,
+      });
+      const rescuerLabel = parsed.rescuerName || 'An ally';
+      const msg = esc.escaped
+        ? `Ally Rescue: ${rescuerLabel} freed ${actor.name} from ${view.label}!`
+        : `Ally Rescue attempt failed (${rescuerLabel}: ${esc.roll}/${esc.dc}) on ${view.label}.`;
+      store.ui.primedCue = parsed.cue || (
+        esc.escaped
+          ? `${rescuerLabel} steps in to unlock and free ${actor.name} from ${view.label}.`
+          : `${rescuerLabel} tries to unlock ${view.label} for ${actor.name}, but struggles with the clasp.`
+      );
+      store.stateRev++;
+      appendLog(store, msg);
+      toast(msg, esc.escaped ? 'success' : 'warning');
+      await commitMutation(true);
+      return { ok: true, rescued: esc.escaped, message: msg };
+    } catch (e     ) {
+      const msg = `Ally Rescue failed: ${e?.message || e}`;
+      hostApi.v1.error?.('[LitRPG-Naiscript]', msg);
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    } finally {
+      allyRescueRunning = false;
     }
   }
 
@@ -28269,6 +29143,10 @@ async function registerInterpreterHost(
       await commitMutation(true);
     },
     onEscape: async (restraintKey        , method        ) => {
+      if (method === 'ally_rescue') {
+        await runAllyRescuePass(restraintKey);
+        return;
+      }
       pushSnapshot(store);
       const res = attemptEscape(compiled, store, store.activeActorId, restraintKey, method);
       appendLog(store, res.escaped ? `Escaped ${restraintKey}` : `Escape failed (${res.roll}/${res.dc})`);
@@ -28878,7 +29756,7 @@ async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto, onAllyRescue: runAllyRescuePass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -28948,6 +29826,26 @@ async function registerInterpreterHost(
     await syncMemoryAndAn();
   });
 
+  hostApi.v1.hooks.register('onTextAdventureInput', async (params     ) => {
+    const res = transformTextAdventureSayInput(compiled, store, params || {});
+    if (!res.changed) return undefined;
+    if (res.partialHint) {
+      store.ui.gagSpeechHint = res.partialHint;
+      store.stateRev++;
+      await syncMemoryAndAn({ interactive: false });
+      persistStore().catch(() => {});
+    } else if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
+      store.stateRev++;
+      await syncMemoryAndAn({ interactive: false });
+      persistStore().catch(() => {});
+    }
+    const label = res.gag?.state === 'full' ? 'Full' : 'Partial';
+    const src = res.gag?.primarySource ? ` · ${res.gag.primarySource}` : '';
+    toast(`Gagged (${label}${src}): muffled Say input.`, 'info');
+    return { inputText: res.inputText };
+  });
+
   hostApi.v1.hooks.register('onResponse', (params     ) => {
     if (guard.inspect(params?.text || '')) {
       return { stop: true };
@@ -28982,6 +29880,10 @@ async function registerInterpreterHost(
     }
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
+      store.stateRev++;
+    }
+    if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
       store.stateRev++;
     }
     if (store.ui.observerEnabled && !observerRunning) {

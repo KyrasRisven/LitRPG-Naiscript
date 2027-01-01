@@ -477,6 +477,9 @@ export function buildAuthorNoteBlock(
   if (store.ui.primedCue?.trim()) {
     lines.push({ text: `Event: ${store.ui.primedCue.trim()}`, priority: 950 });
   }
+  if (store.ui.gagSpeechHint?.trim()) {
+    lines.push({ text: `Speech Note: ${store.ui.gagSpeechHint.trim()}`, priority: 935 });
+  }
   const turnInfo = getCurrentTurnInfo(compiled, store);
   if (turnInfo.active && turnInfo.currentActor) {
     const cur = turnInfo.currentActor;

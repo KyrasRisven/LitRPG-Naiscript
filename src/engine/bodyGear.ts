@@ -435,15 +435,198 @@ export function unlockItem(
   return { ok: false, reason: 'locked' };
 }
 
+export interface AllyRescueAssessment {
+  canRescue: boolean;
+  rescuerId?: string;
+  rescuerName?: string;
+  present: boolean;
+  able: boolean;
+  willing: boolean;
+  reason: string;
+  cue: string;
+}
+
+const FRIENDLY_EDGE_TYPES = new Set(['trust', 'affection', 'loyalty', 'ally', 'bond', 'friendship']);
+
+export function getEligibleRescueAllies(
+  _compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string
+): ActorRuntimeState[] {
+  const actor = store.actors[actorId];
+  if (!actor) return [];
+  const actorFac = String(actor.faction || '').trim().toLowerCase();
+  const actorIsHostile = actorFac === 'hostile' || actorFac === 'enemy';
+  const actorNeutral = !actorFac || actorFac === 'neutral';
+
+  const friendlyIds = new Set<string>();
+  for (const rel of store.relationships || []) {
+    const et = String(rel.edgeType || '').trim().toLowerCase();
+    if (!FRIENDLY_EDGE_TYPES.has(et)) continue;
+    if (Number(rel.value ?? 0) < 1) continue;
+    if (rel.from === actorId) friendlyIds.add(rel.to);
+    if (rel.to === actorId) friendlyIds.add(rel.from);
+  }
+
+  const allies = Object.values(store.actors).filter((cand) => {
+    if (!cand || cand.id === actorId || !cand.inScene) return false;
+    const candFac = String(cand.faction || '').trim().toLowerCase();
+    if (candFac === 'hostile' || candFac === 'enemy') return false;
+    if (!actorNeutral && !actorIsHostile && candFac === actorFac) return true;
+    if (!actorIsHostile && (candFac === 'party' || candFac === 'ally')) return true;
+    if (String(cand.role || '').trim().toLowerCase() === 'companion') return true;
+    if (actor.playerControlled && cand.playerControlled) return true;
+    if (friendlyIds.has(cand.id)) return true;
+    return false;
+  });
+
+  return allies.sort((a, b) => {
+    const aDown = (a.res?.hp ?? 1) <= 0 ? 1 : 0;
+    const bDown = (b.res?.hp ?? 1) <= 0 ? 1 : 0;
+    if (aDown !== bDown) return aDown - bDown;
+    const aBound = (a.activeRestraints?.length || 0) > 0 ? 1 : 0;
+    const bBound = (b.activeRestraints?.length || 0) > 0 ? 1 : 0;
+    return aBound - bBound;
+  });
+}
+
+export function buildAllyRescuePrompt(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  restraintKey: string,
+  recentStory: string
+): { systemPrompt: string; userPrompt: string; allies: ActorRuntimeState[] } {
+  const actor = store.actors[actorId];
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  const allies = getEligibleRescueAllies(compiled, store, actorId);
+  const coverLock = actor && view ? getLockingCoverItem(compiled, actor, view.raw) : undefined;
+  const stageName = store.stage?.name || 'Current Scene';
+  const stageMode = store.stage?.mode || '';
+
+  const allyLines = allies.map((cand) => {
+    const hp = cand.res?.hp;
+    const hpMax = cand.resMax?.hp;
+    const hpStr = typeof hp === 'number' ? (hpMax ? `HP ${hp}/${hpMax}` : `HP ${hp}`) : 'HP ?';
+    const downed = typeof hp === 'number' && hp <= 0 ? ' [DOWNED]' : '';
+    const candRestraints = getActiveRestraints(compiled, cand).map((r) => r.label);
+    const conds = (cand.conditions || []).map((c) => c.key);
+    let capsNote = '';
+    try {
+      const cc = getActorComputed(compiled, store, cand.id);
+      const baseCaps = compiled.manifest.equipment?.capabilities || [];
+      const blocked = baseCaps.filter((cap) => !cc.capabilities.has(cap));
+      if (blocked.length > 0) capsNote = ` blocked:[${blocked.join(',')}]`;
+    } catch {
+      capsNote = '';
+    }
+    const rels = (store.relationships || [])
+      .filter((r) => (r.from === cand.id && r.to === actorId) || (r.from === actorId && r.to === cand.id))
+      .map((r) => `${r.edgeType}:${r.value}`);
+    const hint = typeof cand.flags?.aiBehaviorHint === 'string' && cand.flags.aiBehaviorHint.trim()
+      ? ` hint:"${cand.flags.aiBehaviorHint.trim()}"`
+      : '';
+    return `- id="${cand.id}" name="${cand.name}" role=${cand.role} faction=${cand.faction || 'none'} ${hpStr}${downed}`
+      + (candRestraints.length ? ` restraints:[${candRestraints.join(', ')}]` : ' unrestrained')
+      + (conds.length ? ` conds:[${conds.join(', ')}]` : '')
+      + capsNote
+      + (rels.length ? ` rels:[${rels.join(', ')}]` : '')
+      + hint;
+  });
+
+  const lockBits: string[] = [];
+  if (view?.lockState?.locked) lockBits.push(`locked (${view.lockState.lockType || 'simple'})`);
+  if (view?.lockState?.keyholder) lockBits.push(`keyholder: ${view.lockState.keyholder}`);
+  if (coverLock) lockBits.push(`covered by locked ${coverLock.name || coverLock.key}`);
+
+  const storyExcerpt = String(recentStory || '').trim().slice(-1400);
+  const systemPrompt = [
+    'You are an impartial TTRPG referee judging an Ally Rescue attempt.',
+    'Determine if ANY listed ally is currently: (1) present/nearby in the scene, (2) physically able to unlock or free the bound character (not downed, unconscious, pinned, or too heavily bound), and (3) willing right now given the recent story, relationships, and personality.',
+    'Return STRICT JSON ONLY with no prose outside the JSON:',
+    '{"canRescue":boolean,"rescuerId":"string","rescuerName":"string","present":boolean,"able":boolean,"willing":boolean,"reason":"short reason","cue":"1 concise narrative cue sentence"}',
+  ].join(' ');
+
+  const userPrompt = [
+    `Scene: ${stageName}${stageMode ? ` (${stageMode})` : ''}`,
+    `Bound character: ${actor?.name || actorId}`,
+    `Restraint: ${view?.label || restraintKey}${lockBits.length ? ` [${lockBits.join('; ')}]` : ''}`,
+    `Eligible allies:\n${allyLines.length ? allyLines.join('\n') : '(none)'}`,
+    `Recent story:\n${storyExcerpt || '(No recent story text available; judge from live ally state and relationships.)'}`,
+  ].join('\n\n');
+
+  return { systemPrompt, userPrompt, allies };
+}
+
+export function parseAllyRescueJson(
+  rawText: string,
+  allies: ActorRuntimeState[]
+): AllyRescueAssessment {
+  const fallback: AllyRescueAssessment = {
+    canRescue: false,
+    present: false,
+    able: false,
+    willing: false,
+    reason: 'Could not verify ally rescue response.',
+    cue: '',
+  };
+  const stripped = String(rawText || '')
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start < 0 || end <= start) return fallback;
+  let obj: any;
+  try {
+    obj = JSON.parse(stripped.slice(start, end + 1));
+  } catch {
+    return fallback;
+  }
+  const present = obj.present !== false;
+  const able = obj.able !== false;
+  const willing = obj.willing !== false;
+  const canRescue = Boolean(obj.canRescue) && present && able && willing;
+
+  let matched: ActorRuntimeState | undefined;
+  const rawId = typeof obj.rescuerId === 'string' ? obj.rescuerId.trim().toLowerCase() : '';
+  const rawName = typeof obj.rescuerName === 'string' ? obj.rescuerName.trim().toLowerCase() : '';
+  if (rawId) matched = allies.find((a) => a.id.toLowerCase() === rawId);
+  if (!matched && rawName) {
+    matched = allies.find((a) => a.name.toLowerCase() === rawName)
+      || allies.find((a) => a.name.toLowerCase().includes(rawName) || rawName.includes(a.name.toLowerCase()));
+  }
+  if (!matched && canRescue && allies.length > 0) matched = allies[0];
+
+  const reason = String(obj.reason || (canRescue ? 'An ally is able and willing to help.' : 'No ally is able and willing to help right now.'))
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  const cue = String(obj.cue || '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 240);
+
+  return {
+    canRescue,
+    ...(matched ? { rescuerId: matched.id, rescuerName: matched.name } : {}),
+    present,
+    able,
+    willing,
+    reason,
+    cue,
+  };
+}
+
 export function attemptEscape(
   compiled: CompiledRuleset,
   store: StoreState,
   actorId: string,
   restraintKey: string,
   method: string,
-  opts: { fixedRoll?: number } = {},
+  opts: { fixedRoll?: number; rescueApproved?: boolean; rescuerId?: string } = {},
   deps: { rng?: Rng } = {}
-): { escaped: boolean; roll: number; dc: number } {
+): { escaped: boolean; roll: number; dc: number; reason?: string } {
   const rng = deps.rng ?? createRng();
   const actor = store.actors[actorId];
   const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
@@ -451,6 +634,10 @@ export function attemptEscape(
   const rDef = view?.def;
   const em = rDef?.escapeMethods.find((m) => m.method === method);
   if (!actor || !view || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
+
+  if (method === 'ally_rescue' && getEligibleRescueAllies(compiled, store, actorId).length === 0) {
+    return { escaped: false, roll: 0, dc: 0, reason: 'no_allies' };
+  }
 
   const computed = getActorComputed(compiled, store, actorId);
   const ctx = {
@@ -470,6 +657,9 @@ export function attemptEscape(
   }
 
   const rs = compiled.manifest.restraints;
+  const hasExplicitDcOrCheck = Boolean(
+    em.dcExpr || em.checkId || (method === 'ally_rescue' && rs?.defaultAllyRescueCheckId)
+  );
   const dc = Number(em.dcExpr ? evalExpr(em.dcExpr, ctx, { rng }).value : (rs?.defaultEscapeDc ?? 12));
   const tightnessPen = rs?.tightnessPenaltyPerStep
     ? -Math.max(0, (ar.tightness || 1) - 1) * rs.tightnessPenaltyPerStep
@@ -488,15 +678,21 @@ export function attemptEscape(
     compiled.manifest.resolution?.defaultCheckId;
   let roll: number;
   let succeeded: boolean;
-  if (typeof opts.fixedRoll === 'number') {
+  if (method === 'ally_rescue' && opts.rescueApproved && !hasExplicitDcOrCheck && typeof opts.fixedRoll !== 'number') {
+    roll = dc;
+    succeeded = true;
+  } else if (typeof opts.fixedRoll === 'number') {
     roll = opts.fixedRoll + tightnessPen;
     succeeded = roll >= dc;
   } else if (checkId && compiled.manifest.resolution?.checks?.[checkId]) {
+    const checkerId = method === 'ally_rescue' && opts.rescuerId && store.actors[opts.rescuerId]
+      ? opts.rescuerId
+      : actorId;
     const chk = runCheck(
       compiled,
       store,
       checkId,
-      { actorId, dc, resultMod: tightnessPen, silent: true },
+      { actorId: checkerId, dc, resultMod: tightnessPen, silent: true },
       { rng }
     );
     roll = chk.total;

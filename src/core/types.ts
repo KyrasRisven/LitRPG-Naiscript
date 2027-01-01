@@ -265,6 +265,22 @@ export interface ActionTargetingDef {
   targetWhen?: string;
 }
 
+export type SpeechGagStyle = 'default' | 'muffled' | 'ring' | 'bit' | 'muzzle' | 'heavy' | 'sealed';
+
+export interface SpeechGagConfigDef {
+  enabled?: ConditionalFlag;
+  fullCapabilities?: string[];
+  partialCapabilities?: string[];
+  partialBaseLevel?: number;
+  fullBaseLevel?: number;
+  tightnessStep?: number;
+  stackingBonus?: number;
+  preserveEmotes?: boolean;
+  preserveOoc?: boolean;
+  garbleActionQuotes?: ConditionalFlag;
+  partialHintInAn?: ConditionalFlag;
+}
+
 export interface RulesetManifest {
   schemaVersion: number;
   extends?: string;
@@ -319,6 +335,7 @@ export interface RulesetManifest {
   actorGenerator?: ActorGeneratorConfigDef;
   characterLorebook?: CharacterLorebookConfigDef;
   storyStart?: StoryStartConfigDef;
+  speechGag?: SpeechGagConfigDef;
 }
 
 export interface StoryStartScenarioDef {
@@ -1006,6 +1023,8 @@ export interface ItemRestraintConfigDef {
   escapeMethods?: RestraintDef['escapeMethods'];
   destroyOnEscape?: boolean;
   bindOnEquip?: boolean;
+  gagLevel?: number;
+  gagStyle?: SpeechGagStyle;
   onTurnTick?: HookAction[];
 }
 
@@ -1047,6 +1066,8 @@ export interface ItemDef extends ModifierBundle {
   damagePoolGainMult?: number;
   resourceCapExpr?: Record<string, string>;
   damageTypeImmunities?: string[];
+  gagLevel?: number;
+  gagStyle?: SpeechGagStyle;
   resourceGainMod?: Record<string, number>;
   resourceGainMult?: Record<string, number>;
   blockResourceGain?: string[];
@@ -1274,6 +1295,8 @@ export interface CurseDef {
     proseCue?: string;
   }>;
   tickIntervalExpr?: string;
+  gagLevel?: number;
+  gagStyle?: SpeechGagStyle;
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
   onTick?: HookAction[];
@@ -1289,6 +1312,8 @@ export interface RestraintDef {
   wear: WearModelDef | number;
   cutResistant?: boolean;
   blocksCapabilities: string[];
+  gagLevel?: number;
+  gagStyle?: SpeechGagStyle;
   lock?: LockDef;
   curse?: CurseDef;
   narrative?: NarrativeHook;
@@ -1369,6 +1394,8 @@ export interface ConditionDef extends ModifierBundle {
   opposes?: string[];
   precedenceKeys?: string[];
   tickIntervalExpr?: string;
+  gagLevel?: number;
+  gagStyle?: SpeechGagStyle;
   narrative?: NarrativeHook;
   appearance?: AppearanceDef;
   onTick?: HookAction[];
@@ -1993,6 +2020,7 @@ export interface StoreState {
     activeTab: 'play' | 'roll' | 'sheet' | 'body' | 'system';
     pendingDecision: any | null;
     primedCue: string;
+    gagSpeechHint?: string;
     actionTargetId?: string;
     observerEnabled?: boolean;
     aiPlannerEnabled?: boolean;

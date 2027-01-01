@@ -48,6 +48,7 @@ const MODULE_ORDER = [
   'engine/transactions.ts',
   'engine/resolution.ts',
   'engine/bodyGear.ts',
+  'engine/speechGag.ts',
   'engine/tracksSocial.ts',
   'engine/chargen.ts',
   'engine/timeAndSafety.ts',

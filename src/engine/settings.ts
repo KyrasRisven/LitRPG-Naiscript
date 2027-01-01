@@ -19,9 +19,34 @@ function normalizeOptions(options?: Array<SettingOptionDef | string>): Array<{ v
     .filter((o) => o.value.length > 0);
 }
 
+export function hasSpeechGagSupport(compiled: CompiledRuleset): boolean {
+  const m = compiled.manifest;
+  if (m.speechGag) return true;
+  const caps = m.equipment?.capabilities || [];
+  if (caps.includes('speech') || caps.includes('clear_speech')) return true;
+  const isGagCaps = (arr?: string[]) => Array.isArray(arr) && arr.some((c) => c === 'speech' || c === 'clear_speech');
+  for (const rDef of Object.values(m.restraints?.restraints || {})) {
+    if (rDef?.gagLevel !== undefined || rDef?.gagStyle !== undefined || isGagCaps(rDef?.blocksCapabilities)) return true;
+  }
+  for (const iDef of Object.values(m.items || {})) {
+    if (
+      iDef?.gagLevel !== undefined ||
+      iDef?.gagStyle !== undefined ||
+      iDef?.restraint?.gagLevel !== undefined ||
+      iDef?.restraint?.gagStyle !== undefined ||
+      isGagCaps(iDef?.blocksCapabilities)
+    ) {
+      return true;
+    }
+  }
+  for (const cDef of Object.values(m.conditions || {})) {
+    if (cDef?.gagLevel !== undefined || cDef?.gagStyle !== undefined || isGagCaps(cDef?.blocksCapabilities)) return true;
+  }
+  return false;
+}
+
 /**
- * Returns manifest-defined settings plus a built-in `autoApplyStage` toggle
- * whenever a stage is configured and the manifest did not already declare it.
+ * Returns manifest-defined settings plus built-in toggles when applicable.
  */
 export function getEffectiveSettingDefs(compiled: CompiledRuleset): SettingDef[] {
   const defs: SettingDef[] = [...(compiled.manifest.settings || [])];
@@ -54,6 +79,21 @@ export function getEffectiveSettingDefs(compiled: CompiledRuleset): SettingDef[]
       type: 'boolean',
       default: true,
       group: 'Combat',
+    });
+  }
+  if (hasSpeechGagSupport(compiled) && !defs.some((d) => d.key === 'gagSpeech')) {
+    defs.push({
+      key: 'gagSpeech',
+      label: 'Gag Speech Filter',
+      description: 'Automatically muffle Say dialogue when the speaking character is gagged (partial or full).',
+      type: 'enum',
+      default: 'say_only',
+      options: [
+        { value: 'say_only', label: 'Say Only' },
+        { value: 'say_and_do_quotes', label: 'Say + Do Quotes' },
+        { value: 'off', label: 'Off' },
+      ],
+      group: 'Roleplay',
     });
   }
   return defs;

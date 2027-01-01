@@ -152,6 +152,10 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       };
       continue;
     }
+    if (k === 'speechGag') {
+      out.speechGag = { ...(out.speechGag || {}), ...cloneValue(v) };
+      continue;
+    }
     if (k === 'ui') {
       const bu = out.ui || {};
       const ou = v as any;

@@ -1,7 +1,8 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, HomebrewTargetSection, RulesetManifest, RulesetOverlay, StoreState } from '../core/types.ts';
 import { evaluateDeterministicAchievements } from '../engine/achievements.ts';
-import { attemptEscape, lockInventoryItem, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
+import { attemptEscape, buildAllyRescuePrompt, getActiveRestraints, getEligibleRescueAllies, lockInventoryItem, parseAllyRescueJson, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
+import { transformTextAdventureSayInput } from '../engine/speechGag.ts';
 import {
   addStageFacility,
   cycleItemMode,
@@ -193,6 +194,7 @@ export async function registerInterpreterHost(
   let actorGenRunning = false;
   let storyStartRunning = false;
   let stageExtractRunning = false;
+  let allyRescueRunning = false;
   let autoContinueAiTurnsRemaining = 0;
   let storyEditPrompted = false;
   let documentEditPrompted = false;
@@ -899,6 +901,82 @@ export async function registerInterpreterHost(
       return { ok: false, message: 'Clipboard API unavailable.' };
     } catch (e: any) {
       return { ok: false, message: `Copy failed: ${e?.message || e}` };
+    }
+  }
+
+  async function runAllyRescuePass(restraintKey: string): Promise<{ ok: boolean; rescued: boolean; message: string }> {
+    if (allyRescueRunning) return { ok: false, rescued: false, message: 'Ally Rescue check already running.' };
+    const actor = store.actors[store.activeActorId];
+    if (!actor) return { ok: false, rescued: false, message: 'No active character.' };
+    const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+    if (!view) return { ok: false, rescued: false, message: `Restraint '${restraintKey}' not active.` };
+    const hasMethod = (view.def?.escapeMethods || []).some((m) => m.method === 'ally_rescue');
+    if (!hasMethod) return { ok: false, rescued: false, message: `${view.label} does not allow Ally Rescue.` };
+    const allies = getEligibleRescueAllies(compiled, store, actor.id);
+    if (allies.length === 0) {
+      const msg = 'No allies available for rescue.';
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    }
+    if (typeof hostApi?.v1?.generate !== 'function') {
+      const msg = 'Ally Rescue requires AI generation (api.v1.generate unavailable).';
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    }
+    allyRescueRunning = true;
+    try {
+      const docText = await readDocumentText();
+      const { systemPrompt, userPrompt } = buildAllyRescuePrompt(
+        compiled,
+        store,
+        actor.id,
+        restraintKey,
+        docText.slice(-1400).trim()
+      );
+      const model = compiled.manifest.observer?.model || 'glm-4-6';
+      const resp = await hostApi.v1.generate(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        { model, temperature: 0.2, max_tokens: 220 }
+      );
+      const parsed = parseAllyRescueJson(extractGenerateText(resp), allies);
+      if (!parsed.canRescue) {
+        const msg = `Ally Rescue denied: ${parsed.reason}`;
+        store.ui.primedCue = parsed.cue || `${actor.name} seeks help with ${view.label}, but ${parsed.reason}`;
+        store.stateRev++;
+        appendLog(store, msg);
+        toast(msg, 'warning');
+        await commitMutation(true);
+        return { ok: true, rescued: false, message: msg };
+      }
+      pushSnapshot(store);
+      const esc = attemptEscape(compiled, store, actor.id, restraintKey, 'ally_rescue', {
+        rescueApproved: true,
+        rescuerId: parsed.rescuerId,
+      });
+      const rescuerLabel = parsed.rescuerName || 'An ally';
+      const msg = esc.escaped
+        ? `Ally Rescue: ${rescuerLabel} freed ${actor.name} from ${view.label}!`
+        : `Ally Rescue attempt failed (${rescuerLabel}: ${esc.roll}/${esc.dc}) on ${view.label}.`;
+      store.ui.primedCue = parsed.cue || (
+        esc.escaped
+          ? `${rescuerLabel} steps in to unlock and free ${actor.name} from ${view.label}.`
+          : `${rescuerLabel} tries to unlock ${view.label} for ${actor.name}, but struggles with the clasp.`
+      );
+      store.stateRev++;
+      appendLog(store, msg);
+      toast(msg, esc.escaped ? 'success' : 'warning');
+      await commitMutation(true);
+      return { ok: true, rescued: esc.escaped, message: msg };
+    } catch (e: any) {
+      const msg = `Ally Rescue failed: ${e?.message || e}`;
+      hostApi.v1.error?.('[LitRPG-Naiscript]', msg);
+      toast(msg, 'warning');
+      return { ok: false, rescued: false, message: msg };
+    } finally {
+      allyRescueRunning = false;
     }
   }
 
@@ -2213,6 +2291,10 @@ export async function registerInterpreterHost(
       await commitMutation(true);
     },
     onEscape: async (restraintKey: string, method: string) => {
+      if (method === 'ally_rescue') {
+        await runAllyRescuePass(restraintKey);
+        return;
+      }
       pushSnapshot(store);
       const res = attemptEscape(compiled, store, store.activeActorId, restraintKey, method);
       appendLog(store, res.escaped ? `Escaped ${restraintKey}` : `Escape failed (${res.roll}/${res.dc})`);
@@ -2822,7 +2904,7 @@ export async function registerInterpreterHost(
       return res;
     },
     onRunCmd: async () => {
-      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto });
+      const res = await runSlashCommand(compiled, store, cmdDraft, { readShard, onSelectManifest: actions.onSelectManifest, onRunObserver: runObserverPass, onRunAiPlanner: runAiPlannerPass, onClearAllData: clearAllData, onSyncMemoryAndAn: actions.onSyncMemoryAndAn, onStartStoryAi: runStoryStartAiDraft, onStartStoryEditorGenerate: runStoryStartEditorGenerate, onExtractStageFromStory: runStageExtractPass, onRunAiTurns: runAiTurnsAuto, onAllyRescue: runAllyRescuePass });
       cmdDraft = '';
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
@@ -2892,6 +2974,26 @@ export async function registerInterpreterHost(
     await syncMemoryAndAn();
   });
 
+  hostApi.v1.hooks.register('onTextAdventureInput', async (params: any) => {
+    const res = transformTextAdventureSayInput(compiled, store, params || {});
+    if (!res.changed) return undefined;
+    if (res.partialHint) {
+      store.ui.gagSpeechHint = res.partialHint;
+      store.stateRev++;
+      await syncMemoryAndAn({ interactive: false });
+      persistStore().catch(() => {});
+    } else if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
+      store.stateRev++;
+      await syncMemoryAndAn({ interactive: false });
+      persistStore().catch(() => {});
+    }
+    const label = res.gag?.state === 'full' ? 'Full' : 'Partial';
+    const src = res.gag?.primarySource ? ` · ${res.gag.primarySource}` : '';
+    toast(`Gagged (${label}${src}): muffled Say input.`, 'info');
+    return { inputText: res.inputText };
+  });
+
   hostApi.v1.hooks.register('onResponse', (params: any) => {
     if (guard.inspect(params?.text || '')) {
       return { stop: true };
@@ -2926,6 +3028,10 @@ export async function registerInterpreterHost(
     }
     if (store.ui.primedCue) {
       store.ui.primedCue = '';
+      store.stateRev++;
+    }
+    if (store.ui.gagSpeechHint) {
+      store.ui.gagSpeechHint = '';
       store.stateRev++;
     }
     if (store.ui.observerEnabled && !observerRunning) {

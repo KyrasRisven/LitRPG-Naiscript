@@ -1,6 +1,6 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
-import { computeSlotGroupPenalties, getActiveRestraints, getItemGarmentState } from '../../engine/bodyGear.ts';
+import { computeSlotGroupPenalties, getActiveRestraints, getEligibleRescueAllies, getItemGarmentState } from '../../engine/bodyGear.ts';
 import { getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
@@ -140,6 +140,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
 
   if (compiled.featureFlags?.restraints !== false) {
     const activeRestraints = getActiveRestraints(compiled, actor);
+    const rescueAllies = activeRestraints.length > 0 ? getEligibleRescueAllies(compiled, store, actor.id) : [];
     const restraintRows = activeRestraints.slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
       const rDef = ar.def;
@@ -148,6 +149,22 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         : [{ method: 'struggle' }];
       const escBtns = methods.map((em) => {
         const label = em.method.charAt(0).toUpperCase() + em.method.slice(1).replace(/_/g, ' ');
+        if (em.method === 'ally_rescue' && rescueAllies.length === 0) {
+          return uiBtn(
+            label,
+            undefined,
+            { ...UI_THEME.secondaryBtn, opacity: '0.45', fontSize: UI_FONT.md, padding: '1px 5px' },
+            { disabled: true }
+          );
+        }
+        if (em.method === 'ally_rescue') {
+          return uiBtn(
+            label,
+            () => actions.onEscape?.(ar.key, em.method),
+            { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' },
+            { disableWhileCallbackRunning: true }
+          );
+        }
         return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
       });
       return uiBox([

@@ -984,8 +984,26 @@ export function validateManifest(
   }
 
   // Layer cross-refs for restraints
+  const VALID_GAG_STYLES = new Set(['default', 'muffled', 'ring', 'bit', 'muzzle', 'heavy', 'sealed']);
+  const checkGagMeta = (label: string, obj: any) => {
+    if (!obj || typeof obj !== 'object') return;
+    if (obj.gagLevel !== undefined && (typeof obj.gagLevel !== 'number' || !Number.isFinite(obj.gagLevel) || obj.gagLevel < 0 || obj.gagLevel > 20)) {
+      errors.push(`${label}.gagLevel must be a finite number between 0 and 20.`);
+    }
+    if (obj.gagStyle !== undefined && !VALID_GAG_STYLES.has(obj.gagStyle)) {
+      errors.push(`${label}.gagStyle '${String(obj.gagStyle)}' must be one of: ${Array.from(VALID_GAG_STYLES).join(', ')}.`);
+    }
+  };
+  for (const [iKey, iDef] of Object.entries(m.items || {})) {
+    checkGagMeta(`items.${iKey}`, iDef);
+    if (iDef?.restraint) checkGagMeta(`items.${iKey}.restraint`, iDef.restraint);
+  }
+  for (const [cKey, cDef] of Object.entries(m.conditions || {})) {
+    checkGagMeta(`conditions.${cKey}`, cDef);
+  }
   const layerIds = new Set((m.equipment?.layers || []).map((l) => l.id));
   for (const [rKey, rDef] of Object.entries(m.restraints?.restraints || {})) {
+    checkGagMeta(`restraints.${rKey}`, rDef);
     if (layerIds.size > 0 && !layerIds.has(rDef.layerId)) {
       errors.push(`Restraint '${rKey}' references unknown layerId '${rDef.layerId}'.`);
     }
@@ -1213,6 +1231,37 @@ export function validateManifest(
           errors.push(`settings.${s.key}.type '${String(s.type)}' must be boolean, enum, or number.`);
         }
         if (s.when !== undefined) checkAst(`settings.${s.key}.when`, s.when);
+      }
+    }
+  }
+
+  if (m.speechGag !== undefined) {
+    const sg = m.speechGag as any;
+    if (!sg || typeof sg !== 'object' || Array.isArray(sg)) {
+      errors.push('speechGag must be an object.');
+    } else {
+      for (const k of ['enabled', 'garbleActionQuotes', 'partialHintInAn'] as const) {
+        checkConditionalFlag(`speechGag.${k}`, sg[k]);
+      }
+      for (const k of ['fullCapabilities', 'partialCapabilities'] as const) {
+        if (sg[k] !== undefined && (!Array.isArray(sg[k]) || sg[k].some((s: any) => typeof s !== 'string' || !s.trim()))) {
+          errors.push(`speechGag.${k} must be an array of non-empty strings.`);
+        }
+      }
+      for (const [k, min, max] of [
+        ['partialBaseLevel', 0, 20],
+        ['fullBaseLevel', 0, 20],
+        ['tightnessStep', 0, 10],
+        ['stackingBonus', 0, 10],
+      ] as const) {
+        if (sg[k] !== undefined && (typeof sg[k] !== 'number' || !Number.isFinite(sg[k]) || sg[k] < min || sg[k] > max)) {
+          errors.push(`speechGag.${k} must be a finite number between ${min} and ${max}.`);
+        }
+      }
+      for (const k of ['preserveEmotes', 'preserveOoc'] as const) {
+        if (sg[k] !== undefined && typeof sg[k] !== 'boolean') {
+          errors.push(`speechGag.${k} must be a boolean.`);
+        }
       }
     }
   }
