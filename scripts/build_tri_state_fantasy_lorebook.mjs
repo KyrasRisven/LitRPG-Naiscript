@@ -29,10 +29,10 @@ const DATA_START = '<!-- LITRPG_DATA_START -->';
 const DATA_END = '<!-- LITRPG_DATA_END -->';
 
 const TRI_STATE_FANTASY_MANIFEST = {
-  schemaVersion: 23,
+  schemaVersion: 24,
   id: 'tri_state_fantasy',
   name: 'Tri-State LitRPG: Fantasy',
-  version: '1.0.16',
+  version: '1.0.19',
   extends: 'tri_state_core',
   description:
     'High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.',
@@ -1220,11 +1220,31 @@ const TRI_STATE_FANTASY_MANIFEST = {
       key: 'arcane_lance',
       name: 'Arcane Lance',
       summary: 'Shape focused force along your runic staff to pierce heavy armor wear.',
+      targeting: { mode: 'single', preferredList: 'enemy', blockedLists: ['self'] },
+      activeActions: [
+        {
+          id: 'cast',
+          label: 'Cast (1d8+Wits)',
+          costResource: 'stamina',
+          costExpr: '2',
+          targeting: { mode: 'single', preferredList: 'enemy', blockedLists: ['self'] },
+          actions: [
+            { op: 'delta_resource', target: 'target', resource: 'hp', expr: '-(1d8 + max(0, mod.wits))', sourceTag: 'power:arcane_lance' },
+            { op: 'prime_cue', textExpr: "self.name + ' hurls a crackling Arcane Lance at ' + target.name + '.'" },
+          ],
+        },
+      ],
     },
     telekinetic_bind: {
       key: 'telekinetic_bind',
       name: 'Telekinetic Bind',
       summary: 'Project unseen bands to slow or pin an opponent from across the room.',
+    },
+    read_tells: {
+      key: 'read_tells',
+      name: 'Read Tells',
+      summary: 'Spot micro-expressions and arcane tells before an opponent commits (+1 poise).',
+      statMods: { poise: 1 },
     },
     velvet_flourish: {
       key: 'velvet_flourish',
@@ -1252,6 +1272,40 @@ const TRI_STATE_FANTASY_MANIFEST = {
       name: 'Dawn Blessing',
       summary: 'Invoke warm sanctuary light to steady allies and guard resolve (+1 poise).',
       statMods: { poise: 1 },
+      targeting: { mode: 'single', preferredList: 'ally', includeSelf: true },
+      activeActions: [
+        {
+          id: 'cast',
+          label: 'Heal (1d8+Rsv)',
+          costResource: 'stamina',
+          costExpr: '2',
+          targeting: { mode: 'single', preferredList: 'ally', includeSelf: true },
+          actions: [
+            { op: 'delta_resource', target: 'target', resource: 'hp', expr: '1d8 + max(0, mod.resolve)', sourceTag: 'power:dawn_blessing' },
+            { op: 'prime_cue', textExpr: "self.name + ' channels Dawn Blessing onto ' + target.name + '.'" },
+          ],
+        },
+      ],
+    },
+    composure_shield: {
+      key: 'composure_shield',
+      name: 'Composure Shield',
+      kind: 'technique',
+      summary: '2 sta: restore 1d6 + mod.resolve composure to an ally (preferred targets only).',
+      targeting: { mode: 'single', preferredList: 'ally', onlyPreferredTargets: true, includeSelf: true },
+      activeActions: [
+        {
+          id: 'cast',
+          label: 'Shield Ally (1d6+Rsv)',
+          costResource: 'stamina',
+          costExpr: '2',
+          targeting: { mode: 'single', preferredList: 'ally', onlyPreferredTargets: true, includeSelf: true },
+          actions: [
+            { op: 'delta_resource', target: 'target', resource: 'composure', expr: '1d6 + max(0, mod.resolve)', sourceTag: 'power:composure_shield' },
+            { op: 'prime_cue', textExpr: "self.name + ' steadies ' + target.name + ' with Composure Shield.'" },
+          ],
+        },
+      ],
     },
     soothing_hymn: {
       key: 'soothing_hymn',
@@ -2315,6 +2369,26 @@ const TRI_STATE_FANTASY_MANIFEST = {
     ],
   },
   context: {},
+  aiTurnActions: [
+    {
+      id: 'ai_dawn_blessing',
+      label: 'Dawn Blessing',
+      kind: 'power',
+      powerKey: 'dawn_blessing',
+      powerActionId: 'cast',
+      targetWhen: 'res.hp > 0 && res.hp < actor.resMax.hp',
+      weightExpr: '4',
+    },
+    {
+      id: 'ai_arcane_lance',
+      label: 'Arcane Lance',
+      kind: 'power',
+      powerKey: 'arcane_lance',
+      powerActionId: 'cast',
+      targetWhen: 'res.hp > 0',
+      weightExpr: '3',
+    },
+  ],
   aiPrompts: {
     storyteller: {
       systemPrompt:

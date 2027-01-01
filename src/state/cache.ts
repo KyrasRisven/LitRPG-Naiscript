@@ -1,7 +1,7 @@
 import type { ActorComputedState, CompiledRuleset, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { getEffectiveAttributes, getEffectiveDerivedStats } from '../manifest/rolesClasses.ts';
-import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
+import { aggregateActorItemMods, getTraitDef } from '../manifest/itemEffects.ts';
 
 const memo = new WeakMap<StoreState, Map<string, ActorComputedState>>();
 
@@ -92,20 +92,9 @@ export function getActorComputed(
     for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
   }
   for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
-  const traitDefs = (m as any).traits;
-  if (traitDefs) {
-    const traitList = Array.isArray(traitDefs)
-      ? traitDefs
-      : (typeof traitDefs === 'object' ? Object.entries(traitDefs).map(([k, v]: [string, any]) => ({ key: k, ...(v || {}) })) : []);
-    for (const tKey of actor.traits || []) {
-      const needle = String(tKey || '').trim().toLowerCase();
-      if (!needle) continue;
-      const td = traitList.find((t: any) =>
-        String(t?.key || '').trim().toLowerCase() === needle ||
-        String(t?.name || '').trim().toLowerCase() === needle
-      );
-      for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
-    }
+  for (const tKey of actor.traits || []) {
+    const td = getTraitDef(compiled, tKey);
+    for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
   }
 
   const computed: ActorComputedState = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities, attrDieSizes };

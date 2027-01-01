@@ -5,6 +5,7 @@ import { aggregateActorItemMods, getActiveActorPowerDefs, getFacilityDef, getIte
 import { getClassesForRole, getEffectiveAttributes, recalcActorResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { executeHookActions } from './hooks.ts';
+import { isTargetAllowedForAction, resolveActionTargeting } from './targeting.ts';
 import { rollTable } from './tablesDecks.ts';
 import { applyResourceDelta } from './transactions.ts';
 
@@ -871,7 +872,7 @@ export function startItemChoicePicker(
   store: StoreState,
   actorId: string,
   keyOrNameOrRoll: string | number,
-  opts: { isFacility?: boolean; isPower?: boolean; actionId?: string; rng?: Rng } = {}
+  opts: { isFacility?: boolean; isPower?: boolean; actionId?: string; targetId?: string; rng?: Rng } = {}
 ): { needsChoice: boolean; result?: { ok: boolean; message: string; cues: string[] } } {
   const def = opts.isPower
     ? getPowerDef(compiled, String(keyOrNameOrRoll))
@@ -879,6 +880,62 @@ export function startItemChoicePicker(
       ? getFacilityDef(compiled, keyOrNameOrRoll)
       : getItemDef(compiled, keyOrNameOrRoll);
   const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
+  const checkUsability = (): { ok: true } | { ok: false; message: string } => {
+    const actor = store.actors[actorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (!def || !aa) return { ok: true };
+    if (opts.isPower) {
+      const active = getActiveActorPowerDefs(compiled, store, actor);
+      if (!active.some((p) => p.key === def.key)) {
+        return { ok: false, message: `Power '${def.name}' is not currently active for ${actor.name}.` };
+      }
+    }
+    if (aa.turnOnly) {
+      const gate = isActorTurnBlocked(store, actor.id);
+      if (gate.blocked) {
+        return { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).` };
+      }
+    }
+    const chargeKey = `${def.key}:${aa.id}`;
+    const maxCharges = aa.charges ?? (aa as any).usesPerSession;
+    if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+      return { ok: false, message: `${def.name} (${aa.label}) has no charges left.` };
+    }
+    const readyAt = actor.itemCooldowns?.[chargeKey] ?? 0;
+    if (aa.cooldownMinutes && store.world.timeMinutes < readyAt) {
+      return { ok: false, message: `${def.name} on cooldown (${readyAt - store.world.timeMinutes}m remaining).` };
+    }
+    if (aa.requiresExpr) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const okReq = Boolean(evalExpr(aa.requiresExpr, { self: actor, actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage }, { rng: opts.rng }).value);
+      if (!okReq) {
+        return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.` };
+      }
+    }
+    return { ok: true };
+  };
+  const targeting = resolveActionTargeting(compiled, def, aa);
+  if (def && aa && !opts.targetId && targeting && (targeting.mode === 'single' || targeting.mode === 'any')) {
+    const usable = checkUsability();
+    if (!usable.ok) {
+      return { needsChoice: false, result: { ok: false, message: usable.message, cues: [] } };
+    }
+    const preferredList = targeting.preferredList;
+    store.ui.pendingDecision = {
+      kind: 'target_picker',
+      isFacility: Boolean(opts.isFacility),
+      isPower: Boolean(opts.isPower),
+      actorId,
+      key: def.key,
+      actionId: aa.id,
+      actionLabel: aa.label,
+      defName: def.name,
+      activeListId: preferredList,
+      targeting,
+    };
+    store.stateRev++;
+    return { needsChoice: true };
+  }
   if (!opts.isFacility && def && aa?.opensCostumePicker) {
     const actor = store.actors[actorId];
     if (!actor) return { needsChoice: false, result: { ok: false, message: 'No active actor.', cues: [] } };
@@ -933,9 +990,11 @@ export function startItemChoicePicker(
       store.ui.pendingDecision = {
         kind: 'item_choice',
         isFacility: Boolean(opts.isFacility),
+        isPower: Boolean(opts.isPower),
         actorId,
         key: def.key,
         actionId: aa.id,
+        targetId: opts.targetId,
         choiceKey: c0.key,
         prompt: `${def.name}: ${c0.label}`,
         options: optsList.slice(0, 8).map((o) => ({ value: o.value, label: o.label })),
@@ -945,10 +1004,10 @@ export function startItemChoicePicker(
     }
   }
   const result = opts.isPower
-    ? usePowerAction(compiled, store, actorId, String(keyOrNameOrRoll), opts.actionId, { rng: opts.rng })
+    ? usePowerAction(compiled, store, actorId, String(keyOrNameOrRoll), opts.actionId, { targetId: opts.targetId, rng: opts.rng })
     : opts.isFacility
-      ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { rng: opts.rng })
-      : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { rng: opts.rng });
+      ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { targetId: opts.targetId, rng: opts.rng })
+      : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { targetId: opts.targetId, rng: opts.rng });
   return { needsChoice: false, result };
 }
 
@@ -1003,6 +1062,14 @@ function executeActiveAction(
   const choiceRes = buildChoiceMapAndBranchActions(compiled, store, actor.id, aa.choices, opts.choice, rng);
   if (!choiceRes.ok) {
     return { ok: false, message: choiceRes.message, cues: [] };
+  }
+
+  const targeting = resolveActionTargeting(compiled, def, aa);
+  if (targeting && opts.targetId) {
+    const allowed = isTargetAllowedForAction(compiled, store, actor.id, opts.targetId, targeting, rng);
+    if (!allowed.ok) {
+      return { ok: false, message: allowed.reason || 'Invalid target for this action.', cues: [] };
+    }
   }
 
   const target = opts.targetId && store.actors[opts.targetId] ? store.actors[opts.targetId] : actor;

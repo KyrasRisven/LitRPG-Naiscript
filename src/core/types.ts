@@ -239,6 +239,32 @@ export interface SettingDef {
   when?: string;
 }
 
+export interface TargetListDef {
+  id: string;
+  label: string;
+  roles?: string[];
+  factionRelation?: 'self' | 'ally' | 'enemy' | 'neutral' | 'any';
+  includeSelf?: boolean;
+  when?: string;
+}
+
+export interface TargetingConfigDef {
+  defaultListId?: string;
+  lists?: TargetListDef[];
+}
+
+export interface ActionTargetingDef {
+  mode: 'self' | 'single' | 'any' | 'none';
+  preferredList?: string;
+  preferredRoles?: string[];
+  preferredFaction?: 'self' | 'ally' | 'enemy' | 'neutral' | 'any';
+  onlyPreferredTargets?: boolean;
+  blockedLists?: string[];
+  blockedRoles?: string[];
+  includeSelf?: boolean;
+  targetWhen?: string;
+}
+
 export interface RulesetManifest {
   schemaVersion: number;
   extends?: string;
@@ -248,6 +274,7 @@ export interface RulesetManifest {
   description: string;
   lorebookModeDefault: 'merge' | 'overwrite';
   modules?: Partial<Record<string, boolean>>;
+  targeting?: TargetingConfigDef;
   settings?: SettingDef[];
   attributes: AttributeDef[];
   skills?: SkillSystemDef;
@@ -522,7 +549,7 @@ export interface PendingTurnPlan {
   round: number;
   actionId: string;
   label: string;
-  kind: 'check' | 'spend' | 'table' | 'item' | 'narrative';
+  kind: 'check' | 'spend' | 'table' | 'item' | 'power' | 'narrative';
   targetId?: string;
   targetName?: string;
   attr?: string;
@@ -536,6 +563,8 @@ export interface PendingTurnPlan {
   modVal?: number;
   itemKey?: string;
   itemActionId?: string;
+  powerKey?: string;
+  powerActionId?: string;
   stagedActions: HookAction[];
   cue: string;
   plannedBy: 'ai' | 'fallback';
@@ -546,7 +575,7 @@ export interface AiTurnActionDef {
   id: string;
   label: string;
   description?: string;
-  kind: 'check' | 'spend' | 'table' | 'item' | 'narrative';
+  kind: 'check' | 'spend' | 'table' | 'item' | 'power' | 'narrative';
   roles?: string[];
   when?: string;
   weightExpr?: string;
@@ -554,6 +583,7 @@ export interface AiTurnActionDef {
   attrMode?: 'highest' | 'lowest' | 'random' | 'fixed';
   attr?: string;
   dcExpr?: string;
+  targeting?: ActionTargetingDef;
   targetRoles?: string[];
   targetFaction?: 'enemy' | 'ally' | 'any';
   targetWhen?: string;
@@ -563,6 +593,8 @@ export interface AiTurnActionDef {
   tableId?: string;
   itemKey?: string;
   itemActionId?: string;
+  powerKey?: string;
+  powerActionId?: string;
   narrativeActions?: HookAction[];
   cueTemplate?: string;
   onOutcomeActions?: Record<string, HookAction[]>;
@@ -783,6 +815,7 @@ export interface CheckDef {
   label: string;
   mode: 'target_number' | 'opposed' | 'attack_vs_derived' | 'multi_axis' | 'deck_draw' | 'chained' | 'simulation';
   moduleFlag?: string;
+  targeting?: ActionTargetingDef;
   defaultDc?: number;
   dcExpr?: string;
   opposedDefendExpr?: string;
@@ -954,6 +987,7 @@ export interface ItemActiveActionDef extends ActionDefBase {
   cooldownMinutes?: number;
   consumable?: boolean;
   targetRequired?: boolean;
+  targeting?: ActionTargetingDef;
   turnOnly?: boolean;
   opensCostumePicker?: {
     freeCost?: boolean;
@@ -1014,6 +1048,7 @@ export interface ItemDef extends ModifierBundle {
   weapon?: WeaponStatsDef;
   modes?: ItemModeDef[];
   timers?: ItemTimerDef[];
+  targeting?: ActionTargetingDef;
   activeActions?: ItemActiveActionDef[];
   onEquip?: HookAction[];
   onUnequip?: HookAction[];
@@ -1659,6 +1694,13 @@ export interface UiConfigDef {
       maxLength?: number;
       when?: string;
     };
+    skills?: {
+      topCount?: number;
+      sortByMod?: boolean;
+      allowExpandAll?: boolean;
+      expandLabel?: string;
+      collapseLabel?: string;
+    };
   };
   quickActions?: Array<{
     id: string;
@@ -1962,6 +2004,7 @@ export interface StoreState {
       categoryId?: string | null;
     } | null;
     pendingDeleteActorId?: string | null;
+    sheetSkillsExpanded?: boolean;
     storyEditMissing?: boolean;
     documentEditMissing?: boolean;
     lorebookEditMissing?: boolean;

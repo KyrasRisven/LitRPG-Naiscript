@@ -8,6 +8,7 @@ import type {
   PowerDef,
   RuleHook,
   StoreState,
+  TraitDef,
 } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 
@@ -114,6 +115,124 @@ export function getPowerDef(compiled: CompiledRuleset, keyOrName?: string): Powe
     }
   }
   return undefined;
+}
+
+export function getTraitDef(compiled: CompiledRuleset, keyOrName?: string): TraitDef | undefined {
+  const traitDefs = (compiled.manifest as any).traits;
+  if (!traitDefs || keyOrName === undefined || keyOrName === null) return undefined;
+  const raw = String(keyOrName).trim();
+  if (!raw) return undefined;
+  const needle = raw.toLowerCase();
+  if (Array.isArray(traitDefs)) {
+    for (const td of traitDefs) {
+      if (!td) continue;
+      if (String(td.key || '').trim().toLowerCase() === needle || String(td.name || '').trim().toLowerCase() === needle) {
+        return td as TraitDef;
+      }
+    }
+    return undefined;
+  }
+  if (typeof traitDefs === 'object') {
+    if (traitDefs[raw]) return { key: raw, ...traitDefs[raw] } as TraitDef;
+    for (const [k, td] of Object.entries(traitDefs as Record<string, any>)) {
+      if (!td) continue;
+      if (k.trim().toLowerCase() === needle || String(td.key || '').trim().toLowerCase() === needle || String(td.name || '').trim().toLowerCase() === needle) {
+        return { key: td.key || k, ...td } as TraitDef;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function formatEffectSummary(
+  compiled: CompiledRuleset,
+  powerDef?: PowerDef,
+  traitDef?: TraitDef,
+  fallbackSummary?: string
+): string {
+  const summary = String(fallbackSummary || powerDef?.summary || traitDef?.summary || '').trim();
+  const labelForKey = (k: string): string => {
+    const low = k.toLowerCase();
+    const attr = (compiled.manifest.attributes || []).find((a) => a.key.toLowerCase() === low);
+    if (attr?.label) return attr.label;
+    const derived = (compiled.manifest.derivedStats || []).find((d) => d.key.toLowerCase() === low);
+    if (derived?.label) return derived.label;
+    const res = (compiled.manifest.resources || []).find((r) => r.key.toLowerCase() === low);
+    if (res?.label) return res.label;
+    return k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const statModParts: string[] = [];
+  if (powerDef?.statMods && typeof powerDef.statMods === 'object') {
+    for (const [k, v] of Object.entries(powerDef.statMods)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+        statModParts.push(`${v > 0 ? `+${v}` : v} ${labelForKey(k)}`);
+      }
+    }
+  }
+  const extraTags: string[] = [];
+  if (powerDef?.statMults && typeof powerDef.statMults === 'object') {
+    for (const [k, v] of Object.entries(powerDef.statMults)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k)} ×${v}`);
+      }
+    }
+  }
+  if (typeof powerDef?.dieMod === 'number' && Number.isFinite(powerDef.dieMod) && powerDef.dieMod !== 0) {
+    extraTags.push(`${powerDef.dieMod > 0 ? `+${powerDef.dieMod}` : powerDef.dieMod} die`);
+  }
+  if (typeof powerDef?.resultMod === 'number' && Number.isFinite(powerDef.resultMod) && powerDef.resultMod !== 0) {
+    extraTags.push(`${powerDef.resultMod > 0 ? `+${powerDef.resultMod}` : powerDef.resultMod} roll`);
+  }
+  if (powerDef?.decayRateMult && typeof powerDef.decayRateMult === 'object') {
+    for (const [k, v] of Object.entries(powerDef.decayRateMult)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k).toLowerCase()} decay ×${v}`);
+      }
+    }
+  }
+  if (powerDef?.resourceGainMult && typeof powerDef.resourceGainMult === 'object') {
+    for (const [k, v] of Object.entries(powerDef.resourceGainMult)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k).toLowerCase()} gain ×${v}`);
+      }
+    }
+  }
+  const bypassCaps = new Set<string>();
+  for (const c of traitDef?.bypassCapabilities || []) {
+    if (c) bypassCaps.add(String(c).replace(/_/g, ' '));
+  }
+  for (const c of (powerDef as any)?.bypassCapabilities || []) {
+    if (c) bypassCaps.add(String(c).replace(/_/g, ' '));
+  }
+  const blockCaps = new Set<string>();
+  for (const c of powerDef?.blocksCapabilities || []) {
+    if (c) blockCaps.add(String(c).replace(/_/g, ' '));
+  }
+
+  if (summary) {
+    let out = summary;
+    const summaryLow = summary.toLowerCase();
+    const missingStatMods = statModParts.filter((p) => {
+      const lbl = p.replace(/^[+-]\d+\s+/, '').trim().toLowerCase();
+      return lbl && !summaryLow.includes(lbl);
+    });
+    if (missingStatMods.length > 0) {
+      out += ` (${missingStatMods.join(', ')})`;
+    }
+    if (bypassCaps.size > 0 && !/\bbypasses\b/i.test(summary)) {
+      out += ` [bypasses ${Array.from(bypassCaps).join(', ')}]`;
+    }
+    if (blockCaps.size > 0 && !/\bblocks\b/i.test(summary)) {
+      out += ` [blocks ${Array.from(blockCaps).join(', ')}]`;
+    }
+    return out;
+  }
+
+  const allParts = [...statModParts, ...extraTags];
+  if (bypassCaps.size > 0) allParts.push(`bypasses ${Array.from(bypassCaps).join(', ')}`);
+  if (blockCaps.size > 0) allParts.push(`blocks ${Array.from(blockCaps).join(', ')}`);
+  return allParts.join(', ');
 }
 
 export function getActiveActorPowerDefs(

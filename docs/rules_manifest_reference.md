@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `23`
-> **Schema Fingerprint:** `d21484ced44d55ee`
+> **Schema Version:** `24`
+> **Schema Fingerprint:** `7c32e36139961cc4`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -439,6 +439,13 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ActorGeneratorAppearancePoolDef`: `slot`, `tableId`, `tableByAxis`, `appliesToRoles`, `adultOnly`, `priority`.
 - `ActorGeneratorConfigDef`: `enabled`, `defaultLevel`, `maxLevel`, `axes`, `levelScaling`, `exactAge`, `presets`, `encounterTemplates`, `appearancePools`, `nameTablesByRole`, `nameKeyAxes`, `nameTablesByKey`, `aiDraftEnabled`, `aiDraftModel`, `aiDraftMaxTokens`, `aiDraftTemperature`, `aiPromptHint`, `aiExample`.
 
+### `TargetListDef` / `TargetingConfigDef` / `ActionTargetingDef`
+- `RulesetManifest`: `targeting` (`TargetingConfigDef`).
+- `TargetingConfigDef`: `defaultListId`, `lists` (`TargetListDef[]`).
+- `TargetListDef`: `id`, `label`, `roles`, `factionRelation` (`'self' | 'ally' | 'enemy' | 'neutral' | 'any'`), `includeSelf`, `when`.
+- `ActionTargetingDef` (on `ItemDef`, `PowerDef`, `ItemActiveActionDef`, `CheckDef`, `AiTurnActionDef` via `targeting`): `mode` (`'self' | 'single' | 'any' | 'none'`), `preferredList`, `preferredRoles`, `preferredFaction`, `onlyPreferredTargets`, `blockedLists`, `blockedRoles`, `includeSelf`, `targetWhen`.
+- `AiTurnActionDef`: also supports `kind: 'power'` with `powerKey` and `powerActionId`.
+
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.
 
@@ -857,7 +864,7 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 | `rollBuilder` | `{ showAttrPicker?, showDcPicker?, dcPresets?, showBoostToggle?, boostSpendId?, boostLabel? }` | Active |
 | `timeAdvanceButtons` | `Array<{ label, minutes }>` | Active |
 | `profileFields` | `Array<{ key, label, itemLabels?, memoryPrefix?, memorySuffix?, includeInSummary? }>` | Active |
-| `sheet` | `{ nameInput?: { enabled, label?, placeholder?, buttonLabel?, placement?, maxLength?, when? } }` | Active |
+| `sheet` | `{ nameInput?: { enabled, label?, placeholder?, buttonLabel?, placement?, maxLength?, when? }, skills?: { topCount?, sortByMod?, allowExpandAll?, expandLabel?, collapseLabel? } }` | Active |
 | `quickActions` | `Array<{ id, label, command?, targetKind, targetId, when? }>` | Partial (`targetKind` & `targetId` Declared-Only; only `command` runs) |
 | `bottomBar` | `{ enabled?, summaryExprs?, maxQuickActions? }` | Active |
 | `nodeBudget` | `{ maxVisibleListRows?, maxLogEntries?, wizardPageSize?, maxActorButtons?, maxTabs?, maxModeButtons?, maxBadges?, maxActionGroups?, maxActionButtons?, costumePageSize? }` | Active |

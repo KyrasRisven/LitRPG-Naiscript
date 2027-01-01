@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.98
+version: 0.1.104
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798738173959
+updatedAt: 1798742472680
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798738173959
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.98';
-const MANIFEST_SCHEMA_VERSION = 23;
+const INTERPRETER_VERSION = '0.1.104';
+const MANIFEST_SCHEMA_VERSION = 24;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -1382,8 +1382,30 @@ function mergeManifestPair(base                 , overlay                       
       out[k] = mergeKeyedArray(out[k] || [], v         , k === 'hooks' || k === 'spendActions' || k === 'chargen' || k === 'aiTurnActions' ? 'id' : 'key');
       continue;
     }
+    if (k === 'traits') {
+      const toTraitArr = (raw     )        => {
+        if (!raw) return [];
+        if (Array.isArray(raw)) return raw;
+        if (typeof raw === 'object') {
+          return Object.entries(raw).map(([tk, td]               ) => ({ key: tk, ...(td || {}) }));
+        }
+        return [];
+      };
+      out[k] = mergeKeyedArray(toTraitArr(out[k]), toTraitArr(v), 'key');
+      continue;
+    }
     if (k === 'modules') {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
+      continue;
+    }
+    if (k === 'targeting') {
+      const bt = out.targeting || {};
+      const ot = v       ;
+      out.targeting = {
+        ...bt,
+        ...cloneValue(ot),
+        ...(Array.isArray(ot.lists) ? { lists: mergeKeyedArray(bt.lists || [], ot.lists, 'id') } : {}),
+      };
       continue;
     }
     if (
@@ -1474,7 +1496,22 @@ function mergeManifestPair(base                 , overlay                       
       continue;
     }
     if (k === 'ui') {
-      out.ui = { ...(out.ui || {}), ...cloneValue(v) };
+      const bu = out.ui || {};
+      const ou = v       ;
+      out.ui = {
+        ...bu,
+        ...cloneValue(ou),
+        ...(ou.sheet
+          ? {
+              sheet: {
+                ...(bu.sheet || {}),
+                ...cloneValue(ou.sheet),
+                ...(ou.sheet.nameInput ? { nameInput: { ...(bu.sheet?.nameInput || {}), ...cloneValue(ou.sheet.nameInput) } } : {}),
+                ...(ou.sheet.skills ? { skills: { ...(bu.sheet?.skills || {}), ...cloneValue(ou.sheet.skills) } } : {}),
+              },
+            }
+          : {}),
+      };
       continue;
     }
     if (k === 'resolution') {
@@ -1868,6 +1905,65 @@ function validateManifest(
       }
     }
   };
+  const validTargetModes = new Set(['self', 'single', 'any', 'none']);
+  const validFactionRels = new Set(['self', 'ally', 'enemy', 'neutral', 'any']);
+  const targetingListIds = new Set        ();
+  if (m.targeting !== undefined) {
+    if (!m.targeting || typeof m.targeting !== 'object' || Array.isArray(m.targeting)) {
+      errors.push('targeting must be an object.');
+    } else {
+      for (let i = 0; i < (m.targeting.lists || []).length; i++) {
+        const tl = m.targeting.lists [i];
+        if (!tl || typeof tl.id !== 'string' || !tl.id.trim()) {
+          errors.push(`targeting.lists[${i}].id must be a non-empty string.`);
+          continue;
+        }
+        if (typeof tl.label !== 'string' || !tl.label.trim()) {
+          errors.push(`targeting.lists[${i}].label must be a non-empty string.`);
+        }
+        if (tl.factionRelation !== undefined && !validFactionRels.has(tl.factionRelation)) {
+          errors.push(`targeting.lists.${tl.id}.factionRelation '${tl.factionRelation}' is invalid.`);
+        }
+        checkAst(`targeting.lists.${tl.id}.when`, tl.when);
+        targetingListIds.add(tl.id);
+      }
+      if (m.targeting.defaultListId && targetingListIds.size > 0 && !targetingListIds.has(m.targeting.defaultListId)) {
+        errors.push(`targeting.defaultListId '${m.targeting.defaultListId}' does not match any targeting.lists id.`);
+      }
+    }
+  }
+  const validateActionTargeting = (owner        , t     ) => {
+    if (t === undefined) return;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) {
+      errors.push(`${owner}.targeting must be an object.`);
+      return;
+    }
+    if (!validTargetModes.has(t.mode)) {
+      errors.push(`${owner}.targeting.mode '${t.mode}' must be 'self', 'single', 'any', or 'none'.`);
+    }
+    if (t.preferredFaction !== undefined && !validFactionRels.has(t.preferredFaction)) {
+      errors.push(`${owner}.targeting.preferredFaction '${t.preferredFaction}' is invalid.`);
+    }
+    if (t.onlyPreferredTargets !== undefined && typeof t.onlyPreferredTargets !== 'boolean') {
+      errors.push(`${owner}.targeting.onlyPreferredTargets must be a boolean.`);
+    }
+    if (t.includeSelf !== undefined && typeof t.includeSelf !== 'boolean') {
+      errors.push(`${owner}.targeting.includeSelf must be a boolean.`);
+    }
+    checkAst(`${owner}.targeting.targetWhen`, t.targetWhen);
+    if (targetingListIds.size > 0) {
+      if (t.preferredList && !targetingListIds.has(t.preferredList)) {
+        errors.push(`${owner}.targeting.preferredList '${t.preferredList}' does not match any targeting.lists id.`);
+      }
+      if (Array.isArray(t.blockedLists)) {
+        for (const bl of t.blockedLists) {
+          if (!targetingListIds.has(bl)) {
+            errors.push(`${owner}.targeting.blockedLists references unknown list '${bl}'.`);
+          }
+        }
+      }
+    }
+  };
   const validateItemOrFacilityDef = (owner        , def     ) => {
     checkAst(`${owner}.dieModWhen`, def.dieModWhen);
     checkAst(`${owner}.stressCapExpr`, def.stressCapExpr);
@@ -1888,9 +1984,11 @@ function validateManifest(
       checkAst(`${owner}.combat.overrideTotalExpr`, def.combat.overrideTotalExpr);
       checkAst(`${owner}.combat.bonusResultExpr`, def.combat.bonusResultExpr);
     }
+    validateActionTargeting(owner, def.targeting);
     for (const aa of def.activeActions || []) {
       checkAst(`${owner}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateActionTargeting(`${owner}.action.${aa.id}`, aa.targeting);
       validateChoices(`${owner}.action.${aa.id}`, aa.choices);
     }
     const modeIds = new Set        ();
@@ -2142,6 +2240,7 @@ function validateManifest(
     validateAppearanceDef(`power.${pKey}.appearance`, pDef.appearance);
   }
   for (const [ck, cDef] of Object.entries(m.resolution?.checks || {})) {
+    validateActionTargeting(`check.${ck}`, (cDef       ).targeting);
     for (const cm of cDef.modifiers || []) {
       checkAst(`check.${ck}.modifier.${cm.id}.when`, cm.when);
       checkAst(`check.${ck}.modifier.${cm.id}.dieModExpr`, cm.dieModExpr);
@@ -2484,13 +2583,14 @@ function validateManifest(
       errors.push(`aiTurnActions[${i}].id is required.`);
       continue;
     }
-    if (!['check', 'spend', 'table', 'item', 'narrative'].includes(act.kind)) {
-      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', or 'narrative'.`);
+    if (!['check', 'spend', 'table', 'item', 'power', 'narrative'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', 'power', or 'narrative'.`);
     }
     checkAst(`aiTurnActions.${act.id}.when`, act.when);
     checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
     checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
     checkAst(`aiTurnActions.${act.id}.targetWhen`, act.targetWhen);
+    validateActionTargeting(`aiTurnActions.${act.id}`, act.targeting);
     if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
       errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
     }
@@ -2502,6 +2602,9 @@ function validateManifest(
     }
     if (act.kind === 'item' && act.itemKey && aiItemKeys.size > 0 && !aiItemKeys.has(act.itemKey)) {
       errors.push(`aiTurnActions.${act.id}.itemKey references unknown item '${act.itemKey}'.`);
+    }
+    if (act.kind === 'power' && (!act.powerKey || typeof act.powerKey !== 'string' || !act.powerKey.trim())) {
+      errors.push(`aiTurnActions.${act.id}.powerKey is required when kind is 'power'.`);
     }
     if (act.onOutcomeActions && typeof act.onOutcomeActions === 'object') {
       for (const [outKey, outActs] of Object.entries(act.onOutcomeActions)) {
@@ -2537,6 +2640,21 @@ function validateManifest(
     !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
   ) {
     errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
+  const sheetSkills = m.ui?.sheet?.skills;
+  if (sheetSkills !== undefined) {
+    if (
+      sheetSkills.topCount !== undefined &&
+      (!Number.isInteger(sheetSkills.topCount) || sheetSkills.topCount < 1)
+    ) {
+      errors.push(`ui.sheet.skills.topCount must be an integer >= 1 (got '${sheetSkills.topCount}').`);
+    }
+    if (sheetSkills.sortByMod !== undefined && typeof sheetSkills.sortByMod !== 'boolean') {
+      errors.push('ui.sheet.skills.sortByMod must be a boolean.');
+    }
+    if (sheetSkills.allowExpandAll !== undefined && typeof sheetSkills.allowExpandAll !== 'boolean') {
+      errors.push('ui.sheet.skills.allowExpandAll must be a boolean.');
+    }
   }
 
   for (const st of m.chargen || []) {
@@ -3115,8 +3233,12 @@ function compileRuleset(
     for (const th of r.thresholds || []) precompile(astCache, th.when);
   }
   for (const b of manifest.anatomy?.biometrics || []) precompile(astCache, b.rollOrFormulaExpr);
+  for (const tl of manifest.targeting?.lists || []) {
+    precompile(astCache, tl.when);
+  }
   for (const chk of Object.values(manifest.resolution?.checks || {})) {
     precompile(astCache, chk.totalExpr);
+    precompile(astCache, chk.targeting?.targetWhen);
     for (const v of chk.variables || []) precompile(astCache, v.expr);
     for (const o of chk.outcomes || []) precompile(astCache, o.when);
     for (const so of chk.secondaryOutcomes || []) precompile(astCache, so.when);
@@ -3157,9 +3279,11 @@ function compileRuleset(
       precompile(astCache, iDef.combat.overrideTotalExpr);
       precompile(astCache, iDef.combat.bonusResultExpr);
     }
+    precompile(astCache, iDef.targeting?.targetWhen);
     for (const aa of iDef.activeActions || []) {
       precompile(astCache, aa.requiresExpr);
       precompile(astCache, aa.costExpr);
+      precompile(astCache, aa.targeting?.targetWhen);
     }
     for (const tm of iDef.timers || []) {
       precompile(astCache, tm.when);
@@ -3174,7 +3298,20 @@ function compileRuleset(
   }
   for (const fDef of Object.values(manifest.facilities || {})) {
     precompile(astCache, fDef.dieModWhen);
+    precompile(astCache, fDef.targeting?.targetWhen);
+    for (const aa of fDef.activeActions || []) {
+      precompile(astCache, aa.targeting?.targetWhen);
+    }
     for (const h of fDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const pDef of Object.values(manifest.powers || {})) {
+    precompile(astCache, pDef.targeting?.targetWhen);
+    for (const aa of pDef.activeActions || []) {
+      precompile(astCache, aa.targeting?.targetWhen);
+    }
+  }
+  for (const aiAct of manifest.aiTurnActions || []) {
+    precompile(astCache, aiAct.targeting?.targetWhen);
   }
   for (const line of manifest.context?.anLines || []) {
     precompile(astCache, line.expr);
@@ -3745,6 +3882,122 @@ function getPowerDef(compiled                 , keyOrName         )             
     }
   }
   return undefined;
+}
+function getTraitDef(compiled                 , keyOrName         )                       {
+  const traitDefs = (compiled.manifest       ).traits;
+  if (!traitDefs || keyOrName === undefined || keyOrName === null) return undefined;
+  const raw = String(keyOrName).trim();
+  if (!raw) return undefined;
+  const needle = raw.toLowerCase();
+  if (Array.isArray(traitDefs)) {
+    for (const td of traitDefs) {
+      if (!td) continue;
+      if (String(td.key || '').trim().toLowerCase() === needle || String(td.name || '').trim().toLowerCase() === needle) {
+        return td            ;
+      }
+    }
+    return undefined;
+  }
+  if (typeof traitDefs === 'object') {
+    if (traitDefs[raw]) return { key: raw, ...traitDefs[raw] }            ;
+    for (const [k, td] of Object.entries(traitDefs                       )) {
+      if (!td) continue;
+      if (k.trim().toLowerCase() === needle || String(td.key || '').trim().toLowerCase() === needle || String(td.name || '').trim().toLowerCase() === needle) {
+        return { key: td.key || k, ...td }            ;
+      }
+    }
+  }
+  return undefined;
+}
+function formatEffectSummary(
+  compiled                 ,
+  powerDef           ,
+  traitDef           ,
+  fallbackSummary
+)         {
+  const summary = String(fallbackSummary || powerDef?.summary || traitDef?.summary || '').trim();
+  const labelForKey = (k        )         => {
+    const low = k.toLowerCase();
+    const attr = (compiled.manifest.attributes || []).find((a) => a.key.toLowerCase() === low);
+    if (attr?.label) return attr.label;
+    const derived = (compiled.manifest.derivedStats || []).find((d) => d.key.toLowerCase() === low);
+    if (derived?.label) return derived.label;
+    const res = (compiled.manifest.resources || []).find((r) => r.key.toLowerCase() === low);
+    if (res?.label) return res.label;
+    return k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const statModParts           = [];
+  if (powerDef?.statMods && typeof powerDef.statMods === 'object') {
+    for (const [k, v] of Object.entries(powerDef.statMods)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+        statModParts.push(`${v > 0 ? `+${v}` : v} ${labelForKey(k)}`);
+      }
+    }
+  }
+  const extraTags           = [];
+  if (powerDef?.statMults && typeof powerDef.statMults === 'object') {
+    for (const [k, v] of Object.entries(powerDef.statMults)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k)} ×${v}`);
+      }
+    }
+  }
+  if (typeof powerDef?.dieMod === 'number' && Number.isFinite(powerDef.dieMod) && powerDef.dieMod !== 0) {
+    extraTags.push(`${powerDef.dieMod > 0 ? `+${powerDef.dieMod}` : powerDef.dieMod} die`);
+  }
+  if (typeof powerDef?.resultMod === 'number' && Number.isFinite(powerDef.resultMod) && powerDef.resultMod !== 0) {
+    extraTags.push(`${powerDef.resultMod > 0 ? `+${powerDef.resultMod}` : powerDef.resultMod} roll`);
+  }
+  if (powerDef?.decayRateMult && typeof powerDef.decayRateMult === 'object') {
+    for (const [k, v] of Object.entries(powerDef.decayRateMult)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k).toLowerCase()} decay ×${v}`);
+      }
+    }
+  }
+  if (powerDef?.resourceGainMult && typeof powerDef.resourceGainMult === 'object') {
+    for (const [k, v] of Object.entries(powerDef.resourceGainMult)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 1) {
+        extraTags.push(`${labelForKey(k).toLowerCase()} gain ×${v}`);
+      }
+    }
+  }
+  const bypassCaps = new Set        ();
+  for (const c of traitDef?.bypassCapabilities || []) {
+    if (c) bypassCaps.add(String(c).replace(/_/g, ' '));
+  }
+  for (const c of (powerDef       )?.bypassCapabilities || []) {
+    if (c) bypassCaps.add(String(c).replace(/_/g, ' '));
+  }
+  const blockCaps = new Set        ();
+  for (const c of powerDef?.blocksCapabilities || []) {
+    if (c) blockCaps.add(String(c).replace(/_/g, ' '));
+  }
+
+  if (summary) {
+    let out = summary;
+    const summaryLow = summary.toLowerCase();
+    const missingStatMods = statModParts.filter((p) => {
+      const lbl = p.replace(/^[+-]\d+\s+/, '').trim().toLowerCase();
+      return lbl && !summaryLow.includes(lbl);
+    });
+    if (missingStatMods.length > 0) {
+      out += ` (${missingStatMods.join(', ')})`;
+    }
+    if (bypassCaps.size > 0 && !/\bbypasses\b/i.test(summary)) {
+      out += ` [bypasses ${Array.from(bypassCaps).join(', ')}]`;
+    }
+    if (blockCaps.size > 0 && !/\bblocks\b/i.test(summary)) {
+      out += ` [blocks ${Array.from(blockCaps).join(', ')}]`;
+    }
+    return out;
+  }
+
+  const allParts = [...statModParts, ...extraTags];
+  if (bypassCaps.size > 0) allParts.push(`bypasses ${Array.from(bypassCaps).join(', ')}`);
+  if (blockCaps.size > 0) allParts.push(`blocks ${Array.from(blockCaps).join(', ')}`);
+  return allParts.join(', ');
 }
 function getActiveActorPowerDefs(
   compiled                 ,
@@ -4619,20 +4872,9 @@ function getActorComputed(
     for (const c of cDef?.blocksCapabilities || []) capabilities.delete(c);
   }
   for (const c of itemMods.blocksCapabilities || []) capabilities.delete(c);
-  const traitDefs = (m       ).traits;
-  if (traitDefs) {
-    const traitList = Array.isArray(traitDefs)
-      ? traitDefs
-      : (typeof traitDefs === 'object' ? Object.entries(traitDefs).map(([k, v]               ) => ({ key: k, ...(v || {}) })) : []);
-    for (const tKey of actor.traits || []) {
-      const needle = String(tKey || '').trim().toLowerCase();
-      if (!needle) continue;
-      const td = traitList.find((t     ) =>
-        String(t?.key || '').trim().toLowerCase() === needle ||
-        String(t?.name || '').trim().toLowerCase() === needle
-      );
-      for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
-    }
+  for (const tKey of actor.traits || []) {
+    const td = getTraitDef(compiled, tKey);
+    for (const cap of td?.bypassCapabilities || []) capabilities.add(cap);
   }
 
   const computed                     = { rev: store.stateRev, attr, mod, biometrics, derived, capabilities, attrDieSizes };
@@ -13367,6 +13609,250 @@ function evaluateDeterministicAchievements(
   return unlocked;
 }
 
+// ---- engine/targeting.ts ----
+const DEFAULT_TARGET_LISTS                  = [
+  { id: 'enemy', label: 'Enemies', factionRelation: 'enemy', includeSelf: false },
+  { id: 'ally', label: 'Allies', factionRelation: 'ally', includeSelf: true },
+  { id: 'neutral', label: 'Neutrals', factionRelation: 'neutral', includeSelf: false },
+  { id: 'self', label: 'Self', factionRelation: 'self', includeSelf: true },
+];
+
+function isNeutralFaction(f         )          {
+  const clean = String(f || '').trim().toLowerCase();
+  return !clean || clean === 'neutral';
+}
+
+function buildTargetEvalCtx(
+  compiled                 ,
+  store            ,
+  caster                   ,
+  candidate
+)                      {
+  let computed     ;
+  try {
+    computed = getActorComputed(compiled, store, candidate.id);
+  } catch {
+    computed = { attr: candidate.attr || {}, mod: {}, derived: {} };
+  }
+  const condMap                         = {};
+  for (const c of candidate.conditions || []) condMap[c.key] = c.stacks ?? 1;
+  return {
+    actor: candidate,
+    self: caster,
+    target: candidate,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: candidate.res || {},
+    resMax: candidate.resMax || {},
+    cond: condMap,
+    flags: candidate.flags || {},
+    world: store.world,
+    stage: store.stage,
+  };
+}
+function getTargetLists(compiled                 )                  {
+  const configured = compiled.manifest.targeting?.lists;
+  if (Array.isArray(configured) && configured.length > 0) return configured;
+  return DEFAULT_TARGET_LISTS;
+}
+function resolveActionTargeting(
+  compiled                 ,
+  def                                     ,
+  aa
+)                                 {
+  if (aa?.targeting) return aa.targeting;
+  if (def?.targeting) return def.targeting;
+  if (aa?.targetRequired) {
+    return {
+      mode: 'single',
+      preferredList: compiled.manifest.targeting?.defaultListId || 'enemy',
+    };
+  }
+  return undefined;
+}
+function resolvePreferredListId(
+  compiled                 ,
+  targeting
+)         {
+  const lists = getTargetLists(compiled);
+  if (lists.length === 0) return 'enemy';
+  if (targeting?.preferredList) {
+    const hit = lists.find((l) => l.id === targeting.preferredList);
+    if (hit) return hit.id;
+  }
+  if (targeting?.mode === 'self') {
+    const selfList = lists.find((l) => l.factionRelation === 'self' || l.id === 'self');
+    if (selfList) return selfList.id;
+  }
+  if (targeting?.preferredFaction) {
+    const byFac = lists.find((l) => l.factionRelation === targeting.preferredFaction);
+    if (byFac) return byFac.id;
+  }
+  if (Array.isArray(targeting?.preferredRoles) && targeting .preferredRoles .length > 0) {
+    const roleSet = new Set(targeting .preferredRoles );
+    const byRole = lists.find((l) => Array.isArray(l.roles) && l.roles.some((r) => roleSet.has(r)));
+    if (byRole) return byRole.id;
+  }
+  const defId = compiled.manifest.targeting?.defaultListId;
+  if (defId && lists.some((l) => l.id === defId)) return defId;
+  return lists[0].id;
+}
+function isTargetListBlocked(
+  list               ,
+  targeting                                ,
+  preferredListId
+)          {
+  if (!targeting) return false;
+  if (Array.isArray(targeting.blockedLists) && targeting.blockedLists.includes(list.id)) return true;
+  if (targeting.onlyPreferredTargets && list.id !== preferredListId) return true;
+  if (list.factionRelation === 'self' && targeting.includeSelf === false) return true;
+  return false;
+}
+function getAllowedTargetLists(
+  compiled                 ,
+  targeting
+)                                                      {
+  const all = getTargetLists(compiled);
+  const preferredListId = resolvePreferredListId(compiled, targeting);
+  const unblocked = all.filter((l) => !isTargetListBlocked(l, targeting, preferredListId));
+  const preferred = unblocked.find((l) => l.id === preferredListId);
+  const ordered = preferred
+    ? [preferred, ...unblocked.filter((l) => l.id !== preferredListId)]
+    : unblocked;
+  return { preferredListId: preferred?.id || ordered[0]?.id || preferredListId, lists: ordered };
+}
+
+function matchesFactionRelation(
+  caster                   ,
+  candidate                   ,
+  rel
+)          {
+  if (!rel || rel === 'any') return true;
+  if (rel === 'self') return candidate.id === caster.id;
+  if (rel === 'neutral') return isNeutralFaction(candidate.faction);
+  if (rel === 'ally') {
+    if (candidate.id === caster.id) return true;
+    if (isNeutralFaction(caster.faction)) return false;
+    return !isNeutralFaction(candidate.faction) && candidate.faction === caster.faction;
+  }
+  if (rel === 'enemy') {
+    if (candidate.id === caster.id) return false;
+    if (isNeutralFaction(caster.faction)) return false;
+    return !isNeutralFaction(candidate.faction) && candidate.faction !== caster.faction;
+  }
+  return true;
+}
+function getTargetsForList(
+  compiled                 ,
+  store            ,
+  casterId        ,
+  listId        ,
+  targeting                     ,
+  rng
+)                      {
+  const caster = store.actors[casterId];
+  if (!caster) return [];
+  const lists = getTargetLists(compiled);
+  const list = lists.find((l) => l.id === listId);
+  if (!list) return [];
+  const preferredListId = resolvePreferredListId(compiled, targeting);
+  const blockedRoles = Array.isArray(targeting?.blockedRoles) && targeting .blockedRoles .length > 0
+    ? new Set(targeting .blockedRoles )
+    : null;
+  const selfListBlocked = Array.isArray(targeting?.blockedLists) && targeting .blockedLists .includes('self');
+  const allowSelf =
+    list.factionRelation === 'self'
+      ? targeting?.includeSelf !== false && !selfListBlocked
+      : (targeting?.includeSelf !== undefined ? targeting.includeSelf : list.includeSelf !== false) && !selfListBlocked;
+  const enforcePreferredRoles =
+    !targeting?.preferredList &&
+    listId === preferredListId &&
+    Array.isArray(targeting?.preferredRoles) &&
+    targeting .preferredRoles .length > 0;
+  const prefRoleSet = enforcePreferredRoles ? new Set(targeting .preferredRoles ) : null;
+  const hasRoles = Array.isArray(list.roles) && list.roles.length > 0;
+  const hasFaction = Boolean(list.factionRelation && list.factionRelation !== 'any');
+
+  const pool = Object.values(store.actors).filter((cand) => {
+    if (!cand.inScene) return false;
+    if (cand.id === caster.id && !allowSelf) return false;
+    if (blockedRoles && blockedRoles.has(cand.role)) return false;
+    if (hasRoles && hasFaction) {
+      if (list.factionRelation === 'ally' && !list.roles .includes(caster.role)) {
+        if (!matchesFactionRelation(caster, cand, 'ally')) return false;
+      } else {
+        if (!list.roles .includes(cand.role)) return false;
+        if (!matchesFactionRelation(caster, cand, list.factionRelation)) return false;
+      }
+    } else if (hasRoles) {
+      if (!list.roles .includes(cand.role)) return false;
+    } else if (hasFaction) {
+      if (!matchesFactionRelation(caster, cand, list.factionRelation)) return false;
+    }
+    if (prefRoleSet && cand.id !== caster.id && !prefRoleSet.has(cand.role)) return false;
+    if (list.when || targeting?.targetWhen) {
+      const ctx = buildTargetEvalCtx(compiled, store, caster, cand);
+      if (list.when && !Boolean(evalExpr(list.when, ctx, { rng }).value)) return false;
+      if (targeting?.targetWhen && !Boolean(evalExpr(targeting.targetWhen, ctx, { rng }).value)) return false;
+    }
+    return true;
+  });
+
+  return pool.sort((a, b) => {
+    const aLive = (a.res?.hp ?? 1) > 0 ? 0 : 1;
+    const bLive = (b.res?.hp ?? 1) > 0 ? 0 : 1;
+    if (aLive !== bLive) return aLive - bLive;
+    const aSelf = a.id === caster.id ? 0 : 1;
+    const bSelf = b.id === caster.id ? 0 : 1;
+    return aSelf - bSelf;
+  });
+}
+function getAiEligibleTargets(
+  compiled                 ,
+  store            ,
+  caster                   ,
+  targeting                    ,
+  rng
+)                      {
+  if (targeting.mode === 'self') return [caster];
+  const preferredListId = resolvePreferredListId(compiled, targeting);
+  return getTargetsForList(compiled, store, caster.id, preferredListId, targeting, rng);
+}
+function isTargetAllowedForAction(
+  compiled                 ,
+  store            ,
+  casterId        ,
+  targetId        ,
+  targeting                                ,
+  rng
+)                                   {
+  if (!targeting || targeting.mode === 'none') return { ok: true };
+  if (targeting.mode === 'self') {
+    return targetId === casterId
+      ? { ok: true }
+      : { ok: false, reason: 'This action can only target self.' };
+  }
+  if (targetId === casterId && Array.isArray(targeting.blockedLists) && targeting.blockedLists.includes('self')) {
+    return { ok: false, reason: 'This action cannot target self.' };
+  }
+  const target = store.actors[targetId];
+  if (!target || !target.inScene) {
+    return { ok: false, reason: 'Target is not in the current scene.' };
+  }
+  const { lists } = getAllowedTargetLists(compiled, targeting);
+  for (const list of lists) {
+    const cands = getTargetsForList(compiled, store, casterId, list.id, targeting, rng);
+    if (cands.some((c) => c.id === targetId)) return { ok: true };
+  }
+  return {
+    ok: false,
+    reason: targeting.onlyPreferredTargets
+      ? `${target.name} is not an allowed target for this action (preferred targets only).`
+      : `${target.name} is blocked by this action's targeting rules.`,
+  };
+}
+
 // ---- engine/itemsFacilities.ts ----
 function buildItemEvalHelpers(store            ) {
   return {
@@ -14187,7 +14673,7 @@ function startItemChoicePicker(
   store            ,
   actorId        ,
   keyOrNameOrRoll                 ,
-  opts                                                                            = {}
+  opts                                                                                               = {}
 )                                                                                      {
   const def = opts.isPower
     ? getPowerDef(compiled, String(keyOrNameOrRoll))
@@ -14195,6 +14681,62 @@ function startItemChoicePicker(
       ? getFacilityDef(compiled, keyOrNameOrRoll)
       : getItemDef(compiled, keyOrNameOrRoll);
   const aa = def?.activeActions?.find((a) => !opts.actionId || a.id === opts.actionId);
+  const checkUsability = ()                                                => {
+    const actor = store.actors[actorId];
+    if (!actor) return { ok: false, message: 'No active actor.' };
+    if (!def || !aa) return { ok: true };
+    if (opts.isPower) {
+      const active = getActiveActorPowerDefs(compiled, store, actor);
+      if (!active.some((p) => p.key === def.key)) {
+        return { ok: false, message: `Power '${def.name}' is not currently active for ${actor.name}.` };
+      }
+    }
+    if (aa.turnOnly) {
+      const gate = isActorTurnBlocked(store, actor.id);
+      if (gate.blocked) {
+        return { ok: false, message: `${def.name} can only be used on your turn (currently ${gate.currentName}'s turn).` };
+      }
+    }
+    const chargeKey = `${def.key}:${aa.id}`;
+    const maxCharges = aa.charges ?? (aa       ).usesPerSession;
+    if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+      return { ok: false, message: `${def.name} (${aa.label}) has no charges left.` };
+    }
+    const readyAt = actor.itemCooldowns?.[chargeKey] ?? 0;
+    if (aa.cooldownMinutes && store.world.timeMinutes < readyAt) {
+      return { ok: false, message: `${def.name} on cooldown (${readyAt - store.world.timeMinutes}m remaining).` };
+    }
+    if (aa.requiresExpr) {
+      const computed = getActorComputed(compiled, store, actor.id);
+      const okReq = Boolean(evalExpr(aa.requiresExpr, { self: actor, actor, attr: computed.attr, mod: computed.mod, derived: computed.derived, res: actor.res, world: store.world, stage: store.stage }, { rng: opts.rng }).value);
+      if (!okReq) {
+        return { ok: false, message: `Cannot use ${def.name} (${aa.label}) right now.` };
+      }
+    }
+    return { ok: true };
+  };
+  const targeting = resolveActionTargeting(compiled, def, aa);
+  if (def && aa && !opts.targetId && targeting && (targeting.mode === 'single' || targeting.mode === 'any')) {
+    const usable = checkUsability();
+    if (!usable.ok) {
+      return { needsChoice: false, result: { ok: false, message: usable.message, cues: [] } };
+    }
+    const preferredList = targeting.preferredList;
+    store.ui.pendingDecision = {
+      kind: 'target_picker',
+      isFacility: Boolean(opts.isFacility),
+      isPower: Boolean(opts.isPower),
+      actorId,
+      key: def.key,
+      actionId: aa.id,
+      actionLabel: aa.label,
+      defName: def.name,
+      activeListId: preferredList,
+      targeting,
+    };
+    store.stateRev++;
+    return { needsChoice: true };
+  }
   if (!opts.isFacility && def && aa?.opensCostumePicker) {
     const actor = store.actors[actorId];
     if (!actor) return { needsChoice: false, result: { ok: false, message: 'No active actor.', cues: [] } };
@@ -14249,9 +14791,11 @@ function startItemChoicePicker(
       store.ui.pendingDecision = {
         kind: 'item_choice',
         isFacility: Boolean(opts.isFacility),
+        isPower: Boolean(opts.isPower),
         actorId,
         key: def.key,
         actionId: aa.id,
+        targetId: opts.targetId,
         choiceKey: c0.key,
         prompt: `${def.name}: ${c0.label}`,
         options: optsList.slice(0, 8).map((o) => ({ value: o.value, label: o.label })),
@@ -14261,10 +14805,10 @@ function startItemChoicePicker(
     }
   }
   const result = opts.isPower
-    ? usePowerAction(compiled, store, actorId, String(keyOrNameOrRoll), opts.actionId, { rng: opts.rng })
+    ? usePowerAction(compiled, store, actorId, String(keyOrNameOrRoll), opts.actionId, { targetId: opts.targetId, rng: opts.rng })
     : opts.isFacility
-      ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { rng: opts.rng })
-      : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { rng: opts.rng });
+      ? useFacilityAction(compiled, store, actorId, keyOrNameOrRoll, { targetId: opts.targetId, rng: opts.rng })
+      : useItemAction(compiled, store, actorId, keyOrNameOrRoll, opts.actionId, { targetId: opts.targetId, rng: opts.rng });
   return { needsChoice: false, result };
 }
 
@@ -14319,6 +14863,14 @@ function executeActiveAction(
   const choiceRes = buildChoiceMapAndBranchActions(compiled, store, actor.id, aa.choices, opts.choice, rng);
   if (!choiceRes.ok) {
     return { ok: false, message: choiceRes.message, cues: [] };
+  }
+
+  const targeting = resolveActionTargeting(compiled, def, aa);
+  if (targeting && opts.targetId) {
+    const allowed = isTargetAllowedForAction(compiled, store, actor.id, opts.targetId, targeting, rng);
+    if (!allowed.ok) {
+      return { ok: false, message: allowed.reason || 'Invalid target for this action.', cues: [] };
+    }
   }
 
   const target = opts.targetId && store.actors[opts.targetId] ? store.actors[opts.targetId] : actor;
@@ -15259,7 +15811,31 @@ function aiTurnBuildEvalCtx(compiled                 , store            , actor 
   };
 }
 
-function aiTurnActionIsTargeted(def                 , checkDef      )          {
+function resolveAiActionTargeting(compiled                 , def                 ) {
+  if (def.targeting) return def.targeting;
+  if (def.kind === 'power' && def.powerKey) {
+    const pDef = getPowerDef(compiled, def.powerKey);
+    const aa = def.powerActionId
+      ? pDef?.activeActions?.find((a) => a.id === def.powerActionId)
+      : pDef?.activeActions?.[0];
+    return resolveActionTargeting(compiled, pDef, aa);
+  }
+  if (def.kind === 'item' && def.itemKey) {
+    const iDef = getItemDef(compiled, def.itemKey);
+    const aa = def.itemActionId
+      ? iDef?.activeActions?.find((a) => a.id === def.itemActionId)
+      : iDef?.activeActions?.[0];
+    return resolveActionTargeting(compiled, iDef, aa);
+  }
+  if (def.kind === 'check' && def.checkId) {
+    return compiled.manifest.resolution?.checks?.[def.checkId]?.targeting;
+  }
+  return undefined;
+}
+
+function aiTurnActionIsTargeted(compiled                 , def                 , checkDef      )          {
+  const t = resolveAiActionTargeting(compiled, def);
+  if (t && (t.mode === 'single' || t.mode === 'any')) return true;
   return (
     checkDef?.mode === 'opposed' ||
     checkDef?.mode === 'attack_vs_derived' ||
@@ -15303,22 +15879,68 @@ function aiTurnEligibleTargets(
   def                 ,
   rng      = createRng()
 )                      {
-  let pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
-  if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
-    pool = pool.filter((a) => def.targetRoles .includes(a.role));
-  }
-  if (def.targetFaction === 'enemy') {
-    if (isNeutralFaction(actor.faction)) return [];
-    if (actor.faction) {
-      pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+  const targeting = resolveAiActionTargeting(compiled, def);
+  let pool                     ;
+  if (targeting) {
+    pool = getAiEligibleTargets(compiled, store, actor, targeting, rng);
+  } else {
+    pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
+    if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
+      pool = pool.filter((a) => def.targetRoles .includes(a.role));
     }
-  } else if (def.targetFaction === 'ally' && actor.faction) {
-    pool = pool.filter((a) => a.faction === actor.faction);
+    if (def.targetFaction === 'enemy') {
+      if (isNeutralFaction(actor.faction)) return [];
+      if (actor.faction) {
+        pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+      }
+    } else if (def.targetFaction === 'ally' && actor.faction) {
+      pool = pool.filter((a) => a.faction === actor.faction);
+    }
   }
   if (def.targetWhen) {
     pool = pool.filter((a) => Boolean(evalExpr(def.targetWhen , aiTurnBuildEvalCtx(compiled, store, a), { rng }).value));
   }
   return pool;
+}
+
+function aiTurnActorHasUsablePower(
+  compiled                 ,
+  store            ,
+  actor                   ,
+  powerKey        ,
+  powerActionId         ,
+  rng      = createRng()
+)                                     {
+  const def = getPowerDef(compiled, powerKey);
+  if (!def || !Array.isArray(def.activeActions) || def.activeActions.length === 0) {
+    return { usable: false, label: powerKey };
+  }
+  const active = getActiveActorPowerDefs(compiled, store, actor);
+  if (!active.some((p) => p.key === def.key)) {
+    return { usable: false, label: def.name };
+  }
+  const aa = powerActionId ? def.activeActions.find((a) => a.id === powerActionId) : def.activeActions[0];
+  if (!aa) return { usable: false, label: def.name };
+  const chargeKey = `${def.key}:${aa.id}`;
+  const maxCharges = aa.charges ?? (aa       ).usesPerSession;
+  if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+    return { usable: false, label: def.name };
+  }
+  if (aa.cooldownMinutes && (actor.itemCooldowns?.[chargeKey] ?? 0) > store.world.timeMinutes) {
+    return { usable: false, label: def.name };
+  }
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  if (aa.requiresExpr && !evalExpr(aa.requiresExpr, evalCtx, { rng }).value) {
+    return { usable: false, label: def.name };
+  }
+  if (aa.costResource && aa.costExpr) {
+    const rDef = compiled.manifest.resources.find((r) => r.key === aa.costResource);
+    const cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, evalCtx, { rng }).value ?? 0)));
+    if (rDef && rDef.min !== null && (actor.res[aa.costResource] ?? 0) - cost < rDef.min) {
+      return { usable: false, label: def.name };
+    }
+  }
+  return { usable: true, label: def.name };
 }
 
 function aiTurnActorHasUsableItem(
@@ -15432,7 +16054,7 @@ function getEligibleAiTurnActions(
     if (def.kind === 'check') {
       const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
       if (!checkDef) continue;
-      if (aiTurnActionIsTargeted(def, checkDef) && (def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+      if (aiTurnActionIsTargeted(compiled, def, checkDef) && (resolveAiActionTargeting(compiled, def) || def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
         if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
       }
     } else if (def.kind === 'spend') {
@@ -15449,8 +16071,13 @@ function getEligibleAiTurnActions(
     } else if (def.kind === 'item') {
       if (!def.itemKey) continue;
       if (!aiTurnActorHasUsableItem(compiled, store, actor, def.itemKey, def.itemActionId).usable) continue;
+      if (aiTurnActionIsTargeted(compiled, def) && aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
+    } else if (def.kind === 'power') {
+      if (!def.powerKey) continue;
+      if (!aiTurnActorHasUsablePower(compiled, store, actor, def.powerKey, def.powerActionId, rng).usable) continue;
+      if (aiTurnActionIsTargeted(compiled, def) && aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
     } else if (def.kind === 'narrative') {
-      if ((def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+      if ((resolveAiActionTargeting(compiled, def) || def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
         if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
       }
     } else {
@@ -15484,7 +16111,7 @@ function buildAiPlannerPrompt(
   const actionLines = eligible.map(({ def }) => {
     const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
     const attrs = checkDef?.allowedAttrs?.length ? checkDef.allowedAttrs.filter((k) => effAttrs.includes(k)) : effAttrs;
-    const targets = aiTurnActionIsTargeted(def, checkDef)
+    const targets = aiTurnActionIsTargeted(compiled, def, checkDef)
       ? aiTurnEligibleTargets(compiled, store, actor, def).map((a) => a.name)
       : [];
     const parts = [`- ${def.id} (${def.label})`];
@@ -15712,7 +16339,7 @@ async function stageAiTurnPlan(
       computed.attr,
       rng
     );
-    const defender = aiTurnActionIsTargeted(chosen, checkDef)
+    const defender = aiTurnActionIsTargeted(compiled, chosen, checkDef)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const defComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
@@ -15792,7 +16419,7 @@ async function stageAiTurnPlan(
 
   if (chosen.kind === 'item' && chosen.itemKey) {
     const itemInfo = aiTurnActorHasUsableItem(compiled, store, actor, chosen.itemKey, chosen.itemActionId);
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+    const defender = (resolveAiActionTargeting(compiled, chosen) || chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const core = `uses ${itemInfo.label}${defender ? ` on ${defender.name}` : ''}`;
@@ -15820,8 +16447,38 @@ async function stageAiTurnPlan(
     return { ok: true, plan, message: cue };
   }
 
+  if (chosen.kind === 'power' && chosen.powerKey) {
+    const powerInfo = aiTurnActorHasUsablePower(compiled, store, actor, chosen.powerKey, chosen.powerActionId, rng);
+    const defender = aiTurnActionIsTargeted(compiled, chosen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
+      : undefined;
+    const core = `uses ${powerInfo.label}${defender ? ` on ${defender.name}` : ''}`;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact action.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact action.`;
+    const plan                  = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'power',
+      ...(defender ? { targetId: defender.id, targetName: defender.name } : {}),
+      powerKey: chosen.powerKey,
+      ...(chosen.powerActionId ? { powerActionId: chosen.powerActionId } : {}),
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
   if (chosen.kind === 'narrative') {
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+    const defender = (resolveAiActionTargeting(compiled, chosen) || chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const cue = cleanIntent
@@ -15981,6 +16638,15 @@ function commitPendingTurnPlan(
       });
       if (iRes.message) cues.push(iRes.message);
       cues.push(...iRes.cues);
+    }
+
+    if (subPlan.kind === 'power' && subPlan.powerKey) {
+      const pRes = usePowerAction(compiled, store, actor.id, subPlan.powerKey, subPlan.powerActionId, {
+        targetId: subPlan.targetId,
+        rng,
+      });
+      if (pRes.message) cues.push(pRes.message);
+      cues.push(...pRes.cues);
     }
 
     if (subPlan.stagedActions.length > 0) {
@@ -19297,6 +19963,72 @@ function btnStyle(style         )                      {
   if (style === 'danger') return UI_THEME.dangerBtn;
   return UI_THEME.secondaryBtn;
 }
+function renderTargetPicker(
+  compiled                 ,
+  store            ,
+  actions                      = {}
+)        {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'target_picker') return [];
+  const caster = store.actors[pd.actorId];
+  if (!caster) return [];
+
+  const { preferredListId, lists } = getAllowedTargetLists(compiled, pd.targeting);
+  const activeList = lists.find((l) => l.id === pd.activeListId) || lists.find((l) => l.id === preferredListId) || lists[0];
+  const headerAction = pd.actionLabel && pd.actionLabel !== pd.defName ? ` (${pd.actionLabel})` : '';
+  const listRowNodes        = [];
+  if (lists.length > 1) {
+    const listBtns = lists.slice(0, 4).map((l) => {
+      const count = getTargetsForList(compiled, store, caster.id, l.id, pd.targeting).length;
+      const isAct = activeList?.id === l.id;
+      return uiBtn(
+        `${l.label} (${count})`,
+        () => actions.onTargetPickerList?.(l.id),
+        { ...(isAct ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }
+      );
+    });
+    listRowNodes.push(uiRow(listBtns, { marginTop: '2px', marginBottom: '2px' }));
+  } else if (pd.targeting?.onlyPreferredTargets && activeList) {
+    listRowNodes.push(
+      uiText(`Target list: ${activeList.label} only`, { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '1px' })
+    );
+  }
+
+  const cands = activeList
+    ? getTargetsForList(compiled, store, caster.id, activeList.id, pd.targeting)
+    : [];
+  const candNodes        = cands.length > 0
+    ? chunkRows(
+        cands.slice(0, 6).map((a) => {
+          const selfTag = a.id === caster.id ? ' (Self)' : '';
+          const hpBit = a.resMax?.hp > 0 ? ` ${a.res.hp ?? 0}/${a.resMax.hp}` : '';
+          return uiBtn(
+            `${a.name.slice(0, 12)}${selfTag}${hpBit}`,
+            () => actions.onPickActionTarget?.(a.id),
+            { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }
+          );
+        }),
+        2
+      )
+    : [uiText(`No ${activeList?.label.toLowerCase() || 'targets'} in scene.`, { fontSize: UI_FONT.xs, opacity: '0.8' })];
+
+  return [
+    uiBox(
+      [
+        uiText(`Target · ${pd.defName}${headerAction}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...listRowNodes,
+        ...candNodes,
+        uiRow(
+          [
+            uiBtn('Cancel', () => actions.onCancelTargetPicker?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 6px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
+}
 function renderCostumePicker(
   compiled                 ,
   store            ,
@@ -20034,7 +20766,11 @@ function renderPlayTab(compiled                 , store            , actions    
   };
 
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out        = [...renderCostumePicker(compiled, store, actions), ...renderStartStoryBanner()];
+  const out        = [
+    ...renderTargetPicker(compiled, store, actions),
+    ...renderCostumePicker(compiled, store, actions),
+    ...renderStartStoryBanner(),
+  ];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());
@@ -20890,13 +21626,10 @@ function renderSheetTab(compiled                 , store            , actions   
     !actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()
       ? f.aiBehaviorHint.trim()
       : '';
-  if (actor.traits.length > 0 || flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
+  if (flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
     const detailLines        = [];
     if (nameRow && namePlacement === 'profile') {
       detailLines.push(nameRow);
-    }
-    if (actor.traits.length > 0) {
-      detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
     for (const line of flagSummary.slice(0, 10)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
@@ -20916,6 +21649,116 @@ function renderSheetTab(compiled                 , store            , actions   
       );
     }
     out.push(uiSection('Profile', detailLines, 'ui.sheet.profile', false));
+  }
+
+  const sheetEvalCtx = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    cond: actor.conditions,
+    flags: actor.flags || {},
+    stage: store.stage,
+    world: store.world,
+    settings: resolveSettingsMap(compiled, store),
+  };
+
+  const seenTraitKeys = new Set        ();
+  const traitEntries                                        = [];
+  for (const rawTrait of actor.traits || []) {
+    const raw = String(rawTrait || '').trim();
+    if (!raw) continue;
+    const pDef = getPowerDef(compiled, raw);
+    const tDef = getTraitDef(compiled, raw);
+    const name = pDef?.name || tDef?.name || raw;
+    const norm = name.toLowerCase();
+    const rawNorm = raw.toLowerCase();
+    if (seenTraitKeys.has(norm) || seenTraitKeys.has(rawNorm)) continue;
+    seenTraitKeys.add(norm);
+    seenTraitKeys.add(rawNorm);
+    if (pDef?.key) seenTraitKeys.add(pDef.key.toLowerCase());
+    if (tDef?.key) seenTraitKeys.add(tDef.key.toLowerCase());
+    const effect = formatEffectSummary(compiled, pDef, tDef);
+    traitEntries.push({ name, line: effect ? `• ${name} — ${effect}` : `• ${name}` });
+  }
+  if (traitEntries.length > 0) {
+    const rows = traitEntries.slice(0, 6).map((e) => uiText(e.line, { fontSize: UI_FONT.base }));
+    if (traitEntries.length > 6) {
+      rows.push(
+        uiText(`+${traitEntries.length - 6} more: ${traitEntries.slice(6).map((e) => e.name).join(', ')}`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.8',
+        })
+      );
+    }
+    out.push(uiSection(`Traits (${traitEntries.length})`, rows, 'ui.sheet.traits', false));
+  }
+
+  const seenFeatureKeys = new Set        ();
+  const featureEntries                                        = [];
+  const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
+  for (const feat of getActorClassFeatures(compiled, actor)) {
+    const pDef = getPowerDef(compiled, feat.key) || getPowerDef(compiled, feat.label);
+    const effect = formatEffectSummary(compiled, pDef, undefined, feat.summary);
+    const lvlTag = `${lvlLabel}${feat.level}`;
+    seenFeatureKeys.add(feat.key.toLowerCase());
+    seenFeatureKeys.add(feat.label.toLowerCase());
+    if (pDef?.key) seenFeatureKeys.add(pDef.key.toLowerCase());
+    if (pDef?.name) seenFeatureKeys.add(pDef.name.toLowerCase());
+    featureEntries.push({
+      name: feat.label,
+      line: effect ? `• ${feat.label} (${lvlTag}) — ${effect}` : `• ${feat.label} (${lvlTag})`,
+    });
+  }
+  const rawPowers = actor.flags?.powers;
+  const powerList = Array.isArray(rawPowers)
+    ? rawPowers
+    : typeof rawPowers === 'string' && rawPowers.trim()
+      ? [rawPowers.trim()]
+      : [];
+  for (const rawPower of powerList) {
+    const raw = String(rawPower || '').trim();
+    if (!raw) continue;
+    const pDef = getPowerDef(compiled, raw);
+    const name = pDef?.name || raw;
+    const rawNorm = raw.toLowerCase();
+    const nameNorm = name.toLowerCase();
+    const keyNorm = pDef?.key?.toLowerCase();
+    if (
+      seenTraitKeys.has(rawNorm) ||
+      seenTraitKeys.has(nameNorm) ||
+      (keyNorm && seenTraitKeys.has(keyNorm)) ||
+      seenFeatureKeys.has(rawNorm) ||
+      seenFeatureKeys.has(nameNorm) ||
+      (keyNorm && seenFeatureKeys.has(keyNorm))
+    ) {
+      continue;
+    }
+    seenFeatureKeys.add(rawNorm);
+    seenFeatureKeys.add(nameNorm);
+    if (keyNorm) seenFeatureKeys.add(keyNorm);
+    const isInactive = Boolean(pDef?.disabledWhen && evalExpr(pDef.disabledWhen, sheetEvalCtx).value);
+    const inactiveTag = isInactive ? ' (inactive)' : '';
+    const effect = formatEffectSummary(compiled, pDef);
+    featureEntries.push({
+      name,
+      line: effect ? `• ${name}${inactiveTag} — ${effect}` : `• ${name}${inactiveTag}`,
+    });
+  }
+  if (featureEntries.length > 0) {
+    const rows = featureEntries.slice(0, 6).map((e) => uiText(e.line, { fontSize: UI_FONT.base }));
+    if (featureEntries.length > 6) {
+      rows.push(
+        uiText(`+${featureEntries.length - 6} more: ${featureEntries.slice(6).map((e) => e.name).join(', ')}`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.8',
+        })
+      );
+    }
+    out.push(uiSection(`Features (${featureEntries.length})`, rows, 'ui.sheet.features', false));
   }
 
   const appearance = buildCharacterAppearance(compiled, store, { actorId: actor.id });
@@ -20951,28 +21794,66 @@ function renderSheetTab(compiled                 , store            , actions   
     out.push(uiSection(`Appearance & ${imgLabel}`, appLines, 'ui.sheet.appearance', true));
   }
 
-  const classFeatures = getActorClassFeatures(compiled, actor);
-  if (classFeatures.length > 0) {
-    out.push(
-      uiSection(
-        'Features',
-        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (${compiled.manifest.progression?.levelLabel || 'Lv.'}${feat.level})`, { fontSize: UI_FONT.base })),
-        'ui.sheet.features',
-        true
-      )
-    );
-  }
-
-  const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);
-  if (skills.length > 0) {
-    out.push(
-      uiSection(
-        'Skills',
-        skills.map((s) => uiText(`${s.label}: ${computeSkillMod(compiled, store, actor.id, s.key)}`, { fontSize: UI_FONT.body })),
-        'ui.sheet.skills',
-        true
-      )
-    );
+  const allSkills = Object.values(compiled.manifest.skills?.skills || {}).map((s) => ({
+    key: s.key,
+    label: s.label,
+    mod: computeSkillMod(compiled, store, actor.id, s.key),
+    pts: actor.skillState?.[s.key]?.pts ?? 0,
+  }));
+  if (allSkills.length > 0) {
+    const skillsCfg = compiled.manifest.ui?.sheet?.skills;
+    const topCount = Math.max(1, Math.trunc(skillsCfg?.topCount ?? (skillsCfg ? 3 : 6)));
+    const sortByMod = skillsCfg?.sortByMod ?? Boolean(skillsCfg);
+    if (sortByMod) {
+      allSkills.sort((a, b) => b.mod - a.mod || b.pts - a.pts || a.label.localeCompare(b.label));
+    }
+    const allowExpandAll = (skillsCfg?.allowExpandAll ?? Boolean(skillsCfg)) && allSkills.length > topCount;
+    const isExpanded = allowExpandAll && Boolean(store.ui?.sheetSkillsExpanded);
+    const fmtMod = (n        ) => (n >= 0 ? `+${n}` : `${n}`);
+    const skillRows        = [];
+    if (isExpanded) {
+      skillRows.push(
+        uiText(allSkills.map((s) => `${s.label} ${fmtMod(s.mod)}`).join(' · '), { fontSize: UI_FONT.sm })
+      );
+      skillRows.push(
+        uiRow(
+          [
+            uiBtn(skillsCfg?.collapseLabel || `Top ${topCount} Skills`, () => actions.onToggleSheetSkills?.(), {
+              ...UI_THEME.secondaryBtn,
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+            }),
+          ],
+          { marginTop: '3px' }
+        )
+      );
+    } else {
+      for (const s of allSkills.slice(0, topCount)) {
+        skillRows.push(uiText(`${s.label}: ${fmtMod(s.mod)}`, { fontSize: UI_FONT.body }));
+      }
+      if (allowExpandAll) {
+        skillRows.push(
+          uiRow(
+            [
+              uiBtn(
+                skillsCfg?.expandLabel || `Show All Skills (${allSkills.length})`,
+                () => actions.onToggleSheetSkills?.(),
+                {
+                  ...UI_THEME.secondaryBtn,
+                  fontSize: UI_FONT.xs,
+                  padding: '2px 5px',
+                }
+              ),
+            ],
+            { marginTop: '3px' }
+          )
+        );
+      }
+    }
+    const skillsTitle = allowExpandAll
+      ? (isExpanded ? `Skills (${allSkills.length})` : `Skills (Top ${topCount}/${allSkills.length})`)
+      : 'Skills';
+    out.push(uiSection(skillsTitle, skillRows, 'ui.sheet.skills', true));
   }
 
   if (view.inSceneRelations.length > 0) {
@@ -21092,7 +21973,10 @@ function renderBodyTab(compiled                 , store            , actions    
     ];
   }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
-  const out        = [...renderCostumePicker(compiled, store, actions)];
+  const out        = [
+    ...renderTargetPicker(compiled, store, actions),
+    ...renderCostumePicker(compiled, store, actions),
+  ];
 
   // Active Item / Facility Choice Picker
   const pd = store.ui.pendingDecision;
@@ -26017,6 +26901,11 @@ async function registerInterpreterHost(
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onToggleSheetSkills: async () => {
+      store.ui.sheetSkillsExpanded = !store.ui.sheetSkillsExpanded;
+      store.stateRev++;
+      await commitMutation(false);
+    },
     onStartTurns: async () => {
       const res = await runSlashCommand(compiled, store, '/turn start', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
@@ -26280,13 +27169,43 @@ async function registerInterpreterHost(
       store.ui.pendingDecision = null;
       const choice = value !== undefined ? { [pd.choiceKey]: value } : undefined;
       const res = pd.isPower
-        ? usePowerAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice })
+        ? usePowerAction(compiled, store, pd.actorId, pd.key, pd.actionId, { targetId: pd.targetId, choice })
         : pd.isFacility
-          ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
-          : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
+          ? useFacilityAction(compiled, store, pd.actorId, pd.key, { targetId: pd.targetId, choice })
+          : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { targetId: pd.targetId, choice });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
+    },
+    onTargetPickerList: async (listId        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'target_picker') return;
+      pd.activeListId = listId;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onPickActionTarget: async (targetId        ) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'target_picker') return;
+      store.ui.pendingDecision = null;
+      const started = startItemChoicePicker(compiled, store, pd.actorId, pd.key, {
+        isPower: Boolean(pd.isPower),
+        isFacility: Boolean(pd.isFacility),
+        actionId: pd.actionId,
+        targetId,
+      });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onCancelTargetPicker: async () => {
+      if (store.ui.pendingDecision?.kind === 'target_picker') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
     },
     onCancelItemChoice: async () => {
       if (store.ui.pendingDecision?.kind === 'item_choice') {

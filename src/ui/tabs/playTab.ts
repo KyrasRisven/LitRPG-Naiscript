@@ -4,6 +4,7 @@ import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
 import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getActiveActorPowerDefs, getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
+import { getAllowedTargetLists, getTargetsForList } from '../../engine/targeting.ts';
 import { resolveSettingsMap } from '../../engine/settings.ts';
 import {
   FREEFORM_SCENARIO_ID,
@@ -35,6 +36,73 @@ function btnStyle(style?: string): Record<string, any> {
   if (style === 'accent') return UI_THEME.accentBtn;
   if (style === 'danger') return UI_THEME.dangerBtn;
   return UI_THEME.secondaryBtn;
+}
+
+export function renderTargetPicker(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actions: Record<string, any> = {}
+): any[] {
+  const pd = store.ui.pendingDecision;
+  if (!pd || pd.kind !== 'target_picker') return [];
+  const caster = store.actors[pd.actorId];
+  if (!caster) return [];
+
+  const { preferredListId, lists } = getAllowedTargetLists(compiled, pd.targeting);
+  const activeList = lists.find((l) => l.id === pd.activeListId) || lists.find((l) => l.id === preferredListId) || lists[0];
+  const headerAction = pd.actionLabel && pd.actionLabel !== pd.defName ? ` (${pd.actionLabel})` : '';
+  const listRowNodes: any[] = [];
+  if (lists.length > 1) {
+    const listBtns = lists.slice(0, 4).map((l) => {
+      const count = getTargetsForList(compiled, store, caster.id, l.id, pd.targeting).length;
+      const isAct = activeList?.id === l.id;
+      return uiBtn(
+        `${l.label} (${count})`,
+        () => actions.onTargetPickerList?.(l.id),
+        { ...(isAct ? UI_THEME.primaryBtn : UI_THEME.secondaryBtn), flex: '1', fontSize: UI_FONT.xxs, padding: '2px 3px' }
+      );
+    });
+    listRowNodes.push(uiRow(listBtns, { marginTop: '2px', marginBottom: '2px' }));
+  } else if (pd.targeting?.onlyPreferredTargets && activeList) {
+    listRowNodes.push(
+      uiText(`Target list: ${activeList.label} only`, { fontSize: UI_FONT.xxs, opacity: '0.85', marginTop: '1px' })
+    );
+  }
+
+  const cands = activeList
+    ? getTargetsForList(compiled, store, caster.id, activeList.id, pd.targeting)
+    : [];
+  const candNodes: any[] = cands.length > 0
+    ? chunkRows(
+        cands.slice(0, 6).map((a) => {
+          const selfTag = a.id === caster.id ? ' (Self)' : '';
+          const hpBit = a.resMax?.hp > 0 ? ` ${a.res.hp ?? 0}/${a.resMax.hp}` : '';
+          return uiBtn(
+            `${a.name.slice(0, 12)}${selfTag}${hpBit}`,
+            () => actions.onPickActionTarget?.(a.id),
+            { ...UI_THEME.accentBtn, flex: '1', fontSize: UI_FONT.xs, padding: '2px 4px' }
+          );
+        }),
+        2
+      )
+    : [uiText(`No ${activeList?.label.toLowerCase() || 'targets'} in scene.`, { fontSize: UI_FONT.xs, opacity: '0.8' })];
+
+  return [
+    uiBox(
+      [
+        uiText(`Target · ${pd.defName}${headerAction}`, { fontSize: UI_FONT.base, fontWeight: '600' }),
+        ...listRowNodes,
+        ...candNodes,
+        uiRow(
+          [
+            uiBtn('Cancel', () => actions.onCancelTargetPicker?.(), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xs, padding: '2px 6px' }),
+          ],
+          { marginTop: '3px' }
+        ),
+      ],
+      UI_THEME.warnBox
+    ),
+  ];
 }
 
 export function renderCostumePicker(
@@ -776,7 +844,11 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   };
 
   const sectionOrder = compiled.manifest.ui?.hudSections;
-  const out: any[] = [...renderCostumePicker(compiled, store, actions), ...renderStartStoryBanner()];
+  const out: any[] = [
+    ...renderTargetPicker(compiled, store, actions),
+    ...renderCostumePicker(compiled, store, actions),
+    ...renderStartStoryBanner(),
+  ];
   if (Array.isArray(sectionOrder) && sectionOrder.length > 0) {
     for (const sec of sectionOrder) {
       if (sec.kind === 'status_badges') out.push(...renderBadges());

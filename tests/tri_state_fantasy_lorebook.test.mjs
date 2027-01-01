@@ -1355,3 +1355,293 @@ test('Dependent subspecies axis, racial traits/powers, keyed-object capability b
   assert.equal(aiParsed.spec.axisValues.species, 'beastkin');
   assert.equal(aiParsed.spec.axisValues.subspecies, 'fox_kin');
 });
+
+test('Sheet tab renders dedicated Traits and Features sections with effects, preserves core traits on merge, and stays <= 120 nodes', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  const store = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+
+  // 1. Beastkin Cat-kin Blade-Dancer renders expanded Traits (2) and Features (1) with effects, and Profile does not repeat Traits:
+  const mina = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    {
+      name: 'Mina',
+      role: 'pc',
+      age: 24,
+      archetype: 'blade_dancer',
+      axisValues: { roleTemplate: 'standard', species: 'beastkin', subspecies: 'cat_kin', susceptibility: 'standard' },
+    },
+    { rng: createRng(91), commit: true, switchTo: true }
+  ).actor;
+  store.ui.activeTab = 'sheet';
+  const minaNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
+  assert.ok(minaNodes.length <= 120, `Sheet tab (Mina) exceeded 120 nodes: ${minaNodes.length}`);
+  const profileSec = minaNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.profile');
+  const traitsSec = minaNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.traits');
+  const featuresSec = minaNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.features');
+  assert.ok(profileSec, 'Expected Profile section');
+  assert.ok(!JSON.stringify(profileSec).includes('Traits:'), 'Profile must not duplicate Traits: line');
+  assert.ok(traitsSec && traitsSec.title === 'Traits (2)' && traitsSec.initiallyCollapsed === false, 'Expected expanded Traits (2) section');
+  assert.ok(featuresSec && featuresSec.title === 'Features (1)' && featuresSec.initiallyCollapsed === false, 'Expected expanded Features (1) section');
+  const traitsJson = JSON.stringify(traitsSec);
+  assert.ok(traitsJson.includes('Keen Senses') && traitsJson.includes('+1 Tempo'), `Expected Keen Senses + effect in Traits, got ${traitsJson}`);
+  assert.ok(traitsJson.includes('Feline Poise') && traitsJson.includes('+1 Poise'), `Expected Feline Poise + effect in Traits, got ${traitsJson}`);
+  const featuresJson = JSON.stringify(featuresSec);
+  assert.ok(featuresJson.includes('Velvet Flourish (Lv.1)') && featuresJson.includes('+1 magnetism'), `Expected Velvet Flourish + effect in Features, got ${featuresJson}`);
+
+  // 2. Bunny-kin Fleet Bound renders [bypasses flee], and inherited core trait keen_touch still bypasses fine_manipulation
+  const pip = generateActorFromSpec(
+    loaded.compiled,
+    store,
+    {
+      name: 'Pip',
+      role: 'pc',
+      age: 22,
+      archetype: 'blade_dancer',
+      axisValues: { roleTemplate: 'standard', species: 'beastkin', subspecies: 'bunny_kin', susceptibility: 'standard' },
+    },
+    { rng: createRng(92), commit: true, switchTo: true }
+  ).actor;
+  pip.traits.push('keen_touch');
+  pip.traits.push('titan_breaker');
+  pip.flags.powers = ['velvet_flourish', 'velvet_tongue'];
+  store.stateRev++;
+  const pipNodes = collectUiNodes(renderSidebarPanel(loaded.compiled, store, {}));
+  assert.ok(pipNodes.length <= 120, `Sheet tab (Pip) exceeded 120 nodes: ${pipNodes.length}`);
+  const pipTraitsSec = pipNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.traits');
+  const pipFeaturesSec = pipNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.features');
+  const pipTraitsJson = JSON.stringify(pipTraitsSec);
+  assert.ok(pipTraitsJson.includes('Fleet Bound') && pipTraitsJson.includes('[bypasses flee]'), `Expected [bypasses flee] for Fleet Bound, got ${pipTraitsJson}`);
+  assert.ok(pipTraitsJson.includes('Keen Touch') && pipTraitsJson.includes('[bypasses fine manipulation]'), `Expected inherited Keen Touch trait, got ${pipTraitsJson}`);
+  assert.ok(pipTraitsJson.includes('Titan-Breaker') && pipTraitsJson.includes('+1 Force'), `Expected Titan-Breaker display name & summary, got ${pipTraitsJson}`);
+  const pipFeaturesJson = JSON.stringify(pipFeaturesSec);
+  assert.equal(pipFeaturesSec.title, 'Features (2)', 'Extra power velvet_tongue should be added without duplicating Velvet Flourish');
+  assert.ok(pipFeaturesJson.includes('Velvet Tongue') && pipFeaturesJson.includes('+1 Magnetism'), `Expected Velvet Tongue + effect in Features, got ${pipFeaturesJson}`);
+  assert.ok(getActorComputed(loaded.compiled, store, pip.id).capabilities.has('fine_manipulation'), 'Merged core trait keen_touch must still bypass fine_manipulation');
+});
+
+test('Sheet Skills section respects ui.sheet.skills config, expands all skills into one text node, and validates topCount', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { validateManifest } = await loadSrc('manifest/validator.ts');
+
+  // 1. Tri-State Fantasy inherits ui.sheet.skills from tri_state_core
+  const skillsCfg = loaded.compiled.manifest.ui?.sheet?.skills;
+  assert.deepEqual(skillsCfg, { topCount: 3, sortByMod: true, allowExpandAll: true });
+  const totalSkills = Object.keys(loaded.compiled.manifest.skills?.skills || {}).length;
+  assert.ok(totalSkills > 3, `Expected > 3 skills in tri_state_fantasy, got ${totalSkills}`);
+
+  // 2. Host UI flow: compact view shows top 3 + Show All button; clicking expands to ONE text node
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  const compactNodes = getLastPanel();
+  assert.ok(compactNodes.length <= 120, `Compact Sheet exceeded 120 nodes: ${compactNodes.length}`);
+  const compactSec = compactNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.skills');
+  assert.ok(compactSec, 'Expected Skills collapsibleSection');
+  assert.equal(compactSec.title, `Skills (Top 3/${totalSkills})`);
+  const compactTextNodes = compactSec.content.filter((c) => c.type === 'text');
+  assert.equal(compactTextNodes.length, 3, 'Compact Skills view must show exactly 3 skill rows');
+  const expandBtn = compactNodes.find((n) => n.type === 'button' && n.text === `Show All Skills (${totalSkills})`);
+  assert.ok(expandBtn, 'Expected Show All Skills button');
+
+  await expandBtn.callback();
+  assert.equal(host.getState().store.ui.sheetSkillsExpanded, true);
+  const expandedNodes = getLastPanel();
+  assert.ok(expandedNodes.length <= 120, `Expanded Sheet exceeded 120 nodes: ${expandedNodes.length}`);
+  assert.ok(expandedNodes.length < compactNodes.length, 'Expanded single-label Skills must use fewer nodes than top-3 rows');
+  const expandedSec = expandedNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.skills');
+  assert.equal(expandedSec.title, `Skills (${totalSkills})`);
+  const expandedTextNodes = expandedSec.content.filter((c) => c.type === 'text');
+  assert.equal(expandedTextNodes.length, 1, 'Expanded Skills view must render all skills in a single text label');
+  for (const s of Object.values(loaded.compiled.manifest.skills.skills)) {
+    assert.ok(expandedTextNodes[0].text.includes(s.label), `Expanded text label missing skill '${s.label}'`);
+  }
+  const collapseBtn = expandedNodes.find((n) => n.type === 'button' && n.text === 'Top 3 Skills');
+  assert.ok(collapseBtn, 'Expected Top 3 Skills collapse button');
+
+  await collapseBtn.callback();
+  assert.equal(host.getState().store.ui.sheetSkillsExpanded, false);
+  const recollapsedSec = getLastPanel().find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.sheet.skills');
+  assert.equal(recollapsedSec.content.filter((c) => c.type === 'text').length, 3);
+
+  // 3. Validator rejects invalid topCount values (0, -1)
+  for (const badTop of [0, -1]) {
+    const badManifest = {
+      ...structuredClone(loaded.compiled.manifest),
+      ui: {
+        ...structuredClone(loaded.compiled.manifest.ui),
+        sheet: {
+          ...structuredClone(loaded.compiled.manifest.ui.sheet),
+          skills: { topCount: badTop, sortByMod: true, allowExpandAll: true },
+        },
+      },
+    };
+    const res = validateManifest(badManifest);
+    assert.equal(res.ok, false, `Expected validator to reject topCount=${badTop}`);
+    assert.ok(res.errors.some((e) => e.includes('ui.sheet.skills.topCount')), `Expected topCount error, got ${res.errors.join('; ')}`);
+  }
+});
+
+test('Targeting modes: default preferred list, cross-list casting, blockedLists, onlyPreferredTargets, AI targeting, and <= 120 nodes', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const { generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { usePowerAction } = await loadSrc('engine/itemsFacilities.ts');
+  const { runAiTurnAction } = await loadSrc('engine/aiTurn.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. UI flow via host: Dawn Blessing defaults to Allies, allows switching to Enemies & healing Raider
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  const st = host.getState().store;
+  const pc = st.actors[st.activeActorId];
+  pc.flags.powers = ['dawn_blessing', 'arcane_lance', 'composure_shield'];
+  pc.res.stamina = 20;
+  pc.res.hp = Math.max(1, pc.resMax.hp - 5);
+
+  const comp = generateActorFromSpec(
+    loaded.compiled,
+    st,
+    { name: 'Alden', role: 'companion', faction: 'party', age: 26, playerControlled: false, archetype: 'dawn_cleric' },
+    { rng: createRng(101), commit: true, switchTo: false }
+  ).actor;
+  const raider = generateActorFromSpec(
+    loaded.compiled,
+    st,
+    { name: 'Raider', role: 'creature', faction: 'hostile', level: 1, playerControlled: false },
+    { rng: createRng(102), commit: true, switchTo: false }
+  ).actor;
+  raider.res.hp = Math.max(1, raider.resMax.hp - 8);
+  const raiderHpBefore = raider.res.hp;
+  st.stateRev++;
+
+  // Re-render Play tab via tab switch so the updated PC powers appear
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Sheet').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Play').callback();
+  const playNodes = getLastPanel();
+  const powersSec = playNodes.find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.play.powers');
+  assert.ok(powersSec, 'Expected Powers section on Play tab');
+  const dawnRow = powersSec.content.find((r) => JSON.stringify(r).includes('Dawn Blessing'));
+  assert.ok(dawnRow, 'Expected Dawn Blessing row');
+  await dawnRow.content.find((c) => c.type === 'button' && c.text === 'Use').callback();
+
+  let nodes = getLastPanel();
+  assert.ok(nodes.length <= 120, `Target picker exceeded 120 nodes: ${nodes.length}`);
+  const getPickerNodes = (all) => {
+    const box = all.find((n) => n.type === 'container' && Array.isArray(n.content) && n.content.some((c) => c.type === 'text' && String(c.text).startsWith('Target · ')));
+    return box ? collectUiNodes(box) : [];
+  };
+  let pickerNodes = getPickerNodes(nodes);
+  assert.ok(pickerNodes.some((n) => n.type === 'text' && String(n.text).includes('Target · Dawn Blessing')));
+  assert.ok(pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith(pc.name.slice(0, 12))), 'Allies list should show PC');
+  assert.ok(pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Alden')), 'Allies list should show Companion');
+  assert.ok(!pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Raider')), 'Allies list must NOT show Raider');
+
+  // Switch target list to Enemies -> Raider appears -> click Raider -> heals Raider!
+  await pickerNodes.find((n) => n.type === 'button' && String(n.text).startsWith('Enemies')).callback();
+  pickerNodes = getPickerNodes(getLastPanel());
+  const raiderBtn = pickerNodes.find((n) => n.type === 'button' && String(n.text).startsWith('Raider'));
+  assert.ok(raiderBtn, 'Enemies list should reveal Raider for Dawn Blessing');
+  await raiderBtn.callback();
+  assert.ok(raider.res.hp > raiderHpBefore, `Dawn Blessing should heal Raider across lists (${raiderHpBefore} -> ${raider.res.hp})`);
+
+  // 2. Arcane Lance defaults to Enemies, hides Self (blockedLists: ['self']), rejects self-cast
+  const arcaneRow = getLastPanel().find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.play.powers')
+    .content.find((r) => JSON.stringify(r).includes('Arcane Lance'));
+  await arcaneRow.content.find((c) => c.type === 'button' && c.text === 'Use').callback();
+  nodes = getLastPanel();
+  pickerNodes = getPickerNodes(nodes);
+  assert.ok(nodes.length <= 120, `Target picker (Arcane Lance) exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Raider')), 'Arcane Lance must default to Enemies');
+  assert.ok(!pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Self (')), 'Arcane Lance must hide Self list');
+  await pickerNodes.find((n) => n.type === 'button' && n.text === 'Cancel').callback();
+  const selfLance = usePowerAction(loaded.compiled, st, pc.id, 'arcane_lance', 'cast', { targetId: pc.id, rng: createRng(1) });
+  assert.equal(selfLance.ok, false, 'Engine must reject Arcane Lance targeting self');
+
+  // 3. Composure Shield (onlyPreferredTargets: true) shows ONLY Allies list and rejects targeting Raider
+  const shieldRow = getLastPanel().find((n) => n.type === 'collapsibleSection' && n.storageKey === 'ui.play.powers')
+    .content.find((r) => JSON.stringify(r).includes('Composure Shield'));
+  await shieldRow.content.find((c) => c.type === 'button' && c.text === 'Use').callback();
+  pickerNodes = getPickerNodes(getLastPanel());
+  assert.ok(pickerNodes.some((n) => n.type === 'text' && String(n.text).includes('Target list: Allies only')));
+  assert.ok(!pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Enemies')), 'onlyPreferredTargets must hide Enemies list button');
+  assert.ok(!pickerNodes.some((n) => n.type === 'button' && String(n.text).startsWith('Neutrals')), 'onlyPreferredTargets must hide Neutrals list button');
+  await pickerNodes.find((n) => n.type === 'button' && n.text === 'Cancel').callback();
+  const enemyShield = usePowerAction(loaded.compiled, st, pc.id, 'composure_shield', 'cast', { targetId: raider.id, rng: createRng(2) });
+  assert.equal(enemyShield.ok, false, 'Engine must reject Composure Shield on hostile Raider');
+
+  // 4. AI targeting: AI Dawn Cleric heals wounded ally (never enemy), hostile healer heals hostile ally, AI Arcanist hits enemy
+  const aiStore = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+  const hero = aiStore.actors[aiStore.activeActorId];
+  hero.res.hp = Math.max(1, hero.resMax.hp - 10);
+  const heroBefore = hero.res.hp;
+
+  const cleric = generateActorFromSpec(
+    loaded.compiled,
+    aiStore,
+    { name: 'Sera', role: 'companion', faction: 'party', age: 25, playerControlled: false, archetype: 'dawn_cleric' },
+    { rng: createRng(103), commit: true, switchTo: false }
+  ).actor;
+  cleric.flags.powers = ['dawn_blessing'];
+  cleric.res.stamina = 10;
+
+  const foe1 = generateActorFromSpec(
+    loaded.compiled,
+    aiStore,
+    { name: 'Cultist', role: 'creature', faction: 'hostile', level: 1, playerControlled: false },
+    { rng: createRng(104), commit: true, switchTo: false }
+  ).actor;
+  foe1.flags.powers = ['dawn_blessing'];
+  foe1.res.stamina = 10;
+
+  const foe2 = generateActorFromSpec(
+    loaded.compiled,
+    aiStore,
+    { name: 'Guard', role: 'creature', faction: 'hostile', level: 1, playerControlled: false },
+    { rng: createRng(105), commit: true, switchTo: false }
+  ).actor;
+  foe2.res.hp = Math.max(1, foe2.resMax.hp - 10);
+  const foe2Before = foe2.res.hp;
+
+  const aiHeal = await runAiTurnAction(loaded.compiled, aiStore, { actorId: cleric.id, actionId: 'ai_dawn_blessing', rng: createRng(5) });
+  assert.equal(aiHeal.ok, true, aiHeal.message);
+  assert.ok(hero.res.hp > heroBefore, `AI cleric must heal wounded ally hero (${heroBefore} -> ${hero.res.hp})`);
+  assert.equal(foe2.res.hp, foe2Before, 'AI cleric must NOT heal hostile foe2');
+
+  const foeHeal = await runAiTurnAction(loaded.compiled, aiStore, { actorId: foe1.id, actionId: 'ai_dawn_blessing', rng: createRng(6) });
+  assert.equal(foeHeal.ok, true, foeHeal.message);
+  assert.ok(foe2.res.hp > foe2Before, `Hostile healer must heal wounded hostile ally (${foe2Before} -> ${foe2.res.hp})`);
+
+  const mage = generateActorFromSpec(
+    loaded.compiled,
+    aiStore,
+    { name: 'Lyss', role: 'companion', faction: 'party', age: 27, playerControlled: false, archetype: 'arcanist' },
+    { rng: createRng(106), commit: true, switchTo: false }
+  ).actor;
+  mage.flags.powers = ['arcane_lance'];
+  mage.res.stamina = 10;
+  const foe1Before = foe1.res.hp;
+  const aiLance = await runAiTurnAction(loaded.compiled, aiStore, { actorId: mage.id, actionId: 'ai_arcane_lance', targetId: foe1.id, rng: createRng(7) });
+  assert.equal(aiLance.ok, true, aiLance.message);
+  assert.ok(foe1.res.hp < foe1Before, `AI Arcanist must damage hostile target with Arcane Lance (${foe1Before} -> ${foe1.res.hp})`);
+});

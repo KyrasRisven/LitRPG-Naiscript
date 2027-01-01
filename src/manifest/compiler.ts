@@ -46,8 +46,12 @@ export function compileRuleset(
     for (const th of r.thresholds || []) precompile(astCache, th.when);
   }
   for (const b of manifest.anatomy?.biometrics || []) precompile(astCache, b.rollOrFormulaExpr);
+  for (const tl of manifest.targeting?.lists || []) {
+    precompile(astCache, tl.when);
+  }
   for (const chk of Object.values(manifest.resolution?.checks || {})) {
     precompile(astCache, chk.totalExpr);
+    precompile(astCache, chk.targeting?.targetWhen);
     for (const v of chk.variables || []) precompile(astCache, v.expr);
     for (const o of chk.outcomes || []) precompile(astCache, o.when);
     for (const so of chk.secondaryOutcomes || []) precompile(astCache, so.when);
@@ -88,9 +92,11 @@ export function compileRuleset(
       precompile(astCache, iDef.combat.overrideTotalExpr);
       precompile(astCache, iDef.combat.bonusResultExpr);
     }
+    precompile(astCache, iDef.targeting?.targetWhen);
     for (const aa of iDef.activeActions || []) {
       precompile(astCache, aa.requiresExpr);
       precompile(astCache, aa.costExpr);
+      precompile(astCache, aa.targeting?.targetWhen);
     }
     for (const tm of iDef.timers || []) {
       precompile(astCache, tm.when);
@@ -105,7 +111,20 @@ export function compileRuleset(
   }
   for (const fDef of Object.values(manifest.facilities || {})) {
     precompile(astCache, fDef.dieModWhen);
+    precompile(astCache, fDef.targeting?.targetWhen);
+    for (const aa of fDef.activeActions || []) {
+      precompile(astCache, aa.targeting?.targetWhen);
+    }
     for (const h of fDef.hooks || []) precompile(astCache, h.when);
+  }
+  for (const pDef of Object.values(manifest.powers || {})) {
+    precompile(astCache, pDef.targeting?.targetWhen);
+    for (const aa of pDef.activeActions || []) {
+      precompile(astCache, aa.targeting?.targetWhen);
+    }
+  }
+  for (const aiAct of manifest.aiTurnActions || []) {
+    precompile(astCache, aiAct.targeting?.targetWhen);
   }
   for (const line of manifest.context?.anLines || []) {
     precompile(astCache, line.expr);

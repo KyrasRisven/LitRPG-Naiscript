@@ -5,7 +5,7 @@ import { getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
 import { uiBox, uiBtn, uiRow, uiSection, uiText, UI_FONT, UI_THEME } from '../primitives.ts';
-import { renderCostumePicker } from './playTab.ts';
+import { renderCostumePicker, renderTargetPicker } from './playTab.ts';
 
 export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, actions: Record<string, any> = {}): any[] {
   const actor = store.actors[store.activeActorId];
@@ -20,7 +20,10 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     ];
   }
   const maxRows = compiled.manifest.ui?.nodeBudget?.maxVisibleListRows ?? LIMITS.maxVisibleListRowsDefault;
-  const out: any[] = [...renderCostumePicker(compiled, store, actions)];
+  const out: any[] = [
+    ...renderTargetPicker(compiled, store, actions),
+    ...renderCostumePicker(compiled, store, actions),
+  ];
 
   // Active Item / Facility Choice Picker
   const pd = store.ui.pendingDecision;

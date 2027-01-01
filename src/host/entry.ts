@@ -1300,6 +1300,11 @@ export async function registerInterpreterHost(
       toast(res.message, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
+    onToggleSheetSkills: async () => {
+      store.ui.sheetSkillsExpanded = !store.ui.sheetSkillsExpanded;
+      store.stateRev++;
+      await commitMutation(false);
+    },
     onStartTurns: async () => {
       const res = await runSlashCommand(compiled, store, '/turn start', { readShard, onSelectManifest: actions.onSelectManifest });
       appendLog(store, res.message);
@@ -1563,13 +1568,43 @@ export async function registerInterpreterHost(
       store.ui.pendingDecision = null;
       const choice = value !== undefined ? { [pd.choiceKey]: value } : undefined;
       const res = pd.isPower
-        ? usePowerAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice })
+        ? usePowerAction(compiled, store, pd.actorId, pd.key, pd.actionId, { targetId: pd.targetId, choice })
         : pd.isFacility
-          ? useFacilityAction(compiled, store, pd.actorId, pd.key, { choice })
-          : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { choice });
+          ? useFacilityAction(compiled, store, pd.actorId, pd.key, { targetId: pd.targetId, choice })
+          : useItemAction(compiled, store, pd.actorId, pd.key, pd.actionId, { targetId: pd.targetId, choice });
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
       await commitMutation(true);
+    },
+    onTargetPickerList: async (listId: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'target_picker') return;
+      pd.activeListId = listId;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onPickActionTarget: async (targetId: string) => {
+      const pd = store.ui.pendingDecision;
+      if (!pd || pd.kind !== 'target_picker') return;
+      store.ui.pendingDecision = null;
+      const started = startItemChoicePicker(compiled, store, pd.actorId, pd.key, {
+        isPower: Boolean(pd.isPower),
+        isFacility: Boolean(pd.isFacility),
+        actionId: pd.actionId,
+        targetId,
+      });
+      if (!started.needsChoice && started.result) {
+        appendLog(store, started.result.message);
+        toast(started.result.message, started.result.ok ? 'info' : 'warning');
+      }
+      await commitMutation(true);
+    },
+    onCancelTargetPicker: async () => {
+      if (store.ui.pendingDecision?.kind === 'target_picker') {
+        store.ui.pendingDecision = null;
+        store.stateRev++;
+        await commitMutation(false);
+      }
     },
     onCancelItemChoice: async () => {
       if (store.ui.pendingDecision?.kind === 'item_choice') {

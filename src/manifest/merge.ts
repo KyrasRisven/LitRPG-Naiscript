@@ -39,8 +39,30 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       out[k] = mergeKeyedArray(out[k] || [], v as any[], k === 'hooks' || k === 'spendActions' || k === 'chargen' || k === 'aiTurnActions' ? 'id' : 'key');
       continue;
     }
+    if (k === 'traits') {
+      const toTraitArr = (raw: any): any[] => {
+        if (!raw) return [];
+        if (Array.isArray(raw)) return raw;
+        if (typeof raw === 'object') {
+          return Object.entries(raw).map(([tk, td]: [string, any]) => ({ key: tk, ...(td || {}) }));
+        }
+        return [];
+      };
+      out[k] = mergeKeyedArray(toTraitArr(out[k]), toTraitArr(v), 'key');
+      continue;
+    }
     if (k === 'modules') {
       out[k] = { ...(out[k] || {}), ...cloneValue(v) };
+      continue;
+    }
+    if (k === 'targeting') {
+      const bt = out.targeting || {};
+      const ot = v as any;
+      out.targeting = {
+        ...bt,
+        ...cloneValue(ot),
+        ...(Array.isArray(ot.lists) ? { lists: mergeKeyedArray(bt.lists || [], ot.lists, 'id') } : {}),
+      };
       continue;
     }
     if (
@@ -131,7 +153,22 @@ function mergeManifestPair(base: RulesetManifest, overlay: Partial<RulesetManife
       continue;
     }
     if (k === 'ui') {
-      out.ui = { ...(out.ui || {}), ...cloneValue(v) };
+      const bu = out.ui || {};
+      const ou = v as any;
+      out.ui = {
+        ...bu,
+        ...cloneValue(ou),
+        ...(ou.sheet
+          ? {
+              sheet: {
+                ...(bu.sheet || {}),
+                ...cloneValue(ou.sheet),
+                ...(ou.sheet.nameInput ? { nameInput: { ...(bu.sheet?.nameInput || {}), ...cloneValue(ou.sheet.nameInput) } } : {}),
+                ...(ou.sheet.skills ? { skills: { ...(bu.sheet?.skills || {}), ...cloneValue(ou.sheet.skills) } } : {}),
+              },
+            }
+          : {}),
+      };
       continue;
     }
     if (k === 'resolution') {

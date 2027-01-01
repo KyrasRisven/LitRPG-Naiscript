@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.16` · **Schema:** `v23` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.19` · **Schema:** `v24` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -152,7 +152,7 @@
 | `runic_alchemist` | Runic Alchemist | `wits`, `vigor` | `lore`, `endurance`, `perception` | `alchemist_bandolier`, `brigandine_coat`, `dryad_pollen_vial`, `ward_talisman` | Lv.1 **Volatile Flask**, Lv.3 **Clarifying Tincture**, Lv.5 **Counter-Signal**, Lv.7 **Mode Override** |
 | `court_minstrel` | Court Minstrel | `allure`, `resolve` | `persuasion`, `seduction`, `insight` | `gilded_lute`, `silk_cape`, `charm_fan` | Lv.1 **Velvet Ballad**, Lv.3 **Captivating Chorus**, Lv.5 **Leverage Call**, Lv.7 **Velvet Command** |
 
-### Powers & Perks (56)
+### Powers & Perks (58)
 
 | Key | Name | Mods | Summary |
 | --- | --- | --- | --- |
@@ -160,11 +160,13 @@
 | `bulwark_challenge` | Bulwark Challenge | evasion +1 | Stand unyielding in front of allies (+1 evasion while armored). |
 | `arcane_lance` | Arcane Lance | — | Shape focused force along your runic staff to pierce heavy armor wear. |
 | `telekinetic_bind` | Telekinetic Bind | — | Project unseen bands to slow or pin an opponent from across the room. |
+| `read_tells` | Read Tells | poise +1 | Spot micro-expressions and arcane tells before an opponent commits (+1 poise). |
 | `velvet_flourish` | Velvet Flourish | magnetism +1 | Graceful bladework designed to shift outer clasps as cleanly as it draws steel (+1 magnetism). |
 | `siren_riposte` | Siren Riposte | — | Turn an enemy miss into a flustering counter-remark that erodes composure. |
 | `briar_snare` | Briar Snare | — | Use terrain, vines, or cordage to catch retreating targets off balance. |
 | `shadow_veil` | Shadow Veil | — | Blend naturally into dim forest canopies and lantern-lit alleyways. |
 | `dawn_blessing` | Dawn Blessing | poise +1 | Invoke warm sanctuary light to steady allies and guard resolve (+1 poise). |
+| `composure_shield` | Composure Shield | — | 2 sta: restore 1d6 + mod.resolve composure to an ally (preferred targets only). |
 | `soothing_hymn` | Soothing Hymn | — | Quietly chant a calming liturgy that cools rising heat (1.15x arousal decay). |
 | `cutpurse_feint` | Cutpurse Feint | tempo +1 | Dart inside an opponent's reach to lift keys, unfasten buckles, or strike first (+1 tempo). |
 | `smoke_slip` | Smoke Slip | evasion +1 | Vanish into shadows and alley corners with fluid evasiveness (+1 evasion). |

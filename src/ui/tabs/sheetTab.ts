@@ -17,6 +17,7 @@ import { getChargenStepOptions } from '../../engine/chargen.ts';
 import { computeSkillMod } from '../../engine/tracksSocial.ts';
 import { resolveSettingsMap } from '../../engine/settings.ts';
 import { evalExpr } from '../../expr/evaluator.ts';
+import { formatEffectSummary, getPowerDef, getTraitDef } from '../../manifest/itemEffects.ts';
 import {
   formatProfileFieldVal,
   getActorClassFeatures,
@@ -699,13 +700,10 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     !actor.playerControlled && typeof f.aiBehaviorHint === 'string' && f.aiBehaviorHint.trim()
       ? f.aiBehaviorHint.trim()
       : '';
-  if (actor.traits.length > 0 || flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
+  if (flagSummary.length > 0 || behaviorText || hasBehaviorPool || (nameRow && namePlacement === 'profile')) {
     const detailLines: any[] = [];
     if (nameRow && namePlacement === 'profile') {
       detailLines.push(nameRow);
-    }
-    if (actor.traits.length > 0) {
-      detailLines.push(uiText(`Traits: ${actor.traits.slice(0, 6).join(', ')}`, { fontSize: UI_FONT.base }));
     }
     for (const line of flagSummary.slice(0, 10)) {
       detailLines.push(uiText(line, { fontSize: UI_FONT.base }));
@@ -725,6 +723,116 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
       );
     }
     out.push(uiSection('Profile', detailLines, 'ui.sheet.profile', false));
+  }
+
+  const sheetEvalCtx = {
+    actor,
+    self: actor,
+    attr: computed.attr,
+    mod: computed.mod,
+    derived: computed.derived,
+    res: actor.res,
+    resMax: actor.resMax,
+    cond: actor.conditions,
+    flags: actor.flags || {},
+    stage: store.stage,
+    world: store.world,
+    settings: resolveSettingsMap(compiled, store),
+  };
+
+  const seenTraitKeys = new Set<string>();
+  const traitEntries: Array<{ name: string; line: string }> = [];
+  for (const rawTrait of actor.traits || []) {
+    const raw = String(rawTrait || '').trim();
+    if (!raw) continue;
+    const pDef = getPowerDef(compiled, raw);
+    const tDef = getTraitDef(compiled, raw);
+    const name = pDef?.name || tDef?.name || raw;
+    const norm = name.toLowerCase();
+    const rawNorm = raw.toLowerCase();
+    if (seenTraitKeys.has(norm) || seenTraitKeys.has(rawNorm)) continue;
+    seenTraitKeys.add(norm);
+    seenTraitKeys.add(rawNorm);
+    if (pDef?.key) seenTraitKeys.add(pDef.key.toLowerCase());
+    if (tDef?.key) seenTraitKeys.add(tDef.key.toLowerCase());
+    const effect = formatEffectSummary(compiled, pDef, tDef);
+    traitEntries.push({ name, line: effect ? `• ${name} — ${effect}` : `• ${name}` });
+  }
+  if (traitEntries.length > 0) {
+    const rows = traitEntries.slice(0, 6).map((e) => uiText(e.line, { fontSize: UI_FONT.base }));
+    if (traitEntries.length > 6) {
+      rows.push(
+        uiText(`+${traitEntries.length - 6} more: ${traitEntries.slice(6).map((e) => e.name).join(', ')}`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.8',
+        })
+      );
+    }
+    out.push(uiSection(`Traits (${traitEntries.length})`, rows, 'ui.sheet.traits', false));
+  }
+
+  const seenFeatureKeys = new Set<string>();
+  const featureEntries: Array<{ name: string; line: string }> = [];
+  const lvlLabel = compiled.manifest.progression?.levelLabel || 'Lv.';
+  for (const feat of getActorClassFeatures(compiled, actor)) {
+    const pDef = getPowerDef(compiled, feat.key) || getPowerDef(compiled, feat.label);
+    const effect = formatEffectSummary(compiled, pDef, undefined, feat.summary);
+    const lvlTag = `${lvlLabel}${feat.level}`;
+    seenFeatureKeys.add(feat.key.toLowerCase());
+    seenFeatureKeys.add(feat.label.toLowerCase());
+    if (pDef?.key) seenFeatureKeys.add(pDef.key.toLowerCase());
+    if (pDef?.name) seenFeatureKeys.add(pDef.name.toLowerCase());
+    featureEntries.push({
+      name: feat.label,
+      line: effect ? `• ${feat.label} (${lvlTag}) — ${effect}` : `• ${feat.label} (${lvlTag})`,
+    });
+  }
+  const rawPowers = actor.flags?.powers;
+  const powerList = Array.isArray(rawPowers)
+    ? rawPowers
+    : typeof rawPowers === 'string' && rawPowers.trim()
+      ? [rawPowers.trim()]
+      : [];
+  for (const rawPower of powerList) {
+    const raw = String(rawPower || '').trim();
+    if (!raw) continue;
+    const pDef = getPowerDef(compiled, raw);
+    const name = pDef?.name || raw;
+    const rawNorm = raw.toLowerCase();
+    const nameNorm = name.toLowerCase();
+    const keyNorm = pDef?.key?.toLowerCase();
+    if (
+      seenTraitKeys.has(rawNorm) ||
+      seenTraitKeys.has(nameNorm) ||
+      (keyNorm && seenTraitKeys.has(keyNorm)) ||
+      seenFeatureKeys.has(rawNorm) ||
+      seenFeatureKeys.has(nameNorm) ||
+      (keyNorm && seenFeatureKeys.has(keyNorm))
+    ) {
+      continue;
+    }
+    seenFeatureKeys.add(rawNorm);
+    seenFeatureKeys.add(nameNorm);
+    if (keyNorm) seenFeatureKeys.add(keyNorm);
+    const isInactive = Boolean(pDef?.disabledWhen && evalExpr(pDef.disabledWhen, sheetEvalCtx).value);
+    const inactiveTag = isInactive ? ' (inactive)' : '';
+    const effect = formatEffectSummary(compiled, pDef);
+    featureEntries.push({
+      name,
+      line: effect ? `• ${name}${inactiveTag} — ${effect}` : `• ${name}${inactiveTag}`,
+    });
+  }
+  if (featureEntries.length > 0) {
+    const rows = featureEntries.slice(0, 6).map((e) => uiText(e.line, { fontSize: UI_FONT.base }));
+    if (featureEntries.length > 6) {
+      rows.push(
+        uiText(`+${featureEntries.length - 6} more: ${featureEntries.slice(6).map((e) => e.name).join(', ')}`, {
+          fontSize: UI_FONT.xs,
+          opacity: '0.8',
+        })
+      );
+    }
+    out.push(uiSection(`Features (${featureEntries.length})`, rows, 'ui.sheet.features', false));
   }
 
   const appearance = buildCharacterAppearance(compiled, store, { actorId: actor.id });
@@ -760,28 +868,66 @@ export function renderSheetTab(compiled: CompiledRuleset, store: StoreState, act
     out.push(uiSection(`Appearance & ${imgLabel}`, appLines, 'ui.sheet.appearance', true));
   }
 
-  const classFeatures = getActorClassFeatures(compiled, actor);
-  if (classFeatures.length > 0) {
-    out.push(
-      uiSection(
-        'Features',
-        classFeatures.slice(0, 6).map((feat) => uiText(`• ${feat.label} (${compiled.manifest.progression?.levelLabel || 'Lv.'}${feat.level})`, { fontSize: UI_FONT.base })),
-        'ui.sheet.features',
-        true
-      )
-    );
-  }
-
-  const skills = Object.values(compiled.manifest.skills?.skills || {}).slice(0, 6);
-  if (skills.length > 0) {
-    out.push(
-      uiSection(
-        'Skills',
-        skills.map((s) => uiText(`${s.label}: ${computeSkillMod(compiled, store, actor.id, s.key)}`, { fontSize: UI_FONT.body })),
-        'ui.sheet.skills',
-        true
-      )
-    );
+  const allSkills = Object.values(compiled.manifest.skills?.skills || {}).map((s) => ({
+    key: s.key,
+    label: s.label,
+    mod: computeSkillMod(compiled, store, actor.id, s.key),
+    pts: actor.skillState?.[s.key]?.pts ?? 0,
+  }));
+  if (allSkills.length > 0) {
+    const skillsCfg = compiled.manifest.ui?.sheet?.skills;
+    const topCount = Math.max(1, Math.trunc(skillsCfg?.topCount ?? (skillsCfg ? 3 : 6)));
+    const sortByMod = skillsCfg?.sortByMod ?? Boolean(skillsCfg);
+    if (sortByMod) {
+      allSkills.sort((a, b) => b.mod - a.mod || b.pts - a.pts || a.label.localeCompare(b.label));
+    }
+    const allowExpandAll = (skillsCfg?.allowExpandAll ?? Boolean(skillsCfg)) && allSkills.length > topCount;
+    const isExpanded = allowExpandAll && Boolean(store.ui?.sheetSkillsExpanded);
+    const fmtMod = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+    const skillRows: any[] = [];
+    if (isExpanded) {
+      skillRows.push(
+        uiText(allSkills.map((s) => `${s.label} ${fmtMod(s.mod)}`).join(' · '), { fontSize: UI_FONT.sm })
+      );
+      skillRows.push(
+        uiRow(
+          [
+            uiBtn(skillsCfg?.collapseLabel || `Top ${topCount} Skills`, () => actions.onToggleSheetSkills?.(), {
+              ...UI_THEME.secondaryBtn,
+              fontSize: UI_FONT.xs,
+              padding: '2px 5px',
+            }),
+          ],
+          { marginTop: '3px' }
+        )
+      );
+    } else {
+      for (const s of allSkills.slice(0, topCount)) {
+        skillRows.push(uiText(`${s.label}: ${fmtMod(s.mod)}`, { fontSize: UI_FONT.body }));
+      }
+      if (allowExpandAll) {
+        skillRows.push(
+          uiRow(
+            [
+              uiBtn(
+                skillsCfg?.expandLabel || `Show All Skills (${allSkills.length})`,
+                () => actions.onToggleSheetSkills?.(),
+                {
+                  ...UI_THEME.secondaryBtn,
+                  fontSize: UI_FONT.xs,
+                  padding: '2px 5px',
+                }
+              ),
+            ],
+            { marginTop: '3px' }
+          )
+        );
+      }
+    }
+    const skillsTitle = allowExpandAll
+      ? (isExpanded ? `Skills (${allSkills.length})` : `Skills (Top ${topCount}/${allSkills.length})`)
+      : 'Skills';
+    out.push(uiSection(skillsTitle, skillRows, 'ui.sheet.skills', true));
   }
 
   if (view.inSceneRelations.length > 0) {

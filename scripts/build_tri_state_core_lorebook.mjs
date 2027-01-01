@@ -46,10 +46,10 @@ const ALL_CAPABILITIES = [
 const SKILL_CURVE_EXPR = 'val >= 2 ? (floor((actor.level - 1) / 4) + 4) : (val >= 1 ? (floor((actor.level - 1) / 4) + 2) : 0)';
 
 const TRI_STATE_CORE_MANIFEST = {
-  schemaVersion: 23,
+  schemaVersion: 24,
   id: 'tri_state_core',
   name: 'Tri-State LitRPG Core',
-  version: '1.0.21',
+  version: '1.0.23',
   description:
     'Genre-agnostic Combat / Social / Intimate LitRPG core ruleset designed for NovelAI. Features 6 cross-pillar attributes, 5 derived stats + mastery, 4 dynamic pools with Composure Shield, 12 skills, 12 canonical capabilities, 5-layer occlusion gear & GarmentState, modular restraints & active/timed toys, cross-state disposition contests, and achievement-driven perks & evolutions.',
   lorebookModeDefault: 'overwrite',
@@ -2432,6 +2432,15 @@ const TRI_STATE_CORE_MANIFEST = {
     timeTickOnWthMinutes: true,
     exposeWthWeatherAndDate: true,
   },
+  targeting: {
+    defaultListId: 'enemy',
+    lists: [
+      { id: 'ally', label: 'Allies', roles: ['pc', 'companion'], factionRelation: 'ally', includeSelf: true },
+      { id: 'enemy', label: 'Enemies', factionRelation: 'enemy', includeSelf: false },
+      { id: 'neutral', label: 'Neutrals', factionRelation: 'neutral', includeSelf: false },
+      { id: 'self', label: 'Self', factionRelation: 'self', includeSelf: true },
+    ],
+  },
   ui: {
     panelTitle: 'Tri-State LitRPG',
     actorSwitcher: true,
@@ -2528,6 +2537,13 @@ const TRI_STATE_CORE_MANIFEST = {
       { id: 'qa_safe', label: 'Safe', command: '/safeword', targetKind: 'safety', targetId: 'safetyOverride' },
     ],
     nodeBudget: { maxVisibleListRows: 10, maxLogEntries: 3 },
+    sheet: {
+      skills: {
+        topCount: 3,
+        sortByMod: true,
+        allowExpandAll: true,
+      },
+    },
     profileFields: [
       { key: 'roleTemplateLabel', label: 'Template', exposeToMemory: false },
       { key: 'speciesLabel', label: 'Species', exposeToMemory: false },

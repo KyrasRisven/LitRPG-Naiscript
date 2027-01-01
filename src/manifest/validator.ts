@@ -166,6 +166,65 @@ export function validateManifest(
       }
     }
   };
+  const validTargetModes = new Set(['self', 'single', 'any', 'none']);
+  const validFactionRels = new Set(['self', 'ally', 'enemy', 'neutral', 'any']);
+  const targetingListIds = new Set<string>();
+  if (m.targeting !== undefined) {
+    if (!m.targeting || typeof m.targeting !== 'object' || Array.isArray(m.targeting)) {
+      errors.push('targeting must be an object.');
+    } else {
+      for (let i = 0; i < (m.targeting.lists || []).length; i++) {
+        const tl = m.targeting.lists![i];
+        if (!tl || typeof tl.id !== 'string' || !tl.id.trim()) {
+          errors.push(`targeting.lists[${i}].id must be a non-empty string.`);
+          continue;
+        }
+        if (typeof tl.label !== 'string' || !tl.label.trim()) {
+          errors.push(`targeting.lists[${i}].label must be a non-empty string.`);
+        }
+        if (tl.factionRelation !== undefined && !validFactionRels.has(tl.factionRelation)) {
+          errors.push(`targeting.lists.${tl.id}.factionRelation '${tl.factionRelation}' is invalid.`);
+        }
+        checkAst(`targeting.lists.${tl.id}.when`, tl.when);
+        targetingListIds.add(tl.id);
+      }
+      if (m.targeting.defaultListId && targetingListIds.size > 0 && !targetingListIds.has(m.targeting.defaultListId)) {
+        errors.push(`targeting.defaultListId '${m.targeting.defaultListId}' does not match any targeting.lists id.`);
+      }
+    }
+  }
+  const validateActionTargeting = (owner: string, t: any) => {
+    if (t === undefined) return;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) {
+      errors.push(`${owner}.targeting must be an object.`);
+      return;
+    }
+    if (!validTargetModes.has(t.mode)) {
+      errors.push(`${owner}.targeting.mode '${t.mode}' must be 'self', 'single', 'any', or 'none'.`);
+    }
+    if (t.preferredFaction !== undefined && !validFactionRels.has(t.preferredFaction)) {
+      errors.push(`${owner}.targeting.preferredFaction '${t.preferredFaction}' is invalid.`);
+    }
+    if (t.onlyPreferredTargets !== undefined && typeof t.onlyPreferredTargets !== 'boolean') {
+      errors.push(`${owner}.targeting.onlyPreferredTargets must be a boolean.`);
+    }
+    if (t.includeSelf !== undefined && typeof t.includeSelf !== 'boolean') {
+      errors.push(`${owner}.targeting.includeSelf must be a boolean.`);
+    }
+    checkAst(`${owner}.targeting.targetWhen`, t.targetWhen);
+    if (targetingListIds.size > 0) {
+      if (t.preferredList && !targetingListIds.has(t.preferredList)) {
+        errors.push(`${owner}.targeting.preferredList '${t.preferredList}' does not match any targeting.lists id.`);
+      }
+      if (Array.isArray(t.blockedLists)) {
+        for (const bl of t.blockedLists) {
+          if (!targetingListIds.has(bl)) {
+            errors.push(`${owner}.targeting.blockedLists references unknown list '${bl}'.`);
+          }
+        }
+      }
+    }
+  };
   const validateItemOrFacilityDef = (owner: string, def: any) => {
     checkAst(`${owner}.dieModWhen`, def.dieModWhen);
     checkAst(`${owner}.stressCapExpr`, def.stressCapExpr);
@@ -186,9 +245,11 @@ export function validateManifest(
       checkAst(`${owner}.combat.overrideTotalExpr`, def.combat.overrideTotalExpr);
       checkAst(`${owner}.combat.bonusResultExpr`, def.combat.bonusResultExpr);
     }
+    validateActionTargeting(owner, def.targeting);
     for (const aa of def.activeActions || []) {
       checkAst(`${owner}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
+      validateActionTargeting(`${owner}.action.${aa.id}`, aa.targeting);
       validateChoices(`${owner}.action.${aa.id}`, aa.choices);
     }
     const modeIds = new Set<string>();
@@ -440,6 +501,7 @@ export function validateManifest(
     validateAppearanceDef(`power.${pKey}.appearance`, pDef.appearance);
   }
   for (const [ck, cDef] of Object.entries(m.resolution?.checks || {})) {
+    validateActionTargeting(`check.${ck}`, (cDef as any).targeting);
     for (const cm of cDef.modifiers || []) {
       checkAst(`check.${ck}.modifier.${cm.id}.when`, cm.when);
       checkAst(`check.${ck}.modifier.${cm.id}.dieModExpr`, cm.dieModExpr);
@@ -782,13 +844,14 @@ export function validateManifest(
       errors.push(`aiTurnActions[${i}].id is required.`);
       continue;
     }
-    if (!['check', 'spend', 'table', 'item', 'narrative'].includes(act.kind)) {
-      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', or 'narrative'.`);
+    if (!['check', 'spend', 'table', 'item', 'power', 'narrative'].includes(act.kind)) {
+      errors.push(`aiTurnActions.${act.id}.kind must be 'check', 'spend', 'table', 'item', 'power', or 'narrative'.`);
     }
     checkAst(`aiTurnActions.${act.id}.when`, act.when);
     checkAst(`aiTurnActions.${act.id}.weightExpr`, act.weightExpr);
     checkAst(`aiTurnActions.${act.id}.dcExpr`, act.dcExpr);
     checkAst(`aiTurnActions.${act.id}.targetWhen`, act.targetWhen);
+    validateActionTargeting(`aiTurnActions.${act.id}`, act.targeting);
     if (act.kind === 'check' && act.checkId && aiCheckIds.size > 0 && !aiCheckIds.has(act.checkId)) {
       errors.push(`aiTurnActions.${act.id}.checkId references unknown check '${act.checkId}'.`);
     }
@@ -800,6 +863,9 @@ export function validateManifest(
     }
     if (act.kind === 'item' && act.itemKey && aiItemKeys.size > 0 && !aiItemKeys.has(act.itemKey)) {
       errors.push(`aiTurnActions.${act.id}.itemKey references unknown item '${act.itemKey}'.`);
+    }
+    if (act.kind === 'power' && (!act.powerKey || typeof act.powerKey !== 'string' || !act.powerKey.trim())) {
+      errors.push(`aiTurnActions.${act.id}.powerKey is required when kind is 'power'.`);
     }
     if (act.onOutcomeActions && typeof act.onOutcomeActions === 'object') {
       for (const [outKey, outActs] of Object.entries(act.onOutcomeActions)) {
@@ -835,6 +901,21 @@ export function validateManifest(
     !['top', 'header', 'after_stats', 'profile'].includes(sheetNameInput.placement)
   ) {
     errors.push(`Invalid ui.sheet.nameInput.placement: '${sheetNameInput.placement}'.`);
+  }
+  const sheetSkills = m.ui?.sheet?.skills;
+  if (sheetSkills !== undefined) {
+    if (
+      sheetSkills.topCount !== undefined &&
+      (!Number.isInteger(sheetSkills.topCount) || sheetSkills.topCount < 1)
+    ) {
+      errors.push(`ui.sheet.skills.topCount must be an integer >= 1 (got '${sheetSkills.topCount}').`);
+    }
+    if (sheetSkills.sortByMod !== undefined && typeof sheetSkills.sortByMod !== 'boolean') {
+      errors.push('ui.sheet.skills.sortByMod must be a boolean.');
+    }
+    if (sheetSkills.allowExpandAll !== undefined && typeof sheetSkills.allowExpandAll !== 'boolean') {
+      errors.push('ui.sheet.skills.allowExpandAll must be a boolean.');
+    }
   }
 
   for (const st of m.chargen || []) {

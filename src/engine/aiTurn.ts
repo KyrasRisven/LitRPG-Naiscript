@@ -9,15 +9,16 @@ import type {
   StoreState,
 } from '../core/types.ts';
 import { evalExpr, rollDiceChannel } from '../expr/evaluator.ts';
-import { getItemDef } from '../manifest/itemEffects.ts';
+import { getActiveActorPowerDefs, getItemDef, getPowerDef } from '../manifest/itemEffects.ts';
 import { getEffectiveAttributes } from '../manifest/rolesClasses.ts';
 import { renderPromptTemplate, resolveAiPrompt } from '../narrative/prompts.ts';
 import { getActorComputed } from '../state/cache.ts';
 import { computeSlotGroupPenalties } from './bodyGear.ts';
 import { executeHookActions, resolveRollTableId } from './hooks.ts';
-import { useItemAction } from './itemsFacilities.ts';
+import { useItemAction, usePowerAction } from './itemsFacilities.ts';
 import { runCheck } from './resolution.ts';
 import { rollTable } from './tablesDecks.ts';
+import { getAiEligibleTargets, resolveActionTargeting } from './targeting.ts';
 import { applyResourceDelta, executeSpendAction } from './transactions.ts';
 
 function aiTurnExtractBalancedJson(raw: string): string | null {
@@ -72,7 +73,31 @@ function aiTurnBuildEvalCtx(compiled: CompiledRuleset, store: StoreState, actor:
   };
 }
 
-function aiTurnActionIsTargeted(def: AiTurnActionDef, checkDef?: any): boolean {
+function resolveAiActionTargeting(compiled: CompiledRuleset, def: AiTurnActionDef) {
+  if (def.targeting) return def.targeting;
+  if (def.kind === 'power' && def.powerKey) {
+    const pDef = getPowerDef(compiled, def.powerKey);
+    const aa = def.powerActionId
+      ? pDef?.activeActions?.find((a) => a.id === def.powerActionId)
+      : pDef?.activeActions?.[0];
+    return resolveActionTargeting(compiled, pDef, aa);
+  }
+  if (def.kind === 'item' && def.itemKey) {
+    const iDef = getItemDef(compiled, def.itemKey);
+    const aa = def.itemActionId
+      ? iDef?.activeActions?.find((a) => a.id === def.itemActionId)
+      : iDef?.activeActions?.[0];
+    return resolveActionTargeting(compiled, iDef, aa);
+  }
+  if (def.kind === 'check' && def.checkId) {
+    return compiled.manifest.resolution?.checks?.[def.checkId]?.targeting;
+  }
+  return undefined;
+}
+
+function aiTurnActionIsTargeted(compiled: CompiledRuleset, def: AiTurnActionDef, checkDef?: any): boolean {
+  const t = resolveAiActionTargeting(compiled, def);
+  if (t && (t.mode === 'single' || t.mode === 'any')) return true;
   return (
     checkDef?.mode === 'opposed' ||
     checkDef?.mode === 'attack_vs_derived' ||
@@ -116,22 +141,68 @@ function aiTurnEligibleTargets(
   def: AiTurnActionDef,
   rng: Rng = createRng()
 ): ActorRuntimeState[] {
-  let pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
-  if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
-    pool = pool.filter((a) => def.targetRoles!.includes(a.role));
-  }
-  if (def.targetFaction === 'enemy') {
-    if (isNeutralFaction(actor.faction)) return [];
-    if (actor.faction) {
-      pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+  const targeting = resolveAiActionTargeting(compiled, def);
+  let pool: ActorRuntimeState[];
+  if (targeting) {
+    pool = getAiEligibleTargets(compiled, store, actor, targeting, rng);
+  } else {
+    pool = Object.values(store.actors).filter((a) => a.id !== actor.id && a.inScene);
+    if (Array.isArray(def.targetRoles) && def.targetRoles.length > 0) {
+      pool = pool.filter((a) => def.targetRoles!.includes(a.role));
     }
-  } else if (def.targetFaction === 'ally' && actor.faction) {
-    pool = pool.filter((a) => a.faction === actor.faction);
+    if (def.targetFaction === 'enemy') {
+      if (isNeutralFaction(actor.faction)) return [];
+      if (actor.faction) {
+        pool = pool.filter((a) => Boolean(a.faction) && !isNeutralFaction(a.faction) && a.faction !== actor.faction);
+      }
+    } else if (def.targetFaction === 'ally' && actor.faction) {
+      pool = pool.filter((a) => a.faction === actor.faction);
+    }
   }
   if (def.targetWhen) {
     pool = pool.filter((a) => Boolean(evalExpr(def.targetWhen!, aiTurnBuildEvalCtx(compiled, store, a), { rng }).value));
   }
   return pool;
+}
+
+function aiTurnActorHasUsablePower(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actor: ActorRuntimeState,
+  powerKey: string,
+  powerActionId?: string,
+  rng: Rng = createRng()
+): { usable: boolean; label: string } {
+  const def = getPowerDef(compiled, powerKey);
+  if (!def || !Array.isArray(def.activeActions) || def.activeActions.length === 0) {
+    return { usable: false, label: powerKey };
+  }
+  const active = getActiveActorPowerDefs(compiled, store, actor);
+  if (!active.some((p) => p.key === def.key)) {
+    return { usable: false, label: def.name };
+  }
+  const aa = powerActionId ? def.activeActions.find((a) => a.id === powerActionId) : def.activeActions[0];
+  if (!aa) return { usable: false, label: def.name };
+  const chargeKey = `${def.key}:${aa.id}`;
+  const maxCharges = aa.charges ?? (aa as any).usesPerSession;
+  if (typeof maxCharges === 'number' && (actor.itemCharges?.[chargeKey] ?? 0) >= maxCharges) {
+    return { usable: false, label: def.name };
+  }
+  if (aa.cooldownMinutes && (actor.itemCooldowns?.[chargeKey] ?? 0) > store.world.timeMinutes) {
+    return { usable: false, label: def.name };
+  }
+  const evalCtx = aiTurnBuildEvalCtx(compiled, store, actor);
+  if (aa.requiresExpr && !evalExpr(aa.requiresExpr, evalCtx, { rng }).value) {
+    return { usable: false, label: def.name };
+  }
+  if (aa.costResource && aa.costExpr) {
+    const rDef = compiled.manifest.resources.find((r) => r.key === aa.costResource);
+    const cost = Math.max(0, Math.floor(Number(evalExpr(aa.costExpr, evalCtx, { rng }).value ?? 0)));
+    if (rDef && rDef.min !== null && (actor.res[aa.costResource] ?? 0) - cost < rDef.min) {
+      return { usable: false, label: def.name };
+    }
+  }
+  return { usable: true, label: def.name };
 }
 
 function aiTurnActorHasUsableItem(
@@ -246,7 +317,7 @@ export function getEligibleAiTurnActions(
     if (def.kind === 'check') {
       const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
       if (!checkDef) continue;
-      if (aiTurnActionIsTargeted(def, checkDef) && (def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+      if (aiTurnActionIsTargeted(compiled, def, checkDef) && (resolveAiActionTargeting(compiled, def) || def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
         if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
       }
     } else if (def.kind === 'spend') {
@@ -263,8 +334,13 @@ export function getEligibleAiTurnActions(
     } else if (def.kind === 'item') {
       if (!def.itemKey) continue;
       if (!aiTurnActorHasUsableItem(compiled, store, actor, def.itemKey, def.itemActionId).usable) continue;
+      if (aiTurnActionIsTargeted(compiled, def) && aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
+    } else if (def.kind === 'power') {
+      if (!def.powerKey) continue;
+      if (!aiTurnActorHasUsablePower(compiled, store, actor, def.powerKey, def.powerActionId, rng).usable) continue;
+      if (aiTurnActionIsTargeted(compiled, def) && aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
     } else if (def.kind === 'narrative') {
-      if ((def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
+      if ((resolveAiActionTargeting(compiled, def) || def.targetRoles?.length || def.targetFaction || def.targetWhen)) {
         if (aiTurnEligibleTargets(compiled, store, actor, def, rng).length === 0) continue;
       }
     } else {
@@ -301,7 +377,7 @@ export function buildAiPlannerPrompt(
   const actionLines = eligible.map(({ def }) => {
     const checkDef = def.checkId ? compiled.manifest.resolution?.checks?.[def.checkId] : undefined;
     const attrs = checkDef?.allowedAttrs?.length ? checkDef.allowedAttrs.filter((k) => effAttrs.includes(k)) : effAttrs;
-    const targets = aiTurnActionIsTargeted(def, checkDef)
+    const targets = aiTurnActionIsTargeted(compiled, def, checkDef)
       ? aiTurnEligibleTargets(compiled, store, actor, def).map((a) => a.name)
       : [];
     const parts = [`- ${def.id} (${def.label})`];
@@ -540,7 +616,7 @@ export async function stageAiTurnPlan(
       computed.attr,
       rng
     );
-    const defender = aiTurnActionIsTargeted(chosen, checkDef)
+    const defender = aiTurnActionIsTargeted(compiled, chosen, checkDef)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const defComputed = defender ? getActorComputed(compiled, store, defender.id) : undefined;
@@ -620,7 +696,7 @@ export async function stageAiTurnPlan(
 
   if (chosen.kind === 'item' && chosen.itemKey) {
     const itemInfo = aiTurnActorHasUsableItem(compiled, store, actor, chosen.itemKey, chosen.itemActionId);
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+    const defender = (resolveAiActionTargeting(compiled, chosen) || chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const core = `uses ${itemInfo.label}${defender ? ` on ${defender.name}` : ''}`;
@@ -648,8 +724,38 @@ export async function stageAiTurnPlan(
     return { ok: true, plan, message: cue };
   }
 
+  if (chosen.kind === 'power' && chosen.powerKey) {
+    const powerInfo = aiTurnActorHasUsablePower(compiled, store, actor, chosen.powerKey, chosen.powerActionId, rng);
+    const defender = aiTurnActionIsTargeted(compiled, chosen)
+      ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
+      : undefined;
+    const core = `uses ${powerInfo.label}${defender ? ` on ${defender.name}` : ''}`;
+    const cue = cleanIntent
+      ? `AI Turn (${actor.name}): ${cleanIntent} [${core}]. Narrate this exact action.`
+      : `AI Turn (${actor.name}): ${core}. Narrate this exact action.`;
+    const plan: PendingTurnPlan = {
+      actorId: actor.id,
+      actorName: actor.name,
+      round,
+      actionId: chosen.id,
+      label: chosen.label,
+      kind: 'power',
+      ...(defender ? { targetId: defender.id, targetName: defender.name } : {}),
+      powerKey: chosen.powerKey,
+      ...(chosen.powerActionId ? { powerActionId: chosen.powerActionId } : {}),
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      stagedActions: [],
+      cue,
+      plannedBy,
+    };
+    store.ui.pendingTurnPlan = plan;
+    store.ui.primedCue = cue;
+    store.stateRev++;
+    return { ok: true, plan, message: cue };
+  }
+
   if (chosen.kind === 'narrative') {
-    const defender = (chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
+    const defender = (resolveAiActionTargeting(compiled, chosen) || chosen.targetRoles?.length || chosen.targetFaction || chosen.targetWhen)
       ? aiTurnPickDefender(compiled, store, actor, chosen, rng, opts.targetId)
       : undefined;
     const cue = cleanIntent
@@ -811,6 +917,15 @@ export function commitPendingTurnPlan(
       });
       if (iRes.message) cues.push(iRes.message);
       cues.push(...iRes.cues);
+    }
+
+    if (subPlan.kind === 'power' && subPlan.powerKey) {
+      const pRes = usePowerAction(compiled, store, actor.id, subPlan.powerKey, subPlan.powerActionId, {
+        targetId: subPlan.targetId,
+        rng,
+      });
+      if (pRes.message) cues.push(pRes.message);
+      cues.push(...pRes.cues);
     }
 
     if (subPlan.stagedActions.length > 0) {
