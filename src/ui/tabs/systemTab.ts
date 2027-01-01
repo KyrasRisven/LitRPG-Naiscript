@@ -375,7 +375,7 @@ export function renderSystemTab(compiled: CompiledRuleset, store: StoreState, ac
             uiText(
               pendLb.kind === 'select'
                 ? `⚠ Switch lorebook to ${pendLb.manifestName || pendLb.manifestId}? Current characters and session state will be reset.`
-                : '⚠ Reload Lorebook entries? Current session state will reset.',
+                : 'Reload Lorebook entries? Existing characters and session state will be preserved.',
               { fontSize: UI_FONT.xs }
             ),
             uiRow(

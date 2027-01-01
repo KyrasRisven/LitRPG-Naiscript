@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.104
+version: 0.1.107
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798742472680
+updatedAt: 1798770663607
 ---*/
 
 (function () {
@@ -17,7 +17,7 @@ updatedAt: 1798742472680
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.104';
+const INTERPRETER_VERSION = '0.1.107';
 const MANIFEST_SCHEMA_VERSION = 24;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
@@ -4588,14 +4588,52 @@ function normalizeActorState(
   };
   return actor;
 }
+function reconcileStoreWithCompiled(
+  compiled                 ,
+  store
+)             {
+  const fresh = createInitialStore(compiled, { emptyActors: true });
+  store.rulesetId = compiled.id;
+  store.tracks = { ...fresh.tracks, ...(store.tracks || {}) };
+  store.decks = { ...fresh.decks, ...(store.decks || {}) };
+
+  const actors = store.actors || {};
+  for (const actor of Object.values(actors)) {
+    if (!actor || typeof actor !== 'object') continue;
+    for (const a of getEffectiveAttributes(compiled, actor)) {
+      if (actor.attr[a.key] === undefined) {
+        actor.attr[a.key] = a.defaultValue;
+      }
+    }
+    recalcActorResources(compiled, actor, { resetToStart: false });
+  }
+
+  const actorIds = Object.keys(actors);
+  if (actorIds.length === 0) {
+    store.activeActorId = '';
+  } else if (!actors[store.activeActorId]) {
+    store.activeActorId = actorIds[0];
+  }
+  store.stateRev = (store.stateRev || 0) + 1;
+  return store;
+}
 function deserializeStoreFromStorage(
   compiled                 ,
-  raw
+  raw         ,
+  opts                         = {}
 )                    {
   const parsed = parseRawStorage(raw);
-  if (!parsed || parsed.schemaVersion !== 1 || parsed.rulesetId !== compiled.id) {
+  const parentId = opts.extendsId || compiled.manifest.extends;
+  const isCompatibleRuleset = Boolean(
+    parsed &&
+    parsed.schemaVersion === 1 &&
+    (parsed.rulesetId === compiled.id ||
+      (parentId && parsed.rulesetId === parentId))
+  );
+  if (!parsed || !isCompatibleRuleset) {
     return null;
   }
+  const isExtensionUpgrade = parsed.rulesetId !== compiled.id;
 
   const base = createInitialStore(compiled);
   const rawActors = parsed.actors && typeof parsed.actors === 'object' ? parsed.actors : {};
@@ -4603,7 +4641,16 @@ function deserializeStoreFromStorage(
 
   for (const [id, a] of Object.entries(rawActors)) {
     if (!a || typeof a !== 'object') continue;
-    actors[id] = normalizeActorState(id, a                       );
+    const norm = normalizeActorState(id, a                       );
+    if (isExtensionUpgrade) {
+      for (const attrDef of getEffectiveAttributes(compiled, norm)) {
+        if (norm.attr[attrDef.key] === undefined) {
+          norm.attr[attrDef.key] = attrDef.defaultValue;
+        }
+      }
+      recalcActorResources(compiled, norm, { resetToStart: false });
+    }
+    actors[id] = norm;
   }
 
   // Auto-migrate legacy "(Age <expr>)" archetype labels and backfill missing age flags
@@ -22575,7 +22622,7 @@ function renderSystemTab(compiled                 , store            , actions  
             uiText(
               pendLb.kind === 'select'
                 ? `⚠ Switch lorebook to ${pendLb.manifestName || pendLb.manifestId}? Current characters and session state will be reset.`
-                : '⚠ Reload Lorebook entries? Current session state will reset.',
+                : 'Reload Lorebook entries? Existing characters and session state will be preserved.',
               { fontSize: UI_FONT.xs }
             ),
             uiRow(
@@ -25066,6 +25113,7 @@ async function loadManifestFromLorebook(
     errors: [...errors, ...ovRes.errors, ...(mergedReport.ok ? [] : mergedReport.errors)],
     compiled,
     baseManifest,
+    ...(selected.manifest.extends ? { extendsId: selected.manifest.extends } : {}),
     activeOverlay: mergedReport.ok ? activeOverlay : null,
     overlayEntryId: ovRes.entryId,
     activeCategoryId: selected.categoryId,
@@ -25654,7 +25702,8 @@ async function syncCharacterLorebookEntries(
 async function hydrateActorsFromLorebook(
   api     ,
   compiled                 ,
-  store
+  store            ,
+  opts                         = {}
 )                                                 {
   if (!compiled.manifest.characterLorebook?.enabled) {
     return { imported: 0, updated: 0 };
@@ -25672,7 +25721,11 @@ async function hydrateActorsFromLorebook(
   for (const entry of entries) {
     const parsed = parseCharacterEntry(entry);
     if (!parsed || !parsed.actor) continue;
-    if (parsed.meta.ruleset && parsed.meta.ruleset !== compiled.id) continue;
+    const entryRuleset = parsed.meta.ruleset;
+    const parentId = opts.extendsId || compiled.manifest.extends;
+    if (entryRuleset && entryRuleset !== compiled.id && !(parentId && entryRuleset === parentId)) {
+      continue;
+    }
 
     const actorId = parsed.meta.id || String(parsed.actor.id || '');
     if (!actorId) continue;
@@ -25794,6 +25847,7 @@ async function registerInterpreterHost(
   let activeOverlay                        = null;
   let overlayEntryId                = null;
   let compiled                  = compileRuleset(fallback, { registry });
+  let activeExtendsId                     = fallback.extends;
   let store             = createInitialStore(compiled);
   if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
     store.ui.activeTab = 'system';
@@ -25833,41 +25887,55 @@ async function registerInterpreterHost(
   async function applyLoadedManifest(
     selectedManifestId         ,
     selectedCategoryId                ,
-    loadOpts                                                                                                   = {}
+    loadOpts                                                                                                                                             = {}
   )                                                                     {
     const prevManifestId = compiled.id;
-    const prevCategoryId = activeCategoryId;
+    const prevExtends = activeExtendsId;
+    const prevStore = store;
     const loaded = await loadManifestFromLorebook(hostApi, registry, {
       selectedManifestId,
       selectedCategoryId,
       upgradeExtendedBase: loadOpts.upgradeExtendedBase,
     });
     if (loaded.ok) {
-      const lorebookChanged =
-        loaded.compiled.id !== prevManifestId ||
-        (loaded.activeCategoryId ?? null) !== (prevCategoryId ?? null);
+      const nextId = loaded.compiled.id;
+      const nextExtends = loaded.extendsId;
+      const isCompatibleUpdate =
+        prevManifestId !== EMPTY_SHELL_MANIFEST.id &&
+        (nextId === prevManifestId || nextExtends === prevManifestId || prevExtends === nextId);
+      const shouldPreserve = Boolean(loadOpts.preserveCharactersIfCompatible) && isCompatibleUpdate;
+      const rulesetChanged = nextId !== prevManifestId && !isCompatibleUpdate;
       const emptyActors =
-        Boolean(loadOpts.clearCharacters) ||
-        (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
+        !shouldPreserve &&
+        (Boolean(loadOpts.clearCharacters) ||
+          (Boolean(loadOpts.clearCharactersIfChanged) && rulesetChanged));
       compiled = loaded.compiled;
       baseManifest = loaded.baseManifest;
+      activeExtendsId = loaded.extendsId;
       activeOverlay = loaded.activeOverlay;
       overlayEntryId = loaded.overlayEntryId;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
-      store = createInitialStore(compiled, { emptyActors });
-      if (activeOverlay) store.customOverlay = activeOverlay;
       guard = createAutoStopGuard(compiled);
+      if (shouldPreserve) {
+        store = reconcileStoreWithCompiled(compiled, prevStore);
+        charLbSyncCache.clear();
+      } else {
+        store = createInitialStore(compiled, { emptyActors });
+      }
+      if (activeOverlay) store.customOverlay = activeOverlay;
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
       store.availableManifests = toAvailableManifestList(loaded.discovered);
       return {
         ok: true,
         clearedCharacters: emptyActors,
-        msg: emptyActors
-          ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
-          : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
+        msg: shouldPreserve
+          ? `Reloaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters preserved.`
+          : emptyActors
+            ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
+            : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
       };
     }
     store.availableManifests = toAvailableManifestList(loaded.discovered);
@@ -27777,7 +27845,14 @@ async function registerInterpreterHost(
     },
     onReload: async () => {
       store.ui.pendingLorebookConfirm = null;
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true, upgradeExtendedBase: true });
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, {
+        preserveCharactersIfCompatible: true,
+        clearCharactersIfChanged: true,
+        upgradeExtendedBase: true,
+      });
+      if (res.ok && compiled.id !== EMPTY_SHELL_MANIFEST.id) {
+        await hydrateActorsFromLorebook(hostApi, compiled, store, { extendsId: activeExtendsId });
+      }
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -28009,7 +28084,10 @@ async function registerInterpreterHost(
     },
     onSelectManifest: async (manifestId        , categoryId               ) => {
       store.ui.pendingLorebookConfirm = null;
-      const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
+      const res = await applyLoadedManifest(manifestId, categoryId, {
+        preserveCharactersIfCompatible: true,
+        clearCharacters: true,
+      });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -28347,7 +28425,7 @@ async function registerInterpreterHost(
     const peek = peekStoredRuleset(rawSaved);
     await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId, { upgradeExtendedBase: true });
     if (rawSaved) {
-      const restored = deserializeStoreFromStorage(compiled, rawSaved);
+      const restored = deserializeStoreFromStorage(compiled, rawSaved, { extendsId: activeExtendsId });
       if (restored) {
         const avail = store.availableManifests;
         const catId = store.activeCategoryId;
@@ -28363,7 +28441,7 @@ async function registerInterpreterHost(
       }
     }
     if (compiled.id !== EMPTY_SHELL_MANIFEST.id) {
-      await hydrateActorsFromLorebook(hostApi, compiled, store);
+      await hydrateActorsFromLorebook(hostApi, compiled, store, { extendsId: activeExtendsId });
     }
     store.ui.storyEditMissing = false;
     await syncMemoryAndAn({ interactive: false });

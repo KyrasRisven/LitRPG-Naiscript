@@ -7,6 +7,7 @@ import {
   getEffectiveAttributes,
   getEffectiveDerivedStats,
   getEffectiveResources,
+  recalcActorResources,
   rollActorBehaviorHint,
 } from '../manifest/rolesClasses.ts';
 
@@ -332,14 +333,53 @@ export function normalizeActorState(
   return actor;
 }
 
+export function reconcileStoreWithCompiled(
+  compiled: CompiledRuleset,
+  store: StoreState
+): StoreState {
+  const fresh = createInitialStore(compiled, { emptyActors: true });
+  store.rulesetId = compiled.id;
+  store.tracks = { ...fresh.tracks, ...(store.tracks || {}) };
+  store.decks = { ...fresh.decks, ...(store.decks || {}) };
+
+  const actors = store.actors || {};
+  for (const actor of Object.values(actors)) {
+    if (!actor || typeof actor !== 'object') continue;
+    for (const a of getEffectiveAttributes(compiled, actor)) {
+      if (actor.attr[a.key] === undefined) {
+        actor.attr[a.key] = a.defaultValue;
+      }
+    }
+    recalcActorResources(compiled, actor, { resetToStart: false });
+  }
+
+  const actorIds = Object.keys(actors);
+  if (actorIds.length === 0) {
+    store.activeActorId = '';
+  } else if (!actors[store.activeActorId]) {
+    store.activeActorId = actorIds[0];
+  }
+  store.stateRev = (store.stateRev || 0) + 1;
+  return store;
+}
+
 export function deserializeStoreFromStorage(
   compiled: CompiledRuleset,
-  raw: unknown
+  raw: unknown,
+  opts: { extendsId?: string } = {}
 ): StoreState | null {
   const parsed = parseRawStorage(raw);
-  if (!parsed || parsed.schemaVersion !== 1 || parsed.rulesetId !== compiled.id) {
+  const parentId = opts.extendsId || compiled.manifest.extends;
+  const isCompatibleRuleset = Boolean(
+    parsed &&
+    parsed.schemaVersion === 1 &&
+    (parsed.rulesetId === compiled.id ||
+      (parentId && parsed.rulesetId === parentId))
+  );
+  if (!parsed || !isCompatibleRuleset) {
     return null;
   }
+  const isExtensionUpgrade = parsed.rulesetId !== compiled.id;
 
   const base = createInitialStore(compiled);
   const rawActors = parsed.actors && typeof parsed.actors === 'object' ? parsed.actors : {};
@@ -347,7 +387,16 @@ export function deserializeStoreFromStorage(
 
   for (const [id, a] of Object.entries(rawActors)) {
     if (!a || typeof a !== 'object') continue;
-    actors[id] = normalizeActorState(id, a as Record<string, any>);
+    const norm = normalizeActorState(id, a as Record<string, any>);
+    if (isExtensionUpgrade) {
+      for (const attrDef of getEffectiveAttributes(compiled, norm)) {
+        if (norm.attr[attrDef.key] === undefined) {
+          norm.attr[attrDef.key] = attrDef.defaultValue;
+        }
+      }
+      recalcActorResources(compiled, norm, { resetToStart: false });
+    }
+    actors[id] = norm;
   }
 
   // Auto-migrate legacy "(Age <expr>)" archetype labels and backfill missing age flags

@@ -230,3 +230,113 @@ test('multi-manifest: extended base lorebook auto-selects leaf expansion and hid
   await upgradeMock.triggerHook('onScriptsLoaded');
   assert.equal(upgradeHost.getState().compiled.id, 'tri_state_fantasy');
 });
+
+test('multi-manifest: updating/reloading a lorebook or upgrading a base lorebook preserves characters and session state', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const core = JSON.parse(fs.readFileSync(path.resolve('lorebooks/tri_state_core.lorebook'), 'utf8'));
+  const fantasy = JSON.parse(fs.readFileSync(path.resolve('lorebooks/tri_state_fantasy.lorebook'), 'utf8'));
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { generateActorFromSpec } = await loadSrc('engine/actorGenerator.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. Same ruleset updated with new categoryId + bumped version + new item -> Reload LB preserves all characters
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  const st = host.getState().store;
+  const pc = st.actors[st.activeActorId];
+  pc.name = 'Maren';
+  pc.res.hp = Math.max(1, pc.resMax.hp - 7);
+  const hpBefore = pc.res.hp;
+  pc.inventory.push({ key: 'iron_dagger', name: 'Iron Dagger', equipped: false });
+
+  const comp = generateActorFromSpec(
+    host.getState().compiled,
+    st,
+    { name: 'Alden', role: 'companion', faction: 'party', age: 26, playerControlled: false, archetype: 'dawn_cleric' },
+    { rng: createRng(11), commit: true, switchTo: false }
+  ).actor;
+  assert.equal(Object.keys(st.actors).length, 2);
+
+  // Replace fantasy category with an updated copy (new categoryId + bumped version + new item)
+  const updatedCats = fantasy.categories.map((c) => ({ ...c, id: `${c.id}-v2` }));
+  const updatedEntries = fantasy.entries.map((e) => {
+    const cloned = { ...e, category: `${e.category}-v2` };
+    if (String(e.text).includes('"id": "tri_state_fantasy"') || String(e.text).includes('"id":"tri_state_fantasy"')) {
+      const start = e.text.indexOf('{');
+      const end = e.text.lastIndexOf('}');
+      const parsed = JSON.parse(e.text.slice(start, end + 1));
+      parsed.version = '9.9.9';
+      parsed.items = { ...(parsed.items || {}), test_charm: { key: 'test_charm', name: 'Test Charm', kind: 'tool', summary: 'Added in v9.9.9.' } };
+      cloned.text = e.text.slice(0, start) + JSON.stringify(parsed) + e.text.slice(end + 1);
+    }
+    return cloned;
+  });
+  mock.state.categories.splice(0, mock.state.categories.length, ...core.categories, ...updatedCats);
+  mock.state.entries.splice(0, mock.state.entries.length, ...core.entries, ...updatedEntries);
+
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'System').callback();
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Reload LB').callback();
+  let sysNodes = getLastPanel();
+  assert.ok(sysNodes.some((n) => n.type === 'text' && String(n.text).includes('preserved')), 'Reload confirm should state characters are preserved');
+  await sysNodes.find((n) => n.type === 'button' && n.text === 'Confirm Reload').callback();
+
+  const afterReload = host.getState();
+  assert.equal(afterReload.compiled.id, 'tri_state_fantasy');
+  assert.equal(afterReload.compiled.manifest.version, '9.9.9');
+  assert.ok(afterReload.compiled.manifest.items.test_charm, 'Updated item from new lorebook version must be loaded');
+  assert.equal(Object.keys(afterReload.store.actors).length, 2, 'Reloading updated lorebook must NOT delete characters');
+  assert.equal(afterReload.store.actors[pc.id]?.name, 'Maren');
+  assert.equal(afterReload.store.actors[pc.id]?.res.hp, hpBefore, 'Damaged HP must be preserved on reload');
+  assert.ok(afterReload.store.actors[pc.id]?.inventory.some((i) => i.key === 'iron_dagger'), 'Inventory must be preserved');
+  assert.equal(afterReload.store.actors[comp.id]?.name, 'Alden');
+
+  // 2. Saved tri_state_core actors survive auto-upgrade to tri_state_fantasy on load
+  const upgradeMock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+    initialStorage: {
+      'litrpg_interpreter_state_v1': JSON.stringify({
+        schemaVersion: 1,
+        rulesetId: 'tri_state_core',
+        activeActorId: 'pc_saved',
+        actors: {
+          pc_saved: {
+            id: 'pc_saved',
+            name: 'Britta',
+            role: 'pc',
+            faction: 'party',
+            playerControlled: true,
+            level: 2,
+            inScene: true,
+            attr: { might: 12, grace: 11, vigor: 12, wits: 10, resolve: 11, allure: 10 },
+            res: { hp: 14, stamina: 10, composure: 12, arousal: 0 },
+            resMax: { hp: 20, stamina: 15, composure: 15, arousal: 100 },
+            inventory: [{ key: 'iron_dagger', name: 'Iron Dagger', equipped: true }],
+            flags: { species: 'human' },
+            conditions: [],
+            activeRestraints: [],
+            traits: [],
+            archetypes: ['Vanguard'],
+            archetypeLevels: { Vanguard: 2 },
+            skillState: {},
+          },
+        },
+        stateRev: 5,
+      }),
+    },
+  });
+  const upgradeHost = await registerInterpreterHost(upgradeMock.api);
+  await upgradeMock.triggerHook('onScriptsLoaded');
+  const upgraded = upgradeHost.getState();
+  assert.equal(upgraded.compiled.id, 'tri_state_fantasy');
+  assert.equal(upgraded.store.actors.pc_saved?.name, 'Britta', 'Saved core character must survive upgrade to fantasy');
+  assert.equal(upgraded.store.actors.pc_saved?.res.hp, 14, 'Saved HP must be preserved on upgrade');
+  assert.equal(upgraded.store.rulesetId, 'tri_state_fantasy');
+});

@@ -613,7 +613,8 @@ export async function syncCharacterLorebookEntries(
 export async function hydrateActorsFromLorebook(
   api: any,
   compiled: CompiledRuleset,
-  store: StoreState
+  store: StoreState,
+  opts: { extendsId?: string } = {}
 ): Promise<{ imported: number; updated: number }> {
   if (!compiled.manifest.characterLorebook?.enabled) {
     return { imported: 0, updated: 0 };
@@ -631,7 +632,11 @@ export async function hydrateActorsFromLorebook(
   for (const entry of entries) {
     const parsed = parseCharacterEntry(entry);
     if (!parsed || !parsed.actor) continue;
-    if (parsed.meta.ruleset && parsed.meta.ruleset !== compiled.id) continue;
+    const entryRuleset = parsed.meta.ruleset;
+    const parentId = opts.extendsId || compiled.manifest.extends;
+    if (entryRuleset && entryRuleset !== compiled.id && !(parentId && entryRuleset === parentId)) {
+      continue;
+    }
 
     const actorId = parsed.meta.id || String(parsed.actor.id || '');
     if (!actorId) continue;

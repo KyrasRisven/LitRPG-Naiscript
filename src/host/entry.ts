@@ -128,6 +128,7 @@ import {
   createInitialStore,
   deserializeStoreFromStorage,
   peekStoredRuleset,
+  reconcileStoreWithCompiled,
   serializeStoreForStorage,
   STORE_STORAGE_KEY,
 } from '../state/store.ts';
@@ -176,6 +177,7 @@ export async function registerInterpreterHost(
   let activeOverlay: RulesetOverlay | null = null;
   let overlayEntryId: string | null = null;
   let compiled: CompiledRuleset = compileRuleset(fallback, { registry });
+  let activeExtendsId: string | undefined = fallback.extends;
   let store: StoreState = createInitialStore(compiled);
   if (compiled.id === EMPTY_SHELL_MANIFEST.id) {
     store.ui.activeTab = 'system';
@@ -215,41 +217,55 @@ export async function registerInterpreterHost(
   async function applyLoadedManifest(
     selectedManifestId?: string,
     selectedCategoryId?: string | null,
-    loadOpts: { clearCharacters?: boolean; clearCharactersIfChanged?: boolean; upgradeExtendedBase?: boolean } = {}
+    loadOpts: { clearCharacters?: boolean; clearCharactersIfChanged?: boolean; preserveCharactersIfCompatible?: boolean; upgradeExtendedBase?: boolean } = {}
   ): Promise<{ ok: boolean; msg: string; clearedCharacters?: boolean }> {
     const prevManifestId = compiled.id;
-    const prevCategoryId = activeCategoryId;
+    const prevExtends = activeExtendsId;
+    const prevStore = store;
     const loaded = await loadManifestFromLorebook(hostApi, registry, {
       selectedManifestId,
       selectedCategoryId,
       upgradeExtendedBase: loadOpts.upgradeExtendedBase,
     });
     if (loaded.ok) {
-      const lorebookChanged =
-        loaded.compiled.id !== prevManifestId ||
-        (loaded.activeCategoryId ?? null) !== (prevCategoryId ?? null);
+      const nextId = loaded.compiled.id;
+      const nextExtends = loaded.extendsId;
+      const isCompatibleUpdate =
+        prevManifestId !== EMPTY_SHELL_MANIFEST.id &&
+        (nextId === prevManifestId || nextExtends === prevManifestId || prevExtends === nextId);
+      const shouldPreserve = Boolean(loadOpts.preserveCharactersIfCompatible) && isCompatibleUpdate;
+      const rulesetChanged = nextId !== prevManifestId && !isCompatibleUpdate;
       const emptyActors =
-        Boolean(loadOpts.clearCharacters) ||
-        (Boolean(loadOpts.clearCharactersIfChanged) && lorebookChanged);
+        !shouldPreserve &&
+        (Boolean(loadOpts.clearCharacters) ||
+          (Boolean(loadOpts.clearCharactersIfChanged) && rulesetChanged));
       compiled = loaded.compiled;
       baseManifest = loaded.baseManifest;
+      activeExtendsId = loaded.extendsId;
       activeOverlay = loaded.activeOverlay;
       overlayEntryId = loaded.overlayEntryId;
       activeCategoryId = loaded.activeCategoryId;
       nameDraft = '';
       readShard = createLorebookShardReader(hostApi, activeCategoryId);
-      store = createInitialStore(compiled, { emptyActors });
-      if (activeOverlay) store.customOverlay = activeOverlay;
       guard = createAutoStopGuard(compiled);
+      if (shouldPreserve) {
+        store = reconcileStoreWithCompiled(compiled, prevStore);
+        charLbSyncCache.clear();
+      } else {
+        store = createInitialStore(compiled, { emptyActors });
+      }
+      if (activeOverlay) store.customOverlay = activeOverlay;
       store.activeCategoryId = loaded.activeCategoryId;
       store.activeCategoryName = loaded.activeCategoryName;
       store.availableManifests = toAvailableManifestList(loaded.discovered);
       return {
         ok: true,
         clearedCharacters: emptyActors,
-        msg: emptyActors
-          ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
-          : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
+        msg: shouldPreserve
+          ? `Reloaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters preserved.`
+          : emptyActors
+            ? `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}] — characters cleared; create a new character.`
+            : `Loaded ${compiled.manifest.name} [${loaded.activeCategoryName}]`,
       };
     }
     store.availableManifests = toAvailableManifestList(loaded.discovered);
@@ -2176,7 +2192,14 @@ export async function registerInterpreterHost(
     },
     onReload: async () => {
       store.ui.pendingLorebookConfirm = null;
-      const res = await applyLoadedManifest(compiled.id, activeCategoryId, { clearCharactersIfChanged: true, upgradeExtendedBase: true });
+      const res = await applyLoadedManifest(compiled.id, activeCategoryId, {
+        preserveCharactersIfCompatible: true,
+        clearCharactersIfChanged: true,
+        upgradeExtendedBase: true,
+      });
+      if (res.ok && compiled.id !== EMPTY_SHELL_MANIFEST.id) {
+        await hydrateActorsFromLorebook(hostApi, compiled, store, { extendsId: activeExtendsId });
+      }
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -2408,7 +2431,10 @@ export async function registerInterpreterHost(
     },
     onSelectManifest: async (manifestId: string, categoryId: string | null) => {
       store.ui.pendingLorebookConfirm = null;
-      const res = await applyLoadedManifest(manifestId, categoryId, { clearCharacters: true });
+      const res = await applyLoadedManifest(manifestId, categoryId, {
+        preserveCharactersIfCompatible: true,
+        clearCharacters: true,
+      });
       toast(res.msg, res.ok ? 'success' : 'warning');
       await commitMutation(true);
     },
@@ -2746,7 +2772,7 @@ export async function registerInterpreterHost(
     const peek = peekStoredRuleset(rawSaved);
     await applyLoadedManifest(peek?.rulesetId, peek?.activeCategoryId, { upgradeExtendedBase: true });
     if (rawSaved) {
-      const restored = deserializeStoreFromStorage(compiled, rawSaved);
+      const restored = deserializeStoreFromStorage(compiled, rawSaved, { extendsId: activeExtendsId });
       if (restored) {
         const avail = store.availableManifests;
         const catId = store.activeCategoryId;
@@ -2762,7 +2788,7 @@ export async function registerInterpreterHost(
       }
     }
     if (compiled.id !== EMPTY_SHELL_MANIFEST.id) {
-      await hydrateActorsFromLorebook(hostApi, compiled, store);
+      await hydrateActorsFromLorebook(hostApi, compiled, store, { extendsId: activeExtendsId });
     }
     store.ui.storyEditMissing = false;
     await syncMemoryAndAn({ interactive: false });

@@ -344,6 +344,7 @@ export async function loadManifestFromLorebook(
   errors: string[];
   compiled: CompiledRuleset;
   baseManifest: RulesetManifest;
+  extendsId?: string;
   activeOverlay: RulesetOverlay | null;
   overlayEntryId: string | null;
   activeCategoryId: string | null;
@@ -424,6 +425,7 @@ export async function loadManifestFromLorebook(
     errors: [...errors, ...ovRes.errors, ...(mergedReport.ok ? [] : mergedReport.errors)],
     compiled,
     baseManifest,
+    ...(selected.manifest.extends ? { extendsId: selected.manifest.extends } : {}),
     activeOverlay: mergedReport.ok ? activeOverlay : null,
     overlayEntryId: ovRes.entryId,
     activeCategoryId: selected.categoryId,

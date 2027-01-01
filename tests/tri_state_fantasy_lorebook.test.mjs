@@ -1645,3 +1645,68 @@ test('Targeting modes: default preferred list, cross-list casting, blockedLists,
   assert.equal(aiLance.ok, true, aiLance.message);
   assert.ok(foe1.res.hp < foe1Before, `AI Arcanist must damage hostile target with Arcane Lance (${foe1Before} -> ${foe1.res.hp})`);
 });
+
+test('Testing starting scenarios equip full pony gear and simple bondage restraints cleanly', async () => {
+  const { loaded } = await loadFantasyWithCore();
+  const { prepareStoryWorldAndCast, createStoryStartDraft } = await loadSrc('engine/storyStart.ts');
+  const { buildCharacterAppearance } = await loadSrc('narrative/appearance.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { renderSidebarPanel } = await loadSrc('ui/dispatcher.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. Full pony gear scenario
+  const ponyStore = createInitialStore(loaded.compiled, { actorName: 'Rider' });
+  await prepareStoryWorldAndCast(loaded.compiled, ponyStore, { scenarioId: 'pony_paddock_showcase', spawnCast: false }, { rng: createRng(201) });
+  const ponyPc = ponyStore.actors[ponyStore.activeActorId];
+  const expectedPonyKeys = [
+    'velvet_ponysuit',
+    'gilded_pony_bridle',
+    'runed_pony_bit_gag',
+    'velvet_pony_harness',
+    'equine_hoof_mittens',
+    'dressage_pony_boots',
+    'braided_mane_tail_plug',
+    'gilded_pony_chastity',
+  ];
+  for (const k of expectedPonyKeys) {
+    assert.ok(ponyPc.inventory.some((i) => i.key === k && i.equipped), `Expected pony gear '${k}' to be equipped`);
+  }
+  const ponyCaps = getActorComputed(loaded.compiled, ponyStore, ponyPc.id).capabilities;
+  for (const cap of ['clear_speech', 'weapon_use', 'fine_manipulation', 'sprint']) {
+    assert.equal(ponyCaps.has(cap), false, `Pony gear should block '${cap}'`);
+  }
+  const ponyApp = buildCharacterAppearance(loaded.compiled, ponyStore, { actorId: ponyPc.id });
+  assert.ok(ponyApp.prose.toLowerCase().includes('pony'), `Expected pony prose, got '${ponyApp.prose}'`);
+  assert.ok(ponyApp.imageTags.toLowerCase().includes('pony'), `Expected pony imageTags, got '${ponyApp.imageTags}'`);
+
+  // 2. Simple bondage scenario
+  const bondStore = createInitialStore(loaded.compiled, { actorName: 'Captive' });
+  await prepareStoryWorldAndCast(loaded.compiled, bondStore, { scenarioId: 'simple_bondage_trial', spawnCast: false }, { rng: createRng(202) });
+  const bondPc = bondStore.actors[bondStore.activeActorId];
+  for (const rk of ['iron_watch_cuffs', 'ball_gag', 'blindfold']) {
+    assert.ok(bondPc.activeRestraints.some((r) => r.key === rk), `Expected active restraint '${rk}'`);
+  }
+  for (const ik of ['silver_bell_pet_collar', 'silk_pet_leash']) {
+    assert.ok(bondPc.inventory.some((i) => i.key === ik && i.equipped), `Expected item '${ik}' to be equipped`);
+  }
+  const bondCaps = getActorComputed(loaded.compiled, bondStore, bondPc.id).capabilities;
+  for (const cap of ['sight', 'speech', 'flee']) {
+    assert.equal(bondCaps.has(cap), false, `Bondage scenario should block '${cap}'`);
+  }
+
+  // 3. Story Start modal pagination stays <= 120 nodes with the new scenarios on page 2
+  const uiStore = createInitialStore(loaded.compiled, { actorName: 'Hero' });
+  uiStore.ui.activeTab = 'play';
+  uiStore.ui.pendingDecision = {
+    kind: 'story_start',
+    draft: { ...createStoryStartDraft(loaded.compiled, uiStore), scenarioPage: 1 },
+  };
+  let nodes = collectUiNodes(renderSidebarPanel(loaded.compiled, uiStore, {}));
+  assert.ok(nodes.length <= 120, `Story Start page 1 exceeded 120 nodes: ${nodes.length}`);
+  uiStore.ui.pendingDecision.draft.scenarioPage = 2;
+  nodes = collectUiNodes(renderSidebarPanel(loaded.compiled, uiStore, {}));
+  assert.ok(nodes.length <= 120, `Story Start page 2 exceeded 120 nodes: ${nodes.length}`);
+  assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Gilded Pony')));
+  assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Simple Bondage')));
+});
