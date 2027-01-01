@@ -246,6 +246,29 @@ export function validateManifest(
       checkAst(`${owner}.combat.bonusResultExpr`, def.combat.bonusResultExpr);
     }
     validateActionTargeting(owner, def.targeting);
+    if (def.restraint !== undefined) {
+      if (!def.restraint || typeof def.restraint !== 'object' || Array.isArray(def.restraint)) {
+        errors.push(`${owner}.restraint must be an object.`);
+      } else {
+        checkAst(`${owner}.restraint.lock.requiresExpr`, def.restraint.lock?.requiresExpr);
+        const validEscMethods = new Set(['struggle', 'slip', 'pick', 'cut', 'unlock', 'magic', 'ally_rescue']);
+        for (let i = 0; i < (def.restraint.escapeMethods || []).length; i++) {
+          const em = def.restraint.escapeMethods[i];
+          if (!em || !validEscMethods.has(em.method)) {
+            errors.push(`${owner}.restraint.escapeMethods[${i}].method '${em?.method}' is invalid.`);
+            continue;
+          }
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.dcExpr`, em.dcExpr);
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.costExpr`, em.costExpr);
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.progressExpr`, em.progressExpr);
+        }
+        for (const bk of ['destroyOnEscape', 'bindOnEquip', 'cutResistant'] as const) {
+          if (def.restraint[bk] !== undefined && typeof def.restraint[bk] !== 'boolean') {
+            errors.push(`${owner}.restraint.${bk} must be a boolean.`);
+          }
+        }
+      }
+    }
     for (const aa of def.activeActions || []) {
       checkAst(`${owner}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);

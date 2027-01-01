@@ -1,5 +1,6 @@
+import { APPEARANCE_SLOT_MAP } from '../core/appearanceSlots.ts';
 import { createRng } from '../core/rng.ts';
-import type { CompiledRuleset, GarmentState, Rng, StoreState } from '../core/types.ts';
+import type { ActorRuntimeState, CompiledRuleset, GarmentState, ItemDef, RestraintDef, Rng, StoreState } from '../core/types.ts';
 import { evalExpr } from '../expr/evaluator.ts';
 import { aggregateActorItemMods } from '../manifest/itemEffects.ts';
 import { getActorComputed } from '../state/cache.ts';
@@ -23,6 +24,163 @@ function getLayerOrder(compiled: CompiledRuleset, layerId?: string): number {
   return found ? found.order : 0;
 }
 
+export interface ActiveRestraintView {
+  key: string;
+  label: string;
+  source: 'restraint' | 'item';
+  durability: number;
+  tightness: number;
+  progress: number;
+  lockState?: { locked: boolean; lockType?: string; keyholder?: string; unlockAtMinutes?: number };
+  def: RestraintDef;
+  raw: Record<string, any>;
+}
+
+export function getLockingCoverItem(
+  compiled: CompiledRuleset,
+  actor: ActorRuntimeState | undefined,
+  targetSlotOrInv: string | Record<string, any>
+): Record<string, any> | undefined {
+  if (!actor) return undefined;
+  const targetSlot = typeof targetSlotOrInv === 'string'
+    ? targetSlotOrInv
+    : String(targetSlotOrInv?.slot || '');
+  if (!targetSlot) return undefined;
+  for (const cover of actor.inventory || []) {
+    if (!cover?.equipped || cover === targetSlotOrInv) continue;
+    const isCoverLocked = Boolean(cover.locked || cover.lockState?.locked || cover.bound || cover.curse?.bindOnEquip);
+    if (!isCoverLocked) continue;
+    const coverDef = compiled.manifest.items?.[cover.key];
+    const occludesExplicit = Array.isArray(coverDef?.appearance?.occludesSlots) && coverDef!.appearance!.occludesSlots!.includes(targetSlot as any);
+    const occludesSlotDef = Boolean(APPEARANCE_SLOT_MAP[cover.slot as keyof typeof APPEARANCE_SLOT_MAP]?.occludes?.includes(targetSlot as any));
+    if (occludesExplicit || occludesSlotDef) return cover;
+  }
+  return undefined;
+}
+
+export function initItemRestraintState(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  inv: Record<string, any>,
+  def: ItemDef | undefined,
+  opts: { lockType?: string; keyholder?: string; tighten?: boolean; engageLock?: boolean } = {}
+): void {
+  const rc = def?.restraint;
+  if (!rc) return;
+  const isCursed = Boolean(def?.cursed || inv.curse?.bindOnEquip);
+  const hasLock = Boolean(rc.lock || opts.lockType);
+  if (hasLock && !opts.engageLock && !isCursed) {
+    // Lockable gear equips unlocked by default unless cursed or forcibly locked
+    return;
+  }
+  if (rc.bindOnEquip !== false || opts.engageLock) {
+    inv.bound = true;
+    if (opts.tighten) {
+      inv.tightness = Math.min(rc.maxTightness ?? 5, (inv.tightness ?? rc.tightness ?? 1) + 1);
+    } else {
+      inv.tightness = inv.tightness ?? rc.tightness ?? 1;
+    }
+    inv.progress = inv.progress ?? 0;
+  }
+  const lockType = opts.lockType || rc.lock?.lockType;
+  if (hasLock) {
+    if (!inv.lockState || !inv.lockState.locked) {
+      inv.lockState = {
+        locked: true,
+        lockType,
+        ...(opts.keyholder ? { keyholder: opts.keyholder } : {}),
+        ...(typeof rc.lock?.unlockAtMinutes === 'number'
+          ? { unlockAtMinutes: store.world.timeMinutes + rc.lock.unlockAtMinutes }
+          : {}),
+      };
+    }
+    inv.locked = true;
+  }
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+  if (inv.wear === undefined) inv.wear = defaultMaxWear;
+}
+
+export function lockInventoryItem(
+  compiled: CompiledRuleset,
+  store: StoreState,
+  actorId: string,
+  keyOrName: string
+): { ok: boolean; message: string } {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const q = String(keyOrName || '').trim().toLowerCase();
+  const inv = (actor.inventory || []).find(
+    (i) => i?.equipped && (String(i.key || '').toLowerCase() === q || String(i.name || '').toLowerCase() === q)
+  );
+  if (!inv) return { ok: false, message: `Item '${keyOrName}' is not equipped.` };
+  const def = compiled.manifest.items?.[inv.key];
+  if (!def?.restraint) return { ok: false, message: `${def?.name || inv.name} cannot be locked.` };
+  initItemRestraintState(compiled, store, inv, def, { engageLock: true });
+  store.stateRev++;
+  return { ok: true, message: `Locked ${def.name} on.` };
+}
+
+export function getActiveRestraints(
+  compiled: CompiledRuleset,
+  actor: ActorRuntimeState | undefined
+): ActiveRestraintView[] {
+  if (!actor) return [];
+  const out: ActiveRestraintView[] = [];
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    if (!rDef) continue;
+    out.push({
+      key: ar.key,
+      label: ar.key,
+      source: 'restraint',
+      durability: ar.durability ?? 100,
+      tightness: ar.tightness ?? rDef.tightness ?? 1,
+      progress: ar.progress ?? 0,
+      lockState: ar.lockState,
+      def: rDef,
+      raw: ar,
+    });
+  }
+
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    const iDef = compiled.manifest.items?.[inv.key];
+    const rc = iDef?.restraint;
+    if (!iDef || !rc || !inv.bound) continue;
+    const normDef: RestraintDef = {
+      zones: Array.isArray(rc.zones) ? rc.zones : (iDef.slot ? [iDef.slot] : []),
+      layerId: iDef.layerId || 'gear_and_bonds',
+      tightness: rc.tightness ?? 1,
+      maxTightness: rc.maxTightness,
+      wear: defaultMaxWear,
+      cutResistant: rc.cutResistant,
+      blocksCapabilities: Array.isArray(iDef.blocksCapabilities) ? iDef.blocksCapabilities : [],
+      lock: rc.lock,
+      narrative: iDef.narrative,
+      appearance: iDef.appearance,
+      escapeMethods: Array.isArray(rc.escapeMethods) && rc.escapeMethods.length > 0
+        ? rc.escapeMethods
+        : [{ method: 'struggle' }],
+      onTurnTick: rc.onTurnTick,
+    };
+    out.push({
+      key: iDef.key,
+      label: String(inv.name || iDef.name || iDef.key),
+      source: 'item',
+      durability: typeof inv.wear === 'number' ? inv.wear : defaultMaxWear,
+      tightness: typeof inv.tightness === 'number' ? inv.tightness : (rc.tightness ?? 1),
+      progress: typeof inv.progress === 'number' ? inv.progress : 0,
+      lockState: inv.lockState,
+      def: normDef,
+      raw: inv,
+    });
+  }
+
+  return out;
+}
+
 export function equipItem(
   compiled: CompiledRuleset,
   store: StoreState,
@@ -43,6 +201,10 @@ export function equipItem(
     existing.garmentState && existing.garmentState !== 'removed'
       ? existing.garmentState
       : 'intact';
+  const iDef = compiled.manifest.items?.[existing.key];
+  if (iDef?.restraint) {
+    initItemRestraintState(compiled, store, existing, iDef);
+  }
 
   let revealedCurse = false;
   if (existing.curse?.bindOnEquip && existing.curse?.hiddenUntilEquipped) {
@@ -100,6 +262,15 @@ export function unequipItem(
   }
   if (item.curse && (item.curse.bindOnEquip || item.curse.preventsSlotReplace)) {
     return { ok: false, reason: 'cursed' };
+  }
+  if (item.locked === true || item.lockState?.locked) {
+    return { ok: false, reason: 'locked' };
+  }
+  if (item.bound === true) {
+    return { ok: false, reason: 'bound' };
+  }
+  if (getLockingCoverItem(compiled, actor, item)) {
+    return { ok: false, reason: 'locked_by_cover' };
   }
   item.equipped = false;
   item.garmentState = 'removed';
@@ -175,27 +346,52 @@ export function applyRestraint(
   restraintKey: string
 ): { ok: boolean } {
   const actor = store.actors[actorId];
+  if (!actor) return { ok: false };
   const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
-  if (!actor || !rDef) return { ok: false };
-  const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
-  actor.activeRestraints.push({
-    key: restraintKey,
-    durability: maxWear,
-    tightness: rDef.tightness,
-    progress: 0,
-    lockState: rDef.lock
-      ? {
-          locked: true,
-          lockType: rDef.lock.lockType,
-          unlockAtMinutes:
-            typeof rDef.lock.unlockAtMinutes === 'number'
-              ? store.world.timeMinutes + rDef.lock.unlockAtMinutes
-              : undefined,
-        }
-      : undefined,
-  });
-  store.stateRev++;
-  return { ok: true };
+  if (rDef) {
+    const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
+    actor.activeRestraints.push({
+      key: restraintKey,
+      durability: maxWear,
+      tightness: rDef.tightness,
+      progress: 0,
+      lockState: rDef.lock
+        ? {
+            locked: true,
+            lockType: rDef.lock.lockType,
+            unlockAtMinutes:
+              typeof rDef.lock.unlockAtMinutes === 'number'
+                ? store.world.timeMinutes + rDef.lock.unlockAtMinutes
+                : undefined,
+          }
+        : undefined,
+    });
+    store.stateRev++;
+    return { ok: true };
+  }
+  const iDef = compiled.manifest.items?.[restraintKey];
+  if (iDef?.restraint) {
+    let inv = actor.inventory.find((i) => i.key === iDef.key);
+    const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+    if (!inv) {
+      inv = {
+        key: iDef.key,
+        name: iDef.name,
+        slot: iDef.slot || 'equipped_item',
+        layerId: iDef.layerId || 'gear_and_bonds',
+        equipped: true,
+        wear: defaultMaxWear,
+        maxWear: defaultMaxWear,
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.equipped = true;
+    }
+    initItemRestraintState(compiled, store, inv, iDef, { engageLock: true, tighten: Boolean(inv.bound) });
+    store.stateRev++;
+    return { ok: true };
+  }
+  return { ok: false };
 }
 
 export function unlockItem(
@@ -206,20 +402,26 @@ export function unlockItem(
   opts: { method?: string; keyTag?: string } = {}
 ): { ok: boolean; reason?: string } {
   const actor = store.actors[actorId];
-  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
-  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
-  if (!actor || !ar || !rDef?.lock) return { ok: false, reason: 'not_locked' };
-
-  const lock = rDef.lock;
-  if (opts.keyTag && Array.isArray(lock.keyTags) && lock.keyTags.includes(opts.keyTag)) {
+  if (!actor) return { ok: false, reason: 'not_locked' };
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  if (!view || !view.def.lock) return { ok: false, reason: 'not_locked' };
+  const ar = view.raw;
+  const lock = view.def.lock;
+  const finishUnlock = () => {
     if (ar.lockState) ar.lockState.locked = false;
+    if (view.source === 'item') {
+      ar.locked = false;
+      ar.bound = false;
+    }
     store.stateRev++;
     return { ok: true };
+  };
+
+  if (opts.keyTag && Array.isArray(lock.keyTags) && lock.keyTags.includes(opts.keyTag)) {
+    return finishUnlock();
   }
   if (typeof ar.lockState?.unlockAtMinutes === 'number' && store.world.timeMinutes >= ar.lockState.unlockAtMinutes) {
-    ar.lockState.locked = false;
-    store.stateRev++;
-    return { ok: true };
+    return finishUnlock();
   }
   if (opts.method === 'pick') {
     if (!lock.pickable) return { ok: false, reason: 'not_pickable' };
@@ -228,9 +430,7 @@ export function unlockItem(
       const okReq = Boolean(evalExpr(lock.requiresExpr, { actor, res: actor.res, attr: computed.attr, mod: computed.mod, derived: computed.derived }).value);
       if (!okReq) return { ok: false, reason: 'requirements_not_met' };
     }
-    if (ar.lockState) ar.lockState.locked = false;
-    store.stateRev++;
-    return { ok: true };
+    return finishUnlock();
   }
   return { ok: false, reason: 'locked' };
 }
@@ -246,10 +446,11 @@ export function attemptEscape(
 ): { escaped: boolean; roll: number; dc: number } {
   const rng = deps.rng ?? createRng();
   const actor = store.actors[actorId];
-  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
-  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  const ar = view?.raw;
+  const rDef = view?.def;
   const em = rDef?.escapeMethods.find((m) => m.method === method);
-  if (!actor || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
+  if (!actor || !view || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
 
   const computed = getActorComputed(compiled, store, actorId);
   const ctx = {
@@ -309,7 +510,20 @@ export function attemptEscape(
     const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
     ar.progress = (ar.progress || 0) + prog;
     if (ar.progress >= 100 || !em.progressExpr) {
-      actor.activeRestraints = actor.activeRestraints.filter((r) => r.key !== restraintKey);
+      if (view.source === 'restraint') {
+        actor.activeRestraints = actor.activeRestraints.filter((r) => r.key !== restraintKey);
+      } else {
+        ar.bound = false;
+        ar.locked = false;
+        if (ar.lockState) ar.lockState.locked = false;
+        ar.progress = 0;
+        ar.equipped = false;
+        ar.garmentState = 'removed';
+        const iDef = compiled.manifest.items?.[restraintKey];
+        if (iDef?.restraint?.destroyOnEscape) {
+          actor.inventory = actor.inventory.filter((i) => i !== ar);
+        }
+      }
       store.stateRev++;
       return { escaped: true, roll, dc };
     }

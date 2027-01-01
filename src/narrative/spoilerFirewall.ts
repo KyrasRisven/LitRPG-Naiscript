@@ -106,8 +106,15 @@ export function projectStorytellerView(
     }
   }
 
-  // Active item & item mode narrative cues
+  // Active item & item mode narrative cues (+ locked restraint-item lock cues)
   for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    const inv = (actor.inventory || []).find((i) => i.key === iDef.key && i.equipped);
+    if (inv?.lockState?.locked && iDef.restraint?.lock?.narrative?.proseCue && iDef.restraint.lock.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.restraint.lock.narrative.modes, modeKey)) {
+      view.activeConstraints.push({
+        text: iDef.restraint.lock.narrative.proseCue,
+        priority: prioOv?.constraints ?? iDef.restraint.lock.narrative.priority ?? 80,
+      });
+    }
     if (iDef.narrative?.proseCue && iDef.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.narrative.modes, modeKey)) {
       const blocked = Boolean(iDef.narrative.secretUntilRevealed) && !actor.revealedCurses.includes(iDef.key);
       if (!blocked) {

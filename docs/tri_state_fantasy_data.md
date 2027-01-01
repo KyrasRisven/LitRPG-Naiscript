@@ -1,6 +1,6 @@
 # Tri-State LitRPG: Fantasy — Lorebook Data Reference
 
-> **ID:** `tri_state_fantasy` · **Version:** `v1.0.20` · **Schema:** `v24` · **Extends:** `tri_state_core`
+> **ID:** `tri_state_fantasy` · **Version:** `v1.0.24` · **Schema:** `v25` · **Extends:** `tri_state_core`
 > High-fantasy setting expansion extending tri_state_core with 8 playable lineages, 8 fantasy classes, 7 fantasy starting scenarios, expanded tiered weapons/attire/relics/intimate items, fantasy restraints, 5 fantasy conditions, 31 powers/perks, 2 traits, 36 achievements (Combat, Social, and Intimate/Lewd), realm regions, 30 bestiary enemies across Lv. 1–20, and encounter/loot/weather tables.
 > *Auto-generated from `lorebooks/tri_state_fantasy.lorebook` via `scripts/build_tri_state_fantasy_lorebook.mjs`. Do not edit by hand — rebuild the lorebook to update.*
 
@@ -84,7 +84,7 @@
 | `equine_hoof_mittens` | Equine Hoof Mittens | `equipment` | `hands` (`gear_and_bonds`) | blocks: `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus` | — | Sculpted hoof-shaped bondage mittens blocking weapon use and fine manipulation. |
 | `dressage_pony_boots` | Dressage Pony Boots | `equipment` | `footwear` (`clothing`) | evasion -1, tempo -2; blocks: `sprint` | — | Tall laced heel-less pony boots (-1 evasion, -2 tempo, blocks sprint). |
 | `braided_mane_tail_plug` | Braided Mane Tail Plug | `equipment` | `intimate_rear` (`skin_and_inserts`) | — | Modes: `static`, `trot_rhythm`, `gallop_jolt`; Timers: `static_tick` (q5m [static]), `trot_tick` (q3m [trot_rhythm]), `gallop_tick` (q18m [gallop_jolt]) | Flowing equine tail plug: Static (cap 40), Trot Rhythm (+2/3m), Gallop Jolt (+12/18m). |
-| `gilded_pony_chastity` | Gilded Pony Chastity Belt | `equipment` | `pelvis_gear` (`underlayer`) | locked | — | Locked filigree chastity belt sized to pair with gilded pony tack. |
+| `gilded_pony_chastity` | Gilded Pony Chastity Belt | `equipment` | `pelvis_gear` (`underlayer`) | — | — | Lockable filigree chastity belt sized to pair with gilded pony tack. |
 | `velvet_pet_ears` | Velvet Pet Ears | `equipment` | `ears_accessory` (`gear_and_bonds`) | magnetism +1 | — | Soft ribbon-trimmed headband with expressive velvet pet ears (+1 magnetism). |
 | `silver_bell_pet_collar` | Silver Bell Pet Collar | `equipment` | `neck_restraint` (`gear_and_bonds`) | — | — | Buckled velvet collar fitted with a clear-ringing silver bell. |
 | `silk_pet_leash` | Braided Silk Leash | `equipment` | `neck_accessory` (`gear_and_bonds`) | blocks: `flee` | — | Supple silk tether clipped to a collar ring (blocks fleeing). |
@@ -93,7 +93,7 @@
 | `kneeling_pet_anklets` | Belled Pet Anklets | `equipment` | `ankles` (`gear_and_bonds`) | — | — | Soft leather anklets lined with whisper-light chimes. |
 | `shadowsilk_petsuit` | Shadowsilk Petsuit | `costume` | `full_outfit` (`clothing`) | evasion +1, magnetism +2, tempo -1 | — | Second-skin glossy shadowsilk petsuit (+1 evasion, +2 magnetism, -1 tempo). |
 | `hound_leather_petsuit` | Bound Hound Petsuit | `costume` | `full_enclosure` (`gear_and_bonds`) | evasion -2, tempo -3; blocks: `weapon_use`, `two_handed`, `fine_manipulation`, `somatic_focus`, `sprint`, `flee` | — | Strict buckled leather enclosure binding posture and limbs (-2 evasion, -3 tempo, blocks hands & sprint/flee). |
-| `velvet_ponysuit` | Gilded Velvet Ponysuit | `costume` | `full_enclosure` (`gear_and_bonds`) | magnetism +2, tempo -1; blocks: `sprint` | — | Tailored velvet-and-patent show ponysuit (+2 magnetism, -1 tempo, blocks sprint). |
+| `velvet_ponysuit` | Gilded Velvet Ponysuit | `costume` | `full_outfit` (`clothing`) | magnetism +2, tempo -1; blocks: `sprint` | — | Tailored velvet-and-patent show ponysuit (+2 magnetism, -1 tempo, blocks sprint). |
 | `polished_ring_gag` | Polished O-Ring Gag | `equipment` | `mouth_outer` (`gear_and_bonds`) | blocks: `clear_speech`, `verbal_focus` | — | Buckled polished steel ring gag holding the jaw open (blocks clear_speech & verbal_focus). |
 | `sculpted_dildo_gag` | Sculpted Dildo Gag | `equipment` | `mouth_outer` (`gear_and_bonds`) | blocks: `speech`, `clear_speech`, `verbal_focus` | — | Deep buckled sculpted gag silencing speech completely (blocks speech, clear_speech & verbal_focus). |
 | `pet_training_muzzle` | Velvet Pet Muzzle | `equipment` | `mouth_outer` (`gear_and_bonds`) | blocks: `clear_speech`, `verbal_focus` | — | Strapped leather muzzle muffling words (blocks clear_speech & verbal_focus). |

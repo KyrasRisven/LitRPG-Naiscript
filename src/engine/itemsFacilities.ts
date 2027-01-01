@@ -4,6 +4,7 @@ import { evalExpr } from '../expr/evaluator.ts';
 import { aggregateActorItemMods, getActiveActorPowerDefs, getFacilityDef, getItemDef, getPowerDef } from '../manifest/itemEffects.ts';
 import { getClassesForRole, getEffectiveAttributes, recalcActorResources } from '../manifest/rolesClasses.ts';
 import { getActorComputed } from '../state/cache.ts';
+import { getLockingCoverItem, initItemRestraintState } from './bodyGear.ts';
 import { executeHookActions } from './hooks.ts';
 import { isTargetAllowedForAction, resolveActionTargeting } from './targeting.ts';
 import { rollTable } from './tablesDecks.ts';
@@ -387,6 +388,8 @@ export interface SimpleInventoryEntry {
   isCostume: boolean;
   canToggleEquip: boolean;
   canDrop: boolean;
+  canLock: boolean;
+  lockedBy?: string;
 }
 
 export function getSimpleInventory(
@@ -413,13 +416,17 @@ export function getSimpleInventory(
     const equipped = Boolean(inv.equipped);
     const usable = Boolean(def?.activeActions?.length);
     const isCostume = def?.kind === 'costume';
-    const lockedOrCursed = Boolean(inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const cover = equipped ? getLockingCoverItem(compiled, actor, inv) : undefined;
+    const isSelfLocked = Boolean(inv.locked || inv.bound || inv.lockState?.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const lockedOrCursed = Boolean(isSelfLocked || cover);
     const canToggleEquip = Boolean(
       !lockedOrCursed &&
       (typeof def?.equippable === 'boolean'
         ? def.equippable
         : (def?.kind !== 'technique' && def?.kind !== 'consumable' && (def ? true : Boolean(inv.slot))))
     );
+    const canLock = Boolean(equipped && !isSelfLocked && def?.restraint?.lock);
+    const lockedBy = cover ? String(cover.name || cover.key) : undefined;
     out.push({
       inv,
       def,
@@ -431,6 +438,8 @@ export function getSimpleInventory(
       isCostume,
       canToggleEquip,
       canDrop: !lockedOrCursed,
+      canLock,
+      ...(lockedBy ? { lockedBy } : {}),
     });
   }
   return out;
@@ -452,8 +461,12 @@ export function removeInventoryItem(
   if (idx < 0) return { ok: false, message: `Item '${keyOrName}' not found in inventory.` };
   const inv = actor.inventory[idx];
   const def = getItemDef(compiled, inv.key || inv.name);
-  if (inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
+  if (inv.locked || inv.bound || inv.lockState?.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
     return { ok: false, message: `Cannot drop ${def?.name || inv.name}: cursed or locked.` };
+  }
+  const cover = inv.equipped ? getLockingCoverItem(compiled, actor, inv) : undefined;
+  if (cover) {
+    return { ok: false, message: `Cannot drop ${def?.name || inv.name}: locked under ${cover.name || cover.key}.` };
   }
   const curQty = typeof inv.qty === 'number' ? inv.qty : 1;
   const dropCount = Math.max(1, Math.floor(qty));
@@ -558,6 +571,10 @@ export function grantCatalogItem(
     if (shouldEquip) inv.equipped = true;
   }
 
+  if (shouldEquip && def.restraint) {
+    initItemRestraintState(compiled, store, inv, def);
+  }
+
   if (def.shieldPool) {
     if (!actor.shields) actor.shields = {};
     actor.shields[def.shieldPool.key] = {
@@ -651,7 +668,14 @@ export function equipCatalogItem(
   const inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) return grantCatalogItem(compiled, store, actorId, def.key, { autoEquip: true, rng: opts.rng });
   if (inv.equipped) return { ok: true, message: `${def.name} is already equipped.` };
+  const cover = getLockingCoverItem(compiled, actor, def.slot || inv.slot || '');
+  if (cover) {
+    return { ok: false, message: `Cannot equip ${def.name}: blocked by locked ${cover.name || cover.key}.` };
+  }
   inv.equipped = true;
+  if (def.restraint) {
+    initItemRestraintState(compiled, store, inv, def);
+  }
   if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
     const computed = getActorComputed(compiled, store, actor.id);
     executeHookActions(
@@ -678,8 +702,14 @@ export function unequipCatalogItem(
   const def = getItemDef(compiled, keyOrNameOrRoll);
   const inv = actor.inventory.find((i) => i.key === (def?.key || keyOrNameOrRoll) && i.equipped);
   if (!inv) return { ok: false, message: `${def?.name || keyOrNameOrRoll} is not equipped.` };
-  if (!opts.force && (def?.cursed || def?.locked || inv.curse?.bindOnEquip || inv.locked)) {
+  if (!opts.force && (def?.cursed || def?.locked || inv.curse?.bindOnEquip || inv.locked || inv.bound || inv.lockState?.locked)) {
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
+  }
+  if (!opts.force) {
+    const cover = getLockingCoverItem(compiled, actor, inv);
+    if (cover) {
+      return { ok: false, message: `Cannot remove ${def?.name || inv.name}: locked under ${cover.name || cover.key}.` };
+    }
   }
   inv.equipped = false;
   if (inv.slot === getCostumeCfg(compiled).primarySlot) {

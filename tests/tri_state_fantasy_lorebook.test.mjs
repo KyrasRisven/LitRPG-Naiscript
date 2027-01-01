@@ -1679,6 +1679,14 @@ test('Testing starting scenarios equip full pony gear and simple bondage restrai
   const ponyApp = buildCharacterAppearance(loaded.compiled, ponyStore, { actorId: ponyPc.id });
   assert.ok(ponyApp.prose.toLowerCase().includes('pony'), `Expected pony prose, got '${ponyApp.prose}'`);
   assert.ok(ponyApp.imageTags.toLowerCase().includes('pony'), `Expected pony imageTags, got '${ponyApp.imageTags}'`);
+  // Even when holding charm_fan (held_off), full pony gear shows all pieces and hoof mittens occlude folding fan
+  ponyPc.inventory.push({ key: 'charm_fan', name: 'Silk Charm Fan', slot: 'held_off', equipped: true });
+  ponyStore.stateRev++;
+  const ponyTags = buildCharacterAppearance(loaded.compiled, ponyStore, { actorId: ponyPc.id }).imageTags.toLowerCase();
+  for (const tag of ['bridle', 'bit gag', 'hoof mittens', 'pony boots', 'horse tail', 'leather harness']) {
+    assert.ok(ponyTags.includes(tag), `Expected pony tag '${tag}' in '${ponyTags}'`);
+  }
+  assert.ok(!ponyTags.includes('folding fan'), `Hoof mittens must occlude folding fan, got '${ponyTags}'`);
 
   // 2. Simple bondage scenario
   const bondStore = createInitialStore(loaded.compiled, { actorName: 'Captive' });
@@ -1709,4 +1717,100 @@ test('Testing starting scenarios equip full pony gear and simple bondage restrai
   assert.ok(nodes.length <= 120, `Story Start page 2 exceeded 120 nodes: ${nodes.length}`);
   assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Gilded Pony')));
   assert.ok(nodes.some((n) => n.type === 'button' && String(n.text).includes('Simple Bondage')));
+});
+
+test('Pony scenario starts with bit gag and belt locked (cover-locking plug) while other gear equips unlocked with two-step Lock button', async () => {
+  const { core, fantasy, loaded } = await loadFantasyWithCore();
+  const { prepareStoryWorldAndCast } = await loadSrc('engine/storyStart.ts');
+  const { attemptEscape, getActiveRestraints, unlockItem } = await loadSrc('engine/bodyGear.ts');
+  const { getSimpleInventory, grantCatalogItem, removeInventoryItem, unequipCatalogItem } = await loadSrc('engine/itemsFacilities.ts');
+  const { executeHookActions } = await loadSrc('engine/hooks.ts');
+  const { invokeSafetyOverride } = await loadSrc('engine/timeAndSafety.ts');
+  const { evalExpr } = await loadSrc('expr/evaluator.ts');
+  const { createInitialStore } = await loadSrc('state/store.ts');
+  const { getActorComputed } = await loadSrc('state/cache.ts');
+  const { registerInterpreterHost } = await loadSrc('host/entry.ts');
+  const { createRng } = await loadSrc('core/rng.ts');
+
+  // 1. Host UI flow: pony scenario starts with runed_pony_bit_gag and gilded_pony_chastity locked;
+  //    remaining 5 lockable pieces start unlocked with Lock button; tail plug is cover-locked by belt
+  const mock = createMockApi({
+    categories: [...core.categories, ...fantasy.categories],
+    entries: [...core.entries, ...fantasy.entries],
+  });
+  const host = await registerInterpreterHost(mock.api);
+  await mock.triggerHook('onScriptsLoaded');
+  const getLastPanel = () => collectUiNodes(mock.state.uiUpdates[mock.state.uiUpdates.length - 1][0]);
+
+  const store = host.getState().store;
+  await prepareStoryWorldAndCast(loaded.compiled, store, { scenarioId: 'pony_paddock_showcase', spawnCast: false }, { rng: createRng(301) });
+  const pc = store.actors[store.activeActorId];
+  const initialLocked = getActiveRestraints(loaded.compiled, pc).map((r) => r.key).sort();
+  assert.deepEqual(initialLocked, ['gilded_pony_chastity', 'runed_pony_bit_gag'], 'Only bit gag and chastity belt should start locked');
+  assert.equal(Boolean(evalExpr('hasRestraint()', { actor: pc }).value), true);
+  assert.equal(Boolean(evalExpr("hasRestraint('runed_pony_bit_gag')", { actor: pc }).value), true);
+  assert.equal(Boolean(evalExpr("hasRestraint('gilded_pony_chastity')", { actor: pc }).value), true);
+
+  const invList = getSimpleInventory(loaded.compiled, pc);
+  for (const k of ['velvet_ponysuit', 'gilded_pony_bridle', 'velvet_pony_harness', 'equine_hoof_mittens', 'dressage_pony_boots']) {
+    const row = invList.find((e) => e.key === k);
+    assert.ok(row?.canLock, `Expected '${k}' to be lockable`);
+    assert.ok(row?.canToggleEquip, `Expected '${k}' to be removable while unlocked`);
+  }
+  const plugRow = invList.find((e) => e.key === 'braided_mane_tail_plug');
+  assert.equal(plugRow?.canLock, false, 'Tail plug must NOT have its own lock');
+  assert.equal(plugRow?.lockedBy, 'Gilded Pony Chastity Belt', 'Tail plug must start cover-locked by the locked chastity belt');
+  assert.equal(unequipCatalogItem(loaded.compiled, store, pc.id, 'braided_mane_tail_plug').ok, false, 'Locked belt must block removing tail plug');
+  assert.equal(removeInventoryItem(loaded.compiled, store, pc.id, 'braided_mane_tail_plug').ok, false, 'Locked belt must block dropping tail plug');
+
+  // Click Body tab -> click Lock on Equine Hoof Mittens -> two-step confirm -> Confirm Lock
+  await getLastPanel().find((n) => n.type === 'button' && n.text === 'Body').callback();
+  let bodyNodes = getLastPanel();
+  assert.ok(bodyNodes.length <= 120, `Gear tab (pony gear) exceeded 120 nodes: ${bodyNodes.length}`);
+  const mittensRow = bodyNodes.find((n) => n.type === 'row' && JSON.stringify(n).includes('Equine Hoof Mittens'));
+  assert.ok(mittensRow, 'Expected Equine Hoof Mittens inventory row');
+  await mittensRow.content.find((c) => c.type === 'button' && c.text === 'Lock').callback();
+
+  bodyNodes = getLastPanel();
+  assert.ok(bodyNodes.length <= 120, `Gear tab (lock confirm) exceeded 120 nodes: ${bodyNodes.length}`);
+  assert.ok(!getActiveRestraints(loaded.compiled, pc).some((r) => r.key === 'equine_hoof_mittens'), 'Must not lock before confirm');
+  await bodyNodes.find((n) => n.type === 'button' && n.text === 'Confirm Lock').callback();
+
+  bodyNodes = getLastPanel();
+  assert.ok(bodyNodes.length <= 120, `Gear tab (locked mittens) exceeded 120 nodes: ${bodyNodes.length}`);
+  assert.ok(getActiveRestraints(loaded.compiled, pc).some((r) => r.key === 'equine_hoof_mittens'), 'Confirmed lock adds mittens to RESTRAINTS');
+  assert.equal(Boolean(evalExpr("hasRestraint('equine_hoof_mittens')", { actor: pc }).value), true);
+  assert.ok(bodyNodes.some((n) => n.type === 'button' && n.text === 'Struggle'));
+  assert.ok(bodyNodes.some((n) => n.type === 'button' && n.text === 'Pick'));
+  assert.equal(unequipCatalogItem(loaded.compiled, store, pc.id, 'equine_hoof_mittens').ok, false);
+  assert.equal(removeInventoryItem(loaded.compiled, store, pc.id, 'equine_hoof_mittens').ok, false);
+
+  // 2. Picking gilded_pony_chastity unlocks BOTH the belt and the tail plug underneath
+  assert.equal(unlockItem(loaded.compiled, store, pc.id, 'gilded_pony_chastity', { method: 'pick' }).ok, true);
+  assert.equal(getSimpleInventory(loaded.compiled, pc).find((e) => e.key === 'braided_mane_tail_plug')?.canToggleEquip, true);
+
+  // 4. Escaping hoof mittens preserves them unequipped in inventory and restores weapon_use & fine_manipulation
+  const esc = attemptEscape(loaded.compiled, store, pc.id, 'equine_hoof_mittens', 'struggle', { fixedRoll: 20 });
+  assert.equal(esc.escaped, true);
+  assert.ok(pc.inventory.some((i) => i.key === 'equine_hoof_mittens' && !i.equipped));
+  const capsAfter = getActorComputed(loaded.compiled, store, pc.id).capabilities;
+  assert.equal(capsAfter.has('weapon_use'), true);
+  assert.equal(capsAfter.has('fine_manipulation'), true);
+
+  // 5. Secretly cursed item still binds/locks immediately on equip
+  const curseStore = createInitialStore(loaded.compiled, { actorName: 'Noble' });
+  const noble = curseStore.actors[curseStore.activeActorId];
+  grantCatalogItem(loaded.compiled, curseStore, noble.id, 'sovereign_bonded_collar', { autoEquip: true });
+  assert.equal(unequipCatalogItem(loaded.compiled, curseStore, noble.id, 'sovereign_bonded_collar').ok, false, 'Cursed collar must stay locked');
+
+  // 6. apply_restraint hook locks immediately (hound_leather_petsuit) and /safeword releases all
+  executeHookActions(
+    loaded.compiled,
+    store,
+    [{ op: 'apply_restraint', target: 'self', restraintKey: 'hound_leather_petsuit' }],
+    { self: pc, actor: pc }
+  );
+  assert.ok(getActiveRestraints(loaded.compiled, pc).some((r) => r.key === 'hound_leather_petsuit'));
+  invokeSafetyOverride(loaded.compiled, store, pc.id);
+  assert.equal(getActiveRestraints(loaded.compiled, pc).length, 0);
 });

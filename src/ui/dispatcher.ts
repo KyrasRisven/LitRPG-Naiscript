@@ -4,6 +4,7 @@ import { getActorUnlockedAchievements, unlockAchievement } from '../engine/achie
 import {
   attemptEscape,
   GARMENT_STATES,
+  getActiveRestraints,
   setSlotDamaged,
   setSlotGarmentState,
   tidyActorClothing,
@@ -647,13 +648,12 @@ export async function runSlashCommand(
       return { ok: false, message: 'Restraints are disabled for this ruleset.' };
     }
     const actor = store.actors[store.activeActorId];
-    const first = actor?.activeRestraints?.[0];
+    const first = getActiveRestraints(compiled, actor)[0];
     if (!first) return { ok: false, message: 'No active restraint.' };
-    const rDef = compiled.manifest.restraints?.restraints?.[first.key];
     const methodArg = cmd.slice(9).trim().toLowerCase();
-    const method = methodArg || rDef?.escapeMethods?.[0]?.method || 'struggle';
+    const method = methodArg || first.def?.escapeMethods?.[0]?.method || 'struggle';
     const res = attemptEscape(compiled, store, actor.id, first.key, method);
-    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
+    return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }
   if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
     const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();

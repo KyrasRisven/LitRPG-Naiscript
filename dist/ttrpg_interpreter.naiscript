@@ -2,11 +2,11 @@
 compatibilityVersion: naiscript-1.0
 id: 9a4d7c1e-3f2b-48a6-91c0-5e7b2d4f8a10
 name: LitRPG-Naiscript TTRPG Interpreter
-version: 0.1.107
+version: 0.1.111
 author: KyrasRisven
 memoryLimit: 8
 createdAt: 1798498800000
-updatedAt: 1798770663607
+updatedAt: 1798777943963
 ---*/
 
 (function () {
@@ -17,8 +17,8 @@ updatedAt: 1798770663607
  * Centralized guardrails & limits for the RulesetManifest v1.5 interpreter.
  * Keeps execution deterministic and within NovelAI's memoryLimit: 8 MB sandbox.
  */
-const INTERPRETER_VERSION = '0.1.107';
-const MANIFEST_SCHEMA_VERSION = 24;
+const INTERPRETER_VERSION = '0.1.111';
+const MANIFEST_SCHEMA_VERSION = 25;
 const MEMORY_LIMIT_MB = 8;
 const LIMITS = {
   maxAstNodes: 256,
@@ -787,6 +787,15 @@ function evalExpr(
     hasTrait: (key) => Array.isArray(ctx.actor?.traits) && ctx.actor.traits.includes(key),
     hasCondition: (key) =>
       Array.isArray(ctx.actor?.conditions) && ctx.actor.conditions.some((c     ) => (typeof c === 'string' ? c : c.key) === key),
+    hasRestraint: (key) => {
+      const hasActive = Array.isArray(ctx.actor?.activeRestraints) && (
+        key ? ctx.actor.activeRestraints.some((r     ) => r?.key === key) : ctx.actor.activeRestraints.length > 0
+      );
+      if (hasActive) return true;
+      return Array.isArray(ctx.actor?.inventory) && ctx.actor.inventory.some((i     ) =>
+        Boolean(i?.equipped && i?.bound && (!key || i.key === key))
+      );
+    },
     hasCapability: (cap) => {
       if (ctx.capabilities instanceof Set) return ctx.capabilities.has(cap);
       if (Array.isArray(ctx.capabilities)) return ctx.capabilities.includes(cap);
@@ -1985,6 +1994,29 @@ function validateManifest(
       checkAst(`${owner}.combat.bonusResultExpr`, def.combat.bonusResultExpr);
     }
     validateActionTargeting(owner, def.targeting);
+    if (def.restraint !== undefined) {
+      if (!def.restraint || typeof def.restraint !== 'object' || Array.isArray(def.restraint)) {
+        errors.push(`${owner}.restraint must be an object.`);
+      } else {
+        checkAst(`${owner}.restraint.lock.requiresExpr`, def.restraint.lock?.requiresExpr);
+        const validEscMethods = new Set(['struggle', 'slip', 'pick', 'cut', 'unlock', 'magic', 'ally_rescue']);
+        for (let i = 0; i < (def.restraint.escapeMethods || []).length; i++) {
+          const em = def.restraint.escapeMethods[i];
+          if (!em || !validEscMethods.has(em.method)) {
+            errors.push(`${owner}.restraint.escapeMethods[${i}].method '${em?.method}' is invalid.`);
+            continue;
+          }
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.dcExpr`, em.dcExpr);
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.costExpr`, em.costExpr);
+          checkAst(`${owner}.restraint.escapeMethods.${em.method}.progressExpr`, em.progressExpr);
+        }
+        for (const bk of ['destroyOnEscape', 'bindOnEquip', 'cutResistant']         ) {
+          if (def.restraint[bk] !== undefined && typeof def.restraint[bk] !== 'boolean') {
+            errors.push(`${owner}.restraint.${bk} must be a boolean.`);
+          }
+        }
+      }
+    }
     for (const aa of def.activeActions || []) {
       checkAst(`${owner}.action.${aa.id}.requiresExpr`, aa.requiresExpr);
       checkAst(`${owner}.action.${aa.id}.costExpr`, aa.costExpr);
@@ -5764,6 +5796,50 @@ function executeHookActions(
             });
           }
           store.stateRev++;
+        } else if (actor) {
+          const iDef = compiled.manifest.items?.[act.restraintKey];
+          if (iDef?.restraint) {
+            const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+            let inv = actor.inventory.find((i) => i.key === iDef.key);
+            const wasBound = Boolean(inv?.bound);
+            if (!inv) {
+              inv = {
+                key: iDef.key,
+                name: iDef.name,
+                slot: iDef.slot || 'equipped_item',
+                layerId: iDef.layerId || 'gear_and_bonds',
+                equipped: true,
+                wear: defaultMaxWear,
+                maxWear: defaultMaxWear,
+              };
+              actor.inventory.push(inv);
+            } else {
+              inv.equipped = true;
+            }
+            const rc = iDef.restraint;
+            if (rc.bindOnEquip !== false) {
+              inv.bound = true;
+              inv.tightness = wasBound
+                ? Math.min(rc.maxTightness ?? 5, (inv.tightness ?? rc.tightness ?? 1) + 1)
+                : (inv.tightness ?? rc.tightness ?? 1);
+              inv.progress = inv.progress ?? 0;
+            }
+            const lockType = act.lockType || rc.lock?.lockType;
+            if (lockType) {
+              if (!inv.lockState?.locked) {
+                inv.lockState = {
+                  locked: true,
+                  lockType,
+                  ...(act.keyholder ? { keyholder: act.keyholder } : {}),
+                  ...(typeof rc.lock?.unlockAtMinutes === 'number'
+                    ? { unlockAtMinutes: store.world.timeMinutes + rc.lock.unlockAtMinutes }
+                    : {}),
+                };
+              }
+              inv.locked = true;
+            }
+            store.stateRev++;
+          }
         }
         break;
       }
@@ -5784,13 +5860,13 @@ function executeHookActions(
                     def.kind === 'uniform' ||
                     def.kind === 'equipment'
                 );
-          const existing = actor.inventory.find((i) => i.key === def.key);
-          if (existing) {
-            if (shouldEquip) existing.equipped = true;
+          let inv = actor.inventory.find((i) => i.key === def.key);
+          if (inv) {
+            if (shouldEquip) inv.equipped = true;
           } else {
             const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
             const cPrimarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
-            actor.inventory.push({
+            inv = {
               key: def.key,
               name: def.name,
               slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cPrimarySlot : 'equipped_item'),
@@ -5800,7 +5876,30 @@ function executeHookActions(
               maxWear: defaultMaxWear,
               ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
               ...(def.locked ? { locked: true } : {}),
-            });
+            };
+            actor.inventory.push(inv);
+          }
+          const isCursed = Boolean(def.cursed || inv.curse?.bindOnEquip);
+          const hasLock = Boolean(def.restraint?.lock);
+          const shouldBind = Boolean(
+            shouldEquip &&
+            def.restraint &&
+            (isCursed || act.lock === true || (!hasLock && def.restraint.bindOnEquip !== false))
+          );
+          if (shouldBind) {
+            inv.bound = true;
+            inv.tightness = inv.tightness ?? def.restraint .tightness ?? 1;
+            inv.progress = inv.progress ?? 0;
+            if (hasLock && !inv.lockState?.locked) {
+              inv.lockState = {
+                locked: true,
+                lockType: def.restraint .lock .lockType,
+                ...(typeof def.restraint .lock .unlockAtMinutes === 'number'
+                  ? { unlockAtMinutes: store.world.timeMinutes + def.restraint .lock .unlockAtMinutes }
+                  : {}),
+              };
+              inv.locked = true;
+            }
           }
           store.stateRev++;
         }
@@ -5836,6 +5935,23 @@ function executeHookActions(
                   if (Array.isArray(rDef?.zones) && rDef.zones.includes(act.zoneOrKey)) return false;
                   return true;
                 });
+          actor.inventory = (actor.inventory || []).filter((inv) => {
+            if (!inv?.bound) return true;
+            const iDef = compiled.manifest.items?.[inv.key];
+            const matches =
+              act.zoneOrKey === '*' ||
+              inv.key === act.zoneOrKey ||
+              inv.slot === act.zoneOrKey ||
+              (Array.isArray(iDef?.restraint?.zones) && iDef.restraint.zones.includes(act.zoneOrKey));
+            if (!matches) return true;
+            inv.bound = false;
+            inv.locked = false;
+            if (inv.lockState) inv.lockState.locked = false;
+            inv.progress = 0;
+            inv.equipped = false;
+            inv.garmentState = 'removed';
+            return !iDef?.restraint?.destroyOnEscape;
+          });
           store.stateRev++;
         }
         break;
@@ -7683,6 +7799,147 @@ function getLayerOrder(compiled                 , layerId         )         {
   const found = (compiled.manifest.equipment?.layers || []).find((l) => l.id === layerId);
   return found ? found.order : 0;
 }
+function getLockingCoverItem(
+  compiled                 ,
+  actor                               ,
+  targetSlotOrInv
+)                                  {
+  if (!actor) return undefined;
+  const targetSlot = typeof targetSlotOrInv === 'string'
+    ? targetSlotOrInv
+    : String(targetSlotOrInv?.slot || '');
+  if (!targetSlot) return undefined;
+  for (const cover of actor.inventory || []) {
+    if (!cover?.equipped || cover === targetSlotOrInv) continue;
+    const isCoverLocked = Boolean(cover.locked || cover.lockState?.locked || cover.bound || cover.curse?.bindOnEquip);
+    if (!isCoverLocked) continue;
+    const coverDef = compiled.manifest.items?.[cover.key];
+    const occludesExplicit = Array.isArray(coverDef?.appearance?.occludesSlots) && coverDef .appearance .occludesSlots .includes(targetSlot       );
+    const occludesSlotDef = Boolean(APPEARANCE_SLOT_MAP[cover.slot                                    ]?.occludes?.includes(targetSlot       ));
+    if (occludesExplicit || occludesSlotDef) return cover;
+  }
+  return undefined;
+}
+function initItemRestraintState(
+  compiled                 ,
+  store            ,
+  inv                     ,
+  def                     ,
+  opts                                                                                     = {}
+)       {
+  const rc = def?.restraint;
+  if (!rc) return;
+  const isCursed = Boolean(def?.cursed || inv.curse?.bindOnEquip);
+  const hasLock = Boolean(rc.lock || opts.lockType);
+  if (hasLock && !opts.engageLock && !isCursed) {
+    // Lockable gear equips unlocked by default unless cursed or forcibly locked
+    return;
+  }
+  if (rc.bindOnEquip !== false || opts.engageLock) {
+    inv.bound = true;
+    if (opts.tighten) {
+      inv.tightness = Math.min(rc.maxTightness ?? 5, (inv.tightness ?? rc.tightness ?? 1) + 1);
+    } else {
+      inv.tightness = inv.tightness ?? rc.tightness ?? 1;
+    }
+    inv.progress = inv.progress ?? 0;
+  }
+  const lockType = opts.lockType || rc.lock?.lockType;
+  if (hasLock) {
+    if (!inv.lockState || !inv.lockState.locked) {
+      inv.lockState = {
+        locked: true,
+        lockType,
+        ...(opts.keyholder ? { keyholder: opts.keyholder } : {}),
+        ...(typeof rc.lock?.unlockAtMinutes === 'number'
+          ? { unlockAtMinutes: store.world.timeMinutes + rc.lock.unlockAtMinutes }
+          : {}),
+      };
+    }
+    inv.locked = true;
+  }
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+  if (inv.wear === undefined) inv.wear = defaultMaxWear;
+}
+function lockInventoryItem(
+  compiled                 ,
+  store            ,
+  actorId        ,
+  keyOrName
+)                                   {
+  const actor = store.actors[actorId];
+  if (!actor) return { ok: false, message: 'No active actor.' };
+  const q = String(keyOrName || '').trim().toLowerCase();
+  const inv = (actor.inventory || []).find(
+    (i) => i?.equipped && (String(i.key || '').toLowerCase() === q || String(i.name || '').toLowerCase() === q)
+  );
+  if (!inv) return { ok: false, message: `Item '${keyOrName}' is not equipped.` };
+  const def = compiled.manifest.items?.[inv.key];
+  if (!def?.restraint) return { ok: false, message: `${def?.name || inv.name} cannot be locked.` };
+  initItemRestraintState(compiled, store, inv, def, { engageLock: true });
+  store.stateRev++;
+  return { ok: true, message: `Locked ${def.name} on.` };
+}
+function getActiveRestraints(
+  compiled                 ,
+  actor
+)                        {
+  if (!actor) return [];
+  const out                        = [];
+  const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+
+  for (const ar of actor.activeRestraints || []) {
+    const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+    if (!rDef) continue;
+    out.push({
+      key: ar.key,
+      label: ar.key,
+      source: 'restraint',
+      durability: ar.durability ?? 100,
+      tightness: ar.tightness ?? rDef.tightness ?? 1,
+      progress: ar.progress ?? 0,
+      lockState: ar.lockState,
+      def: rDef,
+      raw: ar,
+    });
+  }
+
+  for (const inv of actor.inventory || []) {
+    if (!inv?.equipped) continue;
+    const iDef = compiled.manifest.items?.[inv.key];
+    const rc = iDef?.restraint;
+    if (!iDef || !rc || !inv.bound) continue;
+    const normDef               = {
+      zones: Array.isArray(rc.zones) ? rc.zones : (iDef.slot ? [iDef.slot] : []),
+      layerId: iDef.layerId || 'gear_and_bonds',
+      tightness: rc.tightness ?? 1,
+      maxTightness: rc.maxTightness,
+      wear: defaultMaxWear,
+      cutResistant: rc.cutResistant,
+      blocksCapabilities: Array.isArray(iDef.blocksCapabilities) ? iDef.blocksCapabilities : [],
+      lock: rc.lock,
+      narrative: iDef.narrative,
+      appearance: iDef.appearance,
+      escapeMethods: Array.isArray(rc.escapeMethods) && rc.escapeMethods.length > 0
+        ? rc.escapeMethods
+        : [{ method: 'struggle' }],
+      onTurnTick: rc.onTurnTick,
+    };
+    out.push({
+      key: iDef.key,
+      label: String(inv.name || iDef.name || iDef.key),
+      source: 'item',
+      durability: typeof inv.wear === 'number' ? inv.wear : defaultMaxWear,
+      tightness: typeof inv.tightness === 'number' ? inv.tightness : (rc.tightness ?? 1),
+      progress: typeof inv.progress === 'number' ? inv.progress : 0,
+      lockState: inv.lockState,
+      def: normDef,
+      raw: inv,
+    });
+  }
+
+  return out;
+}
 function equipItem(
   compiled                 ,
   store            ,
@@ -7703,6 +7960,10 @@ function equipItem(
     existing.garmentState && existing.garmentState !== 'removed'
       ? existing.garmentState
       : 'intact';
+  const iDef = compiled.manifest.items?.[existing.key];
+  if (iDef?.restraint) {
+    initItemRestraintState(compiled, store, existing, iDef);
+  }
 
   let revealedCurse = false;
   if (existing.curse?.bindOnEquip && existing.curse?.hiddenUntilEquipped) {
@@ -7758,6 +8019,15 @@ function unequipItem(
   }
   if (item.curse && (item.curse.bindOnEquip || item.curse.preventsSlotReplace)) {
     return { ok: false, reason: 'cursed' };
+  }
+  if (item.locked === true || item.lockState?.locked) {
+    return { ok: false, reason: 'locked' };
+  }
+  if (item.bound === true) {
+    return { ok: false, reason: 'bound' };
+  }
+  if (getLockingCoverItem(compiled, actor, item)) {
+    return { ok: false, reason: 'locked_by_cover' };
   }
   item.equipped = false;
   item.garmentState = 'removed';
@@ -7830,27 +8100,52 @@ function applyRestraint(
   restraintKey
 )                  {
   const actor = store.actors[actorId];
+  if (!actor) return { ok: false };
   const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
-  if (!actor || !rDef) return { ok: false };
-  const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
-  actor.activeRestraints.push({
-    key: restraintKey,
-    durability: maxWear,
-    tightness: rDef.tightness,
-    progress: 0,
-    lockState: rDef.lock
-      ? {
-          locked: true,
-          lockType: rDef.lock.lockType,
-          unlockAtMinutes:
-            typeof rDef.lock.unlockAtMinutes === 'number'
-              ? store.world.timeMinutes + rDef.lock.unlockAtMinutes
-              : undefined,
-        }
-      : undefined,
-  });
-  store.stateRev++;
-  return { ok: true };
+  if (rDef) {
+    const maxWear = typeof rDef.wear === 'number' ? rDef.wear : rDef.wear.max ?? 100;
+    actor.activeRestraints.push({
+      key: restraintKey,
+      durability: maxWear,
+      tightness: rDef.tightness,
+      progress: 0,
+      lockState: rDef.lock
+        ? {
+            locked: true,
+            lockType: rDef.lock.lockType,
+            unlockAtMinutes:
+              typeof rDef.lock.unlockAtMinutes === 'number'
+                ? store.world.timeMinutes + rDef.lock.unlockAtMinutes
+                : undefined,
+          }
+        : undefined,
+    });
+    store.stateRev++;
+    return { ok: true };
+  }
+  const iDef = compiled.manifest.items?.[restraintKey];
+  if (iDef?.restraint) {
+    let inv = actor.inventory.find((i) => i.key === iDef.key);
+    const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+    if (!inv) {
+      inv = {
+        key: iDef.key,
+        name: iDef.name,
+        slot: iDef.slot || 'equipped_item',
+        layerId: iDef.layerId || 'gear_and_bonds',
+        equipped: true,
+        wear: defaultMaxWear,
+        maxWear: defaultMaxWear,
+      };
+      actor.inventory.push(inv);
+    } else {
+      inv.equipped = true;
+    }
+    initItemRestraintState(compiled, store, inv, iDef, { engageLock: true, tighten: Boolean(inv.bound) });
+    store.stateRev++;
+    return { ok: true };
+  }
+  return { ok: false };
 }
 function unlockItem(
   compiled                 ,
@@ -7860,20 +8155,26 @@ function unlockItem(
   opts                                       = {}
 )                                   {
   const actor = store.actors[actorId];
-  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
-  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
-  if (!actor || !ar || !rDef?.lock) return { ok: false, reason: 'not_locked' };
-
-  const lock = rDef.lock;
-  if (opts.keyTag && Array.isArray(lock.keyTags) && lock.keyTags.includes(opts.keyTag)) {
+  if (!actor) return { ok: false, reason: 'not_locked' };
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  if (!view || !view.def.lock) return { ok: false, reason: 'not_locked' };
+  const ar = view.raw;
+  const lock = view.def.lock;
+  const finishUnlock = () => {
     if (ar.lockState) ar.lockState.locked = false;
+    if (view.source === 'item') {
+      ar.locked = false;
+      ar.bound = false;
+    }
     store.stateRev++;
     return { ok: true };
+  };
+
+  if (opts.keyTag && Array.isArray(lock.keyTags) && lock.keyTags.includes(opts.keyTag)) {
+    return finishUnlock();
   }
   if (typeof ar.lockState?.unlockAtMinutes === 'number' && store.world.timeMinutes >= ar.lockState.unlockAtMinutes) {
-    ar.lockState.locked = false;
-    store.stateRev++;
-    return { ok: true };
+    return finishUnlock();
   }
   if (opts.method === 'pick') {
     if (!lock.pickable) return { ok: false, reason: 'not_pickable' };
@@ -7882,9 +8183,7 @@ function unlockItem(
       const okReq = Boolean(evalExpr(lock.requiresExpr, { actor, res: actor.res, attr: computed.attr, mod: computed.mod, derived: computed.derived }).value);
       if (!okReq) return { ok: false, reason: 'requirements_not_met' };
     }
-    if (ar.lockState) ar.lockState.locked = false;
-    store.stateRev++;
-    return { ok: true };
+    return finishUnlock();
   }
   return { ok: false, reason: 'locked' };
 }
@@ -7899,10 +8198,11 @@ function attemptEscape(
 )                                                 {
   const rng = deps.rng ?? createRng();
   const actor = store.actors[actorId];
-  const ar = actor?.activeRestraints.find((r) => r.key === restraintKey);
-  const rDef = compiled.manifest.restraints?.restraints?.[restraintKey];
+  const view = getActiveRestraints(compiled, actor).find((r) => r.key === restraintKey);
+  const ar = view?.raw;
+  const rDef = view?.def;
   const em = rDef?.escapeMethods.find((m) => m.method === method);
-  if (!actor || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
+  if (!actor || !view || !ar || !rDef || !em) return { escaped: false, roll: 0, dc: 0 };
 
   const computed = getActorComputed(compiled, store, actorId);
   const ctx = {
@@ -7962,7 +8262,20 @@ function attemptEscape(
     const prog = Number(em.progressExpr ? evalExpr(em.progressExpr, ctx, { rng }).value : 100) * mult;
     ar.progress = (ar.progress || 0) + prog;
     if (ar.progress >= 100 || !em.progressExpr) {
-      actor.activeRestraints = actor.activeRestraints.filter((r) => r.key !== restraintKey);
+      if (view.source === 'restraint') {
+        actor.activeRestraints = actor.activeRestraints.filter((r) => r.key !== restraintKey);
+      } else {
+        ar.bound = false;
+        ar.locked = false;
+        if (ar.lockState) ar.lockState.locked = false;
+        ar.progress = 0;
+        ar.equipped = false;
+        ar.garmentState = 'removed';
+        const iDef = compiled.manifest.items?.[restraintKey];
+        if (iDef?.restraint?.destroyOnEscape) {
+          actor.inventory = actor.inventory.filter((i) => i !== ar);
+        }
+      }
       store.stateRev++;
       return { escaped: true, roll, dc };
     }
@@ -10235,6 +10548,17 @@ function advanceTimeMinutes(
         ar.lockState.locked = false;
       }
     }
+    for (const inv of actor.inventory || []) {
+      if (
+        inv?.lockState?.locked &&
+        typeof inv.lockState.unlockAtMinutes === 'number' &&
+        store.world.timeMinutes >= inv.lockState.unlockAtMinutes
+      ) {
+        inv.lockState.locked = false;
+        inv.locked = false;
+        inv.bound = false;
+      }
+    }
 
     if (dt > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
@@ -10492,6 +10816,17 @@ function invokeSafetyOverride(
     cues.push(...res.cues);
   } else {
     actor.activeRestraints = [];
+  }
+  for (const inv of actor.inventory || []) {
+    if (!inv) continue;
+    if (inv.bound || inv.lockState?.locked) {
+      inv.bound = false;
+      inv.locked = false;
+      if (inv.lockState) inv.lockState.locked = false;
+      inv.progress = 0;
+      inv.equipped = false;
+      inv.garmentState = 'removed';
+    }
   }
   store.stateRev++;
   return { ok: true, cues };
@@ -14271,13 +14606,17 @@ function getSimpleInventory(
     const equipped = Boolean(inv.equipped);
     const usable = Boolean(def?.activeActions?.length);
     const isCostume = def?.kind === 'costume';
-    const lockedOrCursed = Boolean(inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const cover = equipped ? getLockingCoverItem(compiled, actor, inv) : undefined;
+    const isSelfLocked = Boolean(inv.locked || inv.bound || inv.lockState?.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed);
+    const lockedOrCursed = Boolean(isSelfLocked || cover);
     const canToggleEquip = Boolean(
       !lockedOrCursed &&
       (typeof def?.equippable === 'boolean'
         ? def.equippable
         : (def?.kind !== 'technique' && def?.kind !== 'consumable' && (def ? true : Boolean(inv.slot))))
     );
+    const canLock = Boolean(equipped && !isSelfLocked && def?.restraint?.lock);
+    const lockedBy = cover ? String(cover.name || cover.key) : undefined;
     out.push({
       inv,
       def,
@@ -14289,6 +14628,8 @@ function getSimpleInventory(
       isCostume,
       canToggleEquip,
       canDrop: !lockedOrCursed,
+      canLock,
+      ...(lockedBy ? { lockedBy } : {}),
     });
   }
   return out;
@@ -14309,8 +14650,12 @@ function removeInventoryItem(
   if (idx < 0) return { ok: false, message: `Item '${keyOrName}' not found in inventory.` };
   const inv = actor.inventory[idx];
   const def = getItemDef(compiled, inv.key || inv.name);
-  if (inv.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
+  if (inv.locked || inv.bound || inv.lockState?.locked || inv.curse?.bindOnEquip || def?.locked || def?.cursed) {
     return { ok: false, message: `Cannot drop ${def?.name || inv.name}: cursed or locked.` };
+  }
+  const cover = inv.equipped ? getLockingCoverItem(compiled, actor, inv) : undefined;
+  if (cover) {
+    return { ok: false, message: `Cannot drop ${def?.name || inv.name}: locked under ${cover.name || cover.key}.` };
   }
   const curQty = typeof inv.qty === 'number' ? inv.qty : 1;
   const dropCount = Math.max(1, Math.floor(qty));
@@ -14412,6 +14757,10 @@ function grantCatalogItem(
     if (shouldEquip) inv.equipped = true;
   }
 
+  if (shouldEquip && def.restraint) {
+    initItemRestraintState(compiled, store, inv, def);
+  }
+
   if (def.shieldPool) {
     if (!actor.shields) actor.shields = {};
     actor.shields[def.shieldPool.key] = {
@@ -14504,7 +14853,14 @@ function equipCatalogItem(
   const inv = actor.inventory.find((i) => i.key === def.key);
   if (!inv) return grantCatalogItem(compiled, store, actorId, def.key, { autoEquip: true, rng: opts.rng });
   if (inv.equipped) return { ok: true, message: `${def.name} is already equipped.` };
+  const cover = getLockingCoverItem(compiled, actor, def.slot || inv.slot || '');
+  if (cover) {
+    return { ok: false, message: `Cannot equip ${def.name}: blocked by locked ${cover.name || cover.key}.` };
+  }
   inv.equipped = true;
+  if (def.restraint) {
+    initItemRestraintState(compiled, store, inv, def);
+  }
   if (Array.isArray(def.onEquip) && def.onEquip.length > 0) {
     const computed = getActorComputed(compiled, store, actor.id);
     executeHookActions(
@@ -14530,8 +14886,14 @@ function unequipCatalogItem(
   const def = getItemDef(compiled, keyOrNameOrRoll);
   const inv = actor.inventory.find((i) => i.key === (def?.key || keyOrNameOrRoll) && i.equipped);
   if (!inv) return { ok: false, message: `${def?.name || keyOrNameOrRoll} is not equipped.` };
-  if (!opts.force && (def?.cursed || def?.locked || inv.curse?.bindOnEquip || inv.locked)) {
+  if (!opts.force && (def?.cursed || def?.locked || inv.curse?.bindOnEquip || inv.locked || inv.bound || inv.lockState?.locked)) {
     return { ok: false, message: `Cannot remove ${def?.name || inv.name}: cursed or locked.` };
+  }
+  if (!opts.force) {
+    const cover = getLockingCoverItem(compiled, actor, inv);
+    if (cover) {
+      return { ok: false, message: `Cannot remove ${def?.name || inv.name}: locked under ${cover.name || cover.key}.` };
+    }
   }
   inv.equipped = false;
   if (inv.slot === getCostumeCfg(compiled).primarySlot) {
@@ -16869,8 +17231,15 @@ function projectStorytellerView(
     }
   }
 
-  // Active item & item mode narrative cues
+  // Active item & item mode narrative cues (+ locked restraint-item lock cues)
   for (const iDef of getActiveActorItemDefs(compiled, store, actor)) {
+    const inv = (actor.inventory || []).find((i) => i.key === iDef.key && i.equipped);
+    if (inv?.lockState?.locked && iDef.restraint?.lock?.narrative?.proseCue && iDef.restraint.lock.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.restraint.lock.narrative.modes, modeKey)) {
+      view.activeConstraints.push({
+        text: iDef.restraint.lock.narrative.proseCue,
+        priority: prioOv?.constraints ?? iDef.restraint.lock.narrative.priority ?? 80,
+      });
+    }
     if (iDef.narrative?.proseCue && iDef.narrative.exposeTo !== 'none' && matchesSceneMode(iDef.narrative.modes, modeKey)) {
       const blocked = Boolean(iDef.narrative.secretUntilRevealed) && !actor.revealedCurses.includes(iDef.key);
       if (!blocked) {
@@ -20606,7 +20975,7 @@ function renderPlayTab(compiled                 , store            , actions    
   const renderRestraintsSection = (sec                                                                   )        => {
     if (compiled.featureFlags?.restraints === false) return [];
     const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
-    const items = (actor.activeRestraints || [])
+    const items = getActiveRestraints(compiled, actor)
       .filter((r) => !filterKeys || filterKeys.has(r.key))
       .slice(0, 6);
     if (items.length === 0) {
@@ -20617,7 +20986,7 @@ function renderPlayTab(compiled                 , store            , actions    
         [
           uiText(sec.label || 'Restraints', { fontSize: UI_FONT.sm, fontWeight: '600' }),
           ...items.map((r) =>
-            uiText(`${r.key}${r.lockState?.locked ? ' 🔒' : ''} (wear ${r.durability})`, { fontSize: UI_FONT.xs })
+            uiText(`${r.label}${r.lockState?.locked ? ' 🔒' : ''} (wear ${r.durability})`, { fontSize: UI_FONT.xs })
           ),
         ],
         UI_THEME.warnBox
@@ -22139,9 +22508,10 @@ function renderBodyTab(compiled                 , store            , actions    
   }
 
   if (compiled.featureFlags?.restraints !== false) {
-    const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
+    const activeRestraints = getActiveRestraints(compiled, actor);
+    const restraintRows = activeRestraints.slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
-      const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+      const rDef = ar.def;
       const methods = Array.isArray(rDef?.escapeMethods) && rDef .escapeMethods.length > 0
         ? rDef .escapeMethods.slice(0, 3)
         : [{ method: 'struggle' }];
@@ -22150,7 +22520,7 @@ function renderBodyTab(compiled                 , store            , actions    
         return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
       });
       return uiBox([
-        uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        uiText(`${ar.label}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
         uiRow([
           ...escBtns,
           ...(ar.lockState?.locked && rDef?.lock?.pickable !== false
@@ -22213,17 +22583,51 @@ function renderBodyTab(compiled                 , store            , actions    
     if (entry.def?.modes?.length) {
       btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
+    if (entry.canLock) {
+      btns.push(
+        uiBtn('Lock', () => actions.onRequestLockItem?.(entry.key), {
+          ...UI_THEME.dangerBtn,
+          ...(store.ui.pendingLockItemKey === entry.key ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        })
+      );
+    }
     if (entry.canToggleEquip) {
       btns.push(uiBtn(entry.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
     if (entry.canDrop) {
       btns.push(uiBtn('Drop', () => actions.onDropItem?.(entry.key), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
+    const lockMark = entry.inv.bound || entry.inv.lockState?.locked || entry.inv.locked || entry.lockedBy ? ' 🔒' : '';
     return uiRow(
-      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
+      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${lockMark}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
       { alignItems: 'center', marginBottom: '2px' }
     );
   });
+  const lockTarget = store.ui.pendingLockItemKey
+    ? invEntries.find((e) => e.key === store.ui.pendingLockItemKey && e.canLock)
+    : undefined;
+  if (lockTarget) {
+    invRows.push(
+      uiRow(
+        [
+          uiText(`🔒 Lock ${lockTarget.name.slice(0, 18)} on?`, { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+          uiBtn('Confirm Lock', () => actions.onConfirmLockItem?.(lockTarget.key), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+          uiBtn('Cancel', () => actions.onCancelLockItem?.(), {
+            ...UI_THEME.secondaryBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+        ],
+        { alignItems: 'center', marginTop: '2px' }
+      )
+    );
+  }
   if (invRows.length === 0) {
     invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }
@@ -23766,13 +24170,12 @@ async function runSlashCommand(
       return { ok: false, message: 'Restraints are disabled for this ruleset.' };
     }
     const actor = store.actors[store.activeActorId];
-    const first = actor?.activeRestraints?.[0];
+    const first = getActiveRestraints(compiled, actor)[0];
     if (!first) return { ok: false, message: 'No active restraint.' };
-    const rDef = compiled.manifest.restraints?.restraints?.[first.key];
     const methodArg = cmd.slice(9).trim().toLowerCase();
-    const method = methodArg || rDef?.escapeMethods?.[0]?.method || 'struggle';
+    const method = methodArg || first.def?.escapeMethods?.[0]?.method || 'struggle';
     const res = attemptEscape(compiled, store, actor.id, first.key, method);
-    return { ok: true, message: res.escaped ? `Escaped ${first.key}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
+    return { ok: true, message: res.escaped ? `Escaped ${first.label}!` : `${method} failed (${res.roll} vs ${res.dc}).` };
   }
   if (low === '/appearance' || low.startsWith('/appearance ') || low === '/look' || low.startsWith('/look ')) {
     const arg = (low.startsWith('/appearance') ? cmd.slice(11) : cmd.slice(5)).trim().toLowerCase();
@@ -26278,20 +26681,76 @@ async function registerInterpreterHost(
     }
   }
 
+  function extractSectionText(item     )         {
+    if (typeof item === 'string') return item;
+    if (item && typeof item === 'object') {
+      if (typeof item.text === 'string') return item.text;
+      if (typeof item.section?.text === 'string') return item.section.text;
+      if (typeof item.data?.text === 'string') return item.data.text;
+    }
+    return '';
+  }
+
   async function readDocumentText()                  {
-    try {
-      if (typeof hostApi?.v1?.document?.scan === 'function') {
-        const sections = await hostApi.v1.document.scan();
-        if (Array.isArray(sections)) {
-          return sections.map((s     ) => String(s?.text ?? '')).join('\n');
+    const doc = hostApi?.v1?.document;
+    if (!doc) return '';
+
+    // 1. document.scan(callback) — handles both flat { text }[], wrapped { section: { text } }[], and callback-only void returns
+    if (typeof doc.scan === 'function') {
+      try {
+        const cbParts           = [];
+        const sections = await doc.scan((a     , b     ) => {
+          const t = extractSectionText(b) || extractSectionText(a);
+          if (t) cbParts.push(t);
+        });
+        const retParts = Array.isArray(sections)
+          ? sections.map(extractSectionText).filter((t) => t.length > 0)
+          : [];
+        const joined = (retParts.length > 0 ? retParts : cbParts).join('\n');
+        if (joined.trim()) return joined;
+      } catch (e     ) {
+        hostApi.v1.error?.('[LitRPG-Naiscript] document.scan failed:', e?.message || e);
+      }
+    }
+
+    // 2. document.sectionIds() + sectionForId()/section() fallback (reads last 60 sections)
+    if (typeof doc.sectionIds === 'function') {
+      const readById = typeof doc.sectionForId === 'function'
+        ? doc.sectionForId.bind(doc)
+        : typeof doc.section === 'function'
+          ? doc.section.bind(doc)
+          : null;
+      if (readById) {
+        try {
+          const ids = await doc.sectionIds();
+          if (Array.isArray(ids) && ids.length > 0) {
+            const tailIds = ids.slice(-60);
+            const parts           = [];
+            for (const id of tailIds) {
+              const sec = await readById(id);
+              const t = extractSectionText(sec);
+              if (t) parts.push(t);
+            }
+            const joined = parts.join('\n');
+            if (joined.trim()) return joined;
+          }
+        } catch (e     ) {
+          hostApi.v1.error?.('[LitRPG-Naiscript] document.sectionIds failed:', e?.message || e);
         }
       }
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        return String((await hostApi.v1.document.get()) || '');
-      }
-    } catch (e     ) {
-      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to read document:', e?.message || e);
     }
+
+    // 3. document.get() fallback
+    if (typeof doc.get === 'function') {
+      try {
+        const raw = await doc.get();
+        const text = extractSectionText(raw) || (raw !== undefined && raw !== null ? String(raw) : '');
+        if (text.trim()) return text;
+      } catch (e     ) {
+        hostApi.v1.error?.('[LitRPG-Naiscript] document.get failed:', e?.message || e);
+      }
+    }
+
     return '';
   }
 
@@ -27199,6 +27658,24 @@ async function registerInterpreterHost(
       const res = removeInventoryItem(compiled, store, store.activeActorId, itemKey, 1);
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onRequestLockItem: async (itemKey        ) => {
+      store.ui.pendingLockItemKey = itemKey;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onCancelLockItem: async () => {
+      store.ui.pendingLockItemKey = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onConfirmLockItem: async (itemKey        ) => {
+      store.ui.pendingLockItemKey = null;
+      pushSnapshot(store);
+      const res = lockInventoryItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'warning' : 'danger');
       await commitMutation(true);
     },
     onRollItem: async () => {

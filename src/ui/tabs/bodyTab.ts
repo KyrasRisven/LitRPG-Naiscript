@@ -1,6 +1,6 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
-import { computeSlotGroupPenalties, getItemGarmentState } from '../../engine/bodyGear.ts';
+import { computeSlotGroupPenalties, getActiveRestraints, getItemGarmentState } from '../../engine/bodyGear.ts';
 import { getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getEffectiveSlotGroups } from '../../manifest/rolesClasses.ts';
@@ -139,9 +139,10 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
   }
 
   if (compiled.featureFlags?.restraints !== false) {
-    const restraintRows = (actor.activeRestraints || []).slice(0, maxRows).map((ar) => {
+    const activeRestraints = getActiveRestraints(compiled, actor);
+    const restraintRows = activeRestraints.slice(0, maxRows).map((ar) => {
       const lockedTag = ar.lockState?.locked ? ' 🔒' : '';
-      const rDef = compiled.manifest.restraints?.restraints?.[ar.key];
+      const rDef = ar.def;
       const methods = Array.isArray(rDef?.escapeMethods) && rDef!.escapeMethods.length > 0
         ? rDef!.escapeMethods.slice(0, 3)
         : [{ method: 'struggle' }];
@@ -150,7 +151,7 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
         return uiBtn(label, () => actions.onEscape?.(ar.key, em.method), { ...UI_THEME.accentBtn, fontSize: UI_FONT.md, padding: '1px 5px' });
       });
       return uiBox([
-        uiText(`${ar.key}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
+        uiText(`${ar.label}${lockedTag} (wear ${ar.durability})`, { fontSize: UI_FONT.lead, fontWeight: '600' }),
         uiRow([
           ...escBtns,
           ...(ar.lockState?.locked && rDef?.lock?.pickable !== false
@@ -213,17 +214,51 @@ export function renderBodyTab(compiled: CompiledRuleset, store: StoreState, acti
     if (entry.def?.modes?.length) {
       btns.push(uiBtn('Mode', () => actions.onCycleItemMode?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
+    if (entry.canLock) {
+      btns.push(
+        uiBtn('Lock', () => actions.onRequestLockItem?.(entry.key), {
+          ...UI_THEME.dangerBtn,
+          ...(store.ui.pendingLockItemKey === entry.key ? { backgroundColor: 'bg2', fontWeight: '600' } : {}),
+          fontSize: UI_FONT.xxs,
+          padding: '1px 4px',
+        })
+      );
+    }
     if (entry.canToggleEquip) {
       btns.push(uiBtn(entry.equipped ? 'Off' : 'Wear', () => actions.onToggleCatalogItem?.(entry.key), { ...UI_THEME.secondaryBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
     if (entry.canDrop) {
       btns.push(uiBtn('Drop', () => actions.onDropItem?.(entry.key), { ...UI_THEME.dangerBtn, fontSize: UI_FONT.xxs, padding: '1px 4px' }));
     }
+    const lockMark = entry.inv.bound || entry.inv.lockState?.locked || entry.inv.locked || entry.lockedBy ? ' 🔒' : '';
     return uiRow(
-      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
+      [uiText(`${entry.equipped ? '●' : '○'} ${entry.name}${lockMark}${qtyTag}${modeTag}`, { fontSize: UI_FONT.md, flex: '1' }), ...btns],
       { alignItems: 'center', marginBottom: '2px' }
     );
   });
+  const lockTarget = store.ui.pendingLockItemKey
+    ? invEntries.find((e) => e.key === store.ui.pendingLockItemKey && e.canLock)
+    : undefined;
+  if (lockTarget) {
+    invRows.push(
+      uiRow(
+        [
+          uiText(`🔒 Lock ${lockTarget.name.slice(0, 18)} on?`, { fontSize: UI_FONT.xs, flex: '1', fontWeight: '600' }),
+          uiBtn('Confirm Lock', () => actions.onConfirmLockItem?.(lockTarget.key), {
+            ...UI_THEME.dangerBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+          uiBtn('Cancel', () => actions.onCancelLockItem?.(), {
+            ...UI_THEME.secondaryBtn,
+            fontSize: UI_FONT.xxs,
+            padding: '1px 5px',
+          }),
+        ],
+        { alignItems: 'center', marginTop: '2px' }
+      )
+    );
+  }
   if (invRows.length === 0) {
     invRows.push(uiText('Inventory empty.', { fontSize: UI_FONT.xs, opacity: '0.8' }));
   }

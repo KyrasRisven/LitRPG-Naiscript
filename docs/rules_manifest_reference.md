@@ -1,7 +1,7 @@
 # Rules Manifest Reference
 
-> **Schema Version:** `24`
-> **Schema Fingerprint:** `7c32e36139961cc4`
+> **Schema Version:** `25`
+> **Schema Fingerprint:** `8e657f1b4151ccf5`
 > **Source of Truth:** `src/core/types.ts`, `src/core/limits.ts`, `src/core/appearanceSlots.ts`, `src/engine/hooks.ts`, `src/engine/chargen.ts`, `src/expr/evaluator.ts`, `src/manifest/validator.ts`
 > **Last Synced Interpreter:** `v0.1.49`
 
@@ -446,6 +446,10 @@ Extends `ItemDef` with `disabledWhen` (AST expression disabling passive/active p
 - `ActionTargetingDef` (on `ItemDef`, `PowerDef`, `ItemActiveActionDef`, `CheckDef`, `AiTurnActionDef` via `targeting`): `mode` (`'self' | 'single' | 'any' | 'none'`), `preferredList`, `preferredRoles`, `preferredFaction`, `onlyPreferredTargets`, `blockedLists`, `blockedRoles`, `includeSelf`, `targetWhen`.
 - `AiTurnActionDef`: also supports `kind: 'power'` with `powerKey` and `powerActionId`.
 
+### `ItemRestraintConfigDef` (on `ItemDef` via `restraint`, optional `kind: 'restraint'`)
+- Properties: `zones`, `tightness`, `maxTightness`, `cutResistant`, `lock`, `escapeMethods`, `destroyOnEscape`, `bindOnEquip`, `onTurnTick`.
+- Allows any equipment/costume item to double as a lockable, escapable restraint using the unified `getActiveRestraints` runtime layer.
+
 ### `ItemModeDef`
 Properties: `id`, `label`, `statMods`, `dieMod`, `resultMod`.
 
@@ -875,7 +879,7 @@ Properties: `id`, `label`, `description`, `kind` (`'check' \| 'spend' \| 'table'
 
 - **Operators:** `? :`, `||`, `&&`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `!`, `^`, `.prop`, `[idx]`, `fn(...)`.
 - **Dice Grammar:** `NdS`, `dS`, `NdSkhK`, `NdSklK`, `(expr)dS`, `(expr)d(expr)`, `NdS!`, `NdS!>=T`, `d66`/`1d66`, `d666`/`1d666`, `d100b(n)`, `d100p(n)`.
-- **Core Built-Ins:** `floor`, `ceil`, `round`, `trunc`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `log`, `min`, `max`, `clamp`, `shiftToward`, `roll`, `mod`, `attrDie`, `hasTrait`, `hasCondition`, `hasCapability`, `biometric`.
+- **Core Built-Ins:** `floor`, `ceil`, `round`, `trunc`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `log`, `min`, `max`, `clamp`, `shiftToward`, `roll`, `mod`, `attrDie`, `hasTrait`, `hasCondition`, `hasRestraint`, `hasCapability`, `biometric`.
 - **Context Helpers:** `lookup1d`, `lookup2d`, `hasEdge`, `hasArchetype`, `hasEquippedSlot`, `hasIntactSlot`, `isSlotDamaged`, `hasItem`, `hasWeapon`, `includesText`.
 - **Guardrails (`LIMITS`):** `maxAstNodes = 256`, `maxEvalStepsPerTurn = 5000`, `maxExplosions = 20`, `maxDiceCount = 50`, `maxDiceSides = 100000`, `maxBonusPenaltyDice = 5`, `maxHookDepth = 4`, `maxChargenLoopIterations = 1000`, `maxTableChainDepth = 8`, `maxSimDepth = 2`, `maxShardReadsPerTurn = 10`, `maxShardCache = 2`, `maxMemoRolls = 200`, `maxSnapshots = 30`.
 

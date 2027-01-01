@@ -182,6 +182,17 @@ export function advanceTimeMinutes(
         ar.lockState.locked = false;
       }
     }
+    for (const inv of actor.inventory || []) {
+      if (
+        inv?.lockState?.locked &&
+        typeof inv.lockState.unlockAtMinutes === 'number' &&
+        store.world.timeMinutes >= inv.lockState.unlockAtMinutes
+      ) {
+        inv.lockState.locked = false;
+        inv.locked = false;
+        inv.bound = false;
+      }
+    }
 
     if (dt > 0) {
       const computed = getActorComputed(compiled, store, actor.id);
@@ -442,6 +453,17 @@ export function invokeSafetyOverride(
     cues.push(...res.cues);
   } else {
     actor.activeRestraints = [];
+  }
+  for (const inv of actor.inventory || []) {
+    if (!inv) continue;
+    if (inv.bound || inv.lockState?.locked) {
+      inv.bound = false;
+      inv.locked = false;
+      if (inv.lockState) inv.lockState.locked = false;
+      inv.progress = 0;
+      inv.equipped = false;
+      inv.garmentState = 'removed';
+    }
   }
   store.stateRev++;
   return { ok: true, cues };

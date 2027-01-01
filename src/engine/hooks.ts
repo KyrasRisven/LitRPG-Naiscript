@@ -294,6 +294,50 @@ export function executeHookActions(
             });
           }
           store.stateRev++;
+        } else if (actor) {
+          const iDef = compiled.manifest.items?.[act.restraintKey];
+          if (iDef?.restraint) {
+            const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
+            let inv = actor.inventory.find((i) => i.key === iDef.key);
+            const wasBound = Boolean(inv?.bound);
+            if (!inv) {
+              inv = {
+                key: iDef.key,
+                name: iDef.name,
+                slot: iDef.slot || 'equipped_item',
+                layerId: iDef.layerId || 'gear_and_bonds',
+                equipped: true,
+                wear: defaultMaxWear,
+                maxWear: defaultMaxWear,
+              };
+              actor.inventory.push(inv);
+            } else {
+              inv.equipped = true;
+            }
+            const rc = iDef.restraint;
+            if (rc.bindOnEquip !== false) {
+              inv.bound = true;
+              inv.tightness = wasBound
+                ? Math.min(rc.maxTightness ?? 5, (inv.tightness ?? rc.tightness ?? 1) + 1)
+                : (inv.tightness ?? rc.tightness ?? 1);
+              inv.progress = inv.progress ?? 0;
+            }
+            const lockType = act.lockType || rc.lock?.lockType;
+            if (lockType) {
+              if (!inv.lockState?.locked) {
+                inv.lockState = {
+                  locked: true,
+                  lockType,
+                  ...(act.keyholder ? { keyholder: act.keyholder } : {}),
+                  ...(typeof rc.lock?.unlockAtMinutes === 'number'
+                    ? { unlockAtMinutes: store.world.timeMinutes + rc.lock.unlockAtMinutes }
+                    : {}),
+                };
+              }
+              inv.locked = true;
+            }
+            store.stateRev++;
+          }
         }
         break;
       }
@@ -314,13 +358,13 @@ export function executeHookActions(
                     def.kind === 'uniform' ||
                     def.kind === 'equipment'
                 );
-          const existing = actor.inventory.find((i) => i.key === def.key);
-          if (existing) {
-            if (shouldEquip) existing.equipped = true;
+          let inv = actor.inventory.find((i) => i.key === def.key);
+          if (inv) {
+            if (shouldEquip) inv.equipped = true;
           } else {
             const defaultMaxWear = compiled.manifest.equipment?.defaultWearModel?.max ?? 100;
             const cPrimarySlot = compiled.manifest.equipment?.costumeConfig?.primarySlot || 'primary_costume';
-            actor.inventory.push({
+            inv = {
               key: def.key,
               name: def.name,
               slot: def.slot || (def.kind === 'uniform' || def.kind === 'costume' ? cPrimarySlot : 'equipped_item'),
@@ -330,7 +374,30 @@ export function executeHookActions(
               maxWear: defaultMaxWear,
               ...(def.cursed ? { curse: { bindOnEquip: true } } : {}),
               ...(def.locked ? { locked: true } : {}),
-            });
+            };
+            actor.inventory.push(inv);
+          }
+          const isCursed = Boolean(def.cursed || inv.curse?.bindOnEquip);
+          const hasLock = Boolean(def.restraint?.lock);
+          const shouldBind = Boolean(
+            shouldEquip &&
+            def.restraint &&
+            (isCursed || act.lock === true || (!hasLock && def.restraint.bindOnEquip !== false))
+          );
+          if (shouldBind) {
+            inv.bound = true;
+            inv.tightness = inv.tightness ?? def.restraint!.tightness ?? 1;
+            inv.progress = inv.progress ?? 0;
+            if (hasLock && !inv.lockState?.locked) {
+              inv.lockState = {
+                locked: true,
+                lockType: def.restraint!.lock!.lockType,
+                ...(typeof def.restraint!.lock!.unlockAtMinutes === 'number'
+                  ? { unlockAtMinutes: store.world.timeMinutes + def.restraint!.lock!.unlockAtMinutes }
+                  : {}),
+              };
+              inv.locked = true;
+            }
           }
           store.stateRev++;
         }
@@ -366,6 +433,23 @@ export function executeHookActions(
                   if (Array.isArray(rDef?.zones) && rDef.zones.includes(act.zoneOrKey)) return false;
                   return true;
                 });
+          actor.inventory = (actor.inventory || []).filter((inv) => {
+            if (!inv?.bound) return true;
+            const iDef = compiled.manifest.items?.[inv.key];
+            const matches =
+              act.zoneOrKey === '*' ||
+              inv.key === act.zoneOrKey ||
+              inv.slot === act.zoneOrKey ||
+              (Array.isArray(iDef?.restraint?.zones) && iDef.restraint.zones.includes(act.zoneOrKey));
+            if (!matches) return true;
+            inv.bound = false;
+            inv.locked = false;
+            if (inv.lockState) inv.lockState.locked = false;
+            inv.progress = 0;
+            inv.equipped = false;
+            inv.garmentState = 'removed';
+            return !iDef?.restraint?.destroyOnEscape;
+          });
           store.stateRev++;
         }
         break;

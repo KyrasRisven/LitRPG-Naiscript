@@ -1,7 +1,7 @@
 import { INTERPRETER_VERSION, LIMITS, MEMORY_LIMIT_MB } from '../core/limits.ts';
 import type { CompiledRuleset, HomebrewTargetSection, RulesetManifest, RulesetOverlay, StoreState } from '../core/types.ts';
 import { evaluateDeterministicAchievements } from '../engine/achievements.ts';
-import { attemptEscape, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
+import { attemptEscape, lockInventoryItem, setSlotDamaged, setSlotGarmentState, tidyActorClothing, toggleEquipSlot, unlockItem } from '../engine/bodyGear.ts';
 import {
   addStageFacility,
   cycleItemMode,
@@ -612,20 +612,76 @@ export async function registerInterpreterHost(
     }
   }
 
+  function extractSectionText(item: any): string {
+    if (typeof item === 'string') return item;
+    if (item && typeof item === 'object') {
+      if (typeof item.text === 'string') return item.text;
+      if (typeof item.section?.text === 'string') return item.section.text;
+      if (typeof item.data?.text === 'string') return item.data.text;
+    }
+    return '';
+  }
+
   async function readDocumentText(): Promise<string> {
-    try {
-      if (typeof hostApi?.v1?.document?.scan === 'function') {
-        const sections = await hostApi.v1.document.scan();
-        if (Array.isArray(sections)) {
-          return sections.map((s: any) => String(s?.text ?? '')).join('\n');
+    const doc = hostApi?.v1?.document;
+    if (!doc) return '';
+
+    // 1. document.scan(callback) — handles both flat { text }[], wrapped { section: { text } }[], and callback-only void returns
+    if (typeof doc.scan === 'function') {
+      try {
+        const cbParts: string[] = [];
+        const sections = await doc.scan((a: any, b: any) => {
+          const t = extractSectionText(b) || extractSectionText(a);
+          if (t) cbParts.push(t);
+        });
+        const retParts = Array.isArray(sections)
+          ? sections.map(extractSectionText).filter((t) => t.length > 0)
+          : [];
+        const joined = (retParts.length > 0 ? retParts : cbParts).join('\n');
+        if (joined.trim()) return joined;
+      } catch (e: any) {
+        hostApi.v1.error?.('[LitRPG-Naiscript] document.scan failed:', e?.message || e);
+      }
+    }
+
+    // 2. document.sectionIds() + sectionForId()/section() fallback (reads last 60 sections)
+    if (typeof doc.sectionIds === 'function') {
+      const readById = typeof doc.sectionForId === 'function'
+        ? doc.sectionForId.bind(doc)
+        : typeof doc.section === 'function'
+          ? doc.section.bind(doc)
+          : null;
+      if (readById) {
+        try {
+          const ids = await doc.sectionIds();
+          if (Array.isArray(ids) && ids.length > 0) {
+            const tailIds = ids.slice(-60);
+            const parts: string[] = [];
+            for (const id of tailIds) {
+              const sec = await readById(id);
+              const t = extractSectionText(sec);
+              if (t) parts.push(t);
+            }
+            const joined = parts.join('\n');
+            if (joined.trim()) return joined;
+          }
+        } catch (e: any) {
+          hostApi.v1.error?.('[LitRPG-Naiscript] document.sectionIds failed:', e?.message || e);
         }
       }
-      if (typeof hostApi?.v1?.document?.get === 'function') {
-        return String((await hostApi.v1.document.get()) || '');
-      }
-    } catch (e: any) {
-      hostApi.v1.error?.('[LitRPG-Naiscript] Failed to read document:', e?.message || e);
     }
+
+    // 3. document.get() fallback
+    if (typeof doc.get === 'function') {
+      try {
+        const raw = await doc.get();
+        const text = extractSectionText(raw) || (raw !== undefined && raw !== null ? String(raw) : '');
+        if (text.trim()) return text;
+      } catch (e: any) {
+        hostApi.v1.error?.('[LitRPG-Naiscript] document.get failed:', e?.message || e);
+      }
+    }
+
     return '';
   }
 
@@ -1546,6 +1602,24 @@ export async function registerInterpreterHost(
       const res = removeInventoryItem(compiled, store, store.activeActorId, itemKey, 1);
       appendLog(store, res.message);
       toast(res.message, res.ok ? 'info' : 'warning');
+      await commitMutation(true);
+    },
+    onRequestLockItem: async (itemKey: string) => {
+      store.ui.pendingLockItemKey = itemKey;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onCancelLockItem: async () => {
+      store.ui.pendingLockItemKey = null;
+      store.stateRev++;
+      await commitMutation(false);
+    },
+    onConfirmLockItem: async (itemKey: string) => {
+      store.ui.pendingLockItemKey = null;
+      pushSnapshot(store);
+      const res = lockInventoryItem(compiled, store, store.activeActorId, itemKey);
+      appendLog(store, res.message);
+      toast(res.message, res.ok ? 'warning' : 'danger');
       await commitMutation(true);
     },
     onRollItem: async () => {

@@ -997,16 +997,29 @@ export interface ItemActiveActionDef extends ActionDefBase {
   choices?: ItemChoiceDef[];
 }
 
+export interface ItemRestraintConfigDef {
+  zones?: string[];
+  tightness?: number;
+  maxTightness?: number;
+  cutResistant?: boolean;
+  lock?: LockDef;
+  escapeMethods?: RestraintDef['escapeMethods'];
+  destroyOnEscape?: boolean;
+  bindOnEquip?: boolean;
+  onTurnTick?: HookAction[];
+}
+
 export interface ItemDef extends ModifierBundle {
   key: string;
   name: string;
-  kind?: 'equipment' | 'tool' | 'consumable' | 'technique' | 'curse' | 'pet' | 'uniform' | 'facility' | 'costume';
+  kind?: 'equipment' | 'tool' | 'consumable' | 'technique' | 'curse' | 'pet' | 'uniform' | 'facility' | 'costume' | 'restraint';
   scope?: 'actor' | 'stage';
   rollCode?: string;
   slot?: string;
   layerId?: string;
   tags?: string[];
   summary: string;
+  restraint?: ItemRestraintConfigDef;
   allowedRoles?: string[];
   allowedClasses?: string[];
   costumeCategory?: 'primary' | 'accessory';
@@ -2004,6 +2017,7 @@ export interface StoreState {
       categoryId?: string | null;
     } | null;
     pendingDeleteActorId?: string | null;
+    pendingLockItemKey?: string | null;
     sheetSkillsExpanded?: boolean;
     storyEditMissing?: boolean;
     documentEditMissing?: boolean;

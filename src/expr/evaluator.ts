@@ -193,6 +193,15 @@ export function evalExpr(
     hasTrait: (key) => Array.isArray(ctx.actor?.traits) && ctx.actor.traits.includes(key),
     hasCondition: (key) =>
       Array.isArray(ctx.actor?.conditions) && ctx.actor.conditions.some((c: any) => (typeof c === 'string' ? c : c.key) === key),
+    hasRestraint: (key) => {
+      const hasActive = Array.isArray(ctx.actor?.activeRestraints) && (
+        key ? ctx.actor.activeRestraints.some((r: any) => r?.key === key) : ctx.actor.activeRestraints.length > 0
+      );
+      if (hasActive) return true;
+      return Array.isArray(ctx.actor?.inventory) && ctx.actor.inventory.some((i: any) =>
+        Boolean(i?.equipped && i?.bound && (!key || i.key === key))
+      );
+    },
     hasCapability: (cap) => {
       if (ctx.capabilities instanceof Set) return ctx.capabilities.has(cap);
       if (Array.isArray(ctx.capabilities)) return ctx.capabilities.includes(cap);

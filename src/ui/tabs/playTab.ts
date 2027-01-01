@@ -1,6 +1,6 @@
 import { LIMITS } from '../../core/limits.ts';
 import type { CompiledRuleset, StoreState } from '../../core/types.ts';
-import { computeSlotGroupPenalties } from '../../engine/bodyGear.ts';
+import { computeSlotGroupPenalties, getActiveRestraints } from '../../engine/bodyGear.ts';
 import { evaluateCostumeEligibility, getCatalogCostumes, getSimpleInventory } from '../../engine/itemsFacilities.ts';
 import { getActiveActorPowerDefs, getActiveStageFacilities } from '../../manifest/itemEffects.ts';
 import { formatStageSummary } from '../../engine/stage.ts';
@@ -637,7 +637,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
   const renderRestraintsSection = (sec: { label?: string; keys?: string[]; onlyWhenNonDefault?: boolean }): any[] => {
     if (compiled.featureFlags?.restraints === false) return [];
     const filterKeys = Array.isArray(sec.keys) && sec.keys.length > 0 ? new Set(sec.keys) : null;
-    const items = (actor.activeRestraints || [])
+    const items = getActiveRestraints(compiled, actor)
       .filter((r) => !filterKeys || filterKeys.has(r.key))
       .slice(0, 6);
     if (items.length === 0) {
@@ -648,7 +648,7 @@ export function renderPlayTab(compiled: CompiledRuleset, store: StoreState, acti
         [
           uiText(sec.label || 'Restraints', { fontSize: UI_FONT.sm, fontWeight: '600' }),
           ...items.map((r) =>
-            uiText(`${r.key}${r.lockState?.locked ? ' 🔒' : ''} (wear ${r.durability})`, { fontSize: UI_FONT.xs })
+            uiText(`${r.label}${r.lockState?.locked ? ' 🔒' : ''} (wear ${r.durability})`, { fontSize: UI_FONT.xs })
           ),
         ],
         UI_THEME.warnBox
